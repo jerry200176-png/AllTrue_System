@@ -144,6 +144,8 @@ const body = (preview) => ({
   reason: form.reason,
   idempotency_key: idempotencyKey,
   preview,
+  // The server refuses the confirm when its figures no longer match the ones shown.
+  ...(!preview && plan.value ? { preview_token: plan.value.preview_token } : {}),
   ...(hasSessions.value ? { sessions: Number(form.sessions) } : {}),
   ...(form.target_subject_id ? { target_subject_id: Number(form.target_subject_id) } : {}),
   ...(form.target_teacher_id ? { target_teacher_id: Number(form.target_teacher_id) } : {}),
@@ -166,6 +168,7 @@ async function run(previewOnly) {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
       error.value = payload?.message || '轉給手足失敗，請檢查欄位。';
+      if (payload?.code === 'sibling_transfer_preview_stale') dropPreview();
       return;
     }
     if (previewOnly && payload?.transfer) {
@@ -179,7 +182,7 @@ async function run(previewOnly) {
     if (previewOnly) {
       if (seq !== previewSeq) return; // the inputs changed while this preview was on its way
       const p = payload?.plan;
-      if (!p || ![p.moved_sessions, p.amount, p.source_keeps_amount, p.paid_amount].every(Number.isFinite)) {
+      if (!p || !p.preview_token || ![p.moved_sessions, p.amount, p.source_keeps_amount, p.paid_amount].every(Number.isFinite)) {
         error.value = '試算結果不完整，請再試一次。';
         return;
       }

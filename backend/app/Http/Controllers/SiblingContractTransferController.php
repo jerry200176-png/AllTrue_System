@@ -28,6 +28,7 @@ final class SiblingContractTransferController extends Controller
             'sessions' => ['nullable', 'integer', 'min:1'],
             'target_subject_id' => ['nullable', 'integer', 'min:1'],
             'target_teacher_id' => ['nullable', 'integer', 'min:1'],
+            'preview_token' => ['nullable', 'string', 'size:64'],
             'reason' => ['required', 'string', 'max:100'],
             'idempotency_key' => ['required', 'string', 'min:8', 'max:64'],
             'acknowledge_no_family_link' => ['nullable', 'boolean'],

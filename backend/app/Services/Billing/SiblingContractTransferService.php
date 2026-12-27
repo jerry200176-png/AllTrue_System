@@ -61,7 +61,7 @@ final class SiblingContractTransferService
     }
 
     /**
-     * @param array{target_student_id:int, sessions?:int|null, target_subject_id?:int|null, target_teacher_id?:int|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
+     * @param array{target_student_id:int, sessions?:int|null, target_subject_id?:int|null, target_teacher_id?:int|null, preview_token?:string|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
      * @return array{status:int, body:array<string, mixed>}
      */
     public function run(StudentClass $course, array $in, int $actorId, bool $preview): array
@@ -91,7 +91,9 @@ final class SiblingContractTransferService
         // A picked subject / teacher is part of the key, as requested: the same request replays even if the new contract is
         // edited later, and a different pick is never answered with the old transfer (it stops at already_done below).
         $pick = [(int) ($in['target_subject_id'] ?? 0), (int) ($in['target_teacher_id'] ?? 0)];
-        $key = hash('sha256', $courseId . '|' . $in['idempotency_key'] . ($pick === [0, 0] ? '' : '|pick:' . implode(',', $pick)));
+        $key = hash('sha256', $courseId . '|' . $in['idempotency_key'] . ($pick === [0, 0] ? '' : '|pick:' . implode(',', $pick))
+            // A confirm that carries what it was shown is bound to the whole request, as sent (blank lessons = "all remaining").
+            . (empty($in['preview_token']) ? '' : '|preview:' . $in['preview_token'] . '|sessions:' . ($in['sessions'] ?? 'all') . '|reason:' . $in['reason']));
 
         $prior = SiblingContractTransfer::query()->where('idempotency_key', $key)->first();
         if ($prior) {
@@ -146,8 +148,14 @@ final class SiblingContractTransferService
             'moved_sessions' => $moving, 'paid_amount' => $paid, 'amount' => $amount, 'source_keeps_amount' => $kept,
             'family_link' => $familyLink,
         ] + $lesson;
+        // Fingerprint of what the director was shown. Recomputed under the locks: an attendance mark or an edit of the source
+        // between preview and confirm must not move lessons, money, a subject or a teacher nobody saw.
+        $token = hash('sha256', (string) json_encode([$courseId, (int) $target->id, $plan]));
         if ($preview) {
-            return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan]];
+            return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan + ['preview_token' => $token]]];
+        }
+        if (!empty($in['preview_token']) && !hash_equals($token, (string) $in['preview_token'])) {
+            $this->refuse('sibling_transfer_preview_stale', '看過金額之後，這份合約的堂數、金額、科目或老師有變動。沒有轉出任何堂數，請重新看一次金額。', 409);
         }
 
         $transfer = $this->write($source, $target, $invoice, $plan, $in, $actorId, $key);

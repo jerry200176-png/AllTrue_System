@@ -9,7 +9,7 @@ import SiblingTransferModal from '../SiblingTransferModal.vue';
 // In-app #412: 轉給手足. The server computes the amount; the dialog previews, then confirms with one key.
 const students = [{ id: 1, name: '本人' }, { id: 2, name: '手足甲' }, { id: 3, name: '手足乙' }];
 const isStudentList = (url) => String(url).startsWith('/api/v1/students?');
-const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true };
+const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true, preview_token: 'a'.repeat(64) };
 const reply = (ok, json) => ({ ok, json: async () => json });
 const open = async (props = {}) => {
   const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, confirmDelayMs: 0, ...props } });
@@ -184,6 +184,22 @@ describe('SiblingTransferModal', () => {
     await flushPromises();
     expect(w.emitted('done')).toBeUndefined();
     expect(w.get('[role="alert"]').text()).toContain('沒有收到轉讓結果');
+  });
+
+  it('confirms with the token of the preview shown, and a stale preview has to be looked at again', async () => {
+    queue(reply(true, { preview: true, plan }), reply(false, { message: '請重新看一次金額。', code: 'sibling_transfer_preview_stale' }));
+    const w = await open();
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(sent(0)).not.toHaveProperty('preview_token');
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(sent(1).preview_token).toBe(plan.preview_token);
+    expect(w.emitted('done')).toBeUndefined();
+    expect(w.get('[role="alert"]').text()).toBe('請重新看一次金額。');
+    expect(button(w, '確認轉給手足')).toBeUndefined();
+    expect(button(w, '下一步：看金額')).toBeDefined();
   });
 
   it('asks for an explicit confirmation when the two students share no family record', async () => {
