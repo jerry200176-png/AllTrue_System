@@ -8,8 +8,13 @@ import { dismissOverlays } from './fixtures/dismissOverlays.js';
 test.describe('billing renewal on iPhone', () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy'], [390, 844, 'change'], [1024, 900, 'partner']]) {
-    test(`shows the existing teacher and ${schedule} lesson schedule @${width}`, async ({ page, baseURL }) => {
+  for (const [width, height, schedule, fromList = false] of [
+    [390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy'], [390, 844, 'change'], [1024, 900, 'partner'],
+    [412, 915, 'change', true],
+  ]) {
+    const scenario = fromList ? 'returns to just the remaining count renewal after confirming #6752'
+      : `shows the existing teacher and ${schedule} lesson schedule`;
+    test(`${scenario} @${width}`, async ({ page, baseURL }) => {
       const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
       const student = { id: 99, name: '合成續課學生', status: 'active', enable: 1 };
       const teacher = '測試固定課程教師姓名換行驗證';
@@ -26,6 +31,11 @@ test.describe('billing renewal on iPhone', () => {
           : { day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 50 }, { day: 4, start_time: '18:00', duration_hours: 1 }] }),
       };
       const renewals = [];
+      const otherRows = [
+        { ...course, id: 43, student_id: 100, student_name: '合成月結', schedule_mode: 'date', payment_status: 'monthly_due_soon' },
+        { ...course, id: 44, student_id: 101, student_name: '合成下一筆', remaining_sessions: 3 },
+        { ...course, id: 45, student_id: 102, student_name: '合成未繳', payment_status: 'unpaid', payable_status: 'invoiced', payable_outstanding: 2000 },
+      ];
       const previews = [];
       await page.setViewportSize({ width, height });
       await page.addInitScript((user) => {
@@ -44,7 +54,10 @@ test.describe('billing renewal on iPhone', () => {
           return route.fulfill({ json: [{ id: 1, name: '合成分校', code: 'local' }] });
         }
         if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
-        if (pathname === '/api/v1/alerts/tuition') return route.fulfill({ json: [course] });
+        if (pathname === '/api/v1/alerts/tuition') {
+          const rows = fromList ? [...otherRows, ...(renewals.length ? [] : [course])] : [course];
+          return route.fulfill({ json: rows });
+        }
         if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
         if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [{
           id: course.id, subject_name: course.subject_name, teacher_id: course.teacher_id,
@@ -82,8 +95,25 @@ test.describe('billing renewal on iPhone', () => {
       await page.goto('/app-pilot-mount.html?app_page=tuition-collect&branch_id=1');
       await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
       await dismissOverlays(page);
-      await page.getByTestId('billing-guide-start').tap();
-      await page.getByRole('button', { name: '去續課', exact: true }).tap();
+      const chip = page.getByTestId('bill-filter-renew');
+      const billRows = page.locator('[data-testid^="bill-row-"]');
+      if (fromList) {
+        await expect(chip).toHaveText('堂數制續課 2');
+        const search = page.getByTestId('bill-search');
+        await search.fill('合成未繳');
+        await page.getByTestId('bill-pick-c45').tap();
+        await expect(page.getByTestId('bill-bulk')).toBeVisible();
+        await chip.tap();
+        await expect(page.getByTestId('bill-bulk')).toHaveCount(0);
+        await search.clear();
+        await expect(chip).toHaveAttribute('aria-pressed', 'true');
+        await expect(billRows).toHaveCount(2);
+        await expect(billRows.first()).toContainText('合成續課學生');
+        await billRows.first().getByRole('button', { name: /^續課：/ }).tap();
+      } else {
+        await page.getByTestId('billing-guide-start').tap();
+        await page.getByRole('button', { name: '去續課', exact: true }).tap();
+      }
       const renewal = page.getByRole('dialog', { name: '續課 — 數學', exact: true });
       await expect(renewal).toBeVisible();
       // Read target dimensions after the dialog's opening scale animation settles.
@@ -152,6 +182,13 @@ test.describe('billing renewal on iPhone', () => {
         expect(payload.price_per_session).toBe(1000);
         expect(payload.day_time_slots[0]).toEqual({ day: 2, start_time: '15:30', duration_minutes: 50 });
         expect(renewals[0]).toEqual({ preview_id: 'preview-42', state_hash: 'snapshot-42', mode, payload });
+        if (fromList) {
+          await page.goBack();
+          await expect(chip).toHaveAttribute('aria-pressed', 'true');
+          await expect(chip).toHaveText('堂數制續課 1');
+          await expect(billRows).toHaveCount(1);
+          await expect(billRows.first()).toContainText('合成下一筆');
+        }
       } else {
         await cancel.tap();
         await expect(renewal).toHaveCount(0);
