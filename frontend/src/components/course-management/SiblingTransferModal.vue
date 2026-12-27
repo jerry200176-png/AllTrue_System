@@ -118,7 +118,7 @@ const onKeydown = (e) => {
   else if (e.key === 'Escape' && !busy.value) emit('close');
 };
 // Any input change invalidates a previous preview.
-watch(() => [form.target_student_id, form.sessions, props.courseId, props.branchId], dropPreview);
+watch(() => [form.target_student_id, form.sessions, form.reason, props.courseId, props.branchId], dropPreview);
 onBeforeUnmount(dropPreview);
 
 const body = (preview) => ({
@@ -131,6 +131,8 @@ const body = (preview) => ({
 });
 
 async function run(previewOnly) {
+  if (busy.value) return; // :disabled only applies after the next render
+  if (!previewOnly && (!plan.value || !confirmReady.value)) return;
   busy.value = true;
   error.value = '';
   const seq = previewSeq;
@@ -144,6 +146,14 @@ async function run(previewOnly) {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
       error.value = payload?.message || '轉給手足失敗，請檢查欄位。';
+      return;
+    }
+    if (previewOnly && payload?.transfer) {
+      error.value = '這筆轉讓已經送出過了，請關掉視窗重新整理後再確認。';
+      return;
+    }
+    if (!previewOnly && !payload?.transfer?.id) {
+      error.value = '沒有收到轉讓結果，請重新整理後確認是否已轉出，不要重複送出。';
       return;
     }
     if (previewOnly) {

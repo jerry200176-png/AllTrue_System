@@ -144,6 +144,26 @@ describe('SiblingTransferModal', () => {
     expect(w.get('[role="alert"]').text()).toBe('試算結果不完整，請再試一次。');
   });
 
+  it('a changed reason drops the preview, two clicks in one tick send once, and an empty confirm reply is not a success', async () => {
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, {}));
+    const w = await open();
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await w.find('#sib-reason').setValue('改了原因');
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false);
+    const next = button(w, '下一步：看金額');
+    next.trigger('click'); next.trigger('click'); // same tick
+    await flushPromises();
+    expect(transferCalls()).toHaveLength(2);
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(w.emitted('done')).toBeUndefined();
+    expect(w.get('[role="alert"]').text()).toContain('沒有收到轉讓結果');
+  });
+
   it('asks for an explicit confirmation when the two students share no family record', async () => {
     queue(reply(true, { preview: true, plan: { ...plan, family_link: false } }));
     queue(reply(true, { replayed: false, transfer: { id: 6 } }));
