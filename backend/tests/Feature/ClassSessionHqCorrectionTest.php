@@ -19,6 +19,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -287,6 +288,187 @@ final class ClassSessionHqCorrectionTest extends TestCase
     }
 
     /** The other way round: the waived contract's lesson was the real one, so the plan gets its lesson back. */
+    /** @return array{keep_class_session_id: int, drop_class_session_id: int} */
+    private function groupPair(): array
+    {
+        DB::table('StudentClass')->where('ID', $this->waived->ID)->update([
+            'closed_reason' => 'settled', 'Paid' => 1, 'ClassType' => 'one_on_two', 'settlement_snapshot' => null,
+        ]);
+        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['ClassType' => 'one_on_two', 'Paid' => 1]);
+        DB::table('course_packages')->where('id', $this->plan->id)->update(['class_type' => 'one_on_two']);
+        DB::table('LearningRecord')->where('ClassSessionID', $this->kept->id)->update(['Status' => 'pending', 'Content' => '']);
+        ClassSession::resetSettlementLockCache();
+
+        return ['keep_class_session_id' => (int) $this->duplicate->id, 'drop_class_session_id' => (int) $this->kept->id];
+    }
+
+    public function test_group_preview_reads_only_the_target_plan_without_sorting_the_locked_ledger(): void
+    {
+        $body = $this->groupPair();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $this->keepOne($body)->assertOk()->assertJsonPath('eligible', true);
+            $reads = array_filter(array_column(DB::getQueryLog(), 'query'), static fn ($sql) =>
+                preg_match('/^select .*from .package_session_ledger. where .package_id. = \?.*lock in share mode/i', $sql));
+            $this->assertNotEmpty($reads);
+            foreach ($reads as $sql) {
+                $this->assertStringNotContainsStringIgnoringCase('order by', $sql);
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
+    public static function matchingGroupSubjects(): iterable
+    {
+        yield 'both inherit' => [null, null];
+        yield 'both override' => [2, 2];
+        yield 'keep inherits' => [null, 1];
+        yield 'drop inherits' => [1, null];
+    }
+
+    #[DataProvider('matchingGroupSubjects')]
+    public function test_only_group_debit_can_be_reversed_against_the_signed_standalone_duplicate_and_restored(?int $keepSubject, ?int $dropSubject): void
+    {
+        $body = $this->groupPair();
+        DB::table('ClassSession')->where('id', $this->duplicate->id)->update(['SubjectID' => $keepSubject]);
+        DB::table('ClassSession')->where('id', $this->kept->id)->update(['SubjectID' => $dropSubject]);
+        DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['SubjectID' => $keepSubject ?? 1]);
+        $original = $this->database();
+        $money = $this->money();
+        $preview = $this->keepOne($body)->assertOk()->assertJsonPath('eligible', true)
+            ->assertJsonPath('deductions_to_reverse.0.group_plan.used_before', 1)
+            ->assertJsonPath('deductions_to_reverse.0.group_plan.used_after', 0)
+            ->assertJsonPath('deductions_to_reverse.0.group_plan.remaining_after', 8);
+        $this->assertSame($original, $this->database());
+        $apply = $body + ['dry_run' => false, 'preview_token' => $preview->json('preview_token')];
+        $done = $this->keepOne($apply)->assertOk()->assertJsonPath('cancelled_count', 1);
+        $this->assertSame(0, $this->planUsed());
+        $this->assertSame('cancelled', $this->kept->fresh()->Status);
+        $this->assertSame('attended', $this->duplicate->fresh()->Status);
+        $this->assertSame($money, $this->money());
+        $state = $this->database();
+        $this->assertFalse($this->keepOne($apply)->isSuccessful());
+        $this->assertSame($state, $this->database());
+        $this->undoB($done)->assertOk();
+        $this->assertSame($original, $this->database());
+        $this->assertSame(1, $this->planUsed());
+        $this->assertSame($money, $this->money());
+        $this->assertSame(3, DB::table('package_session_ledger')->where('package_id', $this->plan->id)->count());
+    }
+
+    public static function differingGroupSubjects(): iterable
+    {
+        yield 'both override' => [1, 2];
+        yield 'keep inherits' => [null, 2];
+        yield 'drop inherits' => [2, null];
+    }
+
+    #[DataProvider('differingGroupSubjects')]
+    public function test_group_pair_rechecks_lesson_subject_overrides_before_confirming(?int $keepSubject, ?int $dropSubject): void
+    {
+        $pair = $this->groupPair();
+        $token = $this->keepOne($pair)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
+        DB::table('ClassSession')->where('id', $this->duplicate->id)->update(['SubjectID' => $keepSubject]);
+        DB::table('ClassSession')->where('id', $this->kept->id)->update(['SubjectID' => $dropSubject]);
+        DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['SubjectID' => $keepSubject ?? 1]);
+        $before = $this->database();
+
+        $preview = $this->keepOne($pair)->assertOk()->assertJsonPath('eligible', false);
+        $this->assertSame('unsupported_group_package_debit', $this->refusal($preview));
+        $this->keepOne($pair + ['dry_run' => false, 'preview_token' => $token])->assertStatus(422)
+            ->assertJsonPath('eligible', false)->assertJsonPath('refusals.0.code', 'unsupported_group_package_debit');
+        $this->assertSame($before, $this->database());
+        $this->assertSame(1, DB::table('package_session_ledger')->where('package_id', $this->plan->id)->count());
+    }
+
+    public function test_group_debit_must_not_move_to_another_member_during_keep_or_undo(): void
+    {
+        $body = $this->groupPair();
+        $other = $this->course($this->planTeacher, ['ClassType' => 'one_on_two', 'PackageID' => $this->plan->id, 'SubjectID' => 2]);
+        $preview = $this->keepOne($body)->assertOk()->assertJsonPath('eligible', true);
+        $apply = $body + ['dry_run' => false, 'preview_token' => $preview->json('preview_token')];
+        DB::beginTransaction();
+        $this->lesson($other, self::FIRST, '13:00:00');
+        $state = $this->database();
+        $this->assertSame('unsupported_group_package_debit', $this->refusal($this->keepOne($body)));
+        $this->keepOne($apply)->assertStatus(422);
+        $this->assertSame($state, $this->database());
+        DB::rollBack();
+
+        $done = $this->keepOne($apply)->assertOk();
+        $this->lesson($other, self::FIRST, '13:00:00');
+        $state = $this->database();
+        $this->assertSame('group_debit_changed', $this->refusal($this->undoB($done, false)));
+        $this->assertSame($state, $this->database());
+    }
+
+    public function test_group_undo_preserves_a_later_debit_and_allows_undo_in_reverse_order(): void
+    {
+        $body = $this->groupPair();
+        $b = $this->lesson($this->member, self::SECOND, '19:00:00');
+        PackageDeductionService::deductUnderSlotRule((int) $this->plan->id, (int) $this->member->ID, (int) $b->id);
+        PackageDeductionService::recomputeCounters((int) $this->plan->id);
+        SessionDeductionService::recomputeCounters((int) $this->member->ID);
+        $original = $this->database();
+        $other = ['keep_class_session_id' => $this->second->id, 'drop_class_session_id' => $b->id];
+        $apply = fn (array $pair) => $this->keepOne($pair + ['dry_run' => false,
+            'preview_token' => $this->keepOne($pair)->assertJsonPath('eligible', true)->json('preview_token')])->assertOk();
+        $first = $apply($body);
+        $this->assertSame(1, $this->planUsed());
+        $second = $apply($other);
+        $this->assertSame(0, $this->planUsed());
+        $this->assertSame('group_debit_changed', $this->refusal($this->undoB($first, false)));
+        $this->undoB($second)->assertOk();
+        $this->assertSame(1, $this->planUsed());
+        $this->undoB($first)->assertOk();
+        $this->assertSame($original, $this->database());
+    }
+
+    public function test_group_confirmation_is_bound_to_the_evidence_and_undo_rechecks_the_origin(): void
+    {
+        $pair = $this->groupPair();
+        $preview = $this->keepOne($pair)->assertOk()->assertJsonPath('eligible', true);
+        $apply = $pair + ['dry_run' => false, 'preview_token' => $preview->json('preview_token')];
+        $before = $this->database();
+        $this->keepOne($apply + ['basis_note' => '另一份確認'])->assertStatus(409);
+        $this->assertSame($before, $this->database());
+        $done = $this->keepOne($apply)->assertOk();
+        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['SubjectID' => 2]);
+        $after = $this->database();
+        $this->assertSame('group_debit_changed', $this->refusal($this->undoB($done, false)));
+        $this->assertSame($after, $this->database());
+    }
+
+    public function test_ambiguous_group_debits_stay_with_manual_review(): void
+    {
+        $body = $this->groupPair();
+        foreach ([
+            'different subject' => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['SubjectID' => 2]),
+            'different report campus' => fn () => DB::table('bug_reports')->where('id', $this->bugId)->update(['CampusID' => Campus::factory()->create()->getKey()]),
+            'stale course counters' => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 5, 'RemainingSessions' => 3]),
+            'unrelated lesson' => fn () => $this->lesson($this->course($this->oldTeacher), self::FIRST, '13:00:00'),
+            'partially charged' => fn () => DB::table('session_deduction_ledger')->where('class_session_id', $this->duplicate->id)->update(['minutes' => 30]),
+            'duration' => fn () => DB::table('ClassSession')->where('id', $this->kept->id)->update(['EndTime' => '15:30:00']),
+            'signed' => fn () => $this->signIn($this->kept, $this->planTeacher),
+            'written' => fn () => DB::table('LearningRecord')->where('ClassSessionID', $this->kept->id)->update(['Content' => '學生這堂已經完成']),
+            'signature missing' => fn () => DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['VoidedAt' => now()]),
+            'stopped' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['stop' => 1]),
+            'different campus' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['campus_id' => Campus::factory()->create()->getKey()]),
+            'counters' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['used_sessions' => 4]),
+            'course debit' => fn () => SessionDeductionService::deductForSession((int) $this->member->ID, (int) $this->kept->id),
+        ] as $name => $change) {
+            DB::beginTransaction();
+            $change();
+            $original = $this->database();
+            $this->keepOne($body)->assertOk()->assertJsonPath('eligible', false);
+            $this->assertSame($original, $this->database(), $name);
+            DB::rollBack();
+        }
+    }
+
     public function test_keeping_the_waived_contracts_lesson_returns_the_plans_debit_and_undoes(): void
     {
         $original = $this->database();
