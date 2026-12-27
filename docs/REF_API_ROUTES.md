@@ -639,6 +639,14 @@
 | GET | `api/v1/parent-feedback/{id}/replies` | `ParentFeedbackController@replies` | role+campus |
 | POST | `api/v1/parent-feedback/{id}/reply` | `ParentFeedbackController@reply` | role+campus |
 
+## /api/v1/parent-messages
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/parent-messages` | `ParentMessageController@index` | role+campus |
+| POST | `api/v1/parent-messages/{id}/close` | `ParentMessageController@close` | role+campus |
+| POST | `api/v1/parent-messages/{id}/reply` | `ParentMessageController@reply` | role+campus |
+
 ## /api/v1/parent
 
 | Method | URI | Action | Auth |
