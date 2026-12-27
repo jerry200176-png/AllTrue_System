@@ -12,6 +12,7 @@
     "shared_pool_member_generation_stopped": false,
     "unpaid_charge_vs_rate_count": true,
     "paid_flag_vs_invoice": true,
+    "package_paid_flag_vs_invoice": false,
     "screen_amount_vs_resolver": false,
     "lesson_teacher_disagreement": false,
     "lesson_before_contract_start": false,

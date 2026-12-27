@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
+use App\Services\Billing\PackagePaidFlagInvoiceCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\HeldClassSessionOverlap;
@@ -255,6 +256,12 @@ class VerifyBugReproductions extends Command
                 // `paid_flag_vs_invoice_rows`, encrypted artifact, IDs and booleans only) names the rows this counts (#5187).
                 // No `sql`: PaidFlagInvoiceMismatch::run() leaves out side-B contracts the resolver holds for review.
                 'census' => PaidFlagInvoiceMismatch::class,
+            ],
+            [
+                'key' => 'package_paid_flag_vs_invoice',
+                'label' => 'Session package payment flags versus net receipts on positive live bills (one per package, observation only)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PackagePaidFlagInvoiceCensus::class,
             ],
             [
                 // No `sql`: counted by InvoiceAmountParityCensus. Reported first; enforce after 14 nights at 0 (#4991 item 2).
