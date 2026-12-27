@@ -69,7 +69,7 @@ const JOINED = /考|(?:為了|準備|如果|要是|以便|[下等到給在跟和
 // A second phrase or person inside the captured text: two things were said without a pause, so do not pick one.
 const MIXED = new RegExp(`${NEXT}(?:(?:不(?:是|會|要)?|沒(?:有)?)?[週小]?考|$)|${/[教上講][了到]|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/.source}`);
 const UNCERTAIN_EXAM = /不是(?!非)|並非|不(?:一定|會|用|要|再|考|包含|確定)|沒(?:有)?(?:考|決定|公布)|取消|延期|延後|可能|也許|暫定|未定|待定|未公布|(?:再|另行)(?:確認|決定)/;
-const EXAM_QUESTION = /[?？嗎]|呢$|是否|[什甚][麼么]|啥|哪(?!吒)|幾(?!何)/;
+const QUESTION = /[?？嗎]|呢$|是否|是不是|有沒有|要不要|能不能|可不可以|[什甚][麼么]|啥|哪(?!吒)|幾(?!何)/;
 const UNCERTAIN_EXAM_PREFIX = new RegExp(`(?:不是|並非|不會|不用|不能|不|沒(?:有)?|別)(?:知道|確定|決定|說|提到|宣布|公布)?\\s*(?:${NEXT})?\\s*$|(?:聽說|可能|也許)\\s*(?:${NEXT})?\\s*$`);
 const NEGATED_LABEL = /(?:不要|不可以|不能|不是|別|勿|並非|沒有)\s*(?:把|將|說|寫成|填成)?[\s，。．、；;,]*$/;
 const CLAUSE_END = /[，。．、；;,!！?？\r\n]/;
@@ -109,7 +109,7 @@ function readClause(clause) {
   for (const [field, pattern, keep] of SPOKEN) {
     const match = body.match(pattern);
     if (!match) continue;
-    if (field === 'NextWeekTestScope' && (EXAM_QUESTION.test(body) || UNCERTAIN_EXAM.test(match[1]))) return null;
+    if (field === 'NextWeekTestScope' && (QUESTION.test(body) || UNCERTAIN_EXAM.test(match[1]))) return null;
     if (match[1] && MIXED.test(match[1])) return null;
     found.push({ field, value: typeof keep === 'string' ? keep : (keep ? body : match[1]).trim() });
   }
@@ -126,8 +126,8 @@ function readList(text, i, end) {
   for (let n = Math.min(items.length, 20); n > 0; n--) { // 20: a pasted endless list must not freeze the page
     const said = items.slice(0, n).join('、');
     const read = ENDS_WITH_NOT.test(said) ? null : readClause(said);
-    // A question at the end of a list also applies to its earlier items.
-    if (read?.field === 'NextWeekTestScope' && EXAM_QUESTION.test(clause)) return null;
+    // A qualification at the end of an exam list can apply to its earlier items.
+    if (read?.field === 'NextWeekTestScope' && (QUESTION.test(clause) || UNCERTAIN_EXAM.test(clause))) return null;
     if (read && items.slice(1, n).every(item => [undefined, read.field].includes(readClause(item)?.field))) {
       return { ...read, start: i, end: i + said.length };
     }
@@ -154,11 +154,14 @@ function nextBoundary(text, end) {
 function spokenAt(text, i) {
   if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
   const end = nextBoundary(text, i + 1);
-  if (/[?？]/.test(text[end] ?? '')) {
-    const read = readList(text, i, end);
-    return read?.field === 'NextWeekTestScope' ? null : read;
-  }
+  if (/[?？]/.test(text[end] ?? '') || QUESTION.test(text.slice(i, end).trim())) return null;
   return splitBeforeExam(text, i, end) ?? readList(text, i, end);
+}
+
+function questionUnderLabel(value, field) {
+  // 「授課進度為什麼要通分」 names the topic. An actual question mark or another question cue still wins.
+  const content = field === 'Progress' ? value.replace(/^\s*[:：]?\s*為[什甚][麼么]/, '') : value;
+  return QUESTION.test(content.trim());
 }
 
 function findCues(text) {
@@ -172,11 +175,15 @@ function findCues(text) {
       const prefix = text.slice(Math.max(0, i - 48), i);
       const explicit = label.full && /\s/.test(text[i - 1]) && /[:：]/.test(text[i + label.word.length]);
       if (NEGATED_LABEL.test(prefix) || (open?.field === 'Comment' && !clauseStart && !explicit)) label = null;
-      if (label?.field === 'NextWeekTestScope') {
+      if (label) {
         const start = i + label.word.length;
         const end = nextBoundary(text, start);
-        if (ENDS_WITH_NOT.test(prefix) || UNCERTAIN_EXAM_PREFIX.test(prefix)
-          || EXAM_QUESTION.test(prefix.split(CLAUSE_END).at(-1) + text.slice(i, end + 1))) label = null;
+        const clause = text.slice(start, end);
+        const before = text.slice(Math.max(open?.end ?? 0, i - 48), i).split(CLAUSE_END).pop();
+        if (questionUnderLabel(before, open?.field) || /[?？]/.test(text[end] ?? '')
+          || questionUnderLabel(clause, label.field)
+          || (label.field === 'NextWeekTestScope' && (ENDS_WITH_NOT.test(prefix)
+            || UNCERTAIN_EXAM_PREFIX.test(prefix) || UNCERTAIN_EXAM.test(clause)))) label = null;
       }
     }
     const spoken = clauseStart && !/\s/.test(text[i]) ? spokenAt(text, i) : null;
@@ -277,7 +284,7 @@ export function splitDictation(spoken, form = {}) {
       return;
     }
     if (!value) return;
-    if (hit.field === 'NextWeekTestScope' && (UNCERTAIN_EXAM.test(value) || EXAM_QUESTION.test(said))) {
+    if (questionUnderLabel(value, hit.field) || (hit.field === 'NextWeekTestScope' && UNCERTAIN_EXAM.test(value))) {
       unmatched.push(said);
       return;
     }
