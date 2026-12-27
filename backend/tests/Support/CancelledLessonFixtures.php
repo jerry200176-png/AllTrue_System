@@ -2,15 +2,7 @@
 
 namespace Tests\Support;
 
-use App\Models\AuthToken;
-use App\Models\Campus;
-use App\Models\ClassSession;
-use App\Models\CoursePackage;
-use App\Models\ScheduleAuditLog;
-use App\Models\Student;
-use App\Models\StudentClass;
-use App\Models\User;
-use App\Models\UserCampus;
+use App\Models\{AuthToken, Campus, ClassSession, CoursePackage, ScheduleAuditLog, Student, StudentClass, User, UserCampus};
 use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Testing\TestResponse;
@@ -20,10 +12,8 @@ trait CancelledLessonFixtures
 {
     private Campus $campus;
     private Student $student;
-    private User $teacher;
-    private string $director;
-    private string $teacherToken;
-    private User $operator;
+    private User $teacher, $operator;
+    private string $director, $teacherToken;
 
     protected function setUp(): void
     {
@@ -108,10 +98,7 @@ trait CancelledLessonFixtures
         return $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup");
     }
 
-    /**
-     * @param list<StudentClass> $members
-     * @return list<string> the different dates and times on which any subject has a lesson
-     */
+    /** @return list<string> Distinct slots across subjects. */
     private function groupSlots(array $members): array
     {
         return array_values(ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->where('Status', 'scheduled')->get()

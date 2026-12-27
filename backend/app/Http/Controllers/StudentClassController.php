@@ -4117,11 +4117,8 @@ class StudentClassController extends Controller
         return response()->json($result['body'], $result['status']);
     }
 
-    /**
-     * 課程管理加課／補登（不增加總堂數）。
-     * POST /api/v1/student-classes/{studentClass}/add-session
-     */
-    public function addSession(Request $request, StudentClass $studentClass)
+    /** Preview and save must use the same slot, duration and ended-time rule. */
+    private function addSessionInput(Request $request, StudentClass $studentClass)
     {
         $auth = $this->authorizeStudentClassAccess($studentClass);
         if ($auth !== null) {
@@ -4142,8 +4139,42 @@ class StudentClassController extends Controller
         $sessionDate = Carbon::parse($data['session_date'])->toDateString();
         $startTime = ContractSessionSchedule::normalizeSessionTime($data['start_time'] ?? null, $studentClass->time ?: '16:00');
 
-        [$endTime, $isEnded, $refusal] = $this->addSessionEnd($studentClass, $sessionDate, $startTime, $data);
-        if ($refusal !== null) return $refusal;
+        $globalDur = (int) ($studentClass->SessionDuration ?? 120);
+        $isoDow = (int) Carbon::parse($sessionDate)->dayOfWeekIso;
+        $perDayDur = $this->resolvePerDayDuration($studentClass, $isoDow);
+        $durationMinutes = (int) ($data['duration_minutes'] ?? ($perDayDur ?: $globalDur));
+        if (!empty($data['end_time'])) {
+            $endTime = ContractSessionSchedule::normalizeSessionTime($data['end_time'], '18:00');
+            $durationMinutes = Carbon::createFromFormat('H:i:s', $startTime)
+                ->diffInMinutes(Carbon::createFromFormat('H:i:s', $endTime), false);
+            if ($durationMinutes <= 0) {
+                $durationMinutes += 24 * 60;
+            }
+            $durationMinutes = max(30, $durationMinutes);
+        } else {
+            $endTime = Carbon::createFromFormat('H:i:s', $startTime)->addMinutes(max(30, $durationMinutes))->format('H:i:s');
+        }
+        // in-app #489: 22:00 + 120 min wrapped to 00:00, a lesson the calendar cannot draw. A lesson ends the same day.
+        [$h, $m] = array_map('intval', explode(':', $startTime));
+        if ($h * 60 + $m + max(30, $durationMinutes) >= 24 * 60) {
+            return response()->json(['message' => "這堂課從 " . substr($startTime, 0, 5) . " 開始上 " . max(30, $durationMinutes) . " 分鐘，會上到過了半夜。請改早一點的開始時間。沒有新增任何課。",
+                'code' => 'session_crosses_midnight'], 422);
+        }
+
+        $now = Carbon::now();
+        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime, $now);
+        return [$data, $sessionDate, $startTime, $endTime, $isEnded];
+    }
+
+    /**
+     * 課程管理加課／補登（不增加總堂數）。
+     * POST /api/v1/student-classes/{studentClass}/add-session
+     */
+    public function addSession(Request $request, StudentClass $studentClass)
+    {
+        $input = $this->addSessionInput($request, $studentClass);
+        if (!is_array($input)) return $input;
+        [$data, $sessionDate, $startTime, $endTime, $isEnded] = $input;
         // Adding/making up a session must not silently approve an assessment
         // merely because the selected time is in the past. Approval is an
         // explicit director choice; omitted input fails closed to pending.
@@ -4423,50 +4454,15 @@ class StudentClassController extends Controller
         }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked add-session re-runs instead of a 500
     }
 
-    /** @return array{string, bool, ?\Illuminate\Http\JsonResponse} Same end time, past flag and refusal for preview and save. */
-    private function addSessionEnd(StudentClass $course, string $date, string $startTime, array $data): array
-    {
-        $start = Carbon::parse($date . ' ' . $startTime);
-        $minutes = (int) ($data['duration_minutes'] ?? ($this->resolvePerDayDuration($course, $start->dayOfWeekIso) ?: (int) ($course->SessionDuration ?? 120)));
-        $endTime = $start->copy()->addMinutes(max(30, $minutes))->format('H:i:s');
-        if (!empty($data['end_time'])) {
-            $endTime = ContractSessionSchedule::normalizeSessionTime($data['end_time'], '18:00');
-            $minutes = (int) $start->diffInMinutes(Carbon::parse($date . ' ' . $endTime), false);
-            $minutes += $minutes <= 0 ? 24 * 60 : 0;
-        }
-        // in-app #489: 22:00 + 120 min wrapped to 00:00, a lesson the calendar cannot draw. A lesson ends the same day.
-        $refusal = $start->hour * 60 + $start->minute + max(30, $minutes) < 24 * 60 ? null : response()->json([
-            'message' => '這堂課從 ' . substr($startTime, 0, 5) . ' 開始上 ' . max(30, $minutes) . ' 分鐘，會上到過了半夜。請改早一點的開始時間。沒有新增任何課。',
-            'code' => 'session_crosses_midnight'], 422);
-
-        return [$endTime, ContractSessionSchedule::sessionEndedByEndTime($date, $endTime), $refusal];
-    }
-
     /**
      * Dry-run conflict check for add-session (no DB writes).
      * POST /api/v1/student-classes/{studentClass}/add-session/check
      */
     public function checkAddSession(Request $request, StudentClass $studentClass)
     {
-        $auth = $this->authorizeStudentClassAccess($studentClass);
-        if ($auth !== null) {
-            return $auth;
-        }
-
-        $data = $request->validate([
-            'teacher_id' => 'nullable|integer',
-            'session_date' => 'required|date',
-            'start_time' => 'nullable|date_format:H:i',
-            'duration_minutes' => 'nullable|integer|min:30|max:480',
-            'end_time' => 'nullable|date_format:H:i',
-        ]);
-
-        $sessionDate = Carbon::parse($data['session_date'])->toDateString();
-        $startTime = ContractSessionSchedule::normalizeSessionTime($data['start_time'] ?? null, $studentClass->time ?: '16:00');
-
-        [$endTime, $isEnded, $refusal] = $this->addSessionEnd($studentClass, $sessionDate, $startTime, $data);
-        if ($refusal !== null) return $refusal;
-
+        $input = $this->addSessionInput($request, $studentClass);
+        if (!is_array($input)) return $input;
+        [$data, $sessionDate, $startTime, $endTime, $isEnded] = $input;
         $classId = (int) $studentClass->ID;
         $isSessionMode = $this->usesPurchasedSessionCount($studentClass);
         $sessionCount = max(0, (int) ($studentClass->SessionCount ?? 0));
@@ -4789,14 +4785,13 @@ class StudentClassController extends Controller
             $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);
             $movable = $movableQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->get()
                 ->filter(fn (ClassSession $row) => $this->systemMayMoveSession($row));
-            $movableSession = $studentClass ? app(SharedPackagePlanningService::class)
-                ->lessonToMove($studentClass, $movable, $sessionDate, $startTime, $awaitsBooking, $ended) : $movable->first();
+            $movableSession = $awaitsBooking ? null : $movable->first();
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
             $packageId = $studentClass ? (int) $studentClass->getAttribute('PackageID') : 0;
             $package = null;
-            if ($studentClass && $packageId > 0 && !$movableSession) {
+            if ($studentClass && $packageId > 0) {
                 $package = CoursePackage::query()
                     ->where('id', $packageId)
                     ->where('student_id', (int) $studentClass->getAttribute('StudentID'))
@@ -4807,7 +4802,12 @@ class StudentClassController extends Controller
                     // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
                     // A past lesson being recorded is judged in addSession, where it is marked taught.
                     // Only a lesson that has already ended is exempt here (a lesson still running is a planned one).
-                    $packageHasCapacity = $ended || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
+                    $full = app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
+                    $packageHasCapacity = $ended || !$full;
+                    // Another entry may have filled a release. A move is safe only if it frees the original slot.
+                    if ($full || ($ended && !$awaitsBooking)) {
+                        $movableSession = $movable->first(fn (ClassSession $row) => !ReleasedClassSession::sharesGroupSlot($studentClass, $row));
+                    }
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)

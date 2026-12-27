@@ -7,7 +7,9 @@ use App\Models\CoursePackage;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\PackageDeductionService;
+use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
+use App\Services\TeacherClassCalendar;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -21,16 +23,14 @@ final class CancelledLessonCapacity
     }
 
     /** After the lesson and course locks, before the first snapshot read in the transaction. */
-    public static function lockPlan(StudentClass $course): ?CoursePackage
+    public static function lockPlan(StudentClass $course, bool $forRelease = false): ?CoursePackage
     {
         if ((int) $course->PackageID <= 0) return null;
-        $plan = CoursePackage::query()->whereKey($course->PackageID)->lockForUpdate()->first();
         $campus = Student::query()->whereKey($course->StudentID)->sharedLock()->value('CampusID');
-        if (!$plan || !$plan->isOwnedBy((int) $course->StudentID, $campus === null ? null : (int) $campus)) {
-            abort(response()->json([
-                'code' => 'plan_not_owned',
-                'message' => '課程和共用方案的歸屬需要核對，這次未變更。',
-            ], 409));
+        $plan = $campus === null ? null : CoursePackage::query()->whereKey($course->PackageID)
+            ->where('student_id', $course->StudentID)->where('campus_id', $campus)->lockForUpdate()->first();
+        if (!$plan && !$forRelease) {
+            abort(response()->json(['code' => 'plan_not_owned', 'message' => '課程和共用方案的歸屬需要核對，這次未變更。'], 409));
         }
 
         return $plan;
@@ -47,39 +47,36 @@ final class CancelledLessonCapacity
     {
         if (!$session->wasRecentlyCreated) return;
         // The other subject may have paid for this group lesson already.
-        $packageId = (int) $course->PackageID;
-        if (!$fits && !($packageId > 0 && PackageDeductionService::isKnownLesson($packageId, (int) $session->getKey()))) {
-            abort(response()->json([
-                'code' => 'booking_quota_full',
-                'message' => '堂數已排滿，請核對已排課程。若是原課換時間，請先調課再點名。',
-            ], 409));
+        if (!$fits && !((int) $course->PackageID > 0 && PackageDeductionService::isKnownLesson((int) $course->PackageID, (int) $session->getKey()))) {
+            self::full(true);
         }
         ReleasedClassSession::take($course, $session);
     }
 
-    /** Both the recovery and status routes must check the final time, not just the original group slot. */
     public static function guard(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan, bool $booking = false): void
     {
-        if (!self::allows($course, $lesson, $plan)) {
-            abort(response()->json([
-                'code' => $booking ? 'booking_quota_full' : 'restore_quota_full',
-                'message' => $booking ? '堂數已排滿，請先確認已排課程。若要換時間，請用調課。'
-                    : '復原後會超過可排堂數，請先核對已排的課，再決定是否復原。',
-            ], 409));
+        if (!self::allows($course, $lesson, $plan)) self::full($booking);
+        if ($booking) return;
+        LessonNotHeld::flag([$lesson]);
+        if (!$lesson->notHeld) {
+            ReleasedClassSession::take($course, $lesson);
+        } elseif ($lesson->releaseMark !== null && $lesson->isDirty(['SessionDate', 'StartTime'])) {
+            // Only a sibling's release at the original group slot can follow the moved lesson.
+            ReleasedClassSession::take($course, $lesson, (clone $lesson)->setRawAttributes($lesson->getRawOriginal()));
         }
-        if (!$booking) {
-            LessonNotHeld::flag([$lesson]);
-            if (!$lesson->notHeld) ReleasedClassSession::take($course, $lesson);
-        }
+    }
+
+    private static function full(bool $booking): never
+    {
+        abort(response()->json($booking
+            ? ['code' => 'booking_quota_full', 'message' => '堂數已排滿，請先核對課表。若要換時間，請用調課。']
+            : ['code' => 'restore_quota_full', 'message' => '復原後會超過可排堂數，請先核對已排的課，再決定是否復原。'], 409));
     }
 
     private static function allows(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan): bool
     {
         if ($plan !== null) {
-            $day = Carbon::parse($lesson->SessionDate)->toDateString();
-            // Rejoining the other subject at a group time uses no additional place.
-            return !app(SharedPackagePlanningService::class)
-                ->overPlanIfAdded($plan, $day, (string) $lesson->StartTime);
+            return !app(SharedPackagePlanningService::class)->overPlanIfAdded($plan, Carbon::parse($lesson->SessionDate)->toDateString(), (string) $lesson->StartTime);
         }
         if (($course->ScheduleMode ?? 'count') !== 'count' || (int) $course->SessionCount <= 0) return true;
 
@@ -87,6 +84,34 @@ final class CancelledLessonCapacity
         $others = ClassSession::query()->where('StudentClassID', $course->getKey())
             ->when($lesson->exists, static fn ($q) => $q->whereKeyNot($lesson->getKey()))->get();
         LessonNotHeld::flag($others);
-        return (ContractScheduleQuota::roomForNewLessons([$course], $others->whereNull('releaseMark'))[(int) $course->getKey()] ?? 0) > 0;
+        $others = $others->whereNull('releaseMark');
+        $id = (int) $course->getKey();
+        // The calendar writes the makeup before materializing its lesson, in this same transaction.
+        $extras = TeacherClassCalendar::activeMakeupSlots($id, (int) $course->StudentID);
+        if ($extras->isEmpty()) return (ContractScheduleQuota::roomForNewLessons([$course], $others)[$id] ?? 0) > 0;
+
+        $unit = SessionDeductionService::billingStandardMinutes($course);
+        $reserved = static function (ClassSession $row) use ($extras, $unit): int {
+            $slot = substr((string) $row->SessionDate, 0, 10).'|'.substr((string) $row->StartTime, 0, 5);
+            if (!$extras->has($slot) || !$row->EndTime) return $unit;
+            return SessionDeductionService::durationMinutes($row->StartTime, $row->EndTime) ?: $unit;
+        };
+        $split = ContractScheduleQuota::split($others);
+        $held = $others->where('notHeld', true)->count() * $unit;
+        $booked = $split['unrecorded']->sum($reserved) + $reserved($lesson);
+
+        // Charge each debit once. Unmatched attendance evidence still reserves its full lesson.
+        $usage = ContractScheduleQuota::usage([$id])[$id] ?? null;
+        if ($usage === null) return false;
+        $recorded = $split['recorded'];
+        $debited = DB::table('session_deduction_ledger')->where('student_class_id', $id)
+            ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)
+            ->whereIn('class_session_id', $recorded->pluck('id'))->groupBy('class_session_id')
+            ->havingRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) > 0")
+            ->pluck('class_session_id')->count();
+        $used = max(0, SessionDeductionService::currentUsedMinutes($id, $unit));
+        $unbilled = ($recorded->count() - $debited + $usage['loose']) * $unit;
+
+        return $used + $unbilled + $held + $booked <= (int) $course->SessionCount * $unit;
     }
 }

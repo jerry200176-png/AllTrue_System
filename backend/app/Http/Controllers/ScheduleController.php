@@ -1547,7 +1547,7 @@ class ScheduleController extends Controller
         if ($current) return;
         $course = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
         if ($booking) {
-            $target = new ClassSession(['StudentClassID' => $courseId, 'SessionDate' => $sessionDate, 'StartTime' => $startTime]);
+            $target = new ClassSession(['StudentClassID' => $courseId, 'SessionDate' => $sessionDate, 'StartTime' => $startTime, 'EndTime' => $endTime]);
             CancelledLessonCapacity::guard($course, $target, CancelledLessonCapacity::lockPlan($course), true);
         }
         $result = app(ClassSessionMaterializationService::class)->upsertSlot([
@@ -1569,9 +1569,7 @@ class ScheduleController extends Controller
             }
             $existing->update(['Status' => 'scheduled', 'EndTime' => $endTime]);
         }
-        if ($booking && $adds) {
-            ReleasedClassSession::take($course, $existing);
-        }
+        if ($booking && $adds) ReleasedClassSession::take($course, $existing);
     }
 
     /** #3914 review: does this course hold two or more (non-cancelled) lessons on the date? */
@@ -1704,6 +1702,7 @@ class ScheduleController extends Controller
         }
 
         DB::transaction(function () use ($schedule, $courseMeta) {
+            if ($courseMeta) self::lockStudentForWrite((int) $courseMeta->StudentID);
             $schedule = self::lockUnchangedSchedule($schedule);
             self::checkScheduleCourse($courseMeta);
             if (\App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id,
@@ -1718,9 +1717,7 @@ class ScheduleController extends Controller
                     ->where('StartTime', $schedule->start_time)
                     ->where('Status', 'scheduled')
                     ->orderBy('id')->lockForUpdate()->limit(2)->get();
-                if ($candidates->count() > 1) {
-                    abort(response()->json(['message' => '同一時間有多堂課，請先核對要取消的堂次。'], 409));
-                }
+                abort_if($candidates->count() > 1, 409, '同一時間有多堂課，請先核對要取消的堂次。');
                 if ($lesson = $candidates->first()) {
                     $end = ContractSlotParser::normalizeHm((string) $schedule->end_time);
                     if ($end === null || $end !== ContractSlotParser::normalizeHm((string) $lesson->EndTime)) {

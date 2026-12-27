@@ -208,6 +208,16 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** Only active makeups of this student and contract may reserve less than a full lesson. */
+    public static function activeMakeupSlots(int $classId, int $studentId): \Illuminate\Support\Collection
+    {
+        return Schedule::query()->where('student_course_id', $classId)->where('student_id', $studentId)
+            ->where('branch_id', \App\Models\Student::query()->select('CampusID')->whereKey($studentId))
+            ->where('type', 'extra')->whereIn('status', ['scheduled', 'rescheduled'])
+            ->get(['schedule_date', 'start_time'])
+            ->keyBy(static fn (Schedule $row) => $row->schedule_date.'|'.substr($row->start_time, 0, 5));
+    }
+
     /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
     public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
     {

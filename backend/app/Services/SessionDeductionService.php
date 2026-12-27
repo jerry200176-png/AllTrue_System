@@ -19,7 +19,7 @@ class SessionDeductionService
      * with source void_attendance; leaving that out kept the lesson counted as used forever (in-app #631).
      * convert_self_study is a debit (自修轉到班) that the same void can reverse, so both sides must be in the list.
      */
-    private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance', 'convert_self_study'];
+    public const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance', 'convert_self_study'];
 
     /**
      * Read-only batch equivalent of currentUsedMinutes. Group null-minute events separately
@@ -892,7 +892,7 @@ class SessionDeductionService
     }
 
     /** StartTime/EndTime（HH:MM[:SS]）換算分鐘，處理跨午夜（沿用 StudentClassController 慣例）。 */
-    private static function durationMinutes($start, $end): int
+    public static function durationMinutes($start, $end): int
     {
         try {
             $s = Carbon::createFromFormat('H:i', substr((string) $start, 0, 5));

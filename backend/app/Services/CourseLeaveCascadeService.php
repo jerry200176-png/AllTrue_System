@@ -754,10 +754,7 @@ class CourseLeaveCascadeService
         $course = StudentClass::query()->where('ID', $courseId)->first();
         // #6686: leave defers the lesson, a cancel only cancels it. The mark keeps automatic planning from booking it later.
         if (strtolower((string) $leaveSession->Status) === 'cancelled') {
-            if ($course) {
-                ReleasedClassSession::mark($course, $leaveSession);
-            }
-
+            if ($course) ReleasedClassSession::mark($course, $leaveSession);
             return [self::fetchCourseSessionRows($courseId), null, null];
         }
         if ($course && strtolower((string) ($course->ScheduleMode ?? 'count')) === 'date') {

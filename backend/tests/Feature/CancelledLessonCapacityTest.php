@@ -2,9 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\Campus;
-use App\Models\ClassSession;
-use App\Models\StudentClass;
+use App\Models\{Campus, ClassSession, StudentClass};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -31,9 +29,7 @@ final class CancelledLessonCapacityTest extends TestCase
         $balance = $this->numbers($course);
         $before = $first->fresh()->getAttributes();
 
-        if ($past) {
-            Carbon::setTestNow(Carbon::parse('2027-01-02 09:00:00', 'Asia/Taipei'));
-        }
+        if ($past) Carbon::setTestNow(Carbon::parse('2027-01-02 09:00:00', 'Asia/Taipei'));
         $refused = $this->restore($first, $audit, $direct, ['start_time' => '18:00', 'end_time' => '19:00']);
         $refused->assertConflict()->assertJsonPath('code', 'restore_quota_full');
         $this->assertSame($before, $first->fresh()->getAttributes());
@@ -108,6 +104,15 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame([$remaining, '01-08'], $this->planned($course));
         $this->assertSame([], $this->held($course));
         $this->assertSame($balance, $this->numbers($course));
+    }
+
+    public function test_two_half_length_makeups_use_exactly_one_paid_lesson(): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120]);
+        $this->scheduleExtra($course, '2026-12-24')->assertCreated();
+        $this->markExtra($course, '2026-12-24')->assertCreated();
+        $this->scheduleExtra($course, '2027-01-03')->assertCreated();
+        $this->scheduleExtra($course, '2027-01-10')->assertConflict()->assertJsonPath('code', 'booking_quota_full');
     }
 
     public function test_cancel_makeup_releases_the_place_only_when_the_lesson_still_matches(): void

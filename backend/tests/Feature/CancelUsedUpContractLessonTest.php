@@ -127,9 +127,14 @@ class CancelUsedUpContractLessonTest extends TestCase
                 : $this->planMember(total: 6, used: 6, planCampus: 2);
         }
 
+        $foreign = $case === 'stray' ? CoursePackage::findOrFail($course->PackageID) : null;
         $this->setStatus($lesson, 'cancelled')->assertOk();
 
         $this->assertSame(['cancelled', 0], $this->outcome($course, $lesson));
+        if ($foreign) {
+            $this->assertSame($foreign->getAttributes(), $foreign->fresh()->getAttributes());
+            $this->assertCount(0, \App\Services\Scheduling\LessonNotHeld::rowsOf([(int) $course->ID]));
+        }
     }
 
     private function course(array $over = []): StudentClass

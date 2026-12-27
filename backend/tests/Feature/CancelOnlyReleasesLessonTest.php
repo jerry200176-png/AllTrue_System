@@ -2,12 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\ClassSession;
-use App\Models\CoursePackage;
-use App\Models\ScheduleAuditLog;
-use App\Models\StudentClass;
-use App\Services\Scheduling\ContractSessionSchedule;
-use App\Services\Scheduling\LessonNotHeld;
+use App\Models\{ClassSession, CoursePackage, ScheduleAuditLog, StudentClass};
+use App\Services\Scheduling\{ContractSessionSchedule, LessonNotHeld};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -79,6 +75,16 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertCount(5, $this->planned($course));
     }
 
+    public function test_a_restore_at_a_new_time_takes_the_original_group_release(): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(5);
+        $this->cancelLessons(...$rows['2027-01-01']);
+        $this->restore($rows['2027-01-01'][0], patchStatus: true, times: ['start_time' => '17:00', 'end_time' => '18:00'])->assertOk();
+        $this->assertSame(0, LessonNotHeld::inPool($plan));
+        $this->fillPool($plan, $members, 5);
+        $this->assertCount(5, $this->groupSlots($members));
+    }
+
     #[TestWith([4, 0])]
     #[TestWith([6, 0])]
     #[TestWith([6, 1])]
@@ -91,9 +97,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $rows['2027-01-22'][1]->delete();
         $this->book($members[1], '2027-01-22');
         $this->assertSame(2, LessonNotHeld::inPool($plan), 'joining an existing slot costs no release');
-        foreach ($members as $course) {
-            $this->book($course, '2026-12-30');
-        }
+        foreach ($members as $course) $this->book($course, '2026-12-30');
         $this->assertSame(1, LessonNotHeld::inPool($plan));
         if ($purchased === 4) {
             $this->fillPool($plan, $members, 4);
@@ -176,9 +180,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
 
     private function cancelLessons(ClassSession ...$lessons): void
     {
-        foreach ($lessons as $lesson) {
-            $this->cancel($lesson)->assertOk();
-        }
+        foreach ($lessons as $lesson) $this->cancel($lesson)->assertOk();
     }
 
     private function fillPool(CoursePackage $plan, array $members, int $count): void

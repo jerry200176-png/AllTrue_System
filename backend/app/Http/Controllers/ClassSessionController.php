@@ -1065,9 +1065,9 @@ class ClassSessionController extends Controller
 
         try {
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $campusIds) {
-                if ($currentStatus === 'cancelled' && $newStatus === 'scheduled') {
-                    CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
-                }
+                // Both subjects may be cancelled together. Only the last one frees a group slot.
+                $changesCapacity = $newStatus === 'cancelled' || $currentStatus === 'cancelled';
+                if ($changesCapacity) CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 self::assertAsConfirmed($session, $data);
                 // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
@@ -1077,18 +1077,16 @@ class ClassSessionController extends Controller
                 }
                 $reason = trim((string) ($data['reason'] ?? ''));
 
-                if ($currentStatus === 'cancelled' && $newStatus === 'scheduled') {
+                if ($changesCapacity) {
                     if ((int) $session->StudentClassID !== (int) $studentClass->getKey()) {
                         return response()->json(['message' => '堂次已改掛，請重新整理後再確認。'], 409);
                     }
                     $studentClass = StudentClass::query()->whereKey($studentClass->getKey())->where('StudentID', $studentClass->StudentID)->lockForUpdate()->firstOrFail();
                     $currentCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
-                    if ($role !== 'super_admin' && !in_array($currentCampus, $campusIds, true)) {
-                        return response()->json(['message' => 'Forbidden'], 403);
-                    }
-                    if ($studentClass->isUsageSettlementLocked()) {
-                        return response()->json(['message' => '課程已結算，無法復原。'], 409);
-                    }
+                    abort_if($role !== 'super_admin' && !in_array($currentCampus, $campusIds, true), 403, 'Forbidden');
+                    if ($studentClass->isUsageSettlementLocked()) return response()->json(['message' => '課程已結算，無法變更。'], 409);
+                }
+                if ($currentStatus === 'cancelled') {
                     $target = clone $session;
                     $target->StartTime = $data['start_time'] ?? $session->StartTime;
                     $target->EndTime = $data['end_time'] ?? $session->EndTime;

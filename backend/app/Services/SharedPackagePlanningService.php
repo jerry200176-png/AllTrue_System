@@ -183,25 +183,6 @@ class SharedPackagePlanningService
         return !$joins && ($available ?? $this->manualAvailable($package, $this->summarize($package))) === 0;
     }
 
-    /**
-     * At the limit, move only a lesson that frees its group slot. Taught lessons are checked on debit.
-     * @param Collection<int, ClassSession> $movable
-     */
-    public function lessonToMove(StudentClass $course, Collection $movable, string $date, string $startTime, bool $awaitsBooking, bool $ended): ?ClassSession
-    {
-        $package = (int) $course->getAttribute('PackageID') > 0
-            ? CoursePackage::query()->whereKey($course->getAttribute('PackageID'))->where('student_id', (int) $course->getAttribute('StudentID'))->first() : null;
-        if ($package !== null && in_array((string) $package->class_type, self::GROUP_CLASS_TYPES, true)
-            && $this->isSharedPackage($package)) {
-            $full = $this->overPlanIfAdded($package, $date, $startTime);
-            if ($full || ($ended && !$awaitsBooking)) {
-                return $movable->first(static fn (ClassSession $row): bool => !Scheduling\ReleasedClassSession::sharesGroupSlot($course, $row));
-            }
-        }
-
-        return $awaitsBooking ? null : $movable->first();
-    }
-
     public function summarize(CoursePackage $package, int $additionalPlanned = 0): array
     {
         return $this->summarizeMany(collect([$package]), [$package->getKey() => max(0, $additionalPlanned)])[(int) $package->getKey()];

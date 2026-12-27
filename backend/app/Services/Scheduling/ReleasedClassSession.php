@@ -18,11 +18,11 @@ final class ReleasedClassSession
 
     public static function mark(StudentClass $course, ClassSession $session): void
     {
+        // An orphaned lesson can still be cancelled locally. It cannot release a place in a foreign pool.
+        if ((int) $course->PackageID > 0 && !CancelledLessonCapacity::lockPlan($course, forRelease: true)) return;
         $audit = ScheduleAuditLog::query()->where('session_id', $session->getKey())
             ->where('action_type', 'update')->latest('id')->first();
-        if (!$audit?->recordsNamedCancellation() || data_get($audit->new_data, 'source') !== null) {
-            return;
-        }
+        if (!$audit?->recordsNamedCancellation() || data_get($audit->new_data, 'source') !== null) return;
         $restorable = $audit->recordsRestorableCancellation();
         if (!self::settleReplacement($course, $session, $restorable) && $restorable && self::wouldRefill($course)) {
             self::write([$audit], ['source' => self::SOURCE]);
@@ -31,8 +31,7 @@ final class ReleasedClassSession
 
     public static function replacementNotHeld(ClassSession $session): void
     {
-        $course = StudentClass::query()->whereKey($session->StudentClassID)->firstOrFail();
-        self::settleReplacement($course, $session, false);
+        self::settleReplacement(StudentClass::findOrFail($session->StudentClassID), $session, false);
     }
 
     /** A cancelled replacement reopens its original release unless another subject, a make-up or a not-held mark takes it. */
@@ -69,12 +68,11 @@ final class ReleasedClassSession
         if ($group && $lesson->Status === 'cancelled'
             && $open->contains(static fn (ClassSession $row): bool => self::slot($row) === self::slot($lesson))) return;
         $oldest = $open->sortBy('releaseMark')
-            ->filter(static fn (ClassSession $row): bool => $origin === null || self::slot($row) === $origin)
+            ->filter(static fn (ClassSession $row): bool => $origin === null
+                || (self::slot($row) === $origin && (int) $row->getKey() !== (int) $lesson->getKey()))
             ->groupBy(static fn (ClassSession $row): string => $group ? implode(' ', self::slot($row)) : (string) $row->getKey())
             ->first(static fn (Collection $rows): bool => !$group || self::otherLessons($members, $rows->firstOrFail()) === []);
-        if ($oldest !== null) {
-            self::write(self::marks($oldest), [self::REBOOKED_BY => (int) $lesson->getKey()]);
-        }
+        if ($oldest) self::write(self::marks($oldest), [self::REBOOKED_BY => (int) $lesson->getKey()]);
     }
 
     public static function awaitsBooking(StudentClass $course): bool
@@ -86,9 +84,8 @@ final class ReleasedClassSession
             return $open->contains(static fn (ClassSession $row): bool =>
                 (int) $row->StudentClassID === (int) $course->getKey() || self::otherLessons($members, $row) === []);
         }
-        if ((int) $course->PackageID > 0 || (int) $course->SessionCount <= 0) return true;
-        $rows = ClassSession::query()->where('StudentClassID', $course->getKey())->get();
-        return ContractScheduleQuota::purchasedRows($rows)->count() < (int) $course->SessionCount;
+        return (int) $course->PackageID > 0 || (int) $course->SessionCount <= 0
+            || ContractScheduleQuota::purchasedRows(ClassSession::where('StudentClassID', $course->getKey())->get())->count() < (int) $course->SessionCount;
     }
 
     public static function sharesGroupSlot(StudentClass $course, ClassSession $lesson): bool
@@ -148,8 +145,6 @@ final class ReleasedClassSession
 
     private static function write(iterable $marks, array $values): void
     {
-        foreach ($marks as $mark) {
-            $mark->update(['new_data' => $values + (array) $mark->new_data]);
-        }
+        foreach ($marks as $mark) $mark->update(['new_data' => $values + (array) $mark->new_data]);
     }
 }

@@ -324,20 +324,14 @@ final class LessonNotHeld
         return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
     }
 
-    /**
-     * @param list<int> $courseIds
-     * @return array<int, int> Retain zeroes for rebooked courses; projections still need the live dates.
-     */
+    /** @return array<int, int> Keep zeroes for rebooked courses that still need live dates. */
     public static function countByCourse(array $courseIds): array
     {
         return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true || $row->releaseMark !== null)
             ->groupBy('StudentClassID')->map(static fn (Collection $rows): int => $rows->where('notHeld', true)->count())->all();
     }
 
-    /**
-     * @param list<int> $courseIds
-     * @return Collection<int, ClassSession> flagged
-     */
+    /** @return Collection<int, ClassSession> flagged */
     public static function cancelledRows(array $courseIds): Collection
     {
         $rows = ClassSession::query()->whereIn('StudentClassID', $courseIds)->where('Status', SessionStatus::CANCELLED)

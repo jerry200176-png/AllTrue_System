@@ -23,7 +23,7 @@ if (isset($data['attempt'])) {
 }
 touch($data['started']);
 [$path, $body] = $data['request'];
-$request = Request::create($path, 'POST', [], [], [], [
+$request = Request::create($path, $data['request'][2] ?? 'POST', [], [], [], [
     'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
     'HTTP_AUTHORIZATION' => 'Bearer '.$data['token'],
 ], json_encode($body, JSON_THROW_ON_ERROR));
