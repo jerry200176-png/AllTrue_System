@@ -11,7 +11,7 @@ import unittest
 HOOK = Path(__file__).resolve().parents[2] / ".claude/hooks/stop_check.py"
 FAKE_PHP = """#!/bin/sh
 if grep -q SLOW "$2"; then exec sleep 30; fi
-if grep -q BROKEN "$2"; then echo "Parse error in $2"; exit 255; fi
+if grep -q BROKEN "$2"; then echo "Parse error: unexpected token in $2 on line 3"; grep BROKEN "$2"; exit 255; fi
 """
 # Loads its config like the real eslint does, so a hook that runs eslint again runs the branch's code here.
 ESLINT = "import(process.cwd() + '/eslint.config.js');\n"
@@ -67,9 +67,15 @@ class StopCheckTest(unittest.TestCase):
         self.write("backend/app/A.php", "<?php BROKEN")
         code, _, err = self.stop()
         self.assertEqual(code, 2)
-        self.assertIn("SyntaxError", err)
-        self.assertIn("frontend/src/a.js", err)
-        self.assertIn("backend/app/A.php", err)
+        self.assertIn('"frontend/src/a.js" 第 1 行：語法錯誤', err)
+        self.assertIn('"backend/app/A.php" 第 3 行：語法錯誤', err)
+
+    def test_the_source_line_is_never_sent_back(self):
+        self.write("frontend/src/a.js", "const = 'SECRET_JS';\n")
+        self.write("backend/app/A.php", "<?php BROKEN SECRET_PHP")
+        code, out, err = self.stop()
+        self.assertEqual(code, 2)
+        self.assertNotIn("SECRET", out + err)
 
     def test_committed_and_new_files_are_checked_too(self):
         self.write("frontend/src/new name.js", "const = 1")

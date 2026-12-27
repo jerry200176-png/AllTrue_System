@@ -12,6 +12,7 @@ with a note, and never hides a problem already found. A reminder, not a gate: re
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,12 @@ START = time.monotonic()
 def run(*args):
     return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, errors="replace",
                           timeout=max(0.1, BUDGET - (time.monotonic() - START)))
+
+
+def summary(path, output):
+    """File, line and a fixed error type only: the raw output quotes the source line, which may hold uncommitted data."""
+    m = re.search(r" on line (\d+)", output) or re.search(re.escape(os.path.basename(path)) + r":(\d+)", output)
+    return f"{json.dumps(path, ensure_ascii=False)}{f' 第 {m.group(1)} 行' if m else ''}：語法錯誤"
 
 
 def git(*args):
@@ -53,7 +60,7 @@ def main():
                 continue
             r = run(*check, "./" + f)
             if r.returncode:
-                fails.append((r.stdout + r.stderr).strip()[:1000])
+                fails.append(summary(f, r.stdout + r.stderr))
     except subprocess.TimeoutExpired:
         notes.append("逾時")
     except OSError as e:
