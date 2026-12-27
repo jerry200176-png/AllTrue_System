@@ -11,7 +11,7 @@ const LESSONS = [
 const TEACHERS = [{ id: 21, name: '陳大文' }];
 const NAMES = modelNames(LESSONS, TEACHERS);
 const read = (fields) => ({ intent: 'not_understood', student: null, teacher: null, subject: null, date: null, time: null, new_date: null, new_time: null, confident: false, ...fields });
-const propose = (asked, fields) => proposedSentence(asked, read(fields), NAMES, LESSONS);
+const propose = (asked, fields) => proposedSentence(asked, read(fields), NAMES, LESSONS, TODAY);
 
 describe('assistantModel (#6468)', () => {
   it('lists each student once, and two students with one name twice', () => {
@@ -57,6 +57,33 @@ describe('assistantModel (#6468)', () => {
     ['the same words again', '王小明 12/30 請假', { intent: 'leave', student: 0, date: '2026-12-30' }],
   ])('offers nothing rather than lose %s', (_name, asked, fields) => {
     expect(propose(asked, fields)).toBe('');
+  });
+
+  it.each([
+    ['another day', '王小明下週三身體欠佳想休息', { intent: 'leave', student: 0, date: '2026-12-31' }],
+    ['another time', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-30', new_date: '2026-12-31', new_time: '19:00' }],
+    ['the two days swapped', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-31', new_date: '2026-12-30', new_time: '18:00' }],
+    ['the new time as the old one', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-30', time: '18:00', new_date: '2026-12-31' }],
+    ['a day nobody typed', '王小明最近想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['a time nobody typed', '王小明下週三想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00' }],
+    ['an hour for half a day', '王小明下週三下午想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00' }],
+    ['a time that may be morning or evening', '王小明下週三6點想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '18:00' }],
+    ['another year', '王小明2027/12/30想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['next year', '王小明明年12/30想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+  ])('offers nothing when the model answers with %s', (_name, asked, fields) => {
+    expect(propose(asked, fields)).toBe('');
+  });
+
+  it.each([
+    ['王小明 1/1 想休息', { intent: 'leave', date: '2027-01-01' }, '王小明 1/1 請假'],
+    ['王小明明天晚上六點半那堂想休息', { intent: 'leave', date: '2026-12-25', time: '18:30' }, '王小明 12/25 18:30 請假'],
+    ['王小明下週三16:00那堂挪到週五18:00', { intent: 'reschedule', date: '2026-12-30', time: '16:00', new_date: '2027-01-01', new_time: '18:00' }, '王小明 12/30 16:00 改 1/1 18:00'],
+  ])('keeps the right days and times: %s', (asked, fields, sentence) => {
+    expect(propose(asked, { student: 0, ...fields })).toBe(sentence);
+  });
+
+  it.each(['王小明和某某下週三要休息', '王小明、某某下週三要休息'])('is not asked about a second person nobody knows: %s', (text) => {
+    expect(mayAskModel(text)).toBe(false);
   });
 
   it.each(['王小明下週三無需請假', '王小明下週三無法請假', '王小明下週三起連續請假', '王小明下週三起三天休息', '王小明 不來了', '王小明 每週三 休息', '取消 王小明 下週三', '王小明 以後 休息', '長'.repeat(201)])('is not asked about: %s', (text) => {
