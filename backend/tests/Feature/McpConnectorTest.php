@@ -585,6 +585,55 @@ class McpConnectorTest extends TestCase
         }
     }
 
+    public function test_director_answers_match_other_phrasings_respect_roles_and_reject_malformed_files(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $teacher = $this->connect($this->allowedUser('T'))['access_token'];
+        $base = base_path();
+        $root = sys_get_temp_dir().'/alltrue-director-qa-'.\Illuminate\Support\Str::uuid();
+        $answer = static fn (string $question, string $ask, string $status, string $body): string => "---\nquestion: {$question}\nasks:\n  - {$ask}\n"
+            ."audiences: [director]\nscreen: calendar\nevidence:\n  - frontend/src/App.vue:1-2\nverified_at: \"2026-12-27\"\nstatus: {$status}\n---\n{$body}\n";
+        $ask = fn (string $token, string $words) => $this->tool($token, 'search_help', ['query' => $words])['results'];
+        try {
+            mkdir($root.'/backend', 0700, true);
+            mkdir($root.'/docs/staff-updates', 0700, true);
+            mkdir($root.'/docs/director-qa', 0700, true);
+            $card = json_encode(['updates' => [['id' => 'x', 'published_at' => '2026-12-13', 'audiences' => ['teacher'], 'title' => '其他更新',
+                'summary' => '其他', 'items' => [['category' => 'improved', 'text' => '其他']]]]], JSON_THROW_ON_ERROR);
+            file_put_contents($root.'/docs/STAFF_UPDATES.yml', $card);
+            file_put_contents($root.'/docs/staff-updates/x.yml', $card);
+            $this->app->setBasePath($root.'/backend');
+            $this->assertSame([], $ask($director, '怎麼取消請假'));
+
+            $file = $root.'/docs/director-qa/02-leave.md';
+            $ready = $answer('怎麼取消請假？', '手滑把人按成沒來上課要怎麼救', 'ready', '可以，到行事曆點那堂課。');
+            file_put_contents($file, $ready);
+            file_put_contents($root.'/docs/director-qa/03-draft.md', $answer('教室鑰匙放哪裡？', '鑰匙不見了', 'draft', '還沒確認。'));
+            $expected = [['title' => '怎麼取消請假？', 'date' => '2026-12-27', 'text' => '可以，到行事曆點那堂課。']];
+            $this->assertSame($expected, $ask($director, '怎麼取消請假？'));
+            $this->assertSame($expected, $ask($director, '手滑 沒來上課')); // literal words, found only in asks
+            $this->assertSame($expected, $ask($director, '老師手滑按成沒來上課怎麼救')); // whole question, found only in asks
+            $this->assertSame([], $ask($director, '教室鑰匙放哪裡？'));
+            $this->assertSame([], $ask($director, '鑰匙不見了'));
+            $this->assertSame([], $ask($teacher, '怎麼取消請假？'));
+
+            foreach ([
+                'no front matter' => '可以。',
+                'unknown status' => str_replace('status: ready', 'status: raedy', $ready),
+                'no phrasings' => str_replace("asks:\n  - 手滑把人按成沒來上課要怎麼救", 'asks: []', $ready),
+                'bad audience' => str_replace('[director]', '[parent]', $ready),
+                'answer over 300 characters' => $ready.str_repeat('長', 300),
+            ] as $case => $bad) {
+                file_put_contents($file, $bad);
+                $failed = $this->postJson('/mcp', $this->rpc('search_help', ['query' => '請假']), $this->bearer($director))->assertOk();
+                $this->assertTrue($failed->json('result.isError'), $case);
+            }
+        } finally {
+            $this->app->setBasePath($base);
+            (new \Illuminate\Filesystem\Filesystem())->deleteDirectory($root);
+        }
+    }
+
     public function test_a_failed_tool_and_retry_have_independent_trace_ids_and_no_payload_in_the_audit(): void
     {
         $user = $this->allowedUser();
