@@ -163,6 +163,49 @@ assert.deepEqual(
 assert.deepEqual(splitDictation('評語 今天教室很吵').fields, { Comment: '今天教室很吵' });
 assert.equal(splitDictation('今天上 多項式').fields.Progress, '多項式');
 
+const commentForm = { Comment: '老師既有評語', HomeworkStatus: '' };
+const note = '請不要把上次作業寫成已完成';
+const negativeComment = splitDictation(`評語：${note}。`, commentForm);
+assert.deepEqual(negativeComment, { fields: { Comment: note }, unmatched: '' });
+assert.deepEqual(splitDictation('評語：請不要把， 上次作業寫成已完成。').fields, {
+  Comment: '請不要把， 上次作業寫成已完成',
+});
+applyDictation(commentForm, negativeComment.fields);
+assert.deepEqual(commentForm, { Comment: `老師既有評語\n${note}`, HomeworkStatus: '' });
+assert.deepEqual(
+  splitDictation('評語：下週要確認作業範圍。下次再處理。'),
+  { fields: { Comment: '下週要確認作業範圍。下次再處理' }, unmatched: '' },
+);
+assert.deepEqual(
+  splitDictation('評語：今天穩定。評語：今天穩定。週考範圍：第二章。').fields,
+  { Comment: '今天穩定\n今天穩定', NextWeekTestScope: '第二章' },
+);
+for (const said of [
+  '今天教了加法不是下星期考試範圍第二章',
+  '今天教了加法下回不考第二章',
+  '今天教了加法下星期不考第二章',
+  '不是．考試範圍第二章',
+  '考試範圍不是第二章',
+  '下星期考第二章不是第三章',
+  '今天教了加法下星期考第二章不是第三章',
+  '沒有提到考試範圍第二章',
+  '下星期考試範圍可能是第二章',
+  '下星期考試範圍還沒決定',
+  '今天教了加法下星期考第二章？',
+  '考試範圍第二章？',
+]) {
+  const { fields, unmatched } = splitDictation(said);
+  assert.deepEqual(fields, {}, said);
+  assert.equal(unmatched.replaceAll('；', ''), said);
+}
+for (const said of ['今天教了加法下回考第二章', '今天教了加法．下星期考第二章。']) {
+  assert.deepEqual(splitDictation(said), { fields: { Progress: '加法', NextWeekTestScope: '第二章' }, unmatched: '' }, said);
+}
+assert.deepEqual(splitDictation('授課進度：；下次週考範圍：　'), { fields: {}, unmatched: '' });
+assert.deepEqual(splitDictation('今天教了加法！下星期考第二章？'), {
+  fields: { Progress: '加法' }, unmatched: '下星期考第二章？',
+});
+
 // The backend refuses more than 2000 characters, counting what is already typed: nothing is cut, all of it stays.
 const long = '字'.repeat(2000);
 assert.equal(splitDictation(`卡在 ${long}`).fields.StuckPoints, long);
@@ -181,5 +224,13 @@ assert.deepEqual(
   ['Performance', 'QuizScore'],
 );
 assert.deepEqual(dictationOverwrites({ QuizScore: '' }, { QuizScore: '85' }), []);
+
+
+
+for (const phrase of ['不要，上次作業寫成已完成', '請勿 將 上次作業填成已完成', '請不要把週考成績填成85', '不是上次作業已完成']) {
+  assert.deepEqual(splitDictation(phrase), { fields: {}, unmatched: phrase });
+  assert.deepEqual(splitDictation('評語：' + phrase).fields, { Comment: phrase });
+}
+assert.deepEqual(splitDictation('評語：很細心 上次作業：完成').fields, { Comment: '很細心', HomeworkStatus: 'completed' });
 
 console.log('evaluationDictation: ok');

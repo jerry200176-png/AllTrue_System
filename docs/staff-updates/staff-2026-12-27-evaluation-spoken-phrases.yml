@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-27-evaluation-spoken-phrases
+    published_at: "2026-12-27"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 評量表口述可用日常說法
+    summary: 在評量表按「用講的」，可以直接說教了什麼、下次考什麼。
+    items:
+      - category: improved
+        text: 說「今天教了加法，下星期考第二章」，兩段會分別填入授課進度和下次週考範圍。
+      - category: improved
+        text: 送出前請核對各欄，並檢查留在原處、等你確認的文字。
+    source_refs:
+      - "changelog:2026-12-27:evaluation-spoken-phrases"

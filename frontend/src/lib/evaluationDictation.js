@@ -57,18 +57,21 @@ const SPOKEN = [
   ['Remedy', /^(?:需要|[要會再先])*補強(?=\S)(.+)$/],
   ['NextHomework', /^回家要?[寫做](?![了得的不完]|作業|功課)(.+)$/],
   ['NextHomework', /^(?:回家)?的?(?:作業|功課)(?:是(?!非)|要[寫做])(?![沒有只都不])(.+)$/],
-  ['NextWeekTestScope', /^(?:下次|下[週周]|下禮拜|下星期)[要會]?(?:週考|小考|考試|考)(?:要考|範圍)?(?:是(?!非))?(?!是(?!非)|[試卷前後完得好差不再會要看慮沒哪]|範圍|加油|取消|延)(?!.*[\d一二三四五六七八九十百]\s*分)(.+)$/],
+  ['NextWeekTestScope', /^(?:下次|下回|下[週周]|下禮拜|下星期)[要會]?(?:週考|小考|考試|考)(?:要考|範圍)?(?:是(?!非))?(?!是(?!非)|[試卷前後完得好差不再會要看慮沒哪]|範圍|加油|取消|延)(?!.*[\d一二三四五六七八九十百]\s*分)(.+)$/],
   ['NextCheck', /^下次(?:上課)?[要會再先]*(?:檢查|驗收)(?!什麼|一下$)(.+)$/],
 ];
 // No lookbehind in these patterns: Safari before 16.4 cannot parse it and the page would not load.
-const NEXT = '下(?:次|個?(?:[週周]|禮拜|星期))[一二三四五六日天]?[要會]?';
+const NEXT = '下(?:次|回|個?(?:[週周]|禮拜|星期))[一二三四五六日天]?[要會]?';
 // 「…下星期考…」 in the middle of a clause: the one place where a clause without a pause may be split.
 const EXAM = new RegExp(`${NEXT}[週小]?考`);
 // Joined words around that place mean it is not a new phrase (教了加法準備下星期考…, 下星期考的範圍).
 const JOINED = /考|(?:為了|準備|如果|要是|以便|[下等到給在跟和或是說有的])$/;
 // A second phrase or person inside the captured text: two things were said without a pause, so do not pick one.
-const MIXED = new RegExp(`${NEXT}(?:[週小]?考|$)|${/[教上講][了到]|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/.source}`);
-const CLAUSE_END = /[，。、；;,!！?？\r\n]/;
+const MIXED = new RegExp(`${NEXT}(?:(?:不(?:是|會|要)?|沒(?:有)?)?[週小]?考|$)|${/[教上講][了到]|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/.source}`);
+const UNCERTAIN_EXAM = /不是(?!非)|並非|不(?:一定|會|用|要|再|考|包含|確定)|沒(?:有)?(?:考|決定|公布)|取消|延期|延後|可能|也許|暫定|未定|待定|未公布|(?:再|另行)(?:確認|決定)/;
+const UNCERTAIN_EXAM_PREFIX = new RegExp(`(?:不是|並非|不會|不用|不能|不|沒(?:有)?|別)(?:知道|確定|決定|說|提到|宣布|公布)?\\s*(?:${NEXT})?\\s*$|(?:聽說|可能|也許)\\s*(?:${NEXT})?\\s*$`);
+const NEGATED_LABEL = /(?:不要|不可以|不能|不是|別|勿|並非|沒有)\s*(?:把|將|說|寫成|填成)?[\s，。．、；;,]*$/;
+const CLAUSE_END = /[，。．、；;,!！?？\r\n]/;
 
 // A "not" and the words that soften it.
 const SOFT_NOT = '[不沒](?:太|是|有|很|怎麼|夠|算|那麼)*';
@@ -76,8 +79,8 @@ const LABELS = { HomeworkStatus: '上次作業', Performance: '上課狀況' };
 // The same limits as the backend's create and update rules (LearningRecordController): longer text cannot be saved.
 const SCORE_LIMIT = 32;
 const TEXT_LIMIT = 2000;
-const BOUNDARY = /[\s，。、；;,.!！?？:：]/;
-const EDGES = /^[\s，。、；;,.:：]+|[\s，、；;,:：]+$/g;
+const BOUNDARY = /[\s，。．、；;,.!！?？:：]/;
+const EDGES = /^[\s，。．、；;,.:：!！?？]+|[\s，．、；;,:：]+$/g;
 // 「授課進度是：…」 and 「週考是 85」: here 是 only links. Anywhere else it may be content (是非題, 為什麼).
 const LINK_BEFORE_SEPARATOR = /^\s*[是為](?=[\s，、；;,:：])/;
 const LINK_BEFORE_NUMBER = /^[是為]\s*(?=[\d零一二兩三四五六七八九十百])/;
@@ -105,6 +108,7 @@ function readClause(clause) {
   for (const [field, pattern, keep] of SPOKEN) {
     const match = body.match(pattern);
     if (!match) continue;
+    if (field === 'NextWeekTestScope' && UNCERTAIN_EXAM.test(match[1])) return null;
     if (match[1] && MIXED.test(match[1])) return null;
     found.push({ field, value: typeof keep === 'string' ? keep : (keep ? body : match[1]).trim() });
   }
@@ -112,7 +116,7 @@ function readClause(clause) {
 }
 
 // A pause right after 「不太」「沒有很」: the next clause is what it negates, so neither is read as a phrase of its own.
-const ENDS_WITH_NOT = new RegExp(`${SOFT_NOT}[\\s，。、；;,!！?？]*$`);
+const ENDS_WITH_NOT = new RegExp(`${SOFT_NOT}[\\s，。．、；;,!！?？]*$`);
 
 function readList(text, i, end) {
   // 「、」 usually lists things inside one phrase (加法、減法), unless a later item is a phrase of its own.
@@ -142,6 +146,10 @@ function spokenAt(text, i) {
   if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
   let end = i + 1;
   while (end < text.length && (text[end] === '、' || !CLAUSE_END.test(text[end])) && !labelAt(text, end)) end++;
+  if (/[?？]/.test(text[end] ?? '')) {
+    const read = readList(text, i, end);
+    return read?.field === 'NextWeekTestScope' ? null : read;
+  }
   return splitBeforeExam(text, i, end) ?? readList(text, i, end);
 }
 
@@ -149,9 +157,16 @@ function findCues(text) {
   const hits = [];
   let clauseStart = true;
   for (let i = 0; i < text.length; i++) {
-    const label = labelAt(text, i);
-    const spoken = clauseStart && !/\s/.test(text[i]) ? spokenAt(text, i) : null;
     const open = hits[hits.length - 1];
+    let label = labelAt(text, i);
+    if (label) {
+      // 「不要把上次作業寫成已完成」 describes a label, even without the word 評語.
+      const prefix = text.slice(Math.max(0, i - 48), i);
+      const explicit = label.full && /\s/.test(text[i - 1]) && /[:：]/.test(text[i + label.word.length]);
+      if (NEGATED_LABEL.test(prefix) || (open?.field === 'Comment' && !clauseStart && !explicit)) label = null;
+      if (label?.field === 'NextWeekTestScope' && (ENDS_WITH_NOT.test(prefix) || UNCERTAIN_EXAM_PREFIX.test(prefix))) label = null;
+    }
+    const spoken = clauseStart && !/\s/.test(text[i]) ? spokenAt(text, i) : null;
     let useSpoken = Boolean(spoken);
     if (spoken && label) {
       useSpoken = Boolean(CHOICES[spoken.field]) || (!label.full && label.field === spoken.field);
@@ -249,6 +264,10 @@ export function splitDictation(spoken, form = {}) {
       return;
     }
     if (!value) return;
+    if (hit.field === 'NextWeekTestScope' && (UNCERTAIN_EXAM.test(value) || /[?？]$/.test(said))) {
+      unmatched.push(said);
+      return;
+    }
     if (CHOICES[hit.field]) {
       const read = readChoice(hit.field, value);
       if (!read) unmatched.push(`${LABELS[hit.field]}：${value}`);
