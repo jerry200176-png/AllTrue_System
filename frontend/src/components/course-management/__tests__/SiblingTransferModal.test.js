@@ -123,6 +123,34 @@ describe('SiblingTransferModal', () => {
     expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
   });
 
+  it('puts focus on the amounts once they show, so Esc and Tab keep working after the pressed button is gone', async () => {
+    queue(reply(true, { preview: true, plan }));
+    const w = await open();
+    await fill(w);
+    button(w, '下一步：看金額').element.focus();
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    const preview = w.get('[data-testid="sibling-preview"]').element;
+    expect(document.activeElement).toBe(preview);
+    preview.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('returns focus to the dialog when a request fails, and never takes it from a control inside', async () => {
+    queue(reply(false, { message: '只能轉讓給同一分校的學生。' }));
+    queue(reply(false, { message: '只能轉讓給同一分校的學生。' }));
+    const w = await open();
+    await fill(w);
+    document.activeElement.blur(); // what a browser does when the focused button is disabled
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get('[role="dialog"]').element);
+    w.get('#sib-reason').element.focus();
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(document.activeElement.id).toBe('sib-reason');
+  });
+
   it('an old wait cannot unlock a newer preview, and a preview without amounts is refused', async () => {
     queue(reply(true, { preview: true, plan }));
     queue(reply(true, { preview: true, plan }));

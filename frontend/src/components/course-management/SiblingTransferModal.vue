@@ -17,7 +17,7 @@
       <label class="form-label" for="sib-reason">原因（必填）</label>
       <textarea id="sib-reason" v-model.trim="form.reason" class="form-input" rows="2" maxlength="100" :disabled="busy" />
 
-      <div v-if="plan" class="preview" role="status" data-testid="sibling-preview">
+      <div v-if="plan" ref="previewRef" class="preview" role="status" tabindex="-1" data-testid="sibling-preview">
         <div>剩餘 {{ plan.remaining_sessions }} 堂，這次轉 <strong>{{ plan.moved_sessions }}</strong> 堂</div>
         <div>這份合約已繳 ${{ plan.paid_amount }}，轉給手足 <strong>${{ plan.amount }}</strong>，這份合約保留 ${{ plan.source_keeps_amount }}</div>
         <div class="preview-note">手足的新合約沒有固定上課時段，轉完後請在課程管理幫他排課。</div>
@@ -64,6 +64,7 @@ const busy = ref(false);
 const students = ref([]);
 const loadingStudents = ref(false);
 const panelRef = ref(null);
+const previewRef = ref(null);
 let opener = null;
 // One key per opening of the dialog: a double click or a retry after a lost response replays the same transfer.
 let idempotencyKey = '';
@@ -174,6 +175,9 @@ async function run(previewOnly) {
     error.value = '連線失敗，請稍後再試。';
   } finally {
     busy.value = false;
+    await nextTick();
+    // The pressed button was disabled, and may be gone: focus falls to <body>, where Esc and the Tab trap do nothing.
+    if (props.show && panelRef.value && !panelRef.value.contains(document.activeElement)) (previewRef.value ?? panelRef.value).focus();
   }
 }
 </script>
