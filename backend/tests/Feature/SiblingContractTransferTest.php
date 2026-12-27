@@ -244,7 +244,9 @@ class SiblingContractTransferTest extends TestCase
 
         [$token, $src, $sibling] = $this->setUpFamily(charge: 10000);
         $teacher = $this->makeTeacher();
-        $id = (int) $this->transfer($token, $src, $sibling, ['target_subject_id' => $this->mathId(), 'target_teacher_id' => $teacher])
+        $pick = ['target_subject_id' => $this->mathId(), 'target_teacher_id' => $teacher];
+        $seen = $this->transfer($token, $src, $sibling, $pick + ['preview' => true])->assertOk()->json('plan.preview_token');
+        $id = (int) $this->transfer($token, $src, $sibling, $pick + ['preview_token' => $seen])
             ->assertCreated()->assertJsonPath('transfer.amount', 5000)->json('transfer.target_course_id');
         $new = StudentClass::find($id);
         $this->assertSame([$this->mathId(), $teacher, 4, 5000], [(int) $new->SubjectID, (int) $new->TeacherID, (int) $new->SessionCount, (int) $new->Charge]);
@@ -261,10 +263,10 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling] = $this->setUpFamily();
         $teacher = $this->makeTeacher();
         $pick = ['target_subject_id' => $this->mathId(), 'target_teacher_id' => $teacher, 'idempotency_key' => 'key-subject-1'];
-        $this->transfer($token, $src, $sibling, $pick + ['preview' => true])->assertOk()
+        $pick['preview_token'] = $this->transfer($token, $src, $sibling, $pick + ['preview' => true])->assertOk()
             ->assertJsonPath('plan.subject_id', $this->mathId())->assertJsonPath('plan.teacher_id', $teacher)
             ->assertJsonPath('plan.subject_name', (string) DB::table('Subject')->where('id', $this->mathId())->value('Subject_Name'))
-            ->assertJsonPath('plan.teacher_name', '手足老師')->assertJsonPath('plan.amount', 6000);
+            ->assertJsonPath('plan.teacher_name', '手足老師')->assertJsonPath('plan.amount', 6000)->json('plan.preview_token');
         $this->assertSame(0, StudentClass::where('StudentID', $sibling->id)->count());
 
         $moved = StudentClass::find((int) $this->transfer($token, $src, $sibling, $pick)->assertCreated()->json('transfer.target_course_id'));
@@ -312,6 +314,34 @@ class SiblingContractTransferTest extends TestCase
 
         $this->transfer($token, $src, $sibling, ['preview_token' => $see()])->assertCreated()
             ->assertJsonPath('transfer.moved_sessions', 3)->assertJsonPath('transfer.amount', 4500);
+    }
+
+    public function test_a_picked_subject_or_teacher_is_never_confirmed_without_the_preview(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $picks = [['target_subject_id' => $this->mathId()], ['target_teacher_id' => $this->makeTeacher()]];
+        $state = fn () => array_map(fn (string $t) => json_encode(DB::table($t)->orderBy('id')->get()), ['StudentClass', 'ClassSession', 'Invoice', 'InvoiceItem', 'Payment', 'contract_sibling_transfers']);
+        $seen = $this->transfer($token, $src, $sibling, $picks[0] + ['preview' => true])->assertOk()->assertJsonPath('plan.amount', 6000)->json('plan.preview_token');
+        // Shown 4 lessons / 6000; now it would be 3 / 4500. Dropping the token must not get around the check.
+        DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'attended']);
+        $before = $state();
+        foreach ($picks as $pick) {
+            foreach ([[], ['preview_token' => null], ['preview_token' => '']] as $missing) {
+                $this->transfer($token, $src, $sibling, $pick + $missing)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_preview_required');
+            }
+        }
+        $this->transfer($token, $src, $sibling, $picks[0] + ['preview_token' => $seen])->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_preview_stale');
+        $this->assertSame($before, $state());
+
+        // After a real transfer, a retry without the token (same or changed) is refused, never answered with the old one.
+        $sent = $picks[0] + ['idempotency_key' => 'key-pick-0001'];
+        $seen = $this->transfer($token, $src, $sibling, $sent + ['preview' => true])->assertOk()->json('plan.preview_token');
+        $this->transfer($token, $src, $sibling, $sent + ['preview_token' => $seen])->assertCreated()->assertJsonPath('transfer.amount', 4500);
+        $before = $state();
+        foreach ([[], ['sessions' => 1], ['reason' => '別的原因']] as $change) {
+            $this->transfer($token, $src, $sibling, $change + $sent)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+        }
+        $this->assertSame($before, $state());
     }
 
     public function test_a_previewed_request_replays_only_when_it_is_the_same_request(): void

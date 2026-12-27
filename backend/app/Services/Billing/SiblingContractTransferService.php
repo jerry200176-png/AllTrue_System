@@ -154,6 +154,10 @@ final class SiblingContractTransferService
         if ($preview) {
             return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan + ['preview_token' => $token]]];
         }
+        if ($pick !== [0, 0] && empty($in['preview_token'])) {
+            // The pick is new, so no older caller sends it without a preview. Calls without a pick keep their contract.
+            $this->refuse('sibling_transfer_preview_required', '換科目或老師前要先看過金額。沒有轉出任何堂數，請先看金額再確認。');
+        }
         if (!empty($in['preview_token']) && !hash_equals($token, (string) $in['preview_token'])) {
             $this->refuse('sibling_transfer_preview_stale', '看過金額之後，這份合約的堂數、金額、科目或老師有變動。沒有轉出任何堂數，請重新看一次金額。', 409);
         }
