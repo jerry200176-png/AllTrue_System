@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-27-special-cases-ask-hq
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: major
+    title: 改不了的狀況，回報總部幫你改
+    summary: 已入帳要改金額、某幾堂時間不同、舊資料要搬進來，請用意見與建議回報。
+    items:
+      - category: added
+        text: 回報寫三樣：課程編號或學生、現在哪裡不對、正確的應該是什麼（金額、日期、時間）。
+      - category: added
+        text: 附件只收圖片；舊系統的試算表先不用附，回報寫有哪些資料即可。
+      - category: added
+        text: 改好後會在同一則回報裡回覆，請再看一眼對不對。
+    source_refs:
+      - "changelog:2026-12-27:special-cases-ask-hq"
