@@ -3,14 +3,22 @@
 namespace App\Exports;
 
 use App\Models\Invoice;
+use App\Models\Student;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 
 class InvoicesExport implements FromCollection, WithHeadings
 {
+    /** @param int[]|null $campusIds campuses whose students' bills are exported; null = every campus (super_admin), empty = none */
+    public function __construct(private ?array $campusIds = [])
+    {
+    }
+
     public function collection()
     {
-        return Invoice::all([
+        return Invoice::query()
+            ->when($this->campusIds !== null, fn ($q) => $q->whereIn('StudentID', Student::query()->whereIn('CampusID', $this->campusIds)->select('id')))
+            ->get([
             'id',
             'StudentID',
             'StudentClassID',

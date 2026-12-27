@@ -176,6 +176,29 @@ describe('找時段 (#6468)', () => {
     expect(search('下週三 16:00 18:00 20:00 找時段').choices.map(({ name }) => name)).toEqual(['16:00', '18:00', '20:00']);
   });
 
+  it.each([
+    ['下週三 16:00 或 18:00 找時段', ['16:00', '18:00']], ['下週三 下午4點或下午6點 有空嗎', ['下午4點', '下午6點']],
+  ])('asks which of two offered times, never the hours between: %s', (text, names) => {
+    const result = search(text);
+    expect([result.ok, result.message, result.choices.map(({ name }) => name)]).toEqual([false, '一次只能找一個時間，是哪一個？', names]);
+    expect(search(result.choices[1].sentence).ok).toBe(true);
+  });
+
+  it.each([
+    '下週三16:00或週四18:00 找時段', '下週三下午4點或下週四下午6點 有空嗎',
+    '明天 16:00 或 後天 18:00 找時段', '12/29 16:00，或 12/30 18:00 有空嗎',
+    '下週三 16:00、下週四 18:00 找時段', '下週三 16:00 或週四 18:00 或週五 20:00 找時段',
+  ])('does not combine separate dates and times into a shared range: %s', (text) => {
+    expect(search(text)).toMatchObject({ ok: false, message: '請一次說一組日期和時間，例如「下週三 16:00」。', choices: [], understood: true });
+  });
+
+  it('keeps a shared range when the choice is between dates', () => {
+    expect(search('下週三或週四 16:00 到 18:00 找時段').days).toEqual([
+      { date: '2026-12-30', from: '16:00', to: '18:00' }, { date: '2026-12-31', from: '16:00', to: '18:00' },
+    ]);
+    expect(search('明天 １６：００，或 １８：００ 有空嗎').choices.map(({ name }) => name)).toEqual(['16:00', '18:00']);
+  });
+
   it('asks which contract when two are for the same subject, and keeps to the one tapped', () => {
     const second = lesson(8, 1, '王小明', '2026-12-31', '16:00', '17:00', 'Math', 12);
     for (const rows of [[...sessions, second], [second, ...sessions]]) {

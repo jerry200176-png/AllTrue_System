@@ -23,7 +23,24 @@ const NOT_IN_A_NAME = /[不別沒勿未免取消每都改換調]/;
 const FIRST_START = 8 * 60; // the start times the reschedule dialog offers: 08:00 to 22:30
 const LAST_START = 22 * 60 + 30;
 
-const plain = (value) => String(value ?? '').normalize('NFKC').toLowerCase();
+const DIGITS = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+// 週三三點: the first 三 is the day. 早一點, 晚一點 and 點名 are not times.
+const SPOKEN_TIME = /(?:週|周|星期|禮拜)\s*[一二三四五六日天]|[早晚快慢有]\s*一\s*點|([一二兩三四五六七八九十]+)\s*點(?!\s*名)(?:\s*([二三四五]?十[一二三四五六七八九]?)\s*分?)?/g;
+
+/** 十二 → 12, 三十 → 30; NaN for anything that is not a number up to 59 said the usual way. */
+function spokenNumber(word) {
+  const [, tens, ten, ones] = /^([二兩三四五]?)(十?)([一二兩三四五六七八九]?)$/.exec(word) || [];
+  if (!ten) return DIGITS[word] ?? NaN;
+  return (DIGITS[tens] ?? 1) * 10 + (DIGITS[ones] ?? 0);
+}
+
+/** 晚上六點半 → 晚上6點半: a phone keyboard's microphone writes the hour either way. */
+const spokenTimes = (text) => text.replace(SPOKEN_TIME, (raw, hour, minutes) => {
+  const h = hour ? spokenNumber(hour) : NaN;
+  return h <= 23 ? `${h}點${minutes ? `${spokenNumber(minutes)}分` : ''}` : raw;
+});
+
+const plain = (value) => spokenTimes(String(value ?? '').normalize('NFKC').toLowerCase());
 const hm = (value) => String(value || '').slice(0, 5);
 const mondayOf = (ymd) => addDays(ymd, 1 - dayOfWeekFromDate(ymd));
 export const spokenDate = (ymd) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}（${dayLabel(dayOfWeekFromDate(ymd))}）`;
