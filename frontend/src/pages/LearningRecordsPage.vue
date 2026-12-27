@@ -1147,6 +1147,7 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <EvaluationDictation v-if="!isReadOnly" :key="dictationKey" :form="form" @fill="fields => applyDictation(form, fields)" />
             <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
               <div id="lr-editor-prev-check" class="lr-prev-summary-head">
                 <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
@@ -1665,6 +1666,8 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
+import EvaluationDictation from '../components/learning-records/EvaluationDictation.vue';
+import { applyDictation } from '../lib/evaluationDictation';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
@@ -4911,8 +4914,18 @@ watch(showModal, (visible) => {
   if (!visible) return;
   editorTrigger = document.activeElement;
   contextEpoch.value += 1;
-  draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID };
+  draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID, studentId: form.StudentID };
   submitError.value = '';
+}, { flush: 'sync' });
+
+// Issue 6726: one dictation box per opened form, student and lesson. ClassSessionID is left out: it can arrive late for the same lesson.
+const dictationKey = computed(() => [contextEpoch.value, form.StudentID, form.SessionDate, form.Subject, form.TeacherID].join('|'));
+// Another student was picked: drop the waiting draft save, and saveDraft() no longer writes to the first student's draft.
+watch(() => String(form.StudentID || ''), () => {
+  if (!showModal.value) return;
+  clearTimeout(_draftThrottleTimer.value);
+  _draftThrottleTimer.value = null;
+  draftStatusText.value = '';
 }, { flush: 'sync' });
 
 const _draftMeta = () => ({
@@ -4926,6 +4939,7 @@ const _draftMeta = () => ({
 const saveDraft = () => {
   if (!showModal.value || forceReadOnly.value) return;
   if (Number(draftScope.value?.classSessionId || 0) !== Number(form.ClassSessionID || 0)) return;
+  if (Number(draftScope.value?.classSessionId || 0) && String(draftScope.value.studentId || '') !== String(form.StudentID || '')) return;
   if (isEditing.value && form.Status === 'approved') return;
   const result = _saveDraftToStorage({
     ..._draftKeyParams(),

@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-27-evaluation-dictation
+    published_at: "2026-12-27"
+    audiences:
+      - teacher
+      - director
+    importance: major
+    title: 評量表可以用講的
+    summary: 講一段話，系統照格子名稱幫你分好，看過再送出。
+    items:
+      - category: added
+        text: 填評量時在「用講的」打一段話，或用手機鍵盤的麥克風講，按「填入下方」就會分到各格。
+      - category: added
+        text: 先講格子名稱再講內容，例如「授課進度 多項式乘法，卡在 分配律」。
+      - category: added
+        text: 沒對到格子的話會留在原處，不會亂填；送出前請再看一眼。
+    source_refs:
+      - "changelog:2026-12-27:evaluation-dictation"
