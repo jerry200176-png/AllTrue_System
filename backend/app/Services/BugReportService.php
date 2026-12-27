@@ -77,7 +77,7 @@ class BugReportService
 
     public static function asksForRetest(string $reply): bool
     {
-        return InappRetestReply::state($reply, self::RESOLVE_REPLY_OUTCOMES) === true;
+        return InappRetestReply::invites($reply, self::RESOLVE_REPLY_OUTCOMES);
     }
 
     private const VALID_TRANSITIONS = [
@@ -1159,12 +1159,12 @@ class BugReportService
                 if ((int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
                     continue;
                 }
-                $replyState = InappRetestReply::state((string) $comment->getAttribute('body'), self::RESOLVE_REPLY_OUTCOMES);
-                if ($replyState !== null) {
-                    // A newer withdrawal invalidates the preceding invitation.
-                    $retestRequest = $replyState ? $comment : null;
-                    break;
+                // The latest public support message supersedes every earlier invitation.
+                // An unclassified update must not silently keep an old deadline alive.
+                if (self::asksForRetest((string) $comment->getAttribute('body'))) {
+                    $retestRequest = $comment;
                 }
+                break;
             }
             if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
                 continue;

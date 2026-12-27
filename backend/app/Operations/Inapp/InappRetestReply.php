@@ -24,11 +24,11 @@ final class InappRetestReply
     private const RETEST_OUTCOME_REFERENCE = '(?:[「『“"\'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*';
 
     /**
-     * True invites a retest, false blocks it, and null leaves an earlier invitation in place.
+     * Only a direct invitation is actionable. An unknown message is never consent to continue a timeout.
      *
      * @param array<string, string> $outcomes
      */
-    public static function state(string $reply, array $outcomes): ?bool
+    public static function invites(string $reply, array $outcomes): bool
     {
         // Keep ordinary requests like 「請確認已修好」 and ignore mentions of the outcome buttons.
         $labels = implode('|', array_map(static fn (string $label): string => preg_quote($label, '/'), $outcomes));
@@ -38,7 +38,7 @@ final class InappRetestReply
             return false;
         }
 
-        return preg_match(self::RETEST_REQUEST_PATTERN, $instructions) === 1 ? true : null;
+        return preg_match(self::RETEST_REQUEST_PATTERN, $instructions) === 1;
     }
 
     private static function hasRetestBlocker(string $instructions): bool

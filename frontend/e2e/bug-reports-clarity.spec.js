@@ -101,16 +101,22 @@ test.describe('resolve reply preview', () => {
       await reply.fill('修正顯示。正常按「結果正確」。');
       await page.getByLabel('更新狀態', { exact: true }).selectOption('resolved');
       await expect(send).toBeDisabled();
-      await expect(reply).toHaveAccessibleDescription(/請再試一次.*仍需處理/);
+      await expect(complete).toHaveCount(0);
+      await expect(reply).toHaveAccessibleDescription(/現在可以重試/);
+      await expect(reply).toHaveValue('修正顯示。正常按「結果正確」。');
+      await reply.fill('修正顯示。請再試一次。正常按「結果正確」。');
+      await expect(reply).toHaveAccessibleDescription(/仍需處理/);
       await expect(complete).toBeVisible();
       await expectNoOverflowAndReachableControls(page);
       await complete.click();
-      const body = '修正顯示。正常按「結果正確」。\n請再試一次。仍有問題請按「仍需處理」。';
+      const body = '修正顯示。請再試一次。正常按「結果正確」。\n仍有問題請按「仍需處理」。';
       await expect(reply).toHaveValue(body);
       await expect(complete).toHaveCount(0);
       await expect(send).toBeEnabled();
       for (const text of [
         '請暫停測試，等我通知。',
+        '今天的聯絡窗口是教務處。',
+        '等我們處理好再試。',
         body + '請先別重試。',
         body + '原先的重試先取消。',
         '請先等我們通知再重試。',

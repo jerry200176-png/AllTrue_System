@@ -94,18 +94,18 @@ function hasRetestBlocker(instructions) {
   return fixPending || deployPending || loggedOnly;
 }
 
-export function hasResolveReplyRetestBlocker(text, outcomes) {
-  return hasRetestBlocker(withoutOutcomeReferences(String(text ?? ''), resolveOutcomeLabels(outcomes)));
+// A draft must already invite the reporter to retry. Unknown wording is never an invitation.
+export function isRetestInvitation(text, outcomes) {
+  const instructions = withoutOutcomeReferences(String(text ?? ''), resolveOutcomeLabels(outcomes));
+  return RESOLVE_RETEST.test(instructions) && !hasRetestBlocker(instructions);
 }
 
 // Return only the missing text. The editor appends it on request, never sends it.
 export function resolveReplyAddition(text, outcomes) {
   if (!validOutcomes(outcomes) || !text?.trim() || hasResolveReplyPlaceholder(text)) return '';
-  const instructions = withoutOutcomeReferences(text, outcomes);
-  if (hasRetestBlocker(instructions)) return '';
+  if (!isRetestInvitation(text, outcomes)) return '';
   const missing = missingResolveReplyPhrases(text, outcomes);
   const parts = [];
-  if (!RESOLVE_RETEST.test(instructions)) parts.push('請再試一次。');
   if (missing.includes(outcomes.confirm)) parts.push(`正常請按「${outcomes.confirm}」。`);
   if (missing.includes(outcomes.reopen)) parts.push(`仍有問題請按「${outcomes.reopen}」。`);
   return parts.join('');

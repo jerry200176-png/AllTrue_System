@@ -463,6 +463,77 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(7, $now->copy()->addSecond()), 'bug_id'));
     }
 
+    public function test_latest_public_support_comment_controls_three_day_timeout(): void
+    {
+        $now = Carbon::parse('2026-07-18 12:00:00');
+        Carbon::setTestNow($now);
+        [$admin, $reporter] = $this->seedUsers();
+        $resolvedAt = $now->copy()->subDays(4);
+        $updated = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
+        $deferred = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
+
+        // Same timestamp as the invitation. The comment inserted later has the higher ID.
+        $this->comment($updated, $admin->id, $resolvedAt, false, '今天的聯絡窗口是教務處。');
+        $this->comment($deferred, $admin->id, $resolvedAt, false, '這件事排到下週，屆時另作安排。');
+
+        $ids = array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id');
+        foreach ([$updated, $deferred] as $bug) {
+            $this->assertNotContains($bug->id, $ids);
+            $result = BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3);
+            $this->assertSame('not_eligible', $result['code'] ?? null);
+            $this->assertSame('resolved', $bug->fresh()->status);
+            $this->assertSame(2, $bug->comments()->count());
+            $this->assertFalse($bug->statusLogs()->where('to_status', 'closed')->exists());
+        }
+
+        $newRequestAt = $now->copy()->subDays(3)->addSecond();
+        $this->comment($deferred, $admin->id, $newRequestAt, false, '已經修好了，請到課表頁面再試一次。');
+        $this->comment($deferred, $admin->id, $now, true, '暫停驗收。');
+
+        $this->assertNotContains($deferred->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
+        $this->assertSame('not_eligible', BugReportService::closeByReporterTimeout($deferred->id, $admin->id, false, 3)['code'] ?? null);
+
+        Carbon::setTestNow($now->copy()->addSecond());
+        $eligible = collect(BugReportService::listEligibleForReporterTimeout(3))->keyBy('bug_id');
+        $this->assertSame($newRequestAt->toIso8601String(), $eligible->get($deferred->id)['retest_requested_at'] ?? null);
+        $this->assertSame('closed', BugReportService::closeByReporterTimeout($deferred->id, $admin->id, false, 3)['action']);
+        $this->assertSame('closed', $deferred->fresh()->status);
+    }
+
+    public function test_three_day_timeout_rechecks_latest_support_comment_during_apply(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(4), true);
+        $this->assertContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
+
+        // Insert between the apply precheck and the locked recheck, through the real close service.
+        $event = \Illuminate\Database\Events\TransactionBeginning::class;
+        $injected = false;
+        $connection = \Illuminate\Support\Facades\DB::connection();
+        $dispatcher = $connection->getEventDispatcher();
+        $events = clone $dispatcher;
+        $events->listen($event, function () use ($bug, $admin, &$injected): void {
+            if (!$injected) {
+                $injected = true;
+                $this->comment($bug, $admin->id, Carbon::now(), false, '今天的聯絡窗口是教務處。');
+            }
+        });
+        $connection->setEventDispatcher($events);
+        try {
+            $result = BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3);
+        } finally {
+            $connection->setEventDispatcher($dispatcher);
+        }
+
+        $this->assertTrue($injected);
+        $this->assertFalse($result['ok']);
+        $this->assertSame('not_eligible', $result['code'] ?? null);
+        $this->assertSame('resolved', $bug->fresh()->status);
+        $this->assertSame(2, $bug->comments()->count());
+        $this->assertFalse($bug->statusLogs()->where('to_status', 'closed')->exists());
+    }
+
     public function test_timeout_age_keeps_whole_day_contract_and_exact_threshold(): void
     {
         $now = Carbon::parse('2026-07-18 12:00:00');

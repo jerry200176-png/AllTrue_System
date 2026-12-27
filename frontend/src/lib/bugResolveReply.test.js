@@ -8,7 +8,7 @@ import {
   RESOLVE_REPLY_PLACEHOLDER,
   buildResolveReplyTemplate,
   hasResolveReplyPlaceholder,
-  hasResolveReplyRetestBlocker,
+  isRetestInvitation,
   missingResolveReplyPhrases,
   resolveOutcomeLabels,
   shouldPrefillResolveReply,
@@ -52,13 +52,16 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(shouldPrefillResolveReply('resolved', '', { confirm: 'x' })).toBe(false);
   });
 
-  it('keeps the retest rule aligned with the server and appends missing instructions just once', () => {
+  it('keeps the retest rule aligned with the server and only appends missing outcomes to an explicit invitation', () => {
     const retestSource = readFileSync(resolve(__dirname, '../../../backend/app/Operations/Inapp/InappRetestReply.php'), 'utf8');
     expect(serviceSource).toContain('RETEST_REQUEST_PATTERN = InappRetestReply::RETEST_REQUEST_PATTERN;');
     const serverPattern = retestSource.match(/RETEST_REQUEST_PATTERN = '([^']+)'/)?.[1];
     const clientPattern = String(RESOLVE_RETEST).replaceAll('Script=Han', 'Han');
     expect(serverPattern).toBe(clientPattern);
-    for (const draft of ['已完成。', '麻煩您再試。', '請重試一次。' + SERVER.reopen, SERVER.confirm + SERVER.reopen]) {
+    for (const draft of ['已完成。', SERVER.confirm + SERVER.reopen, '我會再來處理。']) {
+      expect(resolveReplyAddition(draft, SERVER)).toBe('');
+    }
+    for (const draft of ['麻煩您再試。', '請重試一次。' + SERVER.reopen]) {
       const extra = resolveReplyAddition(draft, SERVER);
       expect(extra).not.toBe('');
       const completed = draft + '\n' + extra; // completeReply starts the addition on its own line.
@@ -72,20 +75,18 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(resolveReplyAddition(buildResolveReplyTemplate(SERVER).replace(RESOLVE_REPLY_PLACEHOLDER, '已更新'), SERVER)).toBe('');
   });
 
-  it.each(retestCases)('previews the missing retest instruction for %s', (_name, body, asksForRetest, blocked = false) => {
-    expect(hasResolveReplyRetestBlocker(body, RESOLVE_REPLY_OUTCOMES)).toBe(blocked);
+  it.each(retestCases)('requires a positive invitation and never inserts one for %s', (_name, body, asksForRetest, blocked = false) => {
+    expect(isRetestInvitation(body, RESOLVE_REPLY_OUTCOMES)).toBe(asksForRetest);
     if (blocked) {
       const withoutButtons = body.split('正常請按')[0];
       expect(resolveReplyAddition(withoutButtons, RESOLVE_REPLY_OUTCOMES)).toBe('');
     }
-    const addition = resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES);
-    expect(addition).toBe(asksForRetest || blocked ? '' : '請再試一次。');
-    expect(resolveReplyAddition(body + addition, RESOLVE_REPLY_OUTCOMES)).toBe('');
+    expect(resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES)).toBe('');
   });
 
   it('ignores button labels supplied by the running backend even when they contain retest words', () => {
     const labels = { confirm: '確認 (OK)', reopen: '重試？' };
-    expect(resolveReplyAddition('請按「確認 (OK)」，不行請按「重試？」。', labels)).toBe('請再試一次。');
+    expect(resolveReplyAddition('請按「確認 (OK)」，不行請按「重試？」。', labels)).toBe('');
   });
 
   it('reports which outcome a reply is missing', () => {

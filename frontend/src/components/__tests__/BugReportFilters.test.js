@@ -197,9 +197,9 @@ const draft = () => page.get('#report-comment-draft');
 const submit = () => page.get('.comment-form button:not(#report-comment-complete)');
 
 describe('staff resolution drafts', () => {
-  it('keeps custom text and adds only the missing retest and outcomes on request', async () => {
+  it('keeps the explicit invitation and only adds the missing outcome on request', async () => {
     await openForStaff();
-    const text = '課表已更新。正常時按「確認已修好」。';
+    const text = '課表已更新。請再試一次。正常時按「確認已修好」。';
     await draft().setValue(text);
     await page.get('#report-status-next').setValue('resolved');
     expect(draft().element.value).toBe(text);
@@ -209,13 +209,34 @@ describe('staff resolution drafts', () => {
     expect(result.startsWith(text)).toBe(true);
     expect(result.split('確認已修好')).toHaveLength(2);
     expect(result).toContain('問題仍存在');
-    expect(result).toContain('請再試一次');
+    expect(result.split('請再試一次')).toHaveLength(2);
     expect(page.find('#report-comment-complete').exists()).toBe(false);
     expect(submit().element.disabled).toBe(false);
     expect(addBugComment).not.toHaveBeenCalled();
     await submit().trigger('click');
     await flushPromises();
     expect(addBugComment.mock.calls).toEqual([[2, result, false]]);
+  });
+
+  it.each([
+    '請先不要測了。',
+    '等我們處理好再試。',
+    '先不要再操作這個功能。',
+    '請待我們確認再操作。',
+    '今天的聯絡窗口是教務處。',
+    '正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+  ])('does not append an invitation to an ambiguous update: %s', async text => {
+    await openForStaff();
+    await page.get('#report-status-next').setValue('resolved');
+    await draft().setValue(text);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(true);
+    expect(page.get('#report-comment-draft-hint').text()).not.toContain('請再試一次');
+    expect(draft().element.value).toBe(text);
+    await page.get('#report-status-next').setValue('');
+    expect(submit().element.disabled).toBe(false);
+    expect(draft().element.value).toBe(text);
+    expect(addBugComment).not.toHaveBeenCalled();
   });
 
   it('asks staff to revise a contradictory resolve reply before sending', async () => {

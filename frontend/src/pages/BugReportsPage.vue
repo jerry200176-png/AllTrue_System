@@ -555,7 +555,7 @@
               </div>
               <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
                 <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
-                <template v-else-if="replyRetestBlocked">請確認修正已上線，且現在可以重試。若只是回報進度，請維持原狀態。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，並在留言中告訴對方現在可以重試。若只回報進度，請清除「更新狀態」的選擇。</template>
                 <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
               </div>
             </div>
@@ -678,7 +678,7 @@ import {
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
   getToken,
 } from '../lib/bugReportsApi';
-import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, hasResolveReplyRetestBlocker, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
+import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, isRetestInvitation, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
 import { bugListDisplay, parseBugReportClientInfo, PRODUCT_DISPOSITION_OPTIONS, dispositionLabel, productLoopPhaseLabel, statusLogDisplayNote } from '../lib/bugReportContext';
 import { reportCourseFocusUrl } from '../lib/appNavigationHistory.js';
 import { getNavigationGroups, getTodoPages, getToolbarItems } from '../lib/navigationRegistry';
@@ -735,7 +735,7 @@ const commentRequests = ref(new Set());
 const commentPending = computed(() => commentRequests.value.has(activeBug.value?.id));
 const isPublicResolveDraft = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value);
 const replyRetestBlocked = computed(() => isPublicResolveDraft.value
-  && hasResolveReplyRetestBlocker(newComment.value, detail.value?.resolve_reply_outcomes));
+  && Boolean(newComment.value.trim()) && !isRetestInvitation(newComment.value, detail.value?.resolve_reply_outcomes));
 const replyAddition = computed(() => isPublicResolveDraft.value && !replyRetestBlocked.value
   ? resolveReplyAddition(newComment.value, detail.value?.resolve_reply_outcomes)
   : '');
