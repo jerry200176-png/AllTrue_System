@@ -258,4 +258,37 @@ class SharedPackageSlipOneSlipTest extends TestCase
         DB::table('StudentClass')->where('ID', $first->ID)->update(['RemainingSessions' => null]);
         $this->assertNull($left($first));
     }
+
+    /** #6719 review: the course moves to another campus's student (with a plan of their own) after it was authorized. */
+    public function test_a_course_moved_after_authorization_never_brings_the_other_students_count(): void
+    {
+        [[$course], $token] = $this->package();
+        [[$foreign]] = $this->package('count', 25);
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['RemainingSessions' => 4]);
+        $moved = false;
+        StudentClass::retrieved(static function (StudentClass $row) use (&$moved, $course, $foreign): void {
+            if (!$moved && $row->is($course)) {
+                $moved = true;
+                DB::table('StudentClass')->where('ID', $course->ID)->update(['StudentID' => $foreign->StudentID, 'PackageID' => $foreign->PackageID, 'RemainingSessions' => 25]);
+            }
+        });
+        $response = $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}");
+        $this->assertTrue($moved);
+        $response->assertOk()->assertJsonPath('remaining_sessions', 4);
+    }
+
+    /** #6719 review: a slip that is only about the course keeps the course's own count, as its subject and dates do. */
+    public function test_a_slip_that_is_not_the_plans_never_shows_the_plans_count(): void
+    {
+        foreach ([[['stop' => true], []], [['enabled' => false], []], [['billing_mode' => CoursePackage::BILLING_MODE_MONTHLY], []],
+            [[], ['Stop' => 1]], [[], ['ScheduleMode' => 'date', 'settlement_day' => 5]]] as [$plan, $own]) {
+            [[$course], $token] = $this->package();
+            DB::table('StudentClass')->where('ID', $course->ID)->update($own + ['RemainingSessions' => 4]);
+            if ($plan !== []) {
+                DB::table('course_packages')->where('id', $course->PackageID)->update($plan);
+            }
+            $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+                ->assertOk()->assertJsonPath('remaining_sessions', 4);
+        }
+    }
 }
