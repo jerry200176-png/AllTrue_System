@@ -250,18 +250,6 @@ parameters:
 			path: app/Http/Controllers/LearningRecordController.php
 
 		-
-			message: '#^Offset ''completed_sessions'' on array\{date\: string, expected_sessions\: int, completed_sessions\: int, completion_rate_pct\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Http/Controllers/LearningRecordController.php
-
-		-
-			message: '#^Offset ''expected_sessions'' on array\{date\: string, expected_sessions\: int, completed_sessions\: int, completion_rate_pct\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Http/Controllers/LearningRecordController.php
-
-		-
 			message: '#^Unreachable statement \- code above always terminates\.$#'
 			identifier: deadCode.unreachable
 			count: 1
