@@ -382,18 +382,6 @@ parameters:
 			path: app/Http/Controllers/StudentClassController.php
 
 		-
-			message: '#^Anonymous function has an unused use \$startTime\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/SubstituteController.php
-
-		-
-			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
-			identifier: greater.alwaysTrue
-			count: 1
-			path: app/Http/Controllers/SubstituteController.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>Source" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1

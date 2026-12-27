@@ -272,6 +272,17 @@ class OccurrenceAssignmentService
             ->whereRaw('SUBSTRING(start_time, 1, 5) = ?', [$start]);
     }
 
+    /** An undo receipt can own just one ordinary row at one minute, never an entire day. */
+    public static function lockSingleAssignment(ClassSession $lesson): ?Schedule
+    {
+        if (DB::transactionLevel() < 1) throw new \LogicException('Lock the assignment inside the undo transaction.');
+        $matches = self::at((int) $lesson->StudentClassID, Carbon::parse($lesson->SessionDate)->toDateString(),
+            substr((string) $lesson->StartTime, 0, 5), 'scheduled')
+            ->orderByDesc('id')->limit(2)->lockForUpdate()->get();
+
+        return $matches->count() === 1 ? $matches->first() : null;
+    }
+
     private function findLive(int $courseId, string $date, string $start, int $contractTeacherId): ?Schedule
     {
         return self::at($courseId, $date, $start, 'scheduled')->lockForUpdate()
