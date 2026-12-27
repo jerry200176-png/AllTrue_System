@@ -66,10 +66,16 @@ final class SearchHelp implements ReadOperation
 
     private static function requiresLiveAccess(string $query): bool
     {
+        // The requested number can appear before or after 堂／堂數.
+        $remaining = '(?:還有|還?剩(?:下|餘)?|可用)';
+        $quantity = '(?:多少|幾)';
+        $count = $remaining.'(?:的?堂數?(?:是|有|為)?'.$quantity.'|(?:是|有)?'.$quantity.'堂)'
+            .'|堂數?(?:可用)?'.$remaining.$quantity;
         // Separate independent questions while keeping a trailing 為什麼 with its context.
-        $sentences = preg_split('/(?<=[？?。！!；;])|(?<=[嗎呢]|幾堂|多少堂|堂數多少)[，,](?!為什麼|為何)/u', $query, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $questionEnding = '[嗎呢]|'.$quantity.'堂|堂數多少|'.$count;
+        $sentences = preg_split('/(?<=[？?。！!；;])|(?:'.$questionEnding.')\K[，,](?!為什麼|為何)/u', $query, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         foreach ($sentences as $sentence) {
-            if (self::asksForLiveLessonBalance($sentence)) {
+            if (self::asksForLiveLessonBalance($sentence, $count)) {
                 return true;
             }
         }
@@ -78,14 +84,14 @@ final class SearchHelp implements ReadOperation
             && preg_match('/(?:改|開|調整|設定|升級|移除).{0,16}(?:權限|管理員|主任帳號)|(?:權限|帳號).{0,8}(?:改成|改為|調高|開放|提升)/u', $query);
     }
 
-    private static function asksForLiveLessonBalance(string $sentence): bool
+    private static function asksForLiveLessonBalance(string $sentence, string $count): bool
     {
         // A quantity can be the requested answer or context for a documented procedure.
-        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:的?堂數(?:是|有|為)?(?:多少|幾)|(?:是|有)?(?:多少|幾)堂)/u', $sentence);
+        $balance = preg_match('/'.$count.'/u', $sentence);
         // A yes/no question about remaining lessons needs the same live data as a count.
         $lessons = '(?:(?:剩(?:餘|下)?|可用)的?)?堂(?:數)?(?:可用)?';
         $availability = preg_match('/(?:(?:有|還剩(?:下)?)'.$lessons.'[嗎呢？?]|(?:有沒有|是否還?有)'.$lessons.'[嗎呢]?'
-            .'|'.$lessons.'(?:(?:還有|還剩(?:下)?)(?:[嗎呢？?]|多少)|(?:還)?有沒有[嗎呢]?))[？?。！!；;]*$/u', $sentence);
+            .'|'.$lessons.'(?:(?:還有|還剩(?:下)?)[嗎呢？?]|(?:還)?有沒有[嗎呢]?))[？?。！!；;]*$/u', $sentence);
 
         return ($balance || $availability)
             && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $sentence);
