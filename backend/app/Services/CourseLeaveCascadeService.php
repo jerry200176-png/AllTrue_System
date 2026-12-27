@@ -11,7 +11,7 @@ use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
-use App\Services\Scheduling\ContractScheduleQuota;
+use App\Services\Scheduling\ReleasedClassSession;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -710,7 +710,7 @@ class CourseLeaveCascadeService
     /**
      * KEEP policy write: append missing billable tail; do not move future dates.
      *
-     * Single authoritative entry point for "auto-extend after leave/cancel" — every
+     * Single authoritative entry point for what follows a leave (a tail) or a cancel (none, #6686) — every
      * caller (ordinary leave, retro-leave, and single-session status updates) MUST
      * route through this method rather than reimplementing the billable-vs-purchased
      * check locally. Two independent copies of this logic previously existed
@@ -722,7 +722,7 @@ class CourseLeaveCascadeService
      * @return array{0:array,1:?string,2:?ClassSession}
      */
     /**
-     * The leave/cancel tail goes through the single materializer. When the next slot is already the student's
+     * The leave tail goes through the single materializer. When the next slot is already the student's
      * (e.g. a renewal), the generic 「請改選其他日期／時間」 made no sense: a leave never asked for a time (in-app #433).
      *
      * @param  array<string, mixed>  $slot
@@ -742,7 +742,7 @@ class CourseLeaveCascadeService
                 conflictSource: $e->conflictSource,
                 conflictCourseId: $e->conflictCourseId,
                 conflictScheduleId: $e->conflictScheduleId,
-                message: '請假／取消後，這堂要順延到 ' . $e->sessionDate . ' ' . substr($e->startTime, 0, 5)
+                message: '請假後，這堂要順延到 ' . $e->sessionDate . ' ' . substr($e->startTime, 0, 5)
                     . '，但學生那個時段已有其他課程（常見是續課），所以沒有完成。請先把這堂調到其他時間，或先調整後面的課再試。',
                 responseCode: $e->responseCode,
             );
@@ -752,6 +752,14 @@ class CourseLeaveCascadeService
     public static function appendTailAfterLeave(int $courseId, string $leaveDate, ClassSession $leaveSession): array
     {
         $course = StudentClass::query()->where('ID', $courseId)->first();
+        // #6686: leave defers the lesson, a cancel only cancels it. The mark keeps automatic planning from booking it later.
+        if (strtolower((string) $leaveSession->Status) === 'cancelled') {
+            if ($course) {
+                ReleasedClassSession::mark($course, $leaveSession);
+            }
+
+            return [self::fetchCourseSessionRows($courseId), null, null];
+        }
         if ($course && strtolower((string) ($course->ScheduleMode ?? 'count')) === 'date') {
             return [
                 self::fetchCourseSessionRows($courseId),
@@ -768,11 +776,6 @@ class CourseLeaveCascadeService
         if ($course && (int) ($course->Stop ?? 0) === 1) {
             return [self::fetchCourseSessionRows($courseId), $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null, null];
         }
-        // #6627: a used-up contract is owed no lesson, so cancelling one just cancels it. The tail used to be refused (422)
-        // when the renewal already held that slot, and the leftover lesson could not be removed. Leave is unchanged.
-        if ($course && strtolower((string) $leaveSession->Status) === 'cancelled' && ContractScheduleQuota::isUsedUp($course)) {
-            return [self::fetchCourseSessionRows($courseId), null, null];
-        }
         $sessions = ClassSession::query()
             ->where('StudentClassID', $courseId)
             ->orderBy('SessionDate', 'asc')->orderBy('id', 'asc')->get();
@@ -787,13 +790,6 @@ class CourseLeaveCascadeService
             $purchased,
             self::contractSlotKeys($course)
         );
-        // #3893: cancelling a duplicate lesson long after it happened would put its make-up in the past, usually on a renewal's
-        // lesson, and the whole cancel was refused. A cancelled lesson's make-up never goes in the past: the lesson goes back
-        // to the course, and the next lesson is booked forward as usual.
-        if ($plan['append'] && strtolower((string) $leaveSession->Status) === 'cancelled'
-            && $plan['append'] < Carbon::today()->toDateString()) {
-            return [self::fetchCourseSessionRows($courseId), null, null];
-        }
         $newSession = null;
         $twoLessonDate = self::lessonsOnDate($sessions, $normalizedLeaveDate) > 1;
         if ((int) $plan['append_count'] > 0 && $plan['append']) {

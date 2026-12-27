@@ -140,6 +140,7 @@ class AttendanceAdHocSessionTest extends TestCase
         ]);
 
         $res->assertStatus(422);
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $courseId, 'SessionDate' => $tomorrow]);
     }
 
     public function test_arrival_mode_bypasses_future_end_check(): void

@@ -50,18 +50,23 @@ class CancelUsedUpContractLessonTest extends TestCase
         $this->assertStringStartsWith('2026-12-11', (string) $old->refresh()->EndDate);
     }
 
-    public function test_cancelling_a_lesson_of_a_contract_with_lessons_left_still_adds_one(): void
+    /** #6686: only a leave defers; the cancelled lesson goes back to the contract unplanned. */
+    public function test_with_lessons_left_a_cancel_adds_none_and_a_leave_adds_one(): void
     {
         $course = $this->course();
         $lesson = $this->taughtLessonsAndOneScheduled($course, 3); // bought 4, used 3
-
         $this->setStatus($lesson, 'cancelled')->assertOk();
+        $this->assertSame(['cancelled', 0], $this->outcome($course, $lesson));
 
-        $this->assertSame(['cancelled', 1], $this->outcome($course, $lesson));
+        $this->student = Student::create(['name' => '請假測試生', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $course = $this->course();
+        $lesson = $this->taughtLessonsAndOneScheduled($course, 3);
+        $this->setStatus($lesson, 'leave')->assertOk();
+        $this->assertSame(['leave', 1], $this->outcome($course, $lesson));
         $this->assertSame('2026-12-18', $this->scheduledDate($course));
     }
 
-    public function test_cancelling_a_taught_lesson_gives_it_back_so_one_is_still_added(): void
+    public function test_cancelling_a_taught_lesson_gives_it_back_and_books_nothing(): void
     {
         $course = $this->course(['SessionCount' => 4]);
         for ($i = 0; $i < 4; $i++) {
@@ -70,8 +75,8 @@ class CancelUsedUpContractLessonTest extends TestCase
 
         $this->setStatus($taught, 'cancelled')->assertOk();
 
-        $this->assertSame(['cancelled', 1], $this->outcome($course, $taught));
-        $this->assertSame('2026-12-11', $this->scheduledDate($course));
+        $this->assertSame(['cancelled', 0], $this->outcome($course, $taught));
+        $this->assertSame(1, (int) $course->refresh()->RemainingSessions, 'the lesson is back on the contract');
     }
 
     public function test_leave_on_a_used_up_contract_keeps_its_present_rule(): void
@@ -95,13 +100,13 @@ class CancelUsedUpContractLessonTest extends TestCase
         $this->assertSame(['cancelled', 0], $this->outcome($member, $lesson));
     }
 
-    public function test_a_member_of_a_shared_plan_with_lessons_left_still_gets_one(): void
+    public function test_a_member_of_a_shared_plan_with_lessons_left_gets_no_replacement(): void
     {
         [$member, $lesson] = $this->planMember(total: 6, used: 5);
 
         $this->setStatus($lesson, 'cancelled')->assertOk();
 
-        $this->assertSame(['cancelled', 1], $this->outcome($member, $lesson));
+        $this->assertSame(['cancelled', 0], $this->outcome($member, $lesson));
     }
 
     /** @return array<string, array{0: string}> */
@@ -111,7 +116,7 @@ class CancelUsedUpContractLessonTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('unknownBalances')]
-    public function test_an_unknown_balance_is_not_read_as_used_up(string $case): void
+    public function test_an_unknown_balance_gets_no_replacement_either(string $case): void
     {
         if ($case === 'contract') {
             $course = $this->course(['SessionCount' => 0]);
@@ -124,7 +129,7 @@ class CancelUsedUpContractLessonTest extends TestCase
 
         $this->setStatus($lesson, 'cancelled')->assertOk();
 
-        $this->assertSame(['cancelled', 1], $this->outcome($course, $lesson));
+        $this->assertSame(['cancelled', 0], $this->outcome($course, $lesson));
     }
 
     private function course(array $over = []): StudentClass

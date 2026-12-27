@@ -8,6 +8,7 @@ use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\UserCampus;
+use App\Services\Scheduling\ReleasedClassSession;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -295,6 +296,7 @@ class ManualSessionBookingService
                 '_extra_occurrence' => true,
                 '_student_class' => $lockedCourse,
             ])['session'];
+            ReleasedClassSession::take($lockedCourse, $session); // #6686
 
             if (Schema::hasTable('schedule_audit_logs')) {
                 ScheduleAuditLog::create([

@@ -275,12 +275,14 @@ final class LessonNotHeld
         }
         $audit->update(['description' => "標記未上課 #{$session->getKey()}：{$evidence['reason']}",
             'new_data' => (array) $audit->getAttribute('new_data') + ['source' => self::SOURCE] + $evidence]);
+        ReleasedClassSession::replacementNotHeld($session); // #6686
     }
 
     /**
-     * Sets ClassSession::$notHeld on every row with one query: true when it is cancelled and the last status change on
-     * record is the one sign() marked. A restore, or an ordinary cancel after it, is a later change and ends the mark; an
-     * edit of the note or the time is not one.
+     * Sets ClassSession::$notHeld on every row: true when automatic planning must not refill it, that is when it is
+     * cancelled and the last status change on record carries the mark of sign() or of ReleasedClassSession, unless the
+     * lesson that mark names in its place is still there. ClassSession::$releaseMark names that second mark either way.
+     * A restore, or an ordinary cancel after it, is a later change and ends the mark; an edit of the note or the time is not one.
      *
      * @param iterable<ClassSession> $sessions read with id and Status
      */
@@ -301,44 +303,81 @@ final class LessonNotHeld
         $lastChange = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($unknown))->where('action_type', 'update')
             ->whereRaw($status('old_data') . ' <> ' . $status('new_data'))->groupBy('session_id')->selectRaw('MAX(id) as id');
         $marked = DB::table('schedule_audit_logs as log')->joinSub($lastChange, 'last', 'last.id', '=', 'log.id')
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) = ?", [self::SOURCE])
-            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])->pluck('log.session_id')->flip();
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) IN (?, ?)", [self::SOURCE, ReleasedClassSession::SOURCE])
+            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])
+            ->selectRaw("log.session_id, log.id, JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) as source")
+            ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$." . ReleasedClassSession::REBOOKED_BY . "')) as rebooked_by")
+            ->get()->keyBy('session_id');
+        $links = $marked->pluck('rebooked_by')->filter()->unique()->values()->all();
+        $live = $links === [] ? collect() : DB::table('ClassSession')->whereIn('id', $links)
+            ->where('Status', '<>', SessionStatus::CANCELLED)->pluck('id')->flip();
         foreach ($unknown as $id => $session) {
-            $session->notHeld = $marked->has($id);
+            $mark = $marked->get($id);
+            $session->notHeld = $mark !== null && !$live->has((int) $mark->rebooked_by);
+            $session->releaseMark = $mark !== null && $mark->source === ReleasedClassSession::SOURCE ? (int) $mark->id : null;
         }
     }
 
     /**
      * @param list<int> $courseIds
-     * @return Collection<int, ClassSession> the lessons of these contracts that are marked not held
+     * @return Collection<int, ClassSession> the lessons of these contracts that automatic planning must not refill
      */
     public static function rowsOf(array $courseIds): Collection
+    {
+        return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+    }
+
+    /**
+     * For the calendars that draw the bought lessons without a row: how many of them must not be drawn.
+     *
+     * @param list<int> $courseIds
+     * @return array<int, int> contract id => lessons, 0 when all its released ones were booked again; a contract without
+     *         any mark is absent
+     */
+    public static function countByCourse(array $courseIds): array
+    {
+        return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true || $row->releaseMark !== null)
+            ->groupBy('StudentClassID')->map(static fn (Collection $rows): int => $rows->where('notHeld', true)->count())->all();
+    }
+
+    /**
+     * @param list<int> $courseIds
+     * @return Collection<int, ClassSession> flagged
+     */
+    public static function cancelledRows(array $courseIds): Collection
     {
         $rows = ClassSession::query()->whereIn('StudentClassID', $courseIds)->where('Status', SessionStatus::CANCELLED)
             ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'Status'])->toBase();
         self::flag($rows);
 
-        return $rows->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+        return $rows;
     }
 
     /**
      * Plan lessons held back by the marked lessons of its running members, so none is re-planned. In a group plan one date
      * and time is one lesson for all members, held back unless the plan's ledger was already charged for it. Another
      * member's row proves nothing by itself: while one is still unmarked this plans less, never more, as the callers do.
+     * A released lesson (#6686) is different: one that a member still has, or got back, is planned already.
      * A course of another student or campus that is linked to the plan holds nothing back.
      */
     public static function inPool(CoursePackage $package): int
     {
         // CoursePackage::isOwnedBy() in one query.
-        $marked = self::rowsOf(StudentClass::query()->where('PackageID', $package->getKey())
+        $members = array_values(StudentClass::query()->where('PackageID', $package->getKey())
             ->whereIn('StudentID', Student::query()->whereKey($package->student_id)->where('CampusID', $package->campus_id)->select('id'))
             ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
+        $marked = self::rowsOf($members);
         if (!in_array((string) $package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
             return $marked->count();
         }
 
-        return $marked->map(static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)])
-            ->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
+        $slot = static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
+        $released = $marked->whereNotNull('releaseMark');
+        $live = $released->isEmpty() ? [] : ClassSession::query()->whereIn('StudentClassID', $members)->whereIn('SessionDate', $released->pluck('SessionDate')->unique()->all())
+            ->whereNotIn('Status', ContractScheduleQuota::excludedStatuses())->get(['id', 'SessionDate', 'StartTime'])->toBase()->map($slot)->all();
+
+        return $marked->reject(static fn (ClassSession $row): bool => $row->releaseMark !== null && in_array($slot($row), $live, true))
+            ->map($slot)->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
     }
 
     /** @return array{class_session_id: int, eligible: bool, refusal: ?string, before: array{status: ?string}, after: array{status: ?string}, version: ?string} */

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\{ClassSession, CoursePackage, ScheduleAuditLog, Student, StudentClass};
 use App\Support\{DeadlockRetry, TeachingCampus};
+use App\Services\Scheduling\ReleasedClassSession;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Collection;
@@ -184,6 +185,7 @@ final class PackageSessionBatchService
         foreach ($planned as $row) {
             $saved = $this->materializer->upsertSlot($row + ['_revive_cancelled' => true, '_manual_batch_digest' => $digest]);
             abort_unless($saved['created'], 409, '該時段已有紀錄，請重新核對。');
+            ReleasedClassSession::take($courses->get($row['StudentClassID']), $saved['session']); // #6686
         }
 
         return $result + ['created_count' => count($planned), 'replayed' => false];

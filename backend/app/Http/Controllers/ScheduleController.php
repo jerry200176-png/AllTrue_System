@@ -18,6 +18,9 @@ use App\Services\LeaveAttendanceService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractSlotParser;
+use App\Services\Scheduling\CancelledLessonCapacity;
+use App\Services\Scheduling\LessonNotHeld;
+use App\Services\Scheduling\ReleasedClassSession;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Support\DeadlockRetry;
@@ -145,7 +148,7 @@ class ScheduleController extends Controller
     /** #3738: the per-student write lock shared with the forced renewal, so slot checks and bookings serialize. */
     private static function lockStudentForWrite(int $studentId): void
     {
-        DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
+        CancelledLessonCapacity::lockStudentForWrite($studentId);
     }
 
     private static function scheduleCourse(int $courseId, bool $lock = false): ?object
@@ -649,7 +652,8 @@ class ScheduleController extends Controller
             }
 
             $schedule = Schedule::create($data);
-            $this->ensureClassSessionForScheduleData($schedule->toArray());
+            // A new dated lesson can fill a vacancy. A move or a change to an existing schedule cannot.
+            $this->ensureClassSessionForScheduleData($schedule->toArray(), !$origId && ($standaloneMakeup || $status === 'scheduled'));
             return response()->json(array_merge($schedule->toArray(), [
                 'write_disposition' => 'created',
             ]), 201);
@@ -1495,7 +1499,7 @@ class ScheduleController extends Controller
      * Ensure schedule-backed sessions are materialized into ClassSession so
      * SmartCalendar / 點名 / 評量 can render the same source of truth.
      */
-    private function ensureClassSessionForScheduleData(array $schedule): void
+    private function ensureClassSessionForScheduleData(array $schedule, bool $booking = false): void
     {
         $courseId = (int) ($schedule['student_course_id'] ?? 0);
         $sessionDateRaw = (string) ($schedule['schedule_date'] ?? '');
@@ -1537,20 +1541,39 @@ class ScheduleController extends Controller
             $endTime .= ':00';
         }
 
+        // Lock the lesson first and use the active row when an old cancellation shares the start time.
+        $current = ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $sessionDate)
+            ->where('StartTime', $startTime)->where('Status', '<>', 'cancelled')->lockForUpdate()->first();
+        if ($current) {
+            return;
+        }
+        $course = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
+        $plan = $booking ? CancelledLessonCapacity::lockPlan($course) : null;
+        if ($booking) {
+            $target = new ClassSession(['StudentClassID' => $courseId, 'SessionDate' => $sessionDate, 'StartTime' => $startTime]);
+            CancelledLessonCapacity::guard($course, $target, $plan, true);
+        }
         $result = app(ClassSessionMaterializationService::class)->upsertSlot([
             'StudentClassID' => $courseId,
             'SessionDate'    => $sessionDate,
             'StartTime'      => $startTime,
-            'SubjectID'      => StudentClass::where('ID', $courseId)->value('SubjectID') ?: null,
+            'SubjectID'      => $course->SubjectID ?: null,
             'EndTime'        => $endTime,
             'Status'         => 'scheduled',
             'Note'           => 'auto-materialized-from-schedule',
         ]);
         $existing = $result['session'];
-        if (!$result['created'] && in_array($existing->Status, ['cancelled'], true)) {
-            // Re-activate a previously cancelled slot (e.g. reschedule destination that
-            // was cancelled by an earlier operation). Never override 'attended' or 'leave'.
+        $adds = $result['created'];
+        if (!$adds && $existing->Status === 'cancelled') {
+            // A cancellation at this very slot already holds its own place. Reviving it must not take a second one.
+            if ($booking) {
+                LessonNotHeld::flag([$existing]);
+                $adds = !$existing->notHeld;
+            }
             $existing->update(['Status' => 'scheduled', 'EndTime' => $endTime]);
+        }
+        if ($booking && $adds) {
+            ReleasedClassSession::take($course, $existing);
         }
     }
 
@@ -1693,17 +1716,26 @@ class ScheduleController extends Controller
             $schedule->update(['status' => 'cancelled']);
 
             if ($schedule->student_course_id && $schedule->schedule_date && $schedule->start_time) {
-                $session = ClassSession::where('StudentClassID', $schedule->student_course_id)
+                $candidates = ClassSession::where('StudentClassID', $schedule->student_course_id)
                     ->whereDate('SessionDate', $schedule->schedule_date)
                     ->where('StartTime', $schedule->start_time)
-                    ->whereNotIn('Status', ['attended', 'completed', 'late', 'absent', 'leave', 'leave_adjusted'])
-                    ->first();
-
-                if ($session) {
-                    $session->update(['Status' => 'cancelled']);
+                    ->where('Status', 'scheduled')
+                    ->orderBy('id')->lockForUpdate()->limit(2)->get();
+                if ($candidates->count() > 1) {
+                    abort(response()->json(['message' => '同一時間有多堂課，請先核對要取消的堂次。'], 409));
+                }
+                if ($lesson = $candidates->first()) {
+                    $end = ContractSlotParser::normalizeHm((string) $schedule->end_time);
+                    if ($end === null || $end !== ContractSlotParser::normalizeHm((string) $lesson->EndTime)) {
+                        abort(response()->json(['message' => '補課結束時間已變動，請先核對課表再取消。'], 409));
+                    }
+                    $course = StudentClass::query()->whereKey($lesson->StudentClassID)->lockForUpdate()->firstOrFail();
+                    CancelledLessonCapacity::lockPlan($course);
+                    $lesson->update(['Status' => 'cancelled']);
+                    ReleasedClassSession::mark($course, $lesson);
                 }
             }
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         return response()->json(['message' => 'Makeup class cancelled', 'id' => $schedule->id]);
     }

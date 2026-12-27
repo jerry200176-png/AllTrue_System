@@ -70,10 +70,10 @@ final class LessonNotHeldTest extends TestCase
 
     public function test_an_open_count_contract_gets_no_make_up_lesson_and_keeps_its_numbers(): void
     {
-        // The ordinary cancel of the same lesson does add one at the tail, so the comparison below is a real one.
+        // A leave on the same lesson does add one at the tail, so the comparison below is a real one.
         [$ordinary, $past] = $this->runningContract();
         $rows = ClassSession::where('StudentClassID', $ordinary->ID)->count();
-        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'cancelled'])->assertOk();
+        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'leave'])->assertOk();
         $this->assertSame($rows + 1, ClassSession::where('StudentClassID', $ordinary->ID)->count());
 
         // Stored numbers that a recount would change: they must stay exactly as they are.
@@ -121,7 +121,7 @@ final class LessonNotHeldTest extends TestCase
             $this->assertSame($before, $this->planned($planner, $marked), $planner);
             $this->assertSame($extra, $before, $planner);
 
-            // The same row cancelled the ordinary way is owed a lesson again, so the comparison is a real one.
+            // The same row without a mark (cancelled before #6627 and #6686) is owed a lesson again, so the comparison is a real one.
             $this->unmark($last);
             $this->assertSame($extra + 1, $this->planned($planner, $marked), $planner);
         }
@@ -256,7 +256,7 @@ final class LessonNotHeldTest extends TestCase
         $this->restore($again);
         $this->write($again, null);
         $this->assertTrue($this->isMarked($again));
-        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->reject->releaseMark->pluck('id')->all());
     }
 
     /** The preview only lists candidates: a write takes its token and a basis per lesson, and leaves every other row alone. */
@@ -536,7 +536,10 @@ final class LessonNotHeldTest extends TestCase
 
         $want = [$marked->id, $edited->id];
         $this->assertSame($want, array_column(array_values(array_filter($lessons, $this->isMarked(...))), 'id'));
-        $this->assertEqualsCanonicalizing($want, LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
+        // The other cancelled ones are released (#6686): held back as well, under their own mark.
+        [$released, $notHeld] = LessonNotHeld::rowsOf([(int) $course->ID])->partition->releaseMark;
+        $this->assertEqualsCanonicalizing($want, $notHeld->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$ordinary->id, $lookalike->id, $recancelled->id], $released->pluck('id')->all());
     }
 
     /** Cancelling this lesson also cancels its one-off schedule row, and restore does not bring that row back. */
@@ -815,7 +818,7 @@ final class LessonNotHeldTest extends TestCase
         $row = ClassSession::findOrFail($lesson->id);
         LessonNotHeld::flag([$row]);
 
-        return (bool) $row->notHeld;
+        return $row->notHeld && $row->releaseMark === null;
     }
 
     /** The same cancelled row as an ordinary cancel would have left it. */

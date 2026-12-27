@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-26-cancel-only
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: major
+    title: 取消課程後不再自動補排
+    summary: 取消只會取消選取的課。想把課程往後順延，請選「請假」。
+    items:
+      - category: action_required
+        text: 想改時間可用「調課」。課程已取消時，可補排新時段或復原原堂次。
+      - category: fixed
+        text: 已補排而沒有剩餘名額時，系統會擋下復原。請先核對要保留的時段。
+      - category: improved
+        text: 同一團班方案的其他科已在相同時段上課時，復原該時段仍只算一堂。
+    source_refs:
+      - "changelog:2026-12-26:cancel-only"

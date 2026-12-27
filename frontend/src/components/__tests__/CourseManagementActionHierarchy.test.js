@@ -103,6 +103,7 @@ describe('CourseManagement action hierarchy', () => {
     expect(source).toContain('let quickAddCheckController = null;');
     expect(source).toContain('quickAddCheckController?.abort();');
     expect(source).toContain('signal: controller.signal');
+    expect(source).toContain('start_time: form.start_time, duration_minutes: form.duration_minutes >= 30');
     expect(source).toContain("if (error?.name === 'AbortError') return;");
     expect(source).toContain('function closeManualSessionModal()');
     expect(source).toContain('let manualSessionCheckController = null;');
