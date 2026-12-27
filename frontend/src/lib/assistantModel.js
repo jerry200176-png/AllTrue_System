@@ -1,6 +1,6 @@
 import { addDays } from './calendarDateUtils.js';
-import { getSubjectLabel } from './constants.js';
-import { TOKEN, hm, letters, mentionsLesson, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
+import { SUBJECTS, getSubjectLabel } from './constants.js';
+import { SUBJECT, TOKEN, hm, letters, mentionsLesson, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
 
 /**
  * #6468: the second reading. When the rules cannot read a sentence, the server may ask a model (docs/REF_ASSISTANT_MODEL.md),
@@ -60,9 +60,12 @@ function readWords(asked, names, lessons, today) {
   const list = (words) => words.map((studentName) => ({ studentName }));
   const students = takeNames(plain(asked), lessons, GAP);
   const teachers = takeNames(students.rest, list(names.teachers), TEACHER);
-  const subjects = takeNames(teachers.rest, list(names.subjects), GAP);
+  const subjects = takeNames(teachers.rest, list([...names.subjects, ...SUBJECTS.map(({ label }) => label)]), GAP);
   const text = subjects.rest;
   if ([students, teachers, subjects].some(({ found }) => found.length > 1)) return null;
+
+  // A subject or teacher the timetable does not have (英文, 陳老師): the lesson that day may be another one.
+  if (SUBJECT.test(text) || /老師|教師/.test(text.replace(`${TEACHER}老師`, ' '))) return null;
 
   const old = {};
   const moved = {};

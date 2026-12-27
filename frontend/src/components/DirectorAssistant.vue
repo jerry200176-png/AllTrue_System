@@ -148,13 +148,13 @@ async function readBusy(days, teachers) {
 }
 
 /** One sentence the rules do know, from the model's reading, or ''. Whatever goes wrong, the usual answer stands. */
-async function secondReading(asked, { lessons, teachers, branchId, token, today }) {
+async function secondReading(asked, { lessons, teachers, branchId, token, today, current }) {
   if (modelOff || !mayAskModel(asked)) return '';
   try {
     const [guess] = await inTime([(async () => {
       const names = modelNames(lessons, teachers.length ? teachers : await readTeachers(branchId, token));
       const body = await askModel({ token, branchId, sentence: asked, names });
-      if (body?.available === false) modelOff = true;
+      if (body?.available === false && current()) modelOff = true; // another campus may have it
       return body?.available ? proposedSentence(asked, body.result, names, lessons, today) : '';
     })()]);
     return guess;
@@ -206,7 +206,7 @@ async function send(sentence, courseId = null) {
     if (moved()) return;
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
-      const guess = name ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today });
+      const guess = name ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
       if (moved()) return;
       record(Boolean(name), null, lessons);
       return say(...(name ? askWhatFor(name) : answerNotUnderstood(request.answer, guess)));
@@ -216,7 +216,7 @@ async function send(sentence, courseId = null) {
     const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
       : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
     if (!result.ok) {
-      const guess = result.understood || result.choices?.length ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today });
+      const guess = result.understood || result.choices?.length ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
       if (moved()) return;
       record(result.understood === true, null, lessons);
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));

@@ -101,6 +101,8 @@ describe('assistantModel (#6468)', () => {
     ['a subject nobody typed', '王小明下週三找人頂一下', { intent: 'substitute', subject: 0, date: '2026-12-30' }],
     ['the present teacher as the new one', '王小明下週三請林老師休息，找人頂', { intent: 'substitute', teacher: 1, date: '2026-12-30' }],
     ['a teacher who is only mentioned', '陳大文說王小明下週三找人頂', { intent: 'substitute', teacher: 0, date: '2026-12-30' }],
+    ['no word of a subject the timetable does not have', '王小明下週三英文想休息', { intent: 'leave', date: '2026-12-30' }],
+    ['no word of a teacher nobody knows', '王小明下週三陳老師那堂想休息', { intent: 'leave', date: '2026-12-30' }],
     ['a move for a leave', '王小明下週三身體欠佳想請假', { intent: 'substitute', date: '2026-12-30' }],
   ])('offers nothing when the model answers with %s', (_name, asked, fields) => {
     expect(offer(asked, fields)).toBe('');
@@ -149,5 +151,10 @@ describe('assistantModel (#6468)', () => {
   it('is asked about a polite question', () => {
     expect(mayAskModel('王小明禮拜三天氣差想休息')).toBe(true);
     expect(mayAskModel('可不可以幫王小明下週三休息')).toBe(true);
+  });
+
+  it.each(['王小明下週三英文要請假', '王小明下週三英語課要休息', '下週三王小明的作文麻煩陳大文頂一下'])('offers nothing when the subject is not on the timetable: %s', (asked) => {
+    const change = asked.includes('陳大文');
+    expect(propose(asked, { intent: change ? 'substitute' : 'leave', student: 0, teacher: change ? 0 : null, date: '2026-12-30' })).toBe('');
   });
 });

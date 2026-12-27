@@ -381,6 +381,20 @@ describe('DirectorAssistant (#6468)', () => {
     expect(kept.map(([, , body]) => [body.branch_id, body.understood])).toEqual([[3, null]]);
   });
 
+  it('still asks in the next campus when the one before answers late that it is off', async () => {
+    await open();
+    let answer;
+    model = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明下週三感冒要休息');
+    await view.setProps({ branchId: 4 });
+    await flushPromises();
+    answer(reply({ available: false, reason: 'off' }));
+    await flushPromises();
+    model = () => guess();
+    await send('王小明下週三感冒要休息');
+    expect(asked.map(({ branch_id }) => branch_id)).toEqual([3, 4]);
+  });
+
   it('gives up on a lookup that never comes back', async () => {
     await open();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-24T10:00:00+08:00') });
