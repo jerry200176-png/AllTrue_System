@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
-import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, lateBatchMember, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
+import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, kickChecksIfMissing, lateBatchMember, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import './claude-review.test.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -1296,6 +1297,89 @@ const livePR = (o = {}) => ({
   head: { sha: H, repo: { id: 9 } }, labels: [{ name: 'queue' }], changed_files: 1, ...o,
 });
 const liveLabels = (...names) => names.map((name) => ({ name }));
+
+function missingCheckDispatch(isBatch, intercept = () => undefined) {
+  const base = 'b'.repeat(40);
+  const sha = isBatch ? 'c'.repeat(40) : H;
+  const other = 'd'.repeat(40);
+  const headRefName = isBatch ? 'chore/land-queue-batch-1' : 'fix/example';
+  const member = { n: 7, sha: H };
+  const batch = isBatch ? { base, members: [member, { n: 8, sha: other }] } : undefined;
+  const prs = {
+    7: livePR({ author_association: 'MEMBER', head: { ref: headRefName, sha: H, repo: { id: 9 } } }),
+    8: livePR({ head: { sha: other, repo: { id: 9 } }, author_association: 'OWNER' }),
+  };
+  const refs = { main: base, [headRefName]: sha };
+  const posts = [];
+  kickChecksIfMissing(isBatch ? undefined : 7, { sha, headRefName }, batch, {
+    log: () => {},
+    request: (...args) => posts.push(args),
+    filesFor: () => [{ filename: 'backend/database/migrations/change.php', status: 'added' }],
+    read: (path) => {
+      const response = intercept({ path, prs, refs, headRefName });
+      if (response !== undefined) return response;
+      if (path.startsWith('actions/workflows/')) {
+        assert.ok(path.endsWith(`/runs?head_sha=${sha}&per_page=1`));
+        return { total_count: 0, workflow_runs: [] };
+      }
+      if (path.startsWith('pulls/')) return prs[path.slice(6)];
+      const branch = path.slice('git/ref/heads/'.length);
+      return { ref: `refs/heads/${branch}`, object: { sha: refs[branch] } };
+    },
+  });
+  return posts;
+}
+
+test('a workflow lookup can invalidate serial PR intent, head or dispatch ref', () => {
+  for (const change of [
+    ({ prs }) => prs[7].labels = liveLabels('queue', 'hold'),
+    ({ prs }) => prs[7].labels = [],
+    ({ prs }) => prs[7].labels = liveLabels('queue', 'autoland'),
+    ({ prs }) => prs[7].head.sha = 'f'.repeat(40),
+    ({ prs }) => prs[7].head.ref = 'fix/renamed',
+    ({ refs, headRefName }) => refs[headRefName] = 'f'.repeat(40),
+    ({ prs }) => delete prs[7],
+  ]) {
+    assert.deepEqual(missingCheckDispatch(false, (state) => {
+      if (state.path.includes('/ci.yml/runs')) change(state);
+    }), []);
+  }
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.includes('/ci.yml/runs')
+    ? { total_count: 1, workflow_runs: [{ id: 19 }] } : undefined),
+  ['presubmit.yml', 'docs-integrity.yml', 'secret-scan.yml'].map((wf) => [wf, 'fix/example', 7]));
+});
+
+test('every missing batch workflow revalidates all members and both refs', () => {
+  for (const change of [
+    ({ prs }) => prs[8].labels = liveLabels('queue', 'do-not-touch'),
+    ({ prs }) => prs[8].labels = [],
+    ({ prs }) => prs[8].head.sha = 'f'.repeat(40),
+    ({ prs }) => prs[8].author_association = 'CONTRIBUTOR',
+    ({ refs }) => refs.main = 'f'.repeat(40),
+    ({ refs, headRefName }) => delete refs[headRefName],
+  ]) {
+    for (const wf of ['ci.yml', 'presubmit.yml']) {
+      assert.deepEqual(missingCheckDispatch(true, (state) => {
+        if (state.path.includes(`/${wf}/runs`)) change(state);
+      }), wf === 'ci.yml' ? [] : [['ci.yml', 'chore/land-queue-batch-1', undefined]]);
+    }
+  }
+  assert.deepEqual(missingCheckDispatch(true),
+    ['ci.yml', 'presubmit.yml', 'docs-integrity.yml', 'secret-scan.yml', 'codeql.yml']
+      .map((wf) => [wf, 'chore/land-queue-batch-1', undefined]));
+});
+
+test('missing-check dispatch stops on an unknown lookup or ref', () => {
+  for (const incomplete of [null, {}, { total_count: 0 }, { total_count: -1, workflow_runs: [] },
+    { total_count: 0, workflow_runs: [], incomplete_results: true }, { total_count: 0, workflow_runs: [{ id: 1 }] }]) {
+    assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.includes('/ci.yml/runs') ? incomplete : undefined), []);
+  }
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => {
+    if (path.startsWith('git/ref/heads/')) throw new Error('ref unavailable');
+  }), []);
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.startsWith('git/ref/heads/')
+    ? { ref: 'refs/heads/fix/another', object: { sha: H } } : undefined), []);
+});
 
 test('a hold takes precedence over update, conflict, retry, batch and serial merge', () => {
   for (const veto of ['hold', 'HOLD', 'do-not-touch', 'needs-founder', 'status:blocked']) {

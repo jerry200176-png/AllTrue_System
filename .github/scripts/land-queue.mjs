@@ -474,13 +474,44 @@ const CHECK_WORKFLOWS = ['ci.yml', 'presubmit.yml', 'docs-integrity.yml', 'secre
 // Required check "PHPStan Advisory (php)" comes from Security Scan, which takes no pr_number
 // (PRs run it natively), so only batch branches dispatch it.
 const BATCH_ONLY_WORKFLOWS = ['codeql.yml'];
-// n undefined = a batch branch: no PR, so no pr_number (the guard is skipped; Golden skips itself).
-function kickChecksIfMissing(n, pr) {
+// A batch has no pr_number. Its member heads and main base identify the snapshot to test.
+export function kickChecksIfMissing(n, { sha, headRefName }, batch, {
+  read = api, filesFor = apiPages, log = console.log,
+  request = (wf, ref, n) => gh('workflow', 'run', wf, '--repo', REPO, '--ref', ref, ...(n ? ['-f', `pr_number=${n}`] : [])),
+} = {}) {
+  const isBatch = n === undefined;
+  const label = isBatch ? 'batch' : '#' + n;
+  const members = isBatch ? batch?.members : [{ n, sha }];
+  if (!members?.length || !/^[0-9a-f]{40}$/.test(sha ?? '') || typeof headRefName !== 'string' || !headRefName
+      || (isBatch && !/^[0-9a-f]{40}$/.test(batch.base ?? ''))) return;
+  const atHead = (branch, expected) => {
+    const ref = read(`git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
+    return ref?.ref === `refs/heads/${branch}` && ref.object?.sha === expected;
+  };
+  const readMember = (path) => {
+    const member = read(path);
+    if (!isBatch && member?.head?.ref !== headRefName) return null;
+    return isBatch && !TRUSTED_AUTHORS.has(member?.author_association) ? null : member;
+  };
   // Per workflow: any workflow with no run at all on this sha is dispatched (a partial earlier dispatch heals).
-  for (const wf of n ? CHECK_WORKFLOWS : [...CHECK_WORKFLOWS, ...BATCH_ONLY_WORKFLOWS]) {
-    if (api(`actions/workflows/${wf}/runs?head_sha=${pr.sha}&per_page=1`).total_count) continue;
-    console.log(`${n ? '#' + n : 'batch'}: no ${wf} run on ${pr.sha}; dispatching on ${pr.headRefName}`);
-    gh('workflow', 'run', wf, '--repo', REPO, '--ref', pr.headRefName, ...(n ? ['-f', `pr_number=${n}`] : []));
+  for (const wf of isBatch ? [...CHECK_WORKFLOWS, ...BATCH_ONLY_WORKFLOWS] : CHECK_WORKFLOWS) {
+    try {
+      const runs = read(`actions/workflows/${wf}/runs?head_sha=${sha}&per_page=1`);
+      if (!Number.isSafeInteger(runs?.total_count) || runs.total_count < 0
+          || (runs.incomplete_results !== undefined && runs.incomplete_results !== false)
+          || !Array.isArray(runs.workflow_runs) || runs.workflow_runs.length !== Math.min(runs.total_count, 1)) {
+        throw new Error('incomplete workflow run lookup');
+      }
+      if (runs.total_count > 0) continue;
+      // Revalidate after the lookup, even if an earlier workflow was dispatched. GitHub takes a mutable ref.
+      if (!members.every((m) => queueClearance(m.n, m.sha, 'queue', readMember, filesFor))
+          || (isBatch && !atHead('main', batch.base)) || !atHead(headRefName, sha)) {
+        log(`${label}: queue consent or ref changed before ${wf} dispatch on ${sha}`);
+        return;
+      }
+    } catch (e) { log(`${label}: ${wf} dispatch blocked for ${sha}: ${e.message}`); return; }
+    log(`${label}: no ${wf} run on ${sha}; dispatching on ${headRefName}`);
+    request(wf, headRefName, n);
   }
 }
 
@@ -576,7 +607,9 @@ function landBatch(name, base, members) {
 function stepBatch(name, tipSha, queue, required) {
   const { members, base } = readBatch(tipSha);
   const heads = new Map(queue.map((p) => [p.number, load(p.number)]));
-  const current = new Map([...heads].map(([n, h]) => [n, { sha: h.sha, ready: decide(neutral(h), required).action === 'merge' }]));
+  const current = new Map([...heads].map(([n, h]) => [n, {
+    sha: h.sha, ready: TRUSTED_AUTHORS.has(h.authorAssociation) && decide(neutral(h), required).action === 'merge',
+  }]));
   const stale = staleReason(members, base, mainTip(), current);
   if (stale) { console.log(`batch ${name} dropped: ${stale}`); dropBranch(name); return false; }
   const pr = { sha: tipSha, headRefName: name, rollup: rollupFor(tipSha) };
@@ -585,7 +618,7 @@ function stepBatch(name, tipSha, queue, required) {
   console.log(`batch ${name} [${members.map((m) => '#' + m.n).join(' ')}] -> ${v}`);
   if (v === 'red') failBatch(name, members, 'a required check failed or timed out on the combined branch');
   else if (v === 'land') landBatch(name, base, members);
-  else kickChecksIfMissing(undefined, pr);
+  else kickChecksIfMissing(undefined, pr, { members, base });
   return true;
 }
 
@@ -633,15 +666,15 @@ function cutBatch(batch) {
     }
     try {
       const r = JSON.parse(gh('api', '-X', 'POST', `/repos/${REPO}/merges`, '-f', `base=${name}`, '-f', `head=${c.pr.sha}`, '-f', `commit_message=${memberMessage(c.n, c.pr.sha)}`) || 'null');
-      if (r?.sha && r.sha !== tip) { tip = r.sha; included.push(c.n); }
+      if (r?.sha && r.sha !== tip) { tip = r.sha; included.push({ n: c.n, sha: c.pr.sha }); }
     } catch (e) {
       console.log(`#${c.n} left out of batch: ${e.message}`);
       if (/409|conflict/i.test(e.message)) note(c.n, c.pr.sha, 'batch-conflict', `conflicts with other queued PRs in batch ${name}; it stays queued and lands after them or on its own.`);
     }
   }
   if (tip === root) { dropBranch(name); return false; }
-  console.log(`batch ${name} cut from ${base}: ${included.map((n) => '#' + n).join(' ')}`);
-  kickChecksIfMissing(undefined, { sha: tip, headRefName: name, rollup: [] });
+  console.log(`batch ${name} cut from ${base}: ${included.map((m) => '#' + m.n).join(' ')}`);
+  kickChecksIfMissing(undefined, { sha: tip, headRefName: name }, { members: included, base });
   return true;
 }
 
