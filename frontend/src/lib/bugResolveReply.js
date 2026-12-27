@@ -32,13 +32,27 @@ export function resolveOutcomeLabels(serverOutcomes) {
 
 export function buildResolveReplyTemplate(serverOutcomes) {
   if (!validOutcomes(serverOutcomes)) return '';
-  return `已修好並上線：${RESOLVE_REPLY_PLACEHOLDER}。請重新整理頁面後確認；若已正常，請按「${serverOutcomes.confirm}」；若仍有問題，請按「${serverOutcomes.reopen}」並簡述，我們會再追。`;
+  return `已修好並上線。${RESOLVE_REPLY_PLACEHOLDER}。請重新整理後再試一次。正常請按「${serverOutcomes.confirm}」，否則請按「${serverOutcomes.reopen}」。`;
 }
 
 export function missingResolveReplyPhrases(text, serverOutcomes) {
   if (!validOutcomes(serverOutcomes)) return [];
   const body = String(text ?? '');
   return [serverOutcomes.confirm, serverOutcomes.reopen].filter((phrase) => !body.includes(phrase));
+}
+
+// Match BugReportService::RETEST_REQUEST_PATTERN, using the server's outcome labels.
+// Return only the missing text. The editor appends it on request, never sends it.
+export const RESOLVE_RETEST = /(?:請|麻煩您|麻煩你).{0,100}(?:確認|重試|再試|試一次)/u;
+
+export function resolveReplyAddition(text, outcomes) {
+  if (!validOutcomes(outcomes) || !text?.trim() || hasResolveReplyPlaceholder(text)) return '';
+  const missing = missingResolveReplyPhrases(text, outcomes);
+  const parts = [];
+  if (!RESOLVE_RETEST.test(text)) parts.push('請再試一次。');
+  if (missing.includes(outcomes.confirm)) parts.push(`正常請按「${outcomes.confirm}」。`);
+  if (missing.includes(outcomes.reopen)) parts.push(`仍有問題請按「${outcomes.reopen}」。`);
+  return parts.join('');
 }
 
 // Pre-fill only into an empty reply box, and only with phrases the backend sent.

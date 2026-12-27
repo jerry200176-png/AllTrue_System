@@ -79,6 +79,52 @@ async function expectNoOverflowAndReachableControls(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
 
+test.describe('resolve reply preview', () => {
+  for (const width of [360, 1280]) {
+    test(`requires explicit completion and sends once @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page, { ...detail, resolve_reply_outcomes: { confirm: '結果正確', reopen: '仍需處理' } });
+      const posted = [];
+      let release;
+      const held = new Promise((resolve) => { release = () => resolve(null); });
+      await page.route('**/api/v1/bugs/101/comments', async (route) => {
+        posted.push(route.request().postDataJSON());
+        await held;
+        await route.fulfill({ json: { ok: true } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const reply = page.getByRole('textbox', { name: '留言內容' });
+      const send = page.getByRole('button', { name: '送出', exact: true });
+      const complete = page.getByRole('button', { name: '補上驗收說明' });
+      await reply.fill('修正顯示。正常按「結果正確」。');
+      await page.getByLabel('更新狀態', { exact: true }).selectOption('resolved');
+      await expect(send).toBeDisabled();
+      await expect(reply).toHaveAccessibleDescription(/請再試一次.*仍需處理/);
+      await expect(complete).toBeVisible();
+      await expectNoOverflowAndReachableControls(page);
+      await complete.click();
+      const body = '修正顯示。正常按「結果正確」。\n請再試一次。仍有問題請按「仍需處理」。';
+      await expect(reply).toHaveValue(body);
+      await expect(complete).toHaveCount(0);
+      await expect(send).toBeEnabled();
+      expect(posted).toEqual([]);
+      try {
+        await send.evaluate((button) => { button.click(); button.click(); });
+        await expect.poll(() => posted.length).toBe(1);
+        await expect(page.locator('.comment-form button[aria-busy="true"]')).toBeDisabled();
+        await reply.fill('下一則草稿');
+      } finally {
+        release();
+      }
+      await expect(page.locator('.comment-form button[aria-busy="true"]')).toHaveCount(0);
+      await expect(reply).toHaveValue('下一則草稿');
+      expect(posted).toEqual([{ body, is_internal_note: false }]);
+    });
+  }
+});
+
 test.describe('feedback composer in portrait', () => {
   const screenshot = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64',

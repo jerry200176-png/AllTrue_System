@@ -167,6 +167,8 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'issue names another report' => ['source_ref', 'issue_source_ref_untrusted'],
             'issue is a pull request' => ['pull_request', 'issue_source_ref_untrusted'],
             'issue in another repository' => ['foreign_issue', 'github_issue_url_invalid'],
+            'outcomes alone do not request a retest' => ['reply_no_retest', 'reply_missing_retest_request'],
+            'unfilled resolution is never sent' => ['reply_placeholder', 'resolve_reply_placeholder'],
             'reply lacks outcome phrases' => ['reply_phrases', 'reply_missing_outcome_phrases'],
             'reply lacks the issue URL' => ['reply_no_url', 'reply_missing_issue_url'],
             'reply carries a phone number' => ['reply_phone', 'tw_mobile'],
@@ -672,6 +674,8 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'source_ref' => $this->remote['source_ref'] = $bug + 1000,
             'pull_request' => $this->remote['pull_request'] = true,
             'foreign_issue' => $overrides['github_issue_url'] = 'https://github.com/someone/else/issues/' . self::ISSUE,
+            'reply_no_retest' => $overrides['public_reply'] = '修正已上線。正常按「確認已修好」，還有狀況按「問題仍存在」。' . $this->issueUrl(),
+            'reply_placeholder' => $overrides['public_reply'] = $this->reply(BugReportService::RESOLVE_REPLY_PLACEHOLDER),
             'reply_phrases' => $overrides['public_reply'] = '已修好並上線，請再試一次。追蹤：' . $this->issueUrl(),
             'reply_no_url' => $overrides['public_reply'] = '已修好並上線。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。',
             'reply_phone' => $overrides['public_reply'] = $this->reply('有問題請打 0912-345-678。'),
@@ -718,6 +722,7 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'comment' => BugReportComment::create(['bug_report_id' => $bug, 'author_user_id' => $this->reporter, 'body' => '還是不行', 'is_internal_note' => false, 'created_at' => now()]),
             'deployment' => $this->writeManifest($this->unrelated),
             'status' => BugReport::query()->whereKey($bug)->update(['status' => 'closed']),
+            default => self::fail('Unknown fixture change'),
         };
 
         self::assertSame(['ok' => false, 'errors' => [$error], 'bug_id' => $bug], $strategy->execute($plan, ['operation_id' => $id]));
@@ -917,7 +922,7 @@ final class PopInappResolveAfterDeployTest extends TestCase
     {
         $this->app->instance(InappRequesterGuard::class, new class extends InappRequesterGuard {
             public function allows(object $request): bool { return true; }
-            public function attributionUserId(object $request): ?int { return (int) User::query()->where('type', 'S')->value('id'); }
+            public function attributionUserId(object $request): int { return (int) User::query()->where('type', 'S')->value('id'); }
         });
     }
 

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-inapp-retest-preview
+    published_at: "2026-12-27"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 回覆修正時可補上驗收說明
+    summary: 在意見處理中心選「已解決」後，先用一句話寫清楚修正內容。
+    items:
+      - category: improved
+        text: 若還缺重試說明或回覆選項，按「補上驗收說明」加入草稿。核對內容後再按「送出」。
+      - category: fixed
+        text: 留言送出期間會暫停同一則回報的送出按鈕，避免連按重複留言。
+    source_refs:
+      - "changelog:2026-12-27:inapp-retest-preview"

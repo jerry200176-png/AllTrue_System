@@ -1,10 +1,11 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Page from '../../pages/BugReportsPage.vue';
-import { fetchBugDetail, fetchBugReports, reporterVerifyBug } from '../../lib/bugReportsApi';
+import { addBugComment, fetchBugDetail, fetchBugReports, reporterVerifyBug } from '../../lib/bugReportsApi';
 
 vi.mock('../../lib/bugReportsApi', () => ({
   fetchBugReports: vi.fn(async () => ({ data: [] })),
+  addBugComment: vi.fn(),
   fetchBugDetail: vi.fn(),
   reporterVerifyBug: vi.fn(),
   getToken: () => '',
@@ -180,5 +181,98 @@ describe('feedback status selection', () => {
     expect(card.text()).toContain('已解決');
     expect(fetchBugDetail.mock.calls).toEqual([[3], [3]]);
     expect(reporterVerifyBug).not.toHaveBeenCalled();
+  });
+});
+
+async function openForStaff() {
+  const report = { ...feed.data[2], comments: [], resolve_reply_outcomes: { confirm: '確認已修好', reopen: '問題仍存在' } };
+  fetchBugReports.mockResolvedValue(feed);
+  fetchBugDetail.mockImplementation(async id => ({ ...report, id }));
+  page = mount(Page, { props: { branchId: 1, userRole: 'super_admin' } });
+  await flushPromises();
+  await page.get('#report-row-2').trigger('click');
+  await flushPromises();
+}
+const draft = () => page.get('#report-comment-draft');
+const submit = () => page.get('.comment-form button:not(#report-comment-complete)');
+
+describe('staff resolution drafts', () => {
+  it('keeps custom text and adds only the missing retest and outcomes on request', async () => {
+    await openForStaff();
+    const text = '課表已更新。正常時按「確認已修好」。';
+    await draft().setValue(text);
+    await page.get('#report-status-next').setValue('resolved');
+    expect(draft().element.value).toBe(text);
+    expect(submit().element.disabled).toBe(true);
+    await page.get('#report-comment-complete').trigger('click');
+    const result = draft().element.value;
+    expect(result.startsWith(text)).toBe(true);
+    expect(result.split('確認已修好')).toHaveLength(2);
+    expect(result).toContain('問題仍存在');
+    expect(result).toContain('請再試一次');
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submit().trigger('click');
+    await flushPromises();
+    expect(addBugComment.mock.calls).toEqual([[2, result, false]]);
+  });
+
+  it('keeps internal and progress replies separate and refuses an untouched public template', async () => {
+    await openForStaff();
+    await page.get('#report-status-next').setValue('resolved');
+    expect(submit().element.disabled).toBe(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    await draft().setValue('請先查核紀錄。');
+    await page.get('.comment-form input[type="checkbox"]').setValue(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    await submit().trigger('click');
+    await flushPromises();
+    expect(addBugComment.mock.calls).toEqual([[2, '請先查核紀錄。', true]]);
+    await page.get('#report-status-next').setValue('closed');
+    await draft().setValue('已收到。');
+    expect(submit().element.disabled).toBe(false);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+  });
+
+  it('submits once, preserves edits while pending, and allows an explicit retry after rejection', async () => {
+    await openForStaff();
+    let release;
+    addBugComment.mockImplementationOnce(() => new Promise(r => { release = r; }));
+    await draft().setValue('正在核對。');
+    await Promise.all([submit().trigger('click'), submit().trigger('click')]);
+    expect(submit().element.disabled).toBe(true);
+    expect(addBugComment).toHaveBeenCalledTimes(1);
+    await draft().setValue('下一段尚未完成。');
+    release();
+    await flushPromises();
+    expect(draft().element.value).toBe('下一段尚未完成。');
+    addBugComment.mockRejectedValueOnce(new Error('synthetic failure'));
+    await submit().trigger('click');
+    await flushPromises();
+    expect(draft().element.value).toBe('下一段尚未完成。');
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps requests separate across reports and refuses another send on returning to the first', async () => {
+    await openForStaff();
+    let release;
+    addBugComment.mockImplementationOnce(() => new Promise(r => { release = r; }));
+    await draft().setValue('第一張。');
+    await submit().trigger('click');
+    await page.get('#report-row-3').trigger('click');
+    await flushPromises();
+    await draft().setValue('第二張。');
+    expect(submit().element.disabled).toBe(false);
+    await page.get('#report-row-2').trigger('click');
+    await flushPromises();
+    await draft().setValue('回來後的草稿。');
+    expect(submit().element.disabled).toBe(true);
+    release();
+    await flushPromises();
+    expect(draft().element.value).toBe('回來後的草稿。');
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).toHaveBeenCalledTimes(1);
   });
 });

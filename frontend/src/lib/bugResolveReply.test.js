@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   RESOLVE_REPLY_OUTCOMES,
+  RESOLVE_RETEST,
+  resolveReplyAddition,
   RESOLVE_REPLY_PLACEHOLDER,
   buildResolveReplyTemplate,
   hasResolveReplyPlaceholder,
@@ -45,6 +47,22 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(shouldPrefillResolveReply('resolved', '', { confirm: 'x' })).toBe(false);
   });
 
+  it('keeps the retest rule aligned with the server and appends missing instructions just once', () => {
+    const service = readFileSync(resolve(__dirname, '../../../backend/app/Services/BugReportService.php'), 'utf8');
+    expect(service).toContain(`RETEST_REQUEST_PATTERN = '${RESOLVE_RETEST}'`);
+    for (const draft of ['已完成。', '麻煩您再試。', '請重試一次。' + SERVER.reopen, SERVER.confirm + SERVER.reopen]) {
+      const extra = resolveReplyAddition(draft, SERVER);
+      expect(extra).not.toBe('');
+      expect(resolveReplyAddition(draft + extra, SERVER)).toBe('');
+      expect(missingResolveReplyPhrases(draft + extra, SERVER)).toEqual([]);
+      expect(RESOLVE_RETEST.test(draft + extra)).toBe(true);
+    }
+    expect(resolveReplyAddition('   ', SERVER)).toBe('');
+    expect(resolveReplyAddition('已回覆', undefined)).toBe('');
+    expect(resolveReplyAddition(RESOLVE_REPLY_PLACEHOLDER, SERVER)).toBe('');
+    expect(resolveReplyAddition(buildResolveReplyTemplate(SERVER).replace(RESOLVE_REPLY_PLACEHOLDER, '已更新'), SERVER)).toBe('');
+  });
+
   it('reports which outcome a reply is missing', () => {
     expect(missingResolveReplyPhrases(`請按「${SERVER.confirm}」`, SERVER)).toEqual([SERVER.reopen]);
     expect(missingResolveReplyPhrases('', SERVER)).toEqual([SERVER.confirm, SERVER.reopen]);
@@ -71,8 +89,8 @@ describe('resolve reply template (GitHub #3750)', () => {
     // Same text as BugReportService::RESOLVE_REPLY_PLACEHOLDER, which refuses the resolve on the backend.
     const service = readFileSync(resolve(__dirname, '../../../backend/app/Services/BugReportService.php'), 'utf8');
     expect(service).toContain(`RESOLVE_REPLY_PLACEHOLDER = '${RESOLVE_REPLY_PLACEHOLDER}'`);
-    expect(pageSource).toContain(':disabled="!newComment.trim() || replyHasPlaceholder"');
-    expect(pageSource).toContain('if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;');
+    expect(pageSource).toContain(':disabled="!canPostComment"');
+    expect(pageSource).toContain('if (!scope.bug || !canPostComment.value) return;');
     expect(pageSource).toContain('!commentIsInternal.value && hasResolveReplyPlaceholder(newComment.value)');
   });
 
