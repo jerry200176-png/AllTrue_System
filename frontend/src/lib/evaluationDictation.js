@@ -61,8 +61,13 @@ const SPOKEN = [
   ['NextCheck', /^下次(?:上課)?[要會再先]*(?:檢查|驗收)(?!什麼|一下$)(.+)$/],
 ];
 // No lookbehind in these patterns: Safari before 16.4 cannot parse it and the page would not load.
+const NEXT = '下(?:次|個?(?:[週周]|禮拜|星期))[一二三四五六日天]?[要會]?';
+// 「…下星期考…」 in the middle of a clause: the one place where a clause without a pause may be split.
+const EXAM = new RegExp(`${NEXT}[週小]?考`);
+// Joined words around that place mean it is not a new phrase (教了加法準備下星期考…, 下星期考的範圍).
+const JOINED = /考|(?:為了|準備|如果|要是|以便|[下等到給在跟和或是說有的])$/;
 // A second phrase or person inside the captured text: two things were said without a pause, so do not pick one.
-const MIXED = /教了|上了|講到|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|下[週周]考|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/;
+const MIXED = new RegExp(`${NEXT}(?:[週小]?考|$)|${/[教上講][了到]|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/.source}`);
 const CLAUSE_END = /[，。、；;,!！?？\r\n]/;
 
 // A "not" and the words that soften it.
@@ -109,10 +114,7 @@ function readClause(clause) {
 // A pause right after 「不太」「沒有很」: the next clause is what it negates, so neither is read as a phrase of its own.
 const ENDS_WITH_NOT = new RegExp(`${SOFT_NOT}[\\s，。、；;,!！?？]*$`);
 
-function spokenAt(text, i) {
-  if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
-  let end = i + 1;
-  while (end < text.length && (text[end] === '、' || !CLAUSE_END.test(text[end])) && !labelAt(text, end)) end++;
+function readList(text, i, end) {
   // 「、」 usually lists things inside one phrase (加法、減法), unless a later item is a phrase of its own.
   const items = text.slice(i, end).split('、');
   for (let n = Math.min(items.length, 20); n > 0; n--) { // 20: a pasted endless list must not freeze the page
@@ -123,6 +125,24 @@ function spokenAt(text, i) {
     }
   }
   return null;
+}
+
+// 「教了加法下星期考第二章」: split before the exam only when both halves read on their own, else the teacher decides.
+function splitBeforeExam(text, i, end) {
+  const cut = i + 1 + text.slice(i + 1, end).search(EXAM);
+  if (cut === i) return null;
+  const said = text.slice(i, cut).trimEnd();
+  const read = ENDS_WITH_NOT.test(said) ? null : readClause(said);
+  const exam = readList(text, cut, end);
+  if (!read || JOINED.test(read.value) || exam?.field !== 'NextWeekTestScope' || read.field === exam.field || exam.value.includes('的')) return null;
+  return { ...read, start: i, end: i + said.length, split: true };
+}
+
+function spokenAt(text, i) {
+  if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
+  let end = i + 1;
+  while (end < text.length && (text[end] === '、' || !CLAUSE_END.test(text[end])) && !labelAt(text, end)) end++;
+  return splitBeforeExam(text, i, end) ?? readList(text, i, end);
 }
 
 function findCues(text) {
@@ -146,7 +166,7 @@ function findCues(text) {
     if (hit) {
       hits.push(hit);
       i = hit.end - 1;
-      clauseStart = false;
+      clauseStart = Boolean(hit.split);
     } else {
       clauseStart = CLAUSE_END.test(text[i]) || (clauseStart && /\s/.test(text[i]));
     }

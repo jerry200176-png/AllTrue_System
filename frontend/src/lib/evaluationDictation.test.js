@@ -95,6 +95,13 @@ const casual = [
   ['分配律不熟，很專心', { StuckPoints: '分配律不熟', Performance: 'good' }, ''],
   ['下次考是非題', { NextWeekTestScope: '是非題' }, ''],
   ['上課狀況很專心，他今天有點累，多練三題', { Performance: 'good', Remedy: '多練三題' }, '他今天有點累'],
+  // No pause before the exam: split there when both halves are clear on their own.
+  ['今天教了加法下星期考第二章', { Progress: '加法', NextWeekTestScope: '第二章' }, ''],
+  ['回家寫第三頁下禮拜考第二章', { NextHomework: '第三頁', NextWeekTestScope: '第二章' }, ''],
+  ['今天教了加法、減法 下週要考第二章、第三章，很專心', { Progress: '加法、減法', NextWeekTestScope: '第二章、第三章', Performance: 'good' }, ''],
+  ['作業有寫完下次考第二章', { HomeworkStatus: 'completed', NextWeekTestScope: '第二章' }, ''],
+  ['評語 教了加法下星期考第二章', { Comment: '教了加法下星期考第二章' }, ''],
+  ['今天教了加法下星期考試範圍第二章', { NextWeekTestScope: '第二章' }, '今天教了加法下星期'],
 ];
 for (const [said, fields, unmatched] of casual) {
   assert.deepEqual(splitDictation(said), { fields, unmatched }, said);
@@ -104,6 +111,10 @@ for (const [said, fields, unmatched] of casual) {
 for (const said of [
   '今天上課有點吵', '沒有分心', '不太專心', '他不太會', '不太會分心', '沒帶', '作業有帶', '段考考了85分', '上次考了60分',
   '下次考試會進步', '下次考90分', '下次考慮換班', '下次考試加油', '下次考試是取消了', '下次考試是延期了', '作業是非題第三題', '下次檢查一下', '都不熟', '今天他還是不太會', '之前分配律不熟', '分配律沒有不熟', '教了三次還是不懂', '回家寫得很亂',
+  // No pause, and not clear where to split.
+  '今天教了加法下星期三考第二章', '今天教了加法下下星期考第二章', '今天教了加法準備下星期考第二章', '今天教了加法不是下星期考第二章',
+  '今天教了加法下星期考的範圍', '今天教了一些下星期考第二章的題目', '今天教了加法明天考第一章下星期考第二章', '今天教了加法下星期考',
+  '今天教了加法下星期考第二章分配律不太會', '今天教了加法回家寫第三頁下星期考第二章', '下星期考第二章下禮拜考第三章', '回家寫第三頁今天教到加法',
   '今天教了多項式但是分配律不太會', '今天教了多項式乘法他分配律不太會回家寫講義第3頁',
 ]) {
   assert.deepEqual(splitDictation(said), { fields: {}, unmatched: said }, said);
