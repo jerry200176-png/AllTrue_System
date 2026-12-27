@@ -111,6 +111,27 @@ class LineParentMessageLogTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /** #6440: a parent is told how long messages are kept, and only by a campus that keeps them. */
+    public function test_the_greeting_says_how_long_messages_are_kept_only_where_they_are(): void
+    {
+        $follow = ['type' => 'follow', 'source' => ['type' => 'user', 'userId' => $this->parent]];
+        $notice = '您在這裡傳的文字訊息，分校會保存 90 天，之後自動刪除。';
+        $sent = fn (int $at): string => json_encode(Http::recorded()[$at][0]->data(), JSON_UNESCAPED_UNICODE);
+
+        $this->deliver($this->campus, $follow);
+        $this->assertStringContainsString($notice, $sent(0));
+        $this->child($this->campus);
+        $this->deliver($this->campus, $follow); // 歡迎回來
+        $this->assertStringContainsString('歡迎回來', $sent(1));
+        $this->assertStringContainsString($notice, $sent(1));
+
+        $this->deliver($this->campus(), $follow);
+        $this->assertStringContainsString('請輸入「綁定', $sent(2));
+        $this->assertStringNotContainsString('保存', $sent(2));
+        Http::assertSentCount(3);
+        $this->assertSame(0, LineParentMessage::count());
+    }
+
     public function test_a_redelivered_event_is_kept_once(): void
     {
         $event = $this->event('還剩幾堂');
