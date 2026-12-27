@@ -11,6 +11,7 @@ use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsMcpClient;
 use Tests\TestCase;
 
@@ -962,6 +963,36 @@ class McpConnectorTest extends TestCase
             'REF_927 共用方案還剩37堂卻排不進另一科', '共用方案還剩37堂卻排不進另一科，單號39471'] as $query) {
             $this->assertSame([], $ask($query));
         }
+    }
+
+    public static function remainingLessonQuestions(): array
+    {
+        return [
+            ['怎麼找還剩幾堂就快上完的學生', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['合約還有幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['單科剩幾堂可以轉給另一科', ['一科買的堂數可以給另一科用嗎？']],
+            ['提醒要續課但另一份合約還有幾堂，為什麼', ['提醒要續課，但同科目還有剩堂，為什麼？']],
+            ['家長端會不會顯示還剩幾堂', ['家長端看得到孩子上了幾堂、哪幾天嗎？']],
+            ['小明的剩餘堂數多少', [null]],
+            ['共用方案剩餘堂數是多少', [null]],
+            ['英文還有8堂，可是數學不能再排', ['一科買的堂數可以給另一科用嗎？']],
+            ['國文剩3堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['另一科剩7堂，轉分校不能轉', [null, '學生跨分校調課、補課被擋，怎麼辦？']],
+            ['數學還有3堂，數學怎麼不能再排', [null, '明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['自然剩7堂，理化排不進去', [null, '明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文還有8堂，數學不能再排，單號123456', [null]],
+            ['月結學生還有3堂排不進去', [null, '月結課程排課只剩一個入口']],
+            ['剩5堂不能轉分校', [null, '學生跨分校調課、補課被擋，怎麼辦？']],
+            ['學生還有8堂不能再排，因為超排了', [null, '「超排」是什麼？怎麼處理？']],
+        ];
+    }
+
+    #[DataProvider('remainingLessonQuestions')]
+    public function test_remaining_lesson_questions_return_relevant_help_or_abstain(string $query, array $titles): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $results = $this->tool($director, 'search_help', ['query' => $query, 'limit' => 1])['results'];
+        $this->assertContains($results[0]['title'] ?? null, $titles, $query);
     }
 
     public function test_search_help_keeps_spaced_chinese_questions_together_without_changing_keyword_search(): void

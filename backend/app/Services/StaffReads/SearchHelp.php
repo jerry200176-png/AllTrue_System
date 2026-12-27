@@ -2,6 +2,7 @@
 
 namespace App\Services\StaffReads;
 
+use App\Services\TeacherScopeService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -50,9 +51,9 @@ final class SearchHelp implements ReadOperation
 
     private static function requiresLiveAccess(string $query): bool
     {
-        // Looking for a screen that displays a balance is a documented operation.
-        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:堂數)?(?:是|有)?(?:多少|幾)堂/u', $query);
-        if ($balance && !preg_match('/(?:哪裡|在哪|如何|怎麼|可以)(?:看|查)|看得到/u', $query)) {
+        // A quantity can be the requested answer or context for a documented procedure.
+        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:的?堂數(?:是|有|為)?(?:多少|幾)|(?:是|有)?(?:多少|幾)堂)/u', $query);
+        if ($balance && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $query)) {
             return true;
         }
 
@@ -101,13 +102,13 @@ final class SearchHelp implements ReadOperation
         }
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
-        // In a scheduling problem a stated remaining lesson count is context. Leave codes,
-        // prices, dates, and numbers in other contexts subject to the usual literal check.
-        $literalText = $question;
-        if (preg_match('/(?:排|轉)不(?:進|了|過)|(?:不能|無法)(?:再|繼續)?(?:排|轉)/u', $question)) {
-            $literalText = preg_replace('/((?:還有|剩下|還剩|剩餘|剩)\h*)[1-9][0-9]{0,2}\h*(?=堂)/u', '$1', $question);
+        // Keep a stated balance with its unit, so e.g. a class size cannot match a lesson count.
+        preg_match_all('/(?:還有|剩下|還剩|剩餘|剩)\h*[1-9][0-9]{0,2}\h*堂|[a-z0-9_]+/u', $question, $literal);
+        $required = $literal[0];
+        if ($required && self::isSubjectSchedulingProblem($question)) {
+            // The transfer procedure applies regardless of the remaining balance.
+            $required = array_filter($required, static fn (string $term): bool => !str_ends_with($term, '堂'));
         }
-        preg_match_all('/[a-z0-9_]+/', $literalText, $literal);
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
@@ -116,13 +117,35 @@ final class SearchHelp implements ReadOperation
             $text = self::searchText($card, 300);
             $has = static fn (string $s): bool => str_contains($text, $s);
             $matches = count(array_filter($terms, $has));
-            if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($literal[0], $has)) !== count($literal[0])) {
+            if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($required, $has)) !== count($required)) {
                 continue;
             }
             $hits[] = [$matches + count(array_filter($long, $has)), $card];
         }
 
         return $hits;
+    }
+
+    private static function isSubjectSchedulingProblem(string $question): bool
+    {
+        $blocked = '(?:排|轉)不(?:進|了|過)|(?:不能|無法)(?:再|繼續)?(?:排|轉)';
+        if (!preg_match('/(?:'.$blocked.')/u', $question)
+            || preg_match('/轉(?:到|去)?(?:分校|校區)|跨校/u', $question)) {
+            return false;
+        }
+        if (preg_match('/跨科|轉科|換科|(?:另一(?:個|門)?|別的?|其他)科|轉移科目/u', $question)) {
+            return true;
+        }
+
+        // A pair of course names can express the same request without the word "transfer".
+        // Guess neither the meaning of unfamiliar labels nor whether a balance is available.
+        if (!preg_match('/(\p{sc=Han}{2})課?(?:還有|剩下|還剩|剩餘|剩)\h*[1-9][0-9]{0,2}\h*堂.{0,10}?(\p{sc=Han}{2})課?(?:怎麼|卻)?(?:'.$blocked.')/u', $question, $names)) {
+            return false;
+        }
+
+        return TeacherScopeService::subjectNameAliases($names[1]) !== []
+            && TeacherScopeService::subjectNameAliases($names[2]) !== []
+            && TeacherScopeService::normalizeSubjectName($names[1]) !== TeacherScopeService::normalizeSubjectName($names[2]);
     }
 
     /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */
