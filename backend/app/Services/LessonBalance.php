@@ -137,6 +137,21 @@ final class LessonBalance
     }
 
     /**
+     * The course's own locked counts for a transactional correction, never
+     * the plan total. An unknown counter cannot authorize a return or undo.
+     * @return array{used:int,remaining:int}|null
+     */
+    public static function lockedContractCounts(int $courseId): ?array
+    {
+        $row = self::stored([$courseId], [])['StudentClass'][$courseId] ?? null;
+        if (!isset($row['UsedSessions'], $row['RemainingSessions'])) {
+            return null;
+        }
+
+        return ['used' => (int) $row['UsedSessions'], 'remaining' => (int) $row['RemainingSessions']];
+    }
+
+    /**
      * The counters exactly as stored, for an undo that must return the very numbers (#6665); not for showing. Locking reads.
      *
      * @param array<int|string> $studentClassIds
