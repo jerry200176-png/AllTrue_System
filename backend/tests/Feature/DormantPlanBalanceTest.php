@@ -1,0 +1,180 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Campus;
+use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Services\BusinessDigestService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class DormantPlanBalanceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Campus $campus;
+    private Student $student;
+    private BusinessDigestService $digest;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->campus = Campus::factory()->create();
+        $this->student = $this->newStudent();
+        $this->digest = app(BusinessDigestService::class);
+    }
+
+    public function test_the_card_and_the_total_use_the_ledger_once_even_if_both_members_look_empty(): void
+    {
+        [$plan, $math, $english] = $this->sharedPlan(8, 5, 0);
+        $math->forceFill(['Rate' => 750])->save();
+        $english->forceFill(['Rate' => 900])->save();
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
+        $this->assertSame(1500, $m['retention']['dormant_prepaid_recoverable_ntd']);
+        $this->assertSame(0, $m['retention']['reenroll_candidates']);
+        $card = collect($m['decision_center']['decisions'])->firstWhere('key', 'dormant_hold');
+        $this->assertCount(1, $card['people']);
+        $this->assertSame((int) $math->ID, $card['people'][0]['student_class_id']);
+        $this->assertSame(3, $card['people'][0]['remaining_sessions']);
+        $this->assertSame(1500, $card['people'][0]['approx_amount']);
+        $this->assertSame($card['people'], $this->digest->dormantPeople($this->campus->id));
+        $this->assertSame(8, (int) $plan->fresh()->remaining_sessions);
+        $this->assertSame(0, (int) $math->fresh()->RemainingSessions);
+    }
+
+    public function test_an_exhausted_plan_with_stale_positive_members_has_no_dormant_row(): void
+    {
+        $this->sharedPlan(4, 4, 4);
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(0, $m['retention']['dormant_prepaid_students']);
+        $this->assertSame(0, $m['retention']['dormant_prepaid_recoverable_ntd']);
+        $this->assertSame(1, $m['retention']['reenroll_candidates']);
+        $this->assertSame([], $this->digest->dormantPeople($this->campus->id));
+    }
+
+    public function test_unknown_is_not_exhaustion_and_a_monthly_course_still_blocks_reenrollment(): void
+    {
+        $course = $this->course(['RemainingSessions' => null]);
+        $read = fn () => $this->digest->metrics($this->campus->id, false)['retention'];
+        $m = $read();
+        $this->assertSame(1, $m['no_upcoming_students']);
+        $this->assertSame(0, $m['dormant_prepaid_students']);
+        $this->assertSame(0, $m['reenroll_candidates']);
+        $course->forceFill(['RemainingSessions' => 0])->save();
+        $this->assertSame(1, $read()['reenroll_candidates']);
+        $this->course(['ScheduleMode' => 'date', 'RemainingSessions' => 8]);
+        $this->assertSame(0, $read()['reenroll_candidates']);
+    }
+
+    public function test_each_plan_and_single_counts_once_before_limiting_the_list(): void
+    {
+        $this->sharedPlan(5, 4, 12);
+        [, $largest] = $this->sharedPlan(8, 1, 0);
+        $this->course(['RemainingSessions' => 2]);
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
+        $this->assertSame(5000, $m['retention']['dormant_prepaid_recoverable_ntd']);
+        $all = $this->digest->dormantPeople($this->campus->id);
+        $this->assertSame([7, 2, 1], array_column($all, 'remaining_sessions'));
+        $one = $this->digest->dormantPeople($this->campus->id, 1);
+        $this->assertSame([(int) $largest->ID], array_column($one, 'student_class_id'));
+    }
+
+    public function test_no_per_lesson_estimate_for_an_unpriced_plan_or_a_stopped_plan(): void
+    {
+        [$plan] = $this->sharedPlan(6, 5, 2);
+        $plan->forceFill(['rate_unit' => 'hour'])->save();
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
+        $this->assertNull($m['retention']['dormant_prepaid_recoverable_ntd']);
+        $this->assertNull($this->digest->dormantPeople($this->campus->id)[0]['approx_amount']);
+        $plan->forceFill(['stop' => true])->save();
+        $this->assertSame([], $this->digest->dormantPeople($this->campus->id));
+        $this->assertSame(0, $this->digest->metrics($this->campus->id, false)['retention']['reenroll_candidates']);
+    }
+
+    public function test_an_upcoming_lesson_on_another_course_covers_the_student_through_day_fourteen(): void
+    {
+        $this->sharedPlan(5, 1, 0);
+        $other = $this->course(['ScheduleMode' => 'date']);
+        DB::table('ClassSession')->insert([
+            'StudentClassID' => $other->ID, 'SessionDate' => now()->addDays(14)->toDateString(),
+            'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'scheduled',
+        ]);
+        $this->assertSame(0, $this->digest->metrics($this->campus->id, false)['retention']['no_upcoming_students']);
+        DB::table('ClassSession')->where('StudentClassID', $other->ID)->update(['Status' => 'cancelled']);
+        $this->assertCount(1, $this->digest->dormantPeople($this->campus->id));
+    }
+
+    public function test_wrong_owner_and_other_campus_never_supply_a_plan_balance_or_rate(): void
+    {
+        [$plan] = $this->sharedPlan(5, 1, 0);
+        $other = $this->newStudent();
+        $this->course(['StudentID' => $other->id, 'PackageID' => $plan->id, 'RemainingSessions' => 1, 'Rate' => 350]);
+        $elsewhere = Campus::factory()->create();
+        $this->student->forceFill(['CampusID' => $elsewhere->id])->save();
+        $list = $this->digest->dormantPeople($this->campus->id);
+        $this->assertSame([(int) $other->id], array_column($list, 'student_id'));
+        $this->assertSame([350], array_column($list, 'approx_amount'));
+        $this->assertSame([], $this->digest->dormantPeople($elsewhere->id));
+    }
+
+    public function test_ledger_is_batched_and_campus_is_rechecked_after_reading_it(): void
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $this->sharedPlan(5, 2, 1);
+        }
+        $elsewhere = Campus::factory()->create();
+        $reads = 0;
+        DB::listen(function ($query) use (&$reads, $elsewhere): void {
+            if (str_contains($query->sql, 'package_session_ledger') && ++$reads === 1) {
+                DB::table('Student')->where('id', $this->student->id)->update(['CampusID' => $elsewhere->id]);
+            }
+        });
+        $this->assertSame([], $this->digest->dormantPeople($this->campus->id));
+        $this->assertSame(1, $reads);
+    }
+
+    /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
+    private function sharedPlan(int $total, int $debits, int $stored): array
+    {
+        $plan = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '數英共用方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => $total, 'remaining_sessions' => $total,
+            'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $math = $this->course(['PackageID' => $plan->id, 'SubjectID' => 1, 'SessionCount' => $total, 'RemainingSessions' => $stored]);
+        $english = $this->course(['PackageID' => $plan->id, 'SubjectID' => 2, 'SessionCount' => $total, 'RemainingSessions' => $stored]);
+        $this->debit($math, intdiv($debits, 2));
+        $this->debit($english, $debits - intdiv($debits, 2));
+
+        return [$plan, $math, $english];
+    }
+
+    private function debit(StudentClass $member, int $lessons): void
+    {
+        for ($i = 0; $i < $lessons; $i++) {
+            PackageSessionLedger::create(['package_id' => $member->PackageID, 'student_class_id' => $member->ID, 'delta' => -1, 'reason' => 'attendance']);
+        }
+    }
+
+    private function newStudent(): Student
+    {
+        return Student::create(['name' => '測試學生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+    }
+
+    /** @param array<string, mixed> $overrides */
+    private function course(array $overrides): StudentClass
+    {
+        return StudentClass::create($overrides + [
+            'StudentID' => $this->student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1, 'by1' => 1, 'Period' => 1,
+            'StartDate' => now()->subMonth()->toDateString(), 'TotalHours' => 8, 'Charge' => 500, 'Pay' => 0, 'Paid' => 1, 'Rate' => 500,
+            'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 60, 'UsedSessions' => 0, 'ClassType' => 'one_on_one',
+        ]);
+    }
+}
