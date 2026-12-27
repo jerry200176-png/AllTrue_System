@@ -80,10 +80,13 @@ final class LearningRecordFeedbackScope
                         ), sc.ID)')
                             ->orWhereNotExists(function ($owner) {
                                 $owner->selectRaw('1')->from('StudentClass as source_course')
+                                    ->join('StudentClass as target_course', 'target_course.ID', '=', 'step.new_student_class_id')
                                     ->whereColumn('source_course.ID', 'step.old_student_class_id')
                                     ->whereColumn('source_course.StudentID', 'sc.StudentID')
                                     ->whereColumn('source_course.SubjectID', 'sc.SubjectID')
-                                    ->whereColumn('source_course.TeacherID', 'sc.TeacherID')
+                                    // A substitute may have written the assessment on another teacher's contract.
+                                    // The reassigner locks each destination to that assessment's author.
+                                    ->whereColumn('target_course.TeacherID', 'lr.TeacherID')
                                     ->whereRaw(StudentClass::teachingCampusSql('source_course').' = '.StudentClass::teachingCampusSql('sc'));
                             });
                     });

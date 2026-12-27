@@ -279,6 +279,35 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public function test_substitutes_feedback_follows_the_lesson_only_to_the_assessment_authors_contract(): void
+    {
+        $record = $this->record();
+        $contractTeacher = $this->user('T');
+        DB::table('StudentClass')->where('ID', $record['course_id'])->update(['TeacherID' => $contractTeacher->id]);
+        $parent = $this->bearer($this->parentToken($record['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$record['campus_id']]));
+        $url = $this->parentUrl($record);
+        $id = $this->putJson($url, ['content' => '請代課老師指導'], $parent)->assertOk()->json('feedback.id');
+        $move = "/api/v1/class-sessions/{$record['session_id']}/reassign-contract";
+
+        $wrong = $this->course($record['student_id'], $contractTeacher->id);
+        $this->postJson($move, ['new_student_class_id' => $wrong, 'reason' => '改掛原約老師'], $director)
+            ->assertStatus(409)->assertJsonPath('code', 'approved_assessment_teacher_locked');
+        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $record['session_id']]);
+
+        $target = $this->course($record['student_id'], $record['teacher_id']);
+        $this->postJson($move, ['new_student_class_id' => $target, 'reason' => '改掛實授老師'], $director)->assertOk();
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
+            ->assertJsonPath('feedback.content', '請代課老師指導');
+        $this->postJson($url.'/reply', ['content' => '改掛後追問'], $parent)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '改掛後追問']);
+        $author = $this->bearer($this->staffToken($record['teacher'], [$record['campus_id']]));
+        $original = $this->bearer($this->staffToken($contractTeacher, [$record['campus_id']]));
+        $this->getJson('/api/v1/me/unread-feedback-count', $author)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/me/unread-feedback-count', $original)->assertOk()->assertJsonPath('count', 0);
+        $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies", $original)->assertForbidden();
+    }
+
     public function test_contract_mismatch_requires_an_unbroken_history_for_this_students_lesson(): void
     {
         $record = $this->record();
@@ -307,20 +336,29 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $this->getJson($url, $parent)->assertOk();
         $source = DB::table('StudentClass')->where('ID', $record['course_id']);
         foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2,
-            'TeacherID' => $other['teacher_id'], 'teaching_campus_id' => $other['campus_id']] as $column => $different) {
+            'teaching_campus_id' => $other['campus_id']] as $column => $different) {
             $original = $source->value($column);
             $source->update([$column => $different]);
             $denied();
             $source->update([$column => $original]);
         }
 
+        $destination = DB::table('StudentClass')->where('ID', $target);
+        $destination->update(['TeacherID' => $other['teacher_id']]);
+        $denied();
+        $destination->update(['TeacherID' => $record['teacher_id']]);
+
         // Both ends appear in the log, but there is no recorded path between them.
         $intermediate = $this->course($record['student_id'], $record['teacher_id']);
         $move->update(['new_student_class_id' => $intermediate]);
-        DB::table('class_session_reassignments')->insert([
+        $nextMove = DB::table('class_session_reassignments')->insertGetId([
             'class_session_id' => $record['session_id'], 'old_student_class_id' => $this->course($record['student_id'], $record['teacher_id']),
             'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
         ]);
+        $denied();
+        DB::table('class_session_reassignments')->where('id', $nextMove)->update(['old_student_class_id' => $intermediate]);
+        $this->getJson($url, $parent)->assertOk();
+        DB::table('StudentClass')->where('ID', $intermediate)->update(['TeacherID' => $other['teacher_id']]);
         $denied();
         $this->assertDatabaseCount('learning_record_feedback_replies', 0);
     }
