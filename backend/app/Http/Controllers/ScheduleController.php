@@ -148,7 +148,7 @@ class ScheduleController extends Controller
     /** #3738: the per-student write lock shared with the forced renewal, so slot checks and bookings serialize. */
     private static function lockStudentForWrite(int $studentId): void
     {
-        DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
+        CancelledLessonCapacity::lockStudentForWrite($studentId);
     }
 
     private static function scheduleCourse(int $courseId, bool $lock = false): ?object
@@ -1735,7 +1735,7 @@ class ScheduleController extends Controller
                     ReleasedClassSession::mark($course, $lesson);
                 }
             }
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         return response()->json(['message' => 'Makeup class cancelled', 'id' => $schedule->id]);
     }

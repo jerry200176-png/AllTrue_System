@@ -2,15 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
-use App\Models\User;
-use App\Models\UserCampus;
 use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,30 +18,8 @@ use Tests\TestCase;
 /** #6686. Restoring a cancelled lesson cannot book the last place a second time. */
 final class CancelledLessonCapacityTest extends TestCase
 {
+    use \Tests\Support\CancelledLessonFixtures;
     use RefreshDatabase;
-
-    private Campus $campus;
-    private Student $student;
-    private User $teacher;
-    private string $director;
-    private string $teacherToken;
-    private User $operator;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei')); // Friday
-        $this->campus = Campus::factory()->create();
-        $this->student = Student::create(['name' => '合成學生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
-        [$this->operator, $this->director] = $this->user('A');
-        [$this->teacher, $this->teacherToken] = $this->user('T');
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        parent::tearDown();
-    }
 
     public function test_a_replacement_fills_the_last_place_and_a_refused_restore_can_be_retried(): void
     {
@@ -282,11 +257,7 @@ final class CancelledLessonCapacityTest extends TestCase
         [$course, $first, $second] = $this->weekly(3);
         $this->cancel($first)->assertOk();
         $this->cancel($second)->assertOk();
-        $sign = \App\Models\StudentSignIn::create([
-            'StudentID' => $course->StudentID, 'SignInDT' => '2026-12-24 15:00:00', 'Status' => 'present',
-            'Memo' => 'self_study', 'CampusID' => $this->campus->id, 'PersonType' => 'student',
-            'SessionDeducted' => false, 'MDT' => now(),
-        ]);
+        $sign = $this->studySign((int) $course->StudentID);
         $url = '/api/v1/attendance/'.$sign->id.'/convert-to-attended';
         $this->http()->postJson($url, ['student_class_id' => $course->ID])->assertOk();
         $this->assertSame([$second->id], $this->held($course));
@@ -353,9 +324,47 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame([$second->id], $this->held($course));
         $this->assertSame(['01-05', '01-15'], $this->planned($course));
     }
-    private function cancel(ClassSession $lesson): TestResponse
+
+    public function test_converting_a_study_sign_cannot_spend_a_cancelled_lesson_at_the_same_time(): void
     {
-        return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled']);
+        $course = $this->course(['SessionCount' => 2, 'RemainingSessions' => 2]);
+        $lesson = $this->lesson($course, '2026-12-24');
+        $lesson->update(['StartTime' => '15:00:00', 'EndTime' => '16:00:00']);
+        $this->seedCancellation($lesson);
+        $sign = $this->studySign((int) $course->StudentID);
+        $this->http()->postJson("/api/v1/attendance/{$sign->id}/convert-to-attended", ['student_class_id' => $course->ID])
+            ->assertConflict();
+        $this->assertSame('cancelled', $lesson->refresh()->Status);
+        $this->assertSame('self_study', $sign->refresh()->Memo);
+        $this->assertFalse((bool) $sign->SessionDeducted);
+        $this->assertSame(2, (int) $course->refresh()->RemainingSessions);
+    }
+
+    public function test_a_conversion_does_not_guess_between_two_planned_lessons_on_the_day(): void
+    {
+        $course = $this->course(['SessionCount' => 2, 'RemainingSessions' => 2]);
+        $first = $this->lesson($course, '2026-12-24');
+        $first->update(['StartTime' => '10:00:00', 'EndTime' => '11:00:00']);
+        $second = $this->lesson($course, '2026-12-24');
+        $sign = $this->studySign((int) $course->StudentID);
+        $this->http()->postJson("/api/v1/attendance/{$sign->id}/convert-to-attended", ['student_class_id' => $course->ID])
+            ->assertConflict();
+        $this->assertSame('scheduled', $first->refresh()->Status);
+        $this->assertSame('scheduled', $second->refresh()->Status);
+        $this->assertSame('self_study', $sign->refresh()->Memo);
+        $this->assertSame(2, (int) $course->refresh()->RemainingSessions);
+    }
+
+    public function test_conversion_must_hold_the_actual_owner_of_the_study_sign(): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $other = Student::create(['name' => '其他合成學生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $sign = $this->studySign((int) $other->id);
+        $this->http()->postJson("/api/v1/attendance/{$sign->id}/convert-to-attended", ['student_class_id' => $course->ID])->assertStatus(422);
+        $this->assertSame('self_study', $sign->refresh()->Memo);
+        $this->assertFalse((bool) $sign->SessionDeducted);
+        $this->assertSame(1, (int) $course->refresh()->RemainingSessions);
+        $this->assertFalse(ClassSession::where('StudentClassID', $course->ID)->exists());
     }
 
     /**
@@ -410,12 +419,6 @@ final class CancelledLessonCapacityTest extends TestCase
         ]);
     }
 
-    private function book(StudentClass $course, string $date): void
-    {
-        $this->http()->postJson("/api/v1/student-classes/{$course->ID}/add-session", ['session_date' => $date, 'start_time' => '20:00', 'duration_minutes' => 60])
-            ->assertSuccessful();
-    }
-
     /** @return array{0: CoursePackage, 1: list<StudentClass>, 2: array<string, list<ClassSession>>} two subjects, together on four Fridays */
     private function groupPlan(int $total): array
     {
@@ -436,11 +439,6 @@ final class CancelledLessonCapacityTest extends TestCase
         return [$plan, $members, $rows];
     }
 
-    private function http(?string $token = null): static
-    {
-        return $this->flushHeaders()->withToken($token ?? $this->director);
-    }
-
     /** @return list<string> the scheduled lessons, "m-d" */
     private function planned(StudentClass $course): array
     {
@@ -452,38 +450,5 @@ final class CancelledLessonCapacityTest extends TestCase
     private function numbers(StudentClass $course): array
     {
         return $course->refresh()->only(['UsedSessions', 'RemainingSessions', 'SessionCount', 'Charge', 'Paid', 'Stop', 'EndDate']);
-    }
-
-    /** @return array<int, StudentClass|ClassSession> a Friday contract and its lessons from 2027-01-01 on, all bought ones planned */
-    private function weekly(int $count): array
-    {
-        $course = $this->course(['SessionCount' => $count, 'RemainingSessions' => $count]);
-
-        return [$course, ...array_map(fn (int $i): ClassSession => $this->lesson($course, Carbon::parse('2027-01-01')->addWeeks($i)->toDateString()), range(0, $count - 1))];
-    }
-
-    private function course(array $overrides = []): StudentClass
-    {
-        return StudentClass::create($overrides + [
-            'StudentID' => $this->student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id, 'by1' => 1, 'Period' => 1,
-            'StartDate' => '2026-12-11', 'TotalHours' => 8, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
-            'ScheduleMode' => 'count', 'SessionDuration' => 60, 'UsedSessions' => 0, 'ClassType' => 'one_on_one', 'week' => 5, 'time' => '20:00',
-        ]);
-    }
-
-    private function lesson(StudentClass $course, string $date): ClassSession
-    {
-        return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '20:00:00', 'EndTime' => '21:00:00', 'Status' => 'scheduled']);
-    }
-
-    /** @return array{0: User, 1: string} */
-    private function user(string $type): array
-    {
-        $user = User::create(['LoginName' => 'restore-' . uniqid() . '@example.test', 'Name' => 'Q', 'PSW' => 'secret', 'type' => $type, 'phone' => 912000003]);
-        UserCampus::create(['CampusID' => $this->campus->id, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
-        $raw = bin2hex(random_bytes(16));
-        AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addYear()]);
-
-        return [$user, $raw];
     }
 }

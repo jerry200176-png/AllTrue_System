@@ -3,6 +3,9 @@
 namespace App\Services;
 
 use App\Models\ClassSession;
+use App\Models\Student;
+use App\Models\StudentSignIn;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\LearningRecordBackfillService;
 use App\Support\AttendanceStatus;
@@ -131,5 +134,23 @@ class AttendanceEffectsService
                 '此堂目前是請假或已取消，請先用「取消請假／復原堂次」恢復為未上，再登記出席。'
             );
         }
+    }
+
+    /** @param list<int> $campusIds */
+    public static function lockStudySign(int $id, int $owner, ?string $role, array $campusIds): StudentSignIn
+    {
+        // A conversion may materialize a lesson. Enter the calendar's student mutex first.
+        CancelledLessonCapacity::lockStudentForWrite($owner);
+        $campus = Student::whereKey($owner)->sharedLock()->value('CampusID');
+        if (!$campus || ($role !== 'super_admin' && !in_array((int) $campus, $campusIds, true))) {
+            abort(response()->json(['message' => 'Forbidden'], 403));
+        }
+        $signin = StudentSignIn::whereKey($id)->where('StudentID', $owner)->whereNull('VoidedAt')
+            ->where('Memo', 'self_study')->lockForUpdate()->first();
+        if (!$signin || ($signin->CampusID !== null && (int) $signin->CampusID !== (int) $campus)) {
+            abort(response()->json(['message' => '此記錄不存在或非自修記錄'], 422));
+        }
+
+        return $signin;
     }
 }

@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Exceptions\SlotOccupiedException;
 use App\Services\AttendanceSubjectGuard;
 use App\Services\Scheduling\PoolLessonAttendance;
-use App\Services\Scheduling\ReleasedClassSession;
+use App\Services\ClassSessionMaterializationService;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
@@ -17,7 +17,7 @@ use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
-use App\Services\ClassSessionMaterializationService;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\AttendanceEffectsService;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\LeaveAttendanceService;
@@ -433,6 +433,10 @@ class AttendanceController extends Controller
         ]);
 
         $mark = function (array $data) {
+            // Like ScheduleController::store, serialize new slots before a repeatable-read snapshot.
+            if (empty($data['ClassSessionID'])) {
+                CancelledLessonCapacity::lockStudentForWrite((int) $data['StudentID']);
+            }
             $studentClass = StudentClass::where('ID', (int) $data['StudentClassID'])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -440,6 +444,7 @@ class AttendanceController extends Controller
                 return response()->json(['message' => 'Student does not match class'], 422);
             }
 
+            $plan = empty($data['ClassSessionID']) ? CancelledLessonCapacity::lockPlan($studentClass) : null;
             $role = request()->attributes->get('auth_role');
             $authUser = request()->attributes->get('auth_user');
             $recordedByUserId = (int) ($authUser->id ?? 0);
@@ -477,12 +482,14 @@ class AttendanceController extends Controller
             }
 
             $student = Student::find($data['StudentID']);
+            if (!$student) return response()->json(['message' => 'Forbidden'], 403);
             $teachingCampus = $studentClass->teaching_campus_id;
-            $requiredCampus = $role === 'teacher' && $teachingCampus ? $teachingCampus : $student?->CampusID;
+            $requiredCampus = $role === 'teacher' && $teachingCampus ? $teachingCampus : $student->CampusID;
             if ($role !== 'super_admin' && !in_array((int) $requiredCampus, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
+            $fits = true;
 
             if (!empty($data['ClassSessionID'])) {
                 $classSession = ClassSession::findOrFail($data['ClassSessionID']);
@@ -499,6 +506,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
                 if (!$classSession) {
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $data['SessionDate'], $data['StartTime']);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
                         'SessionDate' => $data['SessionDate'],
@@ -554,8 +562,8 @@ class AttendanceController extends Controller
                 AttendanceEffectsService::assertCanRecordAttendance($classSession, $status);
             }
             // A newly created taught slot takes a vacancy once. Marking an existing booking does not take another.
-            if ($deductible && $classSession->wasRecentlyCreated) {
-                ReleasedClassSession::take($studentClass, $classSession);
+            if ($deductible) {
+                CancelledLessonCapacity::takeAttendance($studentClass, $classSession, $fits);
             }
 
             // ── leave + 既有堂次 → KEEP dates + append tail（同課程管理 POST schedules leave）
@@ -1365,38 +1373,32 @@ class AttendanceController extends Controller
             return response()->json(['message' => '課程不存在'], 404);
         }
 
-        // 分校隔離：透過 Student → CampusID
-        if ($role !== 'super_admin' && ! empty($campusIds)) {
-            $studentCampusId = (int) (Student::where('id', $studentClass->StudentID)->value('CampusID') ?? 0);
-            if (! in_array($studentCampusId, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
-        }
-
-        if ((int) ($studentClass->RemainingSessions ?? 0) <= 0) {
-            return response()->json(['message' => '此課程剩餘堂數不足'], 422);
-        }
-
-        $sessionDate = Carbon::parse($signin->SignInDT)->toDateString();
-        $startTime   = Carbon::parse($signin->SignInDT)->format('H:i:s');
-
         $classSessionId    = null;
         $remainingSessions = 0;
 
         try {
             DB::transaction(function () use (
-                $signin, $studentClass, $studentClassId, $sessionDate, $startTime,
+                $signin, $studentClass, $studentClassId, $role, $campusIds,
                 $authUser, &$classSessionId, &$remainingSessions
             ) {
-                // ① 複用同日 scheduled ClassSession，或建立新的（Q2: 選項 A）
-                // Locked lesson → course → package, the order the calendar status change uses.
-                $existing = ClassSession::where('StudentClassID', $studentClassId)
+                $owner = (int) $studentClass->StudentID;
+                $signin = AttendanceEffectsService::lockStudySign((int) $signin->id, $owner, $role, $campusIds);
+                $sessionDate = Carbon::parse($signin->SignInDT)->toDateString();
+                $startTime = Carbon::parse($signin->SignInDT)->format('H:i:s');
+                $planned = ClassSession::where('StudentClassID', $studentClassId)
                     ->whereDate('SessionDate', $sessionDate)
                     ->where('Status', 'scheduled')
-                    ->lockForUpdate()
-                    ->first();
-                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
+                    ->orderBy('id')->limit(2)->lockForUpdate()->get();
+                if ($planned->count() > 1) {
+                    abort(response()->json(['message' => '當天有多堂課，請到點名頁選擇實際上課的時段。'], 409));
+                }
+                $existing = $planned->first();
+                $studentClass = StudentClass::whereKey($studentClassId)->where('StudentID', $owner)->lockForUpdate()->first();
+                if (!$studentClass || (int) $studentClass->RemainingSessions <= 0) {
+                    abort(response()->json(['message' => '此課程剩餘堂數不足或歸屬已變更'], 422));
+                }
 
+                $plan = $existing ? null : CancelledLessonCapacity::lockPlan($studentClass);
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
                 if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
@@ -1409,6 +1411,7 @@ class AttendanceController extends Controller
                     $classSessionId = $existing->id;
                 } else {
                     $endTime = Carbon::parse($signin->SignInDT)->addHour()->format('H:i:s');
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $sessionDate, $startTime);
                     $session = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClassId,
                         'SessionDate'    => $sessionDate,
@@ -1416,9 +1419,12 @@ class AttendanceController extends Controller
                         'EndTime'        => $endTime,
                         'Status'         => 'attended',
                     ])['session'];
-                    if ($session->wasRecentlyCreated) {
-                        ReleasedClassSession::take($studentClass, $session);
+                    // upsertSlot also returns cancelled and already marked rows. Only the
+                    // single scheduled lesson selected above may be reused for a conversion.
+                    if (!$session->wasRecentlyCreated) {
+                        abort(response()->json(['message' => '該時段已有取消或點名紀錄，請先核對原堂次。'], 409));
                     }
+                    CancelledLessonCapacity::takeAttendance($studentClass, $session, $fits);
                     $classSessionId = $session->id;
                 }
 
@@ -1440,7 +1446,7 @@ class AttendanceController extends Controller
                 SessionDeductionService::recomputeCounters($studentClassId);
 
                 $remainingSessions = (int) (StudentClass::find($studentClassId)?->RemainingSessions ?? 0);
-            });
+            }, DeadlockRetry::ATTEMPTS);
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             return $e->getResponse(); // a refusal, rolled back
         } catch (SlotOccupiedException $e) {
