@@ -134,13 +134,14 @@ class LineWebhookController extends Controller
         $students = $studentIds->isNotEmpty()
             ? Student::whereIn('id', $studentIds)->get()
             : collect();
+        $notice = app(ParentMessageLog::class)->notice((int) $campus->id);
 
         if ($students->isNotEmpty()) {
             $names = $students->pluck('name')->implode('、');
             $this->sendFlexMessage(
                 $lineUserId,
                 "歡迎回來！",
-                "已綁定學生：{$names}\n點選下方按鈕查看 {$campus->name} 的學習狀況 📚\n\n如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。",
+                "已綁定學生：{$names}\n點選下方按鈕查看 {$campus->name} 的學習狀況 📚\n\n如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。" . $notice,
                 $this->getPortalUrl($campus),
                 $campus
             );
@@ -154,7 +155,7 @@ class LineWebhookController extends Controller
             "請輸入「綁定 學生姓名 家長手機」來連結您孩子的帳號。\n" .
             "例如：綁定 王小明 0912345678\n\n" .
             "綁定後即可透過 LINE 查看剩餘堂數、出缺勤記錄與學習評量。\n" .
-            "如有多位孩子，可重複綁定。",
+            "如有多位孩子，可重複綁定。" . $notice,
             $campus
         );
     }

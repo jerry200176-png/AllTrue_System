@@ -12,7 +12,7 @@ const isStudentList = (url) => String(url).startsWith('/api/v1/students?');
 const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true };
 const reply = (ok, json) => ({ ok, json: async () => json });
 const open = async (props = {}) => {
-  const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, ...props } });
+  const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, confirmDelayMs: 0, ...props } });
   await wrapper.setProps({ show: true });
   await flushPromises();
   return wrapper;
@@ -53,12 +53,12 @@ describe('SiblingTransferModal', () => {
     await fill(w);
     for (const bad of ['0', '-2', '1.5']) {
       await w.find('#sib-sessions').setValue(bad);
-      expect(button(w, '試算').attributes('disabled')).toBeDefined();
+      expect(button(w, '下一步：看金額').attributes('disabled')).toBeDefined();
       expect(w.find('#sib-sessions-err').exists()).toBe(true);
     }
     await w.find('#sib-sessions').setValue('');
-    expect(button(w, '試算').attributes('disabled')).toBeUndefined();
-    await button(w, '試算').trigger('click');
+    expect(button(w, '下一步：看金額').attributes('disabled')).toBeUndefined();
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     expect(sent(0)).not.toHaveProperty('sessions'); // blank = all remaining, sent as omitted
   });
@@ -81,10 +81,10 @@ describe('SiblingTransferModal', () => {
 
   it('cannot preview or confirm until a student and a reason are given, and confirm needs a preview', async () => {
     const w = await open();
-    expect(button(w, '試算').attributes('disabled')).toBeDefined();
+    expect(button(w, '下一步：看金額').attributes('disabled')).toBeDefined();
     await fill(w);
-    expect(button(w, '試算').attributes('disabled')).toBeUndefined();
-    expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
+    expect(button(w, '下一步：看金額').attributes('disabled')).toBeUndefined();
+    expect(button(w, '確認轉給手足')).toBeUndefined(); // no confirm button before the amounts are shown
   });
 
   it('previews the server plan, then confirms with the same idempotency key and the same fields', async () => {
@@ -93,7 +93,7 @@ describe('SiblingTransferModal', () => {
     const w = await open();
     await fill(w);
     await w.find('#sib-sessions').setValue('3');
-    await button(w, '試算').trigger('click');
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     expect(transferCalls()[0][0]).toBe('/api/v1/student-classes/10/sibling-transfer');
     expect(sent(0)).toMatchObject({ target_student_id: 2, sessions: 3, reason: '手足接課', preview: true });
@@ -108,12 +108,68 @@ describe('SiblingTransferModal', () => {
     expect(w.emitted('done')[0][0].transfer.id).toBe(5);
   });
 
+  it('keeps confirm disabled for a moment after the amounts appear, so a fast double tap cannot confirm them unread', async () => {
+    queue(reply(true, { preview: true, plan }));
+    const w = await open({ confirmDelayMs: 40 });
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(transferCalls()).toHaveLength(1); // only the preview went out
+    await new Promise((r) => setTimeout(r, 60));
+    await flushPromises();
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
+  });
+
+  it('an old wait cannot unlock a newer preview, and a preview without amounts is refused', async () => {
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan: { moved_sessions: 4 } }));
+    const w = await open({ confirmDelayMs: 80 });
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 50));
+    await w.find('#sib-target').setValue('3'); // drops the preview and its timer
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 45)); // the first timer would have fired by now
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
+    await w.find('#sib-target').setValue('2');
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false);
+    expect(w.get('[role="alert"]').text()).toBe('試算結果不完整，請再試一次。');
+  });
+
+  it('a changed reason drops the preview, two clicks in one tick send once, and an empty confirm reply is not a success', async () => {
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, {}));
+    const w = await open();
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await w.find('#sib-reason').setValue('改了原因');
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false);
+    const next = button(w, '下一步：看金額');
+    next.trigger('click'); next.trigger('click'); // same tick
+    await flushPromises();
+    expect(transferCalls()).toHaveLength(2);
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(w.emitted('done')).toBeUndefined();
+    expect(w.get('[role="alert"]').text()).toContain('沒有收到轉讓結果');
+  });
+
   it('asks for an explicit confirmation when the two students share no family record', async () => {
     queue(reply(true, { preview: true, plan: { ...plan, family_link: false } }));
     queue(reply(true, { replayed: false, transfer: { id: 6 } }));
     const w = await open();
     await fill(w);
-    await button(w, '試算').trigger('click');
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     expect(w.find('[data-testid="sibling-ack"]').exists()).toBe(true);
     expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
@@ -128,7 +184,7 @@ describe('SiblingTransferModal', () => {
     queue(reply(false, { message: '只能轉讓給同一分校的學生。', code: 'sibling_transfer_cross_campus' }));
     const w = await open();
     await fill(w);
-    await button(w, '試算').trigger('click');
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     await button(w, '確認轉給手足').trigger('click');
     await flushPromises();
@@ -141,12 +197,12 @@ describe('SiblingTransferModal', () => {
   it('uses a fresh key each time it is opened', async () => {
     const w = await open();
     await fill(w);
-    await button(w, '試算').trigger('click');
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     await w.setProps({ show: false });
     await w.setProps({ show: true });
     await fill(w);
-    await button(w, '試算').trigger('click');
+    await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     expect(sent(1).idempotency_key).not.toBe(sent(0).idempotency_key);
   });

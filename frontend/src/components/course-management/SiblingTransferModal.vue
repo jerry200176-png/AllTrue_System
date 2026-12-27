@@ -30,15 +30,17 @@
 
       <div class="actions">
         <button class="ghost" :disabled="busy" @click="$emit('close')">取消</button>
-        <button class="ghost" :disabled="busy || !canSubmit" @click="run(true)">試算</button>
-        <button class="primary" :disabled="busy || !canSubmit || !plan || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
+        <!-- One button, two steps: the first press shows the amounts, the second confirms. A disabled
+             「確認」 next to a separate 「試算」 looked pressable and did nothing (director report 2026-12-27). -->
+        <button v-if="!plan" class="primary" :disabled="busy || !canSubmit" @click="run(true)">下一步：看金額</button>
+        <button v-else class="primary" :disabled="busy || !canSubmit || !confirmReady || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { trapTab } from '../../lib/focusTrap.js';
 
@@ -47,10 +49,16 @@ const props = defineProps({
   courseId: { type: [Number, String], default: null },
   ownStudentId: { type: [Number, String], default: null },
   branchId: { type: [Number, String], default: null },
+  confirmDelayMs: { type: Number, default: 1000 },
 });
 const emit = defineEmits(['close', 'done']);
 const form = reactive({ target_student_id: '', sessions: null, reason: '', acknowledge_no_family_link: false });
 const plan = ref(null);
+const confirmReady = ref(false);
+let readyTimer = null;
+// Bumped whenever a shown or pending preview stops being valid, so a late reply or an old timer cannot unlock confirm.
+let previewSeq = 0;
+const dropPreview = () => { previewSeq += 1; clearTimeout(readyTimer); confirmReady.value = false; plan.value = null; form.acknowledge_no_family_link = false; };
 const error = ref('');
 const busy = ref(false);
 const students = ref([]);
@@ -89,6 +97,7 @@ async function loadStudents() {
 }
 
 watch(() => props.show, async (v) => {
+  dropPreview();
   if (!v) {
     // Give focus back to whatever opened the dialog (the ⋯ menu or the drawer), unless it is gone.
     if (opener?.isConnected) opener.focus();
@@ -109,7 +118,8 @@ const onKeydown = (e) => {
   else if (e.key === 'Escape' && !busy.value) emit('close');
 };
 // Any input change invalidates a previous preview.
-watch(() => [form.target_student_id, form.sessions], () => { plan.value = null; form.acknowledge_no_family_link = false; });
+watch(() => [form.target_student_id, form.sessions, form.reason, props.courseId, props.branchId], dropPreview);
+onBeforeUnmount(dropPreview);
 
 const body = (preview) => ({
   target_student_id: Number(form.target_student_id),
@@ -121,8 +131,11 @@ const body = (preview) => ({
 });
 
 async function run(previewOnly) {
+  if (busy.value) return; // :disabled only applies after the next render
+  if (!previewOnly && (!plan.value || !confirmReady.value)) return;
   busy.value = true;
   error.value = '';
+  const seq = previewSeq;
   try {
     const res = await authedFetch(`/api/v1/student-classes/${props.courseId}/sibling-transfer`, {
       method: 'POST',
@@ -135,7 +148,27 @@ async function run(previewOnly) {
       error.value = payload?.message || '轉給手足失敗，請檢查欄位。';
       return;
     }
-    if (previewOnly) plan.value = payload.plan;
+    if (previewOnly && payload?.transfer) {
+      error.value = '這筆轉讓已經送出過了，請關掉視窗重新整理後再確認。';
+      return;
+    }
+    if (!previewOnly && !payload?.transfer?.id) {
+      error.value = '沒有收到轉讓結果，請重新整理後確認是否已轉出，不要重複送出。';
+      return;
+    }
+    if (previewOnly) {
+      if (seq !== previewSeq) return; // the inputs changed while this preview was on its way
+      const p = payload?.plan;
+      if (!p || ![p.moved_sessions, p.amount, p.source_keeps_amount, p.paid_amount].every(Number.isFinite)) {
+        error.value = '試算結果不完整，請再試一次。';
+        return;
+      }
+      plan.value = p;
+      // The confirm button appears where 「看金額」 was: a fast double tap must not confirm amounts nobody read.
+      clearTimeout(readyTimer);
+      confirmReady.value = props.confirmDelayMs <= 0;
+      if (!confirmReady.value) readyTimer = setTimeout(() => { confirmReady.value = true; }, props.confirmDelayMs);
+    }
     else emit('done', payload);
   } catch {
     error.value = '連線失敗，請稍後再試。';
