@@ -197,6 +197,29 @@ const draft = () => page.get('#report-comment-draft');
 const submit = () => page.get('.comment-form button:not(#report-comment-complete)');
 
 describe('staff resolution drafts', () => {
+  it('keeps the issue footer last and submits the completed public draft only on request', async () => {
+    await openForStaff();
+    const text = '已修好並上線。請再試一次。';
+    const footer = '\n\n詳情：https://github.com/example/team/issues/123';
+    await draft().setValue(text + footer);
+    await page.get('#report-status-next').setValue('resolved');
+    const internal = page.get('.comment-form input[type="checkbox"]');
+    await internal.setValue(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(draft().element.value).toBe(text + footer);
+    await internal.setValue(false);
+    expect(submit().element.disabled).toBe(true);
+    await page.get('#report-comment-complete').trigger('click');
+    const result = text + '\n正常請按「確認已修好」。仍有問題請按「問題仍存在」。' + footer;
+    expect(draft().element.value).toBe(result);
+    expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submit().trigger('click');
+    await flushPromises();
+    expect(addBugComment.mock.calls).toEqual([[2, result, false]]);
+  });
+
   it('keeps the explicit invitation and only adds the missing outcome on request', async () => {
     await openForStaff();
     const text = '課表已更新。請再試一次。正常時按「確認已修好」。';

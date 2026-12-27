@@ -87,9 +87,12 @@ const RETEST_ACTION_END = /^(?:一次)?(?:了|看看|一下|取消課程|並確�
 const RETEST_CHOICE = /^(?:若|如(?:果)?)?(?:結果)?(?:(?:正常時?|沒問題)請?〈確認〉|(?:還是?不對|(?:仍|還)?有(?:問題|狀況))請?〈重開〉|(?:否則)?請?〈(?:確認|重開)〉)(?:並簡述|或〈(?:確認|重開)〉讓我們知道結果)?$/u;
 const RETEST_FOLLOWUP = /^(?:麻煩您回到「Bug回報」頁面|如果還有(?:問題|狀況)|直接在這裡回覆我們(?:就好)?|若仍不符請補充|謝謝您?|我們會再追)$/u;
 
+const RETEST_ISSUE_LINK = /(?:(?:追蹤|詳情)[：:])?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[0-9]+[。.]?$/u;
+const compactReply = text => text.replace(/[ \t　]/gu, '');
+
 function hasKnownEnding(tail, outcomes) {
-  const [ending, ...clauses] = tail.replace(/[ \t　]/gu, '')
-    .replace(/(?:(?:追蹤|詳情)[：:])?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[0-9]+[。.]?$/u, '')
+  const [ending, ...clauses] = compactReply(tail)
+    .replace(RETEST_ISSUE_LINK, '')
     .replace(/[。；](?:剛剛|剛才)?(?:發錯|貼錯)訊息[，,]請忽略(?:帳務|繳費|課程)通知。/u, '。')
     .split(/[，,。！？!?；;：:\r\n]+/u);
   return RETEST_ACTION_END.test(ending) && clauses.every(clause =>
@@ -98,7 +101,7 @@ function hasKnownEnding(tail, outcomes) {
 }
 
 function hasRetestBlocker(instructions) {
-  const compact = instructions.replace(/[ \t　]/gu, '');
+  const compact = compactReply(instructions);
   if (RETEST_PROHIBITION.test(instructions)
     || RETEST_PAUSED.test(compact)
     || RETEST_WAIT.test(compact)
@@ -132,7 +135,7 @@ export function isRetestInvitation(text, outcomes) {
     && !hasRetestBlocker(instructions);
 }
 
-// Return only the missing text. The editor appends it on request, never sends it.
+// Return only the missing text. The editor inserts it on request, never sends it.
 export function resolveReplyAddition(text, outcomes) {
   if (!validOutcomes(outcomes) || !text?.trim() || hasResolveReplyPlaceholder(text)) return '';
   if (!isRetestInvitation(text, outcomes)) return '';
@@ -141,6 +144,20 @@ export function resolveReplyAddition(text, outcomes) {
   if (missing.includes(outcomes.confirm)) parts.push(`正常請按「${outcomes.confirm}」。`);
   if (missing.includes(outcomes.reopen)) parts.push(`仍有問題請按「${outcomes.reopen}」。`);
   return parts.join('');
+}
+
+export function insertResolveReplyAddition(text, addition) {
+  if (!addition) return text;
+  const issue = RETEST_ISSUE_LINK.exec(compactReply(text));
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!issue) return text + newline + addition;
+
+  // Locate the compact suffix in the original draft without rewriting its spacing or punctuation.
+  let start = text.length;
+  for (let i = issue[0].length - 1; i >= 0; i--) start = text.lastIndexOf(issue[0][i], start - 1);
+  const body = text.slice(0, start).trimEnd();
+  const footer = text.slice(body.length);
+  return body + newline + addition + (/^[ \t　]*[\r\n]/u.test(footer) ? '' : newline) + footer;
 }
 
 // Pre-fill only into an empty reply box, and only with phrases the backend sent.

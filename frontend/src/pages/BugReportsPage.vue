@@ -678,7 +678,7 @@ import {
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
   getToken,
 } from '../lib/bugReportsApi';
-import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, isRetestInvitation, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
+import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, insertResolveReplyAddition, isRetestInvitation, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
 import { bugListDisplay, parseBugReportClientInfo, PRODUCT_DISPOSITION_OPTIONS, dispositionLabel, productLoopPhaseLabel, statusLogDisplayNote } from '../lib/bugReportContext';
 import { reportCourseFocusUrl } from '../lib/appNavigationHistory.js';
 import { getNavigationGroups, getTodoPages, getToolbarItems } from '../lib/navigationRegistry';
@@ -743,7 +743,7 @@ const canPostComment = computed(() => Boolean(newComment.value.trim())
   && !replyHasPlaceholder.value && !replyRetestBlocked.value && !replyAddition.value && !commentPending.value);
 function completeReply() {
   if (!replyAddition.value || commentPending.value) return;
-  newComment.value += '\n' + replyAddition.value;
+  newComment.value = insertResolveReplyAddition(newComment.value, replyAddition.value);
 }
 const updatingCommentVisibilityIds = ref(new Set());
 const actionFeedback = ref(null);

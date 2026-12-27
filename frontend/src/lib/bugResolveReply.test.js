@@ -8,6 +8,7 @@ import {
   RESOLVE_REPLY_PLACEHOLDER,
   buildResolveReplyTemplate,
   hasResolveReplyPlaceholder,
+  insertResolveReplyAddition,
   isRetestInvitation,
   missingResolveReplyPhrases,
   resolveOutcomeLabels,
@@ -69,7 +70,7 @@ describe('resolve reply template (GitHub #3750)', () => {
     for (const draft of ['麻煩您再試。', '請重試一次。' + SERVER.reopen]) {
       const extra = resolveReplyAddition(draft, SERVER);
       expect(extra).not.toBe('');
-      const completed = draft + '\n' + extra; // completeReply starts the addition on its own line.
+      const completed = insertResolveReplyAddition(draft, extra);
       expect(resolveReplyAddition(completed, SERVER)).toBe('');
       expect(missingResolveReplyPhrases(completed, SERVER)).toEqual([]);
       expect(RESOLVE_RETEST.test(completed)).toBe(true);
@@ -79,6 +80,29 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(resolveReplyAddition(RESOLVE_REPLY_PLACEHOLDER, SERVER)).toBe('');
     expect(resolveReplyAddition(buildResolveReplyTemplate(SERVER).replace(RESOLVE_REPLY_PLACEHOLDER, '已更新'), SERVER)).toBe('');
   });
+
+  it.each([
+    ['\n\n詳情：https://github.com/example/team/issues/123', '\n'],
+    ['\r\n  追蹤: https://github.com/acme-dev/a.b_c/issues/007.\t', '\r\n'],
+    ['詳　情 ：　https://github.com/example/team/issues/123。', '\n'],
+    ['  https://github.com/example/team/issues/123', '\n'],
+    ['\n\t' + '　'.repeat(4096) + 'https://github.com/example/team/issues/123', '\n'],
+  ])('preserves the original issue footer and adds just the missing option (case %#)', (footer, newline) => {
+    const body = '📌 已修好並上線。請再試一次。正常請按「已驗收OK」。';
+    const draft = body + footer;
+    const completed = insertResolveReplyAddition(draft, resolveReplyAddition(draft, SERVER));
+    const separator = footer.startsWith(newline) ? '' : newline;
+    expect(completed).toBe(body + newline + '仍有問題請按「還是壞的」。' + separator + footer);
+    expect(isRetestInvitation(completed, SERVER)).toBe(true);
+    expect(resolveReplyAddition(completed, SERVER)).toBe('');
+  });
+
+  it.each(['\n請先等工程師通知。', '?x=1', '\nhttps://github.com/example/team/issues/456'])(
+    'leaves an invalid issue footer untouched (case %#)', suffix => {
+      const draft = '請再試一次。\n詳情：https://github.com/example/team/issues/123' + suffix;
+      expect(insertResolveReplyAddition(draft, resolveReplyAddition(draft, SERVER))).toBe(draft);
+    },
+  );
 
   it.each(retestCases)('requires a positive invitation and never inserts one for %s', (_name, body, asksForRetest, blocked = false) => {
     expect(isRetestInvitation(body, RESOLVE_REPLY_OUTCOMES)).toBe(asksForRetest);
