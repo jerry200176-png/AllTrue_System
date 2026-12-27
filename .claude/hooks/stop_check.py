@@ -7,7 +7,8 @@ Only commands that parse: this runs without anyone approving a command, so it mu
 Do not add eslint, vitest or a repo script here: they load config, packages or modules a branch can replace. eslint
 (undefined names, .vue files) and PHPStan stay in CI, and guard_bash.py runs scripts/agent-prepush.sh on `git push`.
 
-The environment is not trusted either: settings.json starts this with `python3 -I`, commands get only PATH, HOME and a
+The environment is not trusted either: settings.json starts this with `/usr/bin/python3 -I`
+(a bare python3 would be looked up in PATH before any check here runs), commands get only PATH, HOME and a
 locale (no NODE_OPTIONS, PHPRC, GIT_*), and a tool that lives inside the repo is never used.
 
 Exit 2 (stderr is the reason, Claude keeps working) only when a check ran and found a problem. "Cannot run" exits 0

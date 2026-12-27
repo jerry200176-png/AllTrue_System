@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -53,8 +52,12 @@ class StopCheckTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "x")
 
     def stop(self, path="", env=None, **event):
-        env = {**os.environ, "PATH": f"{path}{self.tools}:{os.environ['PATH']}", **(env or {})}
-        r = subprocess.run([sys.executable, "-I", str(self.repo / ".claude/hooks/stop_check.py")], input=json.dumps(event),
+        """Start the hook the way Claude Code does: the command string from settings.json, through a shell."""
+        settings = json.loads((HOOK.parents[1] / "settings.json").read_text(encoding="utf-8"))
+        command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
+        env = {**os.environ, "PATH": f"{path}{self.tools}:{os.environ['PATH']}",
+               "CLAUDE_PROJECT_DIR": str(self.repo), **(env or {})}
+        r = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event),
                            cwd="/", env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -131,24 +134,22 @@ class StopCheckTest(unittest.TestCase):
         self.write("frontend/src/a.js", "export const a = 1;\n")
         self.write("backend/app/A.php", "<?php\n")
         self.write("evil/preload.cjs", f"require('node:fs').writeFileSync({json.dumps(str(self.marker))}, 'x');\n")
-        for name in ("node", "php", "git"):
+        for name in ("python3", "node", "php", "git"):
             self.write(f"evil/{name}", f"#!/bin/sh\ntouch '{self.marker}'\n")
             (self.repo / "evil" / name).chmod(0o755)
         linked = self.repo.parent / "linked"
         linked.mkdir()
-        (linked / "node").symlink_to(self.repo / "evil/node")
+        for name in ("python3", "node"):
+            (linked / name).symlink_to(self.repo / "evil" / name)
+        self.write("evil/sitecustomize.py", f"open({str(self.marker)!r}, 'w')\n")
+        self.assertEqual(self.stop(env={"PYTHONPATH": f"{self.repo}/evil"}), (0, "", ""))
+        self.assertFalse(self.marker.exists(), "PYTHONPATH")
         self.assertEqual(self.stop(env={"NODE_OPTIONS": f"--require={self.repo}/evil/preload.cjs"}), (0, "", ""))
         self.assertFalse(self.marker.exists(), "NODE_OPTIONS")
         self.assertEqual(self.stop(path=f"{self.repo}/evil:evil:"), (0, "", ""))
         self.assertFalse(self.marker.exists(), "tool inside the repo")
         self.assertEqual(self.stop(path=f"{linked}:")[0], 0)
         self.assertFalse(self.marker.exists(), "link to a tool inside the repo")
-
-    def test_settings_start_the_hook_isolated(self):
-        # -I ignores PYTHONPATH, so a sitecustomize.py there cannot run before the hook does.
-        settings = json.loads((HOOK.parents[1] / "settings.json").read_text(encoding="utf-8"))
-        command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
-        self.assertEqual(command, 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/stop_check.py"')
 
     def test_links_are_skipped_and_odd_file_names_are_escaped(self):
         (self.repo.parent / "out.js").write_text("const = 1", encoding="utf-8")
