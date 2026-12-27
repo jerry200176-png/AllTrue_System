@@ -118,15 +118,19 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
     expect(q('line-pairing-qr')).toBeNull();
   });
 
-  it('hides a displayed code on sign-out even when the page remains mounted', async () => {
+  it.each(['sign-out', 'campus change'])('hides a displayed code on %s while still mounted', async (change) => {
     net.mockResolvedValueOnce(fresh(9)).mockResolvedValueOnce(listed(8, 9));
     await open();
     expect(q('line-pairing-qr')).not.toBeNull();
-    localStorage.removeItem('alltrue_session');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session' }));
+    if (change === 'campus change') invalidateRequestScope();
+    else {
+      localStorage.removeItem('alltrue_session');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session' }));
+    }
     await settle();
     expect(q('line-pairing-qr')).toBeNull();
     expect(w.emitted('close')).toHaveLength(1);
+    expect(net).toHaveBeenCalledTimes(2);
   });
 
   it('never sends an absent or mismatched in-memory access token', async () => {

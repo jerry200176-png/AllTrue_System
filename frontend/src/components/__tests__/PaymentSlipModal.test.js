@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
+import { KeepAlive, h, ref } from 'vue';
 import { portalMount } from './portalMount.js';
 import PaymentSlipModal from '../PaymentSlipModal.vue';
 import { domToBlob } from 'modern-screenshot';
@@ -51,6 +52,61 @@ describe('PaymentSlipModal', () => {
     expect(click).toHaveBeenCalled();
   });
 
+  it.each(['success', 'failure'])('ignores an old download %s while a new preview warms up', async (result) => {
+    const oldDownload = Promise.withResolvers();
+    const newWarmUp = Promise.withResolvers();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    global.fetch.mockResolvedValueOnce(ok(INVOICE))
+      .mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700, student_name: '新學生' }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+    domToBlob.mockReturnValueOnce(oldDownload.promise).mockReturnValueOnce(newWarmUp.promise);
+    await wrapper.get('[data-testid="slip-download"]').trigger('click');
+    await flushPromises();
+    await wrapper.setProps({ show: false });
+    await wrapper.setProps({ show: true, invoiceId: 1700 });
+    await flushPromises();
+    expect(wrapper.text()).toContain('新學生');
+    expect(wrapper.get('[data-testid="slip-download"]').attributes('disabled')).toBeDefined();
+    if (result === 'success') oldDownload.resolve(new Blob(['old']));
+    else oldDownload.reject(new Error('old capture failed'));
+    await flushPromises();
+    expect(click).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="slip-action-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="slip-download"]').attributes('disabled')).toBeDefined();
+    newWarmUp.resolve(new Blob(['new']));
+    await flushPromises();
+    expect(wrapper.get('[data-testid="slip-download"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('closes a pending preview on KeepAlive deactivation and loads only when manually reopened', async () => {
+    const oldLoad = Promise.withResolvers();
+    global.fetch.mockReturnValueOnce(oldLoad.promise)
+      .mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700, student_name: '新學生' }));
+    const active = ref(true);
+    const open = ref(true);
+    const invoice = ref(1623);
+    const wrapper = portalMount({ setup: () => () => h(KeepAlive, null, () => active.value
+      ? h(PaymentSlipModal, { show: open.value, invoiceId: invoice.value, onClose: () => { open.value = false; } })
+      : null) });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-loading"]').exists()).toBe(true);
+    active.value = false;
+    await flushPromises();
+    active.value = true;
+    await flushPromises();
+    oldLoad.resolve(ok(INVOICE));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-modal-panel"]').exists()).toBe(false);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    invoice.value = 1700;
+    open.value = true;
+    await flushPromises();
+    expect(wrapper.text()).toContain('新學生');
+    expect(wrapper.find('[data-testid="slip-loading"]').exists()).toBe(false);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [{ invoiceId: 1623 }, INVOICE, '/api/v1/invoices/1623/slip-data'],
     [{ studentClassId: 9 }, TUITION, '/api/v1/alerts/tuition-slip/9'],
@@ -90,12 +146,13 @@ describe('PaymentSlipModal', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('checks login again after asking permission and before sending a slip', async () => {
+  it.each(['account', 'campus'])('checks the %s after asking permission and before sending a slip', async (change) => {
     global.fetch.mockResolvedValue(ok(INVOICE));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
     await flushPromises();
     askConfirm.mockImplementationOnce(async () => {
-      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 79, role: 'director' } }));
+      if (change === 'campus') clearUiBreadcrumbs();
+      else localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 79, role: 'director' } }));
       return true;
     });
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
@@ -120,6 +177,28 @@ describe('PaymentSlipModal', () => {
     expect(wrapper.text()).toContain('新學生');
     expect(wrapper.find('[data-testid="line-binding-issue"]').exists()).toBe(false);
     expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears an open slip and its pairing dialog when the campus changes', async () => {
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, parent_line_bound: 0, line_pairing_student: { id: 81, branch_id: 2 } }))
+      .mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700, student_name: '新學生', parent_line_bound: 0,
+        line_pairing_student: { id: 82, branch_id: 3 } }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 },
+      global: { stubs: { LinePairingDialog: { template: '<span data-testid="test-pairing"></span>' } } } });
+    await flushPromises();
+    await wrapper.get('[data-testid="line-binding-issue"]').trigger('click');
+    expect(wrapper.find('[data-testid="test-pairing"]').exists()).toBe(true);
+    clearUiBreadcrumbs();
+    await flushPromises();
+    expect(wrapper.find('.slip').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="test-pairing"]').exists()).toBe(false);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ show: false });
+    await wrapper.setProps({ show: true, invoiceId: 1700 });
+    await flushPromises();
+    expect(wrapper.text()).toContain('新學生');
+    expect(wrapper.find('[data-testid="line-binding-issue"]').exists()).toBe(true);
+    expect(global.fetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/invoices/1623/slip-data', '/api/v1/invoices/1700/slip-data']);
   });
 
   it('#6425: an issued bill can be sent to parents; the server reply is shown, and its refusal too', async () => {

@@ -66,17 +66,6 @@ class StudentGuardian extends Model
         'revoked_at' => 'datetime',
     ];
 
-    protected static function booted(): void
-    {
-        static::updated(static function (self $link): void {
-            // All writers, including LINE and staff edits, invalidate the last offer
-            // while holding the link. Timestamps alone cannot distinguish two changes.
-            if ($link->wasChanged(['status', 'revoked_at', 'guardian_id', 'student_id', 'campus_id'])) {
-                \Illuminate\Support\Facades\Cache::forget('guardian-readd:'.$link->getKey());
-            }
-        });
-    }
-
     public function student(): BelongsTo
     {
         return $this->belongsTo(Student::class, 'student_id');

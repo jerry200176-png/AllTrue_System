@@ -12,7 +12,5 @@ updates:
         text: 核對學生姓名後讓家長用 LINE 掃碼並送出。每張 QR 只綁一位學生，限用一次。
       - category: improved
         text: 關閉 QR 後會更新狀態。仍須按「傳給家長」並確認，系統才會傳送繳費單。
-      - category: improved
-        text: 新增監護人只要手機。重複新增會保留原關係與通知設定，曾解除的關係請核對後再加入。
     source_refs:
       - "changelog:2026-12-26:student-line-qr-entry"

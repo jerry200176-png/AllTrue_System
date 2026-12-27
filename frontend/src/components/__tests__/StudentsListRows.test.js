@@ -7,7 +7,6 @@ import { flushPromises, shallowMount } from '@vue/test-utils';
 vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'synthetic-token' } } }) } },
 }));
-import { confirmState, settleConfirm } from '../../composables/useConfirmDialog';
 import StudentsList from '../../pages/StudentsList.vue';
 import ActionMenu from '../ActionMenu.vue';
 
@@ -170,56 +169,6 @@ describe('student table rows', () => {
       wrapper.unmount();
     }
   });
-
-  it.each(['duplicate', 'decline', 'confirm', 'account', 'beforeClick', 'duringRequest', 'close'])('does not replay a guardian add without current confirmation (%s)', async (kind) => {
-    const login = (id) => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, role: 'director' }, access_token: 'tok-' + id }));
-    login(44);
-    const wrapper = await mountRows();
-    try {
-      const posts = [];
-      global.fetch.mockImplementation(async (input, init) => {
-        const response = (status, body) => ({ ok: status < 300, status, json: async () => body });
-        if (String(input).endsWith('/guardians') && init?.method === 'POST') {
-          posts.push(JSON.parse(init.body));
-          if (kind === 'duringRequest') login(45);
-          if (kind === 'duplicate') return response(200, { already_exists: true });
-          return posts.length === 1 ? response(409, { restore_confirmation: 'synthetic' }) : response(201, { id: 7 });
-        }
-        return response(200, { guardians: [], bindings: [], data: [] });
-      });
-      wrapper.vm.editStudent(STUDENTS[0]);
-      await flushPromises();
-      wrapper.vm.guardianForm.phone = '0912333003';
-      if (kind === 'beforeClick') login(45);
-      const adding = wrapper.vm.addGuardian();
-      await flushPromises();
-      const dialog = confirmState.value;
-      if (kind === 'account') login(45);
-      if (kind === 'close') {
-        wrapper.vm.closeStudentModal();
-        expect(confirmState.value).toBeNull();
-      }
-      if (dialog) settleConfirm(kind !== 'decline');
-      await adding;
-      await flushPromises();
-      if (kind === 'beforeClick') {
-        expect(posts).toHaveLength(0);
-        expect(dialog).toBeNull();
-        return;
-      }
-      expect(posts).toHaveLength(kind === 'confirm' ? 2 : 1);
-      expect(posts[0]).not.toHaveProperty('restore_confirmation');
-      if (['duplicate', 'duringRequest'].includes(kind)) expect(dialog).toBeNull();
-      else expect(dialog.confirmLabel).toBe('已核對，重新加入');
-      if (kind === 'confirm') expect(posts[1]).toEqual({ ...posts[0], restore_confirmation: 'synthetic' });
-      if (kind === 'duplicate') expect(wrapper.text()).toContain('原本的關係和通知設定已保留');
-      if (kind === 'decline') expect(wrapper.vm.guardianForm.phone).toBe('0912333003');
-    } finally {
-      wrapper.unmount();
-      localStorage.removeItem('alltrue_session');
-    }
-  });
-
 
   it('does not open a QR from a roster loaded by a different login', async () => {
     const rows = STUDENTS.map(s => ({ ...s, branch_id: 1, can_issue_pairing_code: true }));

@@ -93,11 +93,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
 import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
-import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
+import { changedPageOwner, storedPageOwner, watchRequestScope } from '../lib/requestScope.js';
 import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { askConfirm } from '../composables/useConfirmDialog';
 
 const owner = storedPageOwner();
+let previewScope;
 let previewLifetime = { active: false };
 const props = defineProps({
   show: Boolean,
@@ -106,7 +107,7 @@ const props = defineProps({
   // Where focus goes on close when the opener is gone (same as ReceiptModal).
   returnFocusTo: { type: Object, default: null },
 });
-defineEmits(['close']);
+const emit = defineEmits(['close']);
 
 const loading = ref(false);
 const error = ref('');
@@ -182,12 +183,12 @@ async function renderLineImage(pageLifetime) {
   throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
 }
 
-async function warmUp() {
+async function warmUp(pageLifetime) {
   // Fonts and the logo must be ready before capture; the first capture on
   // iOS Safari can come out blank, so render once up front and discard it.
   await document.fonts?.ready;
   await docRef.value?.$el?.querySelector('img')?.decode?.().catch(() => {});
-  await renderBlob().catch(() => {});
+  await renderBlob({}, pageLifetime).catch(() => {});
 }
 
 // A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
@@ -214,7 +215,7 @@ async function load() {
     if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
     exporting.value = true;
-    await warmUp();
+    await warmUp(pageLifetime);
   } catch (e) {
     if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
@@ -228,29 +229,39 @@ async function load() {
     });
   }
 }
-function clearPairing() {
+function clearPreview() {
+  previewScope?.stop();
   pairingStudent.value = null;
+  raw.value = null;
+  loading.value = false;
   ++loadSeq;
 }
-onBeforeUnmount(clearPairing);
-onDeactivated(clearPairing);
-watch([() => props.show, () => props.invoiceId, () => props.studentClassId], ([visible], _, onCleanup) => {
-  clearPairing();
-  raw.value = null;
+function closePreview() {
+  clearPreview();
+  if (props.show) emit('close');
+}
+onBeforeUnmount(clearPreview);
+onDeactivated(closePreview);
+watchRequestScope(closePreview);
+watch([() => props.show, () => props.invoiceId, () => props.studentClassId], ([visible]) => {
+  clearPreview();
   if (!visible || changedPageOwner(owner, storedPageOwner())) return;
   // A new preview can belong to a different campus even while this modal stays mounted.
-  const preview = effectScope();
-  onCleanup(() => preview.stop());
-  previewLifetime = preview.run(usePageLifetime);
+  previewScope = effectScope();
+  previewLifetime = previewScope.run(usePageLifetime);
   void load();
 }, { immediate: true });
 
 async function downloadPng() {
-  if (!previewLifetime.active || !docRef.value) return;
+  const lifetime = previewLifetime;
+  const slip = raw.value;
+  const isCurrent = () => lifetime.active && slip === raw.value;
+  if (!isCurrent() || !docRef.value) return;
   actionError.value = '';
   exporting.value = true;
   try {
-    const blob = await renderBlob();
+    const blob = await renderBlob({}, lifetime);
+    if (!isCurrent()) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.download = doc.value.filename;
@@ -258,9 +269,9 @@ async function downloadPng() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    actionError.value = '圖片產生失敗，請再試一次';
+    if (isCurrent()) actionError.value = '圖片產生失敗，請再試一次';
   } finally {
-    exporting.value = false;
+    if (isCurrent()) exporting.value = false;
   }
 }
 

@@ -6,7 +6,6 @@ use App\Models\Student;
 use App\Models\StudentGuardian;
 use App\Services\ParentBinding\GuardianSyncService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
@@ -27,7 +26,7 @@ class StudentGuardianController extends Controller
         $rows = app(GuardianSyncService::class)->listForStudent((int) $student->getKey());
 
         return response()->json([
-            'guardians' => array_map(fn ($row) => $this->transform($row, $student), $rows),
+            'guardians' => array_map([$this, 'transform'], $rows),
         ]);
     }
 
@@ -42,7 +41,6 @@ class StudentGuardianController extends Controller
 
         $data = $request->validate([
             'display_name' => 'nullable|string|max:64',
-            'restore_confirmation' => 'nullable|uuid',
             'phone' => 'nullable|string|max:20',
             'line_user_id' => ['nullable', 'string', 'max:64', 'regex:/^U[0-9a-fA-F]{32}$/'],
             'role' => ['nullable', Rule::in([
@@ -60,41 +58,13 @@ class StudentGuardianController extends Controller
             return response()->json(['message' => 'phone or line_user_id is required'], 422);
         }
 
-        $addPhone = trim((string) ($data['line_user_id'] ?? '')) === '';
-        $actor = (int) ($request->attributes->get('auth_user')?->getKey() ?? $request->attributes->get('auth_user_id'));
-        $restore = $data['restore_confirmation'] ?? null;
-        unset($data['restore_confirmation']);
-        if ($restore !== null && (!$addPhone || $actor <= 0)) {
-            return response()->json(['message' => '確認已失效，請重新核對家長資料。'], 409);
-        }
-        $phoneAdd = $addPhone ? [
-            'actor' => $actor,
-            'offer' => (string) Str::uuid(),
-            'confirmation' => $restore,
-        ] : null;
-
         try {
-            $link = app(GuardianSyncService::class)->upsertRelationship($student, $data, phoneAdd: $phoneAdd);
-        } catch (\DomainException $e) {
-            return response()->json(['message' => $e->getMessage()], 409);
+            $link = app(GuardianSyncService::class)->upsertRelationship($student, $data, StudentGuardian::SOURCE_STAFF);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        if ($addPhone && !$link->wasRecentlyCreated && $restore === null) {
-            if ($link->status === StudentGuardian::STATUS_REVOKED && $actor > 0 && $link->revoked_at) {
-                return response()->json([
-                    'message' => '這支手機曾解除關係，請先確認。',
-                    'restore_confirmation' => $phoneAdd['offer'],
-                ], 409);
-            }
-            if ($link->status !== StudentGuardian::STATUS_ACTIVE) {
-                return response()->json(['message' => '請先核對這位家長的聯絡狀態。'], 409);
-            }
-            return response()->json(['already_exists' => true] + $this->transform($link, $student));
-        }
-
-        return response()->json($this->transform($link, $student), 201);
+        return response()->json($this->transform($link), 201);
     }
 
     public function update(Request $request, Student $student, int $studentGuardianId)
@@ -132,7 +102,7 @@ class StudentGuardianController extends Controller
 
         $guardian = $link->guardian;
         $payload = array_merge([
-            'display_name' => null, // An omitted field never copies a shared name.
+            'display_name' => $guardian !== null ? $guardian->display_name : null,
             'phone' => $guardian !== null ? $guardian->phone : null,
             'line_user_id' => $guardian !== null ? $guardian->line_user_id : null,
             'role' => $link->role,
@@ -143,7 +113,7 @@ class StudentGuardianController extends Controller
 
         $updated = app(GuardianSyncService::class)->updateRelationship($student, $link, $payload, StudentGuardian::SOURCE_STAFF);
 
-        return response()->json($this->transform($updated, $student));
+        return response()->json($this->transform($updated));
     }
 
     public function destroy(Request $request, Student $student, int $studentGuardianId)
@@ -183,7 +153,7 @@ class StudentGuardianController extends Controller
         return null;
     }
 
-    private function transform(StudentGuardian $link, Student $student): array
+    private function transform(StudentGuardian $link): array
     {
         $g = $link->guardian;
         $lineUserId = $g !== null ? (string) ($g->line_user_id ?? '') : '';
@@ -199,7 +169,7 @@ class StudentGuardianController extends Controller
             'notify_learning_feedback' => (bool) $link->notify_learning_feedback,
             'notify_tuition' => (bool) $link->notify_tuition,
             'source' => (string) $link->source,
-            'display_name' => GuardianSyncService::localContactName($student, $g),
+            'display_name' => $g !== null ? $g->display_name : null,
             'phone' => $g !== null ? $g->phone : null,
             'line_user_id_masked' => $this->maskLineUserId($lineUserId),
         ];

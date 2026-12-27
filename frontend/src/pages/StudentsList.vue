@@ -703,11 +703,14 @@
 
             <section v-if="editingStudentId && multiGuardianEnabled" class="tw:grid tw:gap-3">
               <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">家長／監護人</h3>
+              <p :class="['tw:m-0', dataTable.sub]">主要聯絡人的姓名與手機即為本學生家長資訊來源；請在此維護，勿再另填一組家長欄位。</p>
               <p v-if="guardiansLoading" :class="['tw:m-0', dataTable.sub]" role="status">載入中…</p>
-              <p v-else-if="!hasContactGuardian && (studentForm.parent_name || studentForm.parent_phone)" :class="['tw:m-0', dataTable.sub]">
-                已帶入原有家長資料，請確認後新增。勾選主要聯絡人會更新學生的家長資料。
+              <p v-else-if="!hasContactGuardian" :class="['tw:m-0', dataTable.sub]">
+                尚無監護人紀錄
+                <span v-if="studentForm.parent_name || studentForm.parent_phone">
+                  （既有家長：{{ studentForm.parent_name || '—' }}／{{ studentForm.parent_phone || '—' }}，請新增為監護人）
+                </span>
               </p>
-              <p v-else :class="['tw:m-0', dataTable.sub]">填手機即可新增。設為主要聯絡人會更新學生的家長資料，LINE 收件需另外綁定。</p>
               <ul v-if="guardians.length" class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
                 <li v-for="g in guardians" :key="g.id" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:py-2">
                   <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ g.display_name || (g.source === 'pairing_qr' ? 'LINE 掃碼綁定' : '未命名') }} · {{ guardianRoleLabel(g.role) }}{{ g.is_primary ? ' · 主要聯絡人' : '' }}</span>
@@ -715,41 +718,32 @@
                   <button type="button" :class="rowAction.dangerWrap" @click="removeGuardian(g.id)">解除</button>
                 </li>
               </ul>
-              <fieldset :disabled="guardianSaving || guardiansLoading" class="tw:m-0 tw:grid tw:min-w-0 tw:gap-2 tw:border-0 tw:p-0">
-                <legend class="tw:sr-only">新增監護人</legend>
+              <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
+                <div class="tw:grid tw:gap-1.5">
+                  <Label for="student-guardian-name">監護人姓名</Label>
+                  <Input id="student-guardian-name" v-model="guardianForm.display_name" :class="STUDENT_EDITOR_INPUT" placeholder="姓名" />
+                </div>
                 <div class="tw:grid tw:gap-1.5">
                   <Label for="student-guardian-phone">監護人手機</Label>
-                  <Input id="student-guardian-phone" v-model="guardianForm.phone" :class="STUDENT_EDITOR_INPUT" type="tel" inputmode="tel" autocomplete="off" placeholder="輸入家長手機" @keydown.enter.prevent />
+                  <Input id="student-guardian-phone" v-model="guardianForm.phone" :class="STUDENT_EDITOR_INPUT" placeholder="手機" />
                 </div>
-                <details :key="editingStudentId" :open="!!guardianForm.display_name || guardianForm.role !== 'guardian'">
-                  <summary class="tw:min-h-11 tw:cursor-pointer tw:py-2 tw:text-tpl-body">姓名與關係（選填）</summary>
-                  <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
-                    <div class="tw:grid tw:gap-1.5">
-                      <Label for="student-guardian-name">監護人姓名</Label>
-                      <Input id="student-guardian-name" v-model="guardianForm.display_name" :class="STUDENT_EDITOR_INPUT" placeholder="姓名（選填）" />
-                    </div>
-                    <div class="tw:grid tw:gap-1.5">
-                      <Label for="student-guardian-role">關係</Label>
-                      <select id="student-guardian-role" v-model="guardianForm.role" :class="STUDENT_EDITOR_SELECT">
-                        <option value="father">爸爸</option>
-                        <option value="mother">媽媽</option>
-                        <option value="guardian">監護人</option>
-                        <option value="other">其他</option>
-                      </select>
-                    </div>
-                  </div>
-                </details>
-                <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-                  <label for="student-guardian-primary" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:self-end tw:text-tpl-body">
-                    <input id="student-guardian-primary" type="checkbox" v-model="guardianForm.is_primary" class="tw:size-4 tw:accent-primary" /> 設為主要聯絡人
-                  </label>
-                  <button type="button" :class="rowAction.secondary" data-testid="guardian-add" :disabled="!String(guardianForm.phone || '').trim()" @click="addGuardian">
-                    {{ guardianSaving ? '新增中…' : '新增監護人' }}
-                  </button>
+                <div class="tw:grid tw:gap-1.5">
+                  <Label for="student-guardian-role">關係</Label>
+                  <select id="student-guardian-role" v-model="guardianForm.role" :class="STUDENT_EDITOR_SELECT">
+                    <option value="father">爸爸</option>
+                    <option value="mother">媽媽</option>
+                    <option value="guardian">監護人</option>
+                    <option value="other">其他</option>
+                  </select>
                 </div>
-              </fieldset>
+                <label for="student-guardian-primary" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:self-end tw:text-tpl-body">
+                  <input id="student-guardian-primary" type="checkbox" v-model="guardianForm.is_primary" class="tw:size-4 tw:accent-primary" /> 設為主要聯絡人
+                </label>
+              </div>
+              <div>
+                <button type="button" :class="rowAction.secondary" @click="addGuardian">新增</button>
+              </div>
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
-              <p v-else-if="guardianNotice" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary" role="status">{{ guardianNotice }}</p>
             </section>
 
             <section class="tw:grid tw:gap-3">
@@ -1349,12 +1343,10 @@ const guardians = ref([]);
 const hasContactGuardian = computed(() => guardians.value.some((g) => g.source !== 'pairing_qr'));
 const guardiansLoading = ref(false);
 const guardianError = ref('');
-const guardianNotice = ref('');
-const guardianSaving = ref(false);
 const emptyGuardianForm = () => ({
   display_name: '',
   phone: '',
-  role: 'guardian',
+  role: 'father',
   is_primary: false,
 });
 const guardianForm = ref(emptyGuardianForm());
@@ -2503,7 +2495,6 @@ const resetStudentEditor = () => {
   canIssuePairingCode.value = false;
   lineBindingsLoading.value = false;
   guardiansLoading.value = false;
-  guardianSaving.value = false;
   guardianForm.value = emptyGuardianForm();
 };
 const openAddStudent = () => {
@@ -2550,7 +2541,6 @@ const closeStudentModal = () => {
   lineBindings.value = [];
   guardians.value = [];
   guardianError.value = '';
-  guardianNotice.value = '';
   multiGuardianEnabled.value = null;
 };
 
@@ -2625,7 +2615,6 @@ const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   guardiansLoading.value = true;
   guardians.value = [];
   guardianError.value = '';
-  guardianNotice.value = '';
   multiGuardianEnabled.value = null;
   try {
     const headers = sessionAuthHeaders();
@@ -2658,57 +2647,37 @@ const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   }
 };
 
-const beginGuardianAdd = useScopedConfirm(() => [props.branchId, props.userRole, showStudentModal.value, editingStudentId.value, studentForm.value]);
 const addGuardian = async () => {
   const form = studentForm.value;
-  if (!ownsStudentForm(form) || guardianSaving.value) return;
-  const review = beginGuardianAdd();
+  if (!ownsStudentForm(form)) return;
   const studentId = editingStudentId.value;
   const st = students.value.find(s => s.id === studentId);
   const laravelId = st?._laravelId ?? st?.id;
   if (!laravelId) return;
   guardianError.value = '';
-  guardianNotice.value = '';
-  guardianSaving.value = true;
   try {
     const headers = sessionAuthHeaders();
-    if (!headers) { guardianError.value = '請重新登入後再試。'; return; }
-    const payload = {
-      display_name: guardianForm.value.display_name || null,
-      phone: String(guardianForm.value.phone || '').trim() || null,
-      role: guardianForm.value.role,
-      is_primary: !!guardianForm.value.is_primary,
-    };
-    const submit = (body) => trackedFetch(`/api/v1/students/${laravelId}/guardians`, {
-      method: 'POST', headers, body: JSON.stringify(body),
+    if (!headers) return;
+    const res = await trackedFetch(`/api/v1/students/${laravelId}/guardians`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        display_name: guardianForm.value.display_name || null,
+        phone: guardianForm.value.phone || null,
+        role: guardianForm.value.role,
+        is_primary: !!guardianForm.value.is_primary,
+      }),
     });
-    let res = await submit(payload);
-    let json = await res.json().catch(() => ({}));
+    const json = await res.json().catch(() => ({}));
     if (!ownsStudentForm(form)) return;
-    if (res.status === 409 && json.restore_confirmation) {
-      if (!await review.ask({
-        title: '重新加入這位監護人？',
-        message: '這支手機曾解除監護人關係。請先向家長核對手機與學生，再重新加入。',
-        confirmLabel: '已核對，重新加入',
-      })) return;
-      if (!ownsStudentForm(form) || sessionAuthHeaders()?.Authorization !== headers.Authorization) return;
-      res = await submit({ ...payload, restore_confirmation: json.restore_confirmation });
-      json = await res.json().catch(() => ({}));
-      if (!ownsStudentForm(form)) return;
-    }
     if (!res.ok) {
-      guardianError.value = res.status === 422 ? '請確認監護人手機與資料是否正確。' : json.message || '新增監護人失敗';
+      guardianError.value = json.message || '新增監護人失敗';
       return;
     }
     guardianForm.value = emptyGuardianForm();
     await fetchGuardians(laravelId);
-    if (ownsStudentForm(form) && json.already_exists) {
-      guardianNotice.value = '這支手機已在名單中，原本的關係和通知設定已保留。';
-    }
   } catch (e) {
     if (ownsStudentForm(form)) guardianError.value = e?.message || '新增監護人失敗';
-  } finally {
-    if (ownsStudentForm(form)) guardianSaving.value = false;
   }
 };
 

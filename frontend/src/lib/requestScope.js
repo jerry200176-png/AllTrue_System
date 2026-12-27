@@ -1,10 +1,15 @@
+import { shallowRef, watch } from 'vue';
 import { getSessionUserId, readStoredSession } from './authSessionIdentity.js';
 
 // Keep the tab's campus revision in memory. app_branch is a shared preference,
 // not the campus open in this tab. A → B → A must still invalidate A's requests.
-let revision = 0;
+const revision = shallowRef(0);
 export function invalidateRequestScope() {
-  revision += 1;
+  revision.value += 1;
+}
+
+export function watchRequestScope(callback) {
+  return watch(revision, callback, { flush: 'sync' });
 }
 
 export function pageOwner(session) {
@@ -22,7 +27,7 @@ export function changedPageOwner(owner, next) {
 // The browser may have updated localStorage without delivering the storage event yet.
 // Keep no copy of the credential or profile for diagnostics or warnings.
 export function captureRequestScope() {
-  const start = revision;
+  const start = revision.value;
   const owner = storedPageOwner();
-  return () => start === revision && !changedPageOwner(owner, storedPageOwner());
+  return () => start === revision.value && !changedPageOwner(owner, storedPageOwner());
 }

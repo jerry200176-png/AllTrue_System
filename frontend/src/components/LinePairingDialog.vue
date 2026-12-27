@@ -39,7 +39,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { control } from '@/components/ui/page';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { getSessionUserId, readStoredSession } from '../lib/authSessionIdentity.js';
-import { captureRequestScope } from '../lib/requestScope.js';
+import { captureRequestScope, watchRequestScope } from '../lib/requestScope.js';
 
 const props = defineProps({ student: { type: Object, default: null } });
 const emit = defineEmits(['close']);
@@ -79,6 +79,7 @@ function closeStale() {
   emit('close');
 }
 const checkSession = () => current(active);
+watchRequestScope(checkSession);
 useEventListener(window, ['storage', 'focus'], checkSession);
 useEventListener(document, 'visibilitychange', checkSession);
 onBeforeUnmount(clear);
