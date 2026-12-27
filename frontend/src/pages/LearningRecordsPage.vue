@@ -1147,6 +1147,7 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <EvaluationDictation v-if="!isReadOnly" @fill="fields => applyDictation(form, fields)" />
             <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
               <div id="lr-editor-prev-check" class="lr-prev-summary-head">
                 <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
@@ -1665,6 +1666,8 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
+import EvaluationDictation from '../components/learning-records/EvaluationDictation.vue';
+import { applyDictation } from '../lib/evaluationDictation';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
