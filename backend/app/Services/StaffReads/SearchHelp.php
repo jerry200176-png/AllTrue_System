@@ -177,7 +177,8 @@ final class SearchHelp implements ReadOperation
             foreach ($entries as $card) {
                 $audiences = $card['audiences'] ?? null;
                 $items = $card['items'] ?? null;
-                if (!self::validAudiences($audiences)
+                if (!is_array($audiences) || !$audiences || !array_is_list($audiences)
+                    || array_filter($audiences, static fn ($a) => !in_array($a, ['director', 'teacher', 'super_admin'], true))
                     || !is_string($card['title'] ?? null) || trim($card['title']) === ''
                     || !is_string($card['summary'] ?? null) || trim($card['summary']) === ''
                     || !is_string($card['published_at'] ?? null) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $card['published_at'])
@@ -214,6 +215,7 @@ final class SearchHelp implements ReadOperation
 
     /**
      * YAML front matter, then the answer. A draft is null; a file we cannot read as ready or draft is an error.
+     * audiences takes director and teacher; visibleTo() decides who reads the card.
      *
      * @return array{title: string, date: string, text: string, audiences: list<string>, asks: list<string>}|null
      */
@@ -228,7 +230,7 @@ final class SearchHelp implements ReadOperation
         $list = static fn ($v): bool => is_array($v) && $v && array_is_list($v) && array_filter($v, $filled) === $v;
         $text = trim($parts[2] ?? '');
         if ($status !== 'ready' || !$filled($meta['question'] ?? null) || !$list($meta['asks'] ?? null)
-            || !self::validAudiences($meta['audiences'] ?? null) || !$filled($meta['screen'] ?? null)
+            || !$list($meta['audiences'] ?? null) || array_diff($meta['audiences'], ['director', 'teacher']) || !$filled($meta['screen'] ?? null)
             || !$list($meta['evidence'] ?? null) || !is_string($meta['verified_at'] ?? null)
             || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $meta['verified_at'])
             || $text === '' || mb_strlen($text) > 300) {
@@ -236,12 +238,6 @@ final class SearchHelp implements ReadOperation
         }
 
         return ['title' => $meta['question'], 'date' => $meta['verified_at'], 'text' => $text, 'audiences' => $meta['audiences'], 'asks' => $meta['asks']];
-    }
-
-    private static function validAudiences(mixed $audiences): bool
-    {
-        return is_array($audiences) && $audiences && array_is_list($audiences)
-            && !array_filter($audiences, static fn ($a) => !in_array($a, ['director', 'teacher', 'super_admin'], true));
     }
 
     public function input(JsonSchema $schema): array

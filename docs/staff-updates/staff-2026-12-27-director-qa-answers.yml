@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 問 AI 排課怎麼做，會照實際畫面回答
+    title: 排課怎麼做，可以直接問 AI
     summary: 已連接 AI 的主任，可以用平常的說法問排課與課程的操作。
     items:
       - category: improved
