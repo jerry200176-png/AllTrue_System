@@ -43,6 +43,10 @@ describe('assistantModel (#6468)', () => {
     ['the student who was typed, for another one', '李華下週三要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
     ['a second day the leave has no place for', '王小明下週三和下週五要休息', { intent: 'leave', student: 0, date: '2026-12-30', new_date: '2027-01-01' }],
     ['a second time the leave has no place for', '王小明下週三16:00和18:00要休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00', new_time: '18:00' }],
+    ['times said in Chinese', '王小明下週三下午四點和晚上六點要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['dates said in Chinese', '王小明十二月三十日和一月一日要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['the day after', '王小明下週三和隔天要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['the half of the day', '王小明下週三上午要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
     ['the subject that was typed', '王小明下週三數學要休息', { intent: 'leave', student: 0, date: '2026-12-30', subject: 0 }],
     ['the teacher who was typed', '王小明下週三陳大文那堂要休息', { intent: 'leave', student: 0, date: '2026-12-30', teacher: 0 }],
     ['the student who was typed, for a page', '王小明下週三來了嗎', { intent: 'attendance', student: 0, date: '2026-12-30' }],
@@ -52,11 +56,12 @@ describe('assistantModel (#6468)', () => {
     expect(propose(asked, fields)).toBe('');
   });
 
-  it.each(['王小明 不來了', '王小明 每週三 休息', '取消 王小明 下週三', '王小明 以後 休息', '長'.repeat(201)])('is not asked about: %s', (text) => {
+  it.each(['王小明下週三無需請假', '王小明下週三無法請假', '王小明下週三起連續請假', '王小明下週三起三天休息', '王小明 不來了', '王小明 每週三 休息', '取消 王小明 下週三', '王小明 以後 休息', '長'.repeat(201)])('is not asked about: %s', (text) => {
     expect(mayAskModel(text)).toBe(false);
   });
 
   it('is asked about a polite question', () => {
+    expect(mayAskModel('王小明禮拜三天氣差想休息')).toBe(true);
     expect(mayAskModel('可不可以幫王小明下週三休息')).toBe(true);
   });
 });

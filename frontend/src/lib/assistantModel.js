@@ -6,8 +6,8 @@ import { TOKEN, letters, plain, takeNames } from './scheduleSentence.js';
  * and what comes back becomes one sentence the rules know, shown as a button. It never opens a window by itself.
  */
 const LONGEST = 200; // the server's limit
-// 「不」, 「每週」: the closed form has no place for these words, so a button would leave them out.
-const UNSAFE = /[不沒別勿未免每都]|取消|以後|之後|固定/;
+// 「不」, 「每週」, 「連續三天」: the closed form has no place for these words, so a button would leave them out.
+const UNSAFE = /[不沒無別勿甭莫未免每都]|取消|以後|之後|固定|連續|整[天日週周]|幾天|(?<![週周期拜])[一二兩三四五六七八九十\d]\s*天/;
 const HARMLESS = /有沒有|能不能|可不可以|要不要|別的/g;
 
 export const mayAskModel = (text) => text.length <= LONGEST && !UNSAFE.test(text.replace(HARMLESS, ''));
@@ -40,11 +40,18 @@ const count = (text) => {
   return { days: tokens.filter((token) => token.dow || token.rel || token.slash || token.month).length, times: tokens.filter((token) => token.hour).length };
 };
 
+// Days the rules do not read as a day: 隔天 is one more; 十二月三十日 cannot be counted, so it is never left out quietly.
+const NEXT_DAY = /隔[天日]|翌日/g;
+const SPOKEN_DATE = /[一二兩三四五六七八九十廿]\s*[月號]|(?<![週周期拜])[一二三四五六七八九十]\s*日/;
+const DAY_PART = /上午|早上|中午|下午|傍晚|晚上|[今明昨]晚/;
+
 /** Does the button still say everything that was typed? It is the button's own words that count, not the fields the model filled in. */
 function saysItAll(sentence, asked, names, lessons) {
   const [typed, kept] = [count(asked), count(sentence)];
-  if (kept.days < typed.days || kept.times < typed.times) return false;
-  const students = (text) => takeNames(plain(text), lessons).found.map(({ name }) => name);
+  const text = plain(asked);
+  if (SPOKEN_DATE.test(text) || (DAY_PART.test(text) && !kept.times)) return false;
+  if (kept.days < typed.days + (text.match(NEXT_DAY) ?? []).length || kept.times < typed.times) return false;
+  const students = (words) => takeNames(plain(words), lessons).found.map(({ name }) => name);
   const [named, shown] = [students(asked), students(sentence)];
   if (named.length > 1 || (named.length && named[0] !== shown[0])) return false;
   return [...names.teachers, ...names.subjects].every((word) => !letters(word) || !letters(asked).includes(letters(word)) || letters(sentence).includes(letters(word)));
