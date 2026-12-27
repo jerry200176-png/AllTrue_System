@@ -60,6 +60,20 @@ const EXACT = {
   'Round is not open for entry': '這一輪目前不能輸入成績',
   'Publish the round before entering scores': '請先發布這一輪，再輸入成績',
   'Only published rounds can be closed': '只有已發布的輪次可以關閉',
+  'Student is not active': '這位學生目前不是在學狀態',
+  'Schedule is not in scheduled status': '這堂課目前的狀態不能取消',
+  'Only extra (makeup) schedules can be cancelled via this endpoint': '只有補課可以在這裡取消',
+  'Session cannot be altered.': '這堂課目前不能修改',
+  'Swipe already matched': '這筆刷卡已經對應過了',
+  'Swipe already linked': '這筆刷卡已經綁定過了',
+  'Student not found for this swipe': '找不到這筆刷卡對應的學生',
+  'RFID already bound': '這張卡已經綁定過了',
+  'Student already bound to different RFID': '這位學生已經綁定另一張卡',
+  'Closed round cannot be published': '已關閉的輪次不能發布',
+  'Round has no subjects': '這一輪還沒有科目',
+  'Message body is required': '請輸入訊息內容',
+  'Too many active codes': '有效的授權碼太多，請先停用不用的',
+  'Only approved records can receive feedback': '只有已核准的紀錄可以回饋',
   Deleted: '已刪除',
   ok: '完成',
 };
@@ -67,6 +81,7 @@ const EXACT = {
 const PATTERNS = [
   [/^Forbidden\b/i, '沒有權限執行此操作'],
   [/^Unauthorized\b/i, '請重新登入'],
+  [/^Unauthenticated\b/i, '請重新登入'],
   [/\bSQLSTATE\b|QueryException|Integrity constraint/i, '系統忙碌，請稍後再試或聯絡總部'],
   [/^Request failed \(\d+\)$/i, '操作失敗，請稍後再試'],
 ];
