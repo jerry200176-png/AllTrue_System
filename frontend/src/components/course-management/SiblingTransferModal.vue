@@ -30,8 +30,10 @@
 
       <div class="actions">
         <button class="ghost" :disabled="busy" @click="$emit('close')">取消</button>
-        <button class="ghost" :disabled="busy || !canSubmit" @click="run(true)">試算</button>
-        <button class="primary" :disabled="busy || !canSubmit || !plan || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
+        <!-- One button, two steps: the first press shows the amounts, the second confirms. A disabled
+             「確認」 next to a separate 「試算」 looked pressable and did nothing (director report 2026-12-27). -->
+        <button v-if="!plan" class="primary" :disabled="busy || !canSubmit" @click="run(true)">下一步：看金額</button>
+        <button v-else class="primary" :disabled="busy || !canSubmit || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
       </div>
     </div>
   </div>
