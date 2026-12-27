@@ -10,8 +10,11 @@ export async function getAccessToken() {
 // their own headers (Content-Type/Accept), credentials and error handling.
 // Pass `token` when the caller already resolved/checked it. A missing token is
 // sent as "Bearer undefined" exactly like the old hand-built headers.
-export async function authedFetch(url, init = {}, token) {
+export async function authedFetch(url, init = {}, token, current) {
+  if (current && !current()) throw new DOMException('Page closed', 'AbortError');
   const t = token === undefined ? await getAccessToken() : token;
+  // The caller may have lost its campus, login or dialog during the session lookup.
+  if (current && !current()) throw new DOMException('Page closed', 'AbortError');
   // new Headers() keeps every HeadersInit form (object, Headers, tuple array).
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${t}`);

@@ -631,7 +631,7 @@
         </div>
         <div class="tw:flex tw:flex-col tw:gap-1.5">
           <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-void-reason">撤銷原因（必填）</label>
-          <textarea id="tc-void-reason" v-model="voidReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
+          <textarea id="tc-void-reason" v-model="voidReason" :disabled="voidLoading" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
           <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ voidReason.length }} / 500</div>
         </div>
         <DialogFooter class="tw:gap-2">
@@ -750,7 +750,8 @@ import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
 import { useToast } from '../composables/useToast';
-import { authedFetch } from '../lib/authedFetch.js';
+import { authedFetch as request } from '../lib/authedFetch.js';
+import { usePageLifetime } from '../composables/usePageLifetime';
 import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import { exportBillsXlsx } from '../lib/billExport.js';
 import * as paymentActions from '../lib/paymentActions.js';
@@ -806,6 +807,9 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
+const visit = usePageLifetime();
+const currentVisit = () => visit.active;
+const authedFetch = (url, init, token) => request(url, init, token, currentVisit);
 
 const loading = ref(false);
 const error = ref('');
@@ -827,6 +831,7 @@ const activeTopTab = computed(() => activeAccountingTab.value === 'payments' ? '
 const campusStudents = ref([]);
 let campusStudentsSeq = 0; // a slow reply for the previous campus must not refill the picker
 async function loadCampusStudents() {
+  if (!currentVisit()) return;
   const seq = ++campusStudentsSeq;
   campusStudents.value = [];
   try {
@@ -834,6 +839,7 @@ async function loadCampusStudents() {
     if (props.branchId != null && props.branchId !== '') params.set('branch_id', String(Number(props.branchId)));
     const resp = await authedFetch(`/api/v1/students?${params}`, { headers: { Accept: 'application/json' } });
     const json = await resp.json().catch(() => ({}));
+    if (!currentVisit()) return;
     const list = Array.isArray(json) ? json : (json.data || []);
     if (seq === campusStudentsSeq) campusStudents.value = list.filter((st) => st && st.id && st.enable !== 0).map((st) => ({ id: st.id, name: st.name || st.Name || '', status: st.status }));
   } catch {
@@ -928,6 +934,7 @@ const sortedAccountingRows = computed(() => {
 
 
 function downloadAccountingCsv(rows, filenameSuffix) {
+  if (!currentVisit()) return;
   const bom = '﻿';
   const csv = bom + [ACCOUNTING_CSV_HEADERS, ...buildAccountingCsvRows(rows)].map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -978,12 +985,14 @@ const todayYmd = computed(() => formatTodayYmd());
 
 const billingWorkflowStarts = new Map();
 function startBillingWorkflow(step) {
+  if (!currentVisit()) return;
   const startedAt = Date.now();
   billingWorkflowStarts.set(step, startedAt);
   void trackWorkflowEvent('billing', 'started', props.branchId, { step }, startedAt);
   return startedAt;
 }
 function finishBillingWorkflow(step, phase = 'completed', meta = {}) {
+  if (!currentVisit()) return;
   const startedAt = billingWorkflowStarts.get(step);
   billingWorkflowStarts.delete(step);
   void trackWorkflowEvent('billing', phase, props.branchId, { step, ...meta }, startedAt);
@@ -1152,6 +1161,7 @@ function onBillAction(b, action) {
 }
 // #5866: one bill for a finished month of a monthly package. The server prices it (held lessons) and says why when it refuses.
 async function issuePackageMonthBill(b) {
+  if (!currentVisit()) return;
   const period = b.src.package_month_period;
   if (!await askConfirm({ title: '開整包帳單？', message: `${b.student_name}「${b.subject}」會開成一張帳單（${b.hint}）。開好後在同一個清單登記收款。`, confirmLabel: '開帳單' })) return;
   try {
@@ -1161,6 +1171,7 @@ async function issuePackageMonthBill(b) {
       body: JSON.stringify({ billing_period: period }),
     }, getToken());
     const json = await resp.json().catch(() => ({}));
+    if (!currentVisit()) return;
     if (!resp.ok) { showToast(json.message || '開帳單失敗，請稍後再試。', 'error'); return; }
     showToast('帳單開好了，可以登記收款。');
     await loadAlerts({ quiet: true });
@@ -1213,6 +1224,7 @@ function openPackageCloseReport(course) {
 }
 
 function openCourseReport({ branchId, studentId, courseId, packageId, description }) {
+  if (!currentVisit()) return;
   if (!canVoid.value) return;
   const courseLink = buildCourseFocusUrl(window.location.href, { branchId, studentId, courseId });
   if (!courseLink) return;
@@ -1225,6 +1237,7 @@ function openCourseReport({ branchId, studentId, courseId, packageId, descriptio
 
 let batchRecordKey = '';
 async function submitBatchReport() {
+  if (!currentVisit()) return;
   const workflowStep = 'report';
   if (!batchPreviewOpen.value) return;
   const rows = selectedRows.value.filter((r) => (r.payment_status === 'unpaid' || r.payment_status === 'partial' || r.payment_status === 'pending_reconciliation') && hasBatchAmount(r));
@@ -1265,6 +1278,7 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    if (!currentVisit()) return;
     if (resp.status < 500) batchRecordKey = ''; // the server answered: the next press is a new record (a 5xx may still have recorded)
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
@@ -1278,6 +1292,7 @@ async function submitBatchReport() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
+    if (!currentVisit()) return;
     showToast(e.message || '批次回報失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1286,6 +1301,7 @@ async function submitBatchReport() {
 }
 
 async function submitBatchConfirm() {
+  if (!currentVisit()) return;
   const workflowStep = 'confirm';
   if (!batchPreviewOpen.value) return;
   const rows = selectedRows.value.filter((r) => r.payment_status === 'pending_report' && r.latest_payment_report_id);
@@ -1311,6 +1327,7 @@ async function submitBatchConfirm() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    if (!currentVisit()) return;
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `確認失敗（${resp.status}）`));
     }
@@ -1322,6 +1339,7 @@ async function submitBatchConfirm() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
+    if (!currentVisit()) return;
     showToast(e.message || '批次確認失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1407,6 +1425,7 @@ function clearTuitionFocus() {
 }
 
 async function applyTuitionFocus() {
+  if (!currentVisit()) return;
   const key = tuitionFocusKey();
   if (!key || key === ':' || key === consumedTuitionFocusKey.value || !rows.value.length) return;
   consumedTuitionFocusKey.value = key;
@@ -1435,16 +1454,20 @@ const ledgerReportId = ref(null);
 const ledgerStudentId = ref(null);
 const ledgerInitialAction = ref(null);
 // #6189: a report sent from this page names the record that was open (numeric ids only, no names).
-const pendingPrintTimers = new Set();
+const pendingPrints = new Map();
+function discardPreview(popup) {
+  if (!pendingPrints.has(popup)) return;
+  clearTimeout(pendingPrints.get(popup));
+  pendingPrints.delete(popup);
+  try { if (!popup.closed) popup.close(); } catch { /* already closed */ }
+}
 
 onUnmounted(() => {
-  for (const timerId of pendingPrintTimers) {
-    clearTimeout(timerId);
-  }
-  pendingPrintTimers.clear();
+  campusStudentsSeq++;
+  for (const popup of pendingPrints.keys()) discardPreview(popup);
 });
 
-onUnmounted(registerPageDiagnostics('tuition-collect', () => ({
+onUnmounted(registerPageDiagnostics('tuition-collect', () => !currentVisit() ? null : ({
   tab: activeAccountingTab.value,
   ledger: ledgerOpen.value ? { studentClassId: ledgerStudentClassId.value, reportId: ledgerReportId.value, studentId: ledgerStudentId.value } : null,
   slip: slipOpen.value ? { studentClassId: slipClassId.value, invoiceId: slipInvoiceId.value } : null,
@@ -1459,6 +1482,7 @@ watch(ledgerOpen, async (open) => {
   documentLookupOpener = null;
   ledgerNavStudentId.value = null;
   await nextTick();
+  if (!currentVisit()) return;
   if (opener?.isConnected) { opener.focus(); return; }
   document.querySelector(`[data-testid^="bill-name-"][data-student="${id}"], [data-testid^="roster-name-"][data-student="${id}"]`)?.focus();
 });
@@ -1486,10 +1510,11 @@ function openLedgerForReport(row) {
 // ═══ CSV Export ═══
 const csvExporting = ref(false);
 async function exportBills(payload) {
+  if (!currentVisit()) return;
   if (!payload.items.length || csvExporting.value) return;
   csvExporting.value = true;
   try {
-    await exportBillsXlsx({ branchId: props.branchId, ...payload });
+    await exportBillsXlsx({ ...payload, branchId: props.branchId }, currentVisit);
     showToast(`已匯出 ${payload.items.length} 筆`);
   } catch (e) {
     showToast(humanizeApiErrorMessage(e.message, '匯出失敗'), 'error');
@@ -1499,6 +1524,7 @@ async function exportBills(payload) {
 }
 
 async function loadAlerts({ quiet = false } = {}) {
+  if (!currentVisit()) return;
   loading.value = !quiet;
   error.value = '';
   try {
@@ -1515,6 +1541,7 @@ async function loadAlerts({ quiet = false } = {}) {
     }, token);
     if (!resp.ok) throw new Error(`載入失敗（${resp.status}）`);
     const json = await resp.json();
+    if (!currentVisit()) return;
     const list = Array.isArray(json) ? json : [];
 
     const statusPriority = { unpaid: 0, partial: 1, pending_report: 2, pending_reconciliation: 2, monthly_due_soon: 3, renew_needed: 4, paid: 5 };
@@ -1535,6 +1562,7 @@ async function loadAlerts({ quiet = false } = {}) {
 }
 
 async function loadAccountingPayments() {
+  if (!currentVisit()) return;
   accountingLoading.value = true;
   accountingError.value = '';
   receiptSelection.clear();
@@ -1561,6 +1589,7 @@ async function loadAccountingPayments() {
       throw new Error(err.message || `載入失敗（${resp.status}）`);
     }
     const json = await resp.json();
+    if (!currentVisit()) return;
     accountingRows.value = Array.isArray(json.data) ? json.data : [];
     accountingSummary.value = json.summary || accountingSummary.value;
   } catch (e) {
@@ -1571,6 +1600,7 @@ async function loadAccountingPayments() {
 }
 
 async function loadSettledCourses() {
+  if (!currentVisit()) return;
   settledLoading.value = true;
   settledError.value = '';
   try {
@@ -1588,6 +1618,7 @@ async function loadSettledCourses() {
       throw new Error(err.message || `載入失敗（${resp.status}）`);
     }
     const json = await resp.json();
+    if (!currentVisit()) return;
     settledRows.value = Array.isArray(json.data) ? json.data : [];
     settledSummary.value = json.summary || settledSummary.value;
   } catch (e) {
@@ -1598,6 +1629,7 @@ async function loadSettledCourses() {
 }
 
 async function onLedgerChanged() {
+  if (!currentVisit()) return;
   await Promise.all([loadAlerts(), loadAccountingPayments(), loadSettledCourses(), roster.value?.reload()]);
 }
 
@@ -1625,9 +1657,11 @@ async function fetchAccountingExportRows() {
 }
 
 async function exportAccountingCSV() {
+  if (!currentVisit()) return;
   accountingExporting.value = true;
   try {
     const payload = await fetchAccountingExportRows();
+    if (!currentVisit()) return;
     const data = payload.data || [];
     if (!data.length) {
       showToast('目前篩選條件沒有可匯出的收據流水紀錄', 'warning');
@@ -1643,6 +1677,7 @@ async function exportAccountingCSV() {
 }
 
 async function exportAccountingPDF() {
+  if (!currentVisit()) return;
   accountingExporting.value = true;
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -1650,20 +1685,21 @@ async function exportAccountingPDF() {
     accountingExporting.value = false;
     return;
   }
-  printWindow.opener = null;
-  printWindow.document.write('<!doctype html><meta charset="utf-8"><title>收據流水紀錄報表</title><p style="font-family:sans-serif;padding:24px">正在產生收據流水紀錄報表...</p>');
-  printWindow.document.close();
-
+  pendingPrints.set(printWindow, null);
   try {
+    printWindow.opener = null;
+    printWindow.document.write('<!doctype html><meta charset="utf-8"><title>收據流水紀錄報表</title><p style="font-family:sans-serif;padding:24px">正在產生收據流水紀錄報表...</p>');
+    printWindow.document.close();
     const payload = await fetchAccountingExportRows();
+    if (!currentVisit() || printWindow.closed) { discardPreview(printWindow); return; }
     const data = payload.data || [];
     if (!data.length) {
-      printWindow.close();
+      discardPreview(printWindow);
       showToast('目前篩選條件沒有可匯出的收據流水紀錄', 'warning');
       return;
     }
     if (data.length > 500) {
-      printWindow.close();
+      discardPreview(printWindow);
       showToast('PDF 最多匯出 500 筆，請縮小日期區間或改用 CSV', 'warning');
       return;
     }
@@ -1724,7 +1760,8 @@ async function exportAccountingPDF() {
     `);
     printWindow.document.close();
     const timerId = setTimeout(() => {
-      pendingPrintTimers.delete(timerId);
+      if (!currentVisit()) { discardPreview(printWindow); return; }
+      pendingPrints.delete(printWindow);
       if (printWindow.closed) return;
       try {
         printWindow.focus?.();
@@ -1733,12 +1770,10 @@ async function exportAccountingPDF() {
         // Ignore popup close/security races when triggering print.
       }
     }, 250);
-    pendingPrintTimers.add(timerId);
+    pendingPrints.set(printWindow, timerId);
     showToast('已開啟 PDF 列印報表');
   } catch (e) {
-    if (!printWindow.closed) {
-      printWindow.close();
-    }
+    discardPreview(printWindow);
     showToast(e.message || 'PDF 匯出失敗', 'error');
   } finally {
     accountingExporting.value = false;
@@ -1759,6 +1794,7 @@ const _toast = useToast();
 
 // issue 708：繳費錯誤等場景沿用全站統一的通知。
 function showToast(msg, type = 'success') {
+  if (!currentVisit()) return;
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 
@@ -1775,6 +1811,7 @@ const reviewNeeds = (row, action) => reviewReasonFixes(row.review_reasons).some(
 // 帳務重整 §3: what only HQ can fix opens the in-app report, prefilled with the reasons and IDs.
 const reviewAsksHq = (row) => reviewReasonFixes(row.review_reasons).some((r) => r.hq);
 function askHq(row) {
+  if (!currentVisit()) return;
   const why = reviewReasonFixes(row.review_reasons).filter((r) => r.hq).map((r) => r.label).join('、');
   window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: {
     description: `學費收款「需核對：${why}」，需要總部更正或補開帳單。`,
@@ -1782,6 +1819,7 @@ function askHq(row) {
   } }));
 }
 async function checkReviewed(row) {
+  if (!currentVisit()) return;
   if (!await askConfirm({ title: '已核對？', message: '確認這門課的帳都對了？標記後就不再列在待核對。', confirmLabel: '已核對' })) return;
   try {
     const resp = await authedFetch(`/api/v1/student-classes/${row.student_class_id}/payment-review/check`, {
@@ -1789,6 +1827,7 @@ async function checkReviewed(row) {
       headers: { Accept: 'application/json' },
     }, getToken());
     const json = await resp.json().catch(() => ({}));
+    if (!currentVisit()) return;
     if (!resp.ok) throw new Error(json.message || `操作失敗（${resp.status}）`);
     showToast(json.message || '已標記為已核對。', 'success');
     await Promise.all([loadAlerts(), loadSettledCourses()]);
@@ -1818,7 +1857,7 @@ function onLedgerRowAction({ kind, courseId }) {
   else if (kind === 'void') openVoidDialog(row);
   else if (kind === 'settle') openSettleDialog(row);
   // The dialog sits outside the drawer: move the keyboard into it (reason field, or the confirm button).
-  nextTick(() => document.querySelector('[data-testid="tc-void-dialog"] textarea, [data-testid="tc-waive-dialog"] textarea, [data-testid="tc-settle-confirm"]')?.focus());
+  nextTick(() => currentVisit() && document.querySelector('[data-testid="tc-void-dialog"] textarea, [data-testid="tc-waive-dialog"] textarea, [data-testid="tc-settle-confirm"]')?.focus());
 }
 
 // ═══ Void Dialog ═══
@@ -1828,25 +1867,30 @@ const voidReason = ref('');
 const voidLoading = ref(false);
 
 function openVoidDialog(row) {
+  if (!currentVisit() || voidLoading.value) return;
   voidTarget.value = row;
   voidReason.value = '';
   voidDialogOpen.value = true;
 }
 
 async function confirmVoid() {
-  if (!voidTarget.value || !voidReason.value.trim()) return;
-
+  if (!currentVisit() || voidLoading.value || !voidDialogOpen.value || !voidTarget.value || !voidReason.value.trim()) return;
+  const target = voidTarget.value;
+  const reason = voidReason.value.trim();
+  const sameDialog = () => currentVisit() && voidDialogOpen.value && voidTarget.value === target;
   voidLoading.value = true;
   try {
     // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
-    const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
-    const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
+    const pkgReceipt = target.package_id != null ? Number(target.receipt_report_id || 0) : 0;
+    const reportId = Number(target.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(target);
+    if (!sameDialog()) return;
     if (!reportId) {
       showToast('找不到此課程的已確認核帳紀錄', 'error');
       return;
     }
 
-    const res = await paymentActions.voidReport(reportId, voidReason.value.trim());
+    const res = await paymentActions.voidReport(reportId, reason, sameDialog);
+    if (!sameDialog()) return;
     if (!res.ok) throw new Error(res.message);
     voidDialogOpen.value = false;
     showToast('已撤銷收款，狀態已重置', 'warning');
@@ -1899,6 +1943,7 @@ function openSettleDialog(row) {
 }
 
 async function confirmSettle() {
+  if (!currentVisit()) return;
   if (!settleTarget.value) return;
   const row = settleTarget.value;
   const remaining = Math.max(0, Number(row.remaining_sessions ?? 0));
@@ -1914,6 +1959,7 @@ async function confirmSettle() {
         ...(remaining > 0 ? { forfeit_remaining: true } : {}),
       }),
     }, token);
+    if (!currentVisit()) return;
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.message || `結案失敗（${resp.status}）`);
