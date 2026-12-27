@@ -31,32 +31,62 @@ final class LearningRecordFeedbackScope
     {
         return self::approved()
             ->leftJoin('learning_record_feedbacks as lf', 'lf.learning_record_id', '=', 'lr.id')
+            ->leftJoin('ClassSession as lesson', 'lesson.id', '=', 'lr.ClassSessionID')
+            ->leftJoin('StudentClass as original', 'original.ID', '=', 'lf.student_class_id')
+            ->where(fn ($session) => $session->whereNull('lr.ClassSessionID')->orWhere('lr.ClassSessionID', 0)
+                ->orWhereColumn('lesson.StudentClassID', 'sc.ID'))
             ->where(function ($q) {
                 $q->whereNull('lf.id')->orWhere(function ($aligned) {
                     $aligned->whereColumn('lf.student_id', 'sc.StudentID')
-                        ->where(fn ($course) => $course->whereColumn('lf.student_class_id', 'sc.ID')
-                            ->orWhereExists(self::reassignedCourse()))
                         ->whereColumn('lf.teacher_id', 'lr.TeacherID')
                         ->whereColumn('lf.campus_id', 'st.CampusID')
-                        ->where(function ($session) {
-                            $session->whereNull('lf.class_session_id')
-                                ->orWhereColumn('lf.class_session_id', 'lr.ClassSessionID');
-                        });
+                        ->where(fn ($session) => $session->whereNull('lf.class_session_id')
+                            ->orWhereColumn('lesson.id', 'lf.class_session_id'))
+                        ->where(fn ($course) => $course->whereColumn('lf.student_class_id', 'sc.ID')
+                            ->orWhere(self::transferredLesson(...)));
                 });
             });
     }
 
     /**
-     * The immutable feedback snapshot can name an earlier contract of this same lesson.
-     * Follow committed moves in session order, including renewals that happened before this check existed.
+     * Transfers and splits move both the lesson and its assessment without a reassignment row.
+     * Require the original contract's owner too. Never bypass a conflicting reassignment history.
      */
+    private static function transferredLesson(Builder $move): void
+    {
+        // Keep both contracts and the lesson in the outer locking read for replies and notifications.
+        $move->whereNotNull('lf.class_session_id')->whereNotNull('lesson.id')
+            ->whereColumn('original.StudentID', 'sc.StudentID')
+            ->whereRaw(StudentClass::teachingCampusSql('original').' = '.StudentClass::teachingCampusSql('sc'))
+            ->where(fn ($path) => $path->where(self::unloggedTransfer(...))->orWhereExists(self::reassignedCourse()));
+    }
+
+    private static function unloggedTransfer(Builder $transfer): void
+    {
+        // Prior history can end at the feedback's original contract before submission.
+        // A later move, or a different last destination, must pass the full chain check.
+        $transfer->whereRaw('COALESCE((
+                SELECT CASE WHEN previous_move.created_at <= lf.created_at AND previous_move.new_student_class_id = lf.student_class_id
+                    THEN 1 ELSE 0 END
+                FROM class_session_reassignments AS previous_move WHERE previous_move.class_session_id = lesson.id
+                ORDER BY previous_move.id DESC LIMIT 1
+            ), 1) = 1')
+            ->where(fn ($subject) => $subject->whereColumn('original.SubjectID', 'sc.SubjectID')
+                // A cutover to another subject links the replacement to the original contract group.
+                ->orWhereExists(fn ($group) => $group->selectRaw('1')->from('course_contract_groups as cg')
+                    ->join('course_contract_group_members as src', 'src.group_id', '=', 'cg.id')
+                    ->join('course_contract_group_members as dest', 'dest.group_id', '=', 'cg.id')
+                    ->whereColumn('cg.student_id', 'sc.StudentID')->whereColumn('cg.campus_id', 'st.CampusID')
+                    ->whereColumn('src.student_class_id', 'original.ID')->whereNull('src.unlinked_at')
+                    ->whereColumn('dest.student_class_id', 'sc.ID')->whereNull('dest.unlinked_at')
+                    ->where('dest.relation_type', 'replacement')->whereColumn('dest.effective_from', '<=', 'lesson.SessionDate')));
+    }
+
+    /** Validate each recorded move. Contract teacher defaults can change after the lesson. */
     private static function reassignedCourse(): Builder
     {
-        return DB::table('class_session_reassignments as origin')
-            ->selectRaw('1')
-            ->join('ClassSession as lesson', 'lesson.id', '=', 'origin.class_session_id')
-            ->whereColumn('lesson.id', 'lf.class_session_id')
-            ->whereColumn('lesson.StudentClassID', 'sc.ID')
+        return DB::table('class_session_reassignments as origin')->selectRaw('1')
+            ->whereColumn('origin.class_session_id', 'lesson.id')
             ->whereColumn('origin.old_student_class_id', 'lf.student_class_id')
             ->whereColumn('origin.created_at', '>=', 'lf.created_at')
             // An unrelated former owner cannot become the origin via a later visit to that contract.
@@ -83,14 +113,24 @@ final class LearningRecordFeedbackScope
                                     ->join('StudentClass as target_course', 'target_course.ID', '=', 'step.new_student_class_id')
                                     ->whereColumn('source_course.ID', 'step.old_student_class_id')
                                     ->whereColumn('source_course.StudentID', 'sc.StudentID')
-                                    ->whereColumn('source_course.SubjectID', 'sc.SubjectID')
-                                    // A substitute may have written the assessment on another teacher's contract.
-                                    // The reassigner locks each destination to that assessment's author.
-                                    ->whereColumn('target_course.TeacherID', 'lr.TeacherID')
+                                    ->where(fn ($subject) => $subject->whereColumn('source_course.SubjectID', 'target_course.SubjectID')
+                                        ->orWhereExists(self::sameSharedPlan()))
                                     ->whereRaw(StudentClass::teachingCampusSql('source_course').' = '.StudentClass::teachingCampusSql('sc'));
                             });
                     });
             });
+    }
+
+    /** ClassSessionContractReassigner::poolPeers allows subject changes within one shared plan. */
+    private static function sameSharedPlan(): Builder
+    {
+        return DB::table('course_packages as pool')->selectRaw('1')
+            ->whereColumn('pool.id', 'source_course.PackageID')->whereColumn('pool.id', 'target_course.PackageID')
+            ->whereColumn('pool.student_id', 'sc.StudentID')->whereColumn('pool.campus_id', 'st.CampusID')
+            ->where('pool.billing_mode', 'count')
+            ->where('source_course.ScheduleMode', 'count')->where('target_course.ScheduleMode', 'count')
+            ->where('source_course.ClassType', '!=', 'tutoring')->where('target_course.ClassType', '!=', 'tutoring')
+            ->whereRaw(StudentClass::teachingCampusSql('sc').' = st.CampusID');
     }
 
     public static function feedbackIds(): Builder

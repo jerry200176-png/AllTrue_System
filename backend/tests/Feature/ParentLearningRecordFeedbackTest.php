@@ -308,16 +308,88 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies", $original)->assertForbidden();
     }
 
-    public function test_contract_mismatch_requires_an_unbroken_history_for_this_students_lesson(): void
+    public static function lessonMoves(): array
+    {
+        return [['transfer'], ['split'], ['cutover'], ['entitlement'], ['change-default-teacher'], ['shared-subject']];
+    }
+
+    // #6707: each of these moves keeps the same approved assessment and teacher.
+    #[\PHPUnit\Framework\Attributes\DataProvider('lessonMoves')]
+    public function test_feedback_stays_with_the_taught_lesson(string $move): void
+    {
+        Http::fake();
+        $s = $this->record();
+        $parent = $this->bearer($this->parentToken($s['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
+        $teacher = $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']]));
+        $url = $this->parentUrl($s);
+        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
+        $target = $this->course($s['student_id'], $s['teacher_id']);
+        DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
+            ->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
+        if ($move === 'transfer') {
+            $this->postJson("/api/v1/student-classes/{$s['course_id']}/transfer-sessions", [
+                'session_ids' => [$s['session_id']], 'target_student_class_id' => $target,
+            ], $director)->assertOk();
+            $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $s['session_id']]);
+        } elseif ($move === 'entitlement') {
+            app(\App\Services\SessionEntitlementTransferService::class)->transfer(
+                $s['course_id'], $target, $s['session_id'], '續約轉移', 'feedback-test');
+        } elseif (in_array($move, ['split', 'cutover'], true)) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $s['course_id'], 'SessionDate' => now()->subDays(2)->toDateString(),
+                'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'attended',
+            ]);
+            $payload = $move === 'split' ? ['session_ids' => [$s['session_id']]]
+                : ['teacher_id' => $this->user('T')->id, 'subject' => 'Math'];
+            $this->postJson("/api/v1/student-classes/{$s['course_id']}/split-contract", $payload + [
+                'start_date' => now()->subDay()->toDateString(), 'reason' => '拆分原合約',
+            ], $director)->assertCreated();
+        } else {
+            if ($move === 'shared-subject') {
+                $package = DB::table('course_packages')->insertGetId([
+                    'student_id' => $s['student_id'], 'campus_id' => $s['campus_id'], 'name' => '共用方案',
+                    'total_sessions' => 10, 'remaining_sessions' => 10, 'billing_mode' => 'count',
+                ]);
+                DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
+                    ->update(['PackageID' => $package]);
+                DB::table('StudentClass')->where('ID', $target)->update(['SubjectID' => 2]);
+            }
+            $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
+                ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
+            if ($move === 'change-default-teacher') {
+                $next = $this->user('T');
+                DB::table('StudentClass')->where('ID', $target)->update(['TeacherID' => $next->id]);
+                $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies",
+                    $this->bearer($this->staffToken($next, [$s['campus_id']])))->assertForbidden();
+            }
+        }
+
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
+        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
+        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
+        $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '回覆'], $teacher)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
+        if ($move === 'shared-subject') {
+            DB::table('course_packages')->where('id', $package)->update(['campus_id' => CampusFactory::new()->create()->id]);
+            $this->getJson($url, $parent)->assertStatus(409);
+        }
+    }
+
+    public function test_contract_changes_require_the_same_lesson_and_no_conflicting_evidence(): void
     {
         $record = $this->record();
         $parent = $this->bearer($this->parentToken($record['student_id']));
         $url = $this->parentUrl($record);
-        $this->putJson($url, ['content' => '原留言'], $parent)->assertOk();
         $target = $this->course($record['student_id'], $record['teacher_id']);
-        DB::table('LearningRecord')->where('id', $record['record_id'])->update(['StudentClassID' => $target]);
-        DB::table('ClassSession')->where('id', $record['session_id'])->update(['StudentClassID' => $target]);
-
+        $assessment = DB::table('LearningRecord')->where('id', $record['record_id']);
+        $assessment->update(['StudentClassID' => $target]);
+        $this->putJson($url, ['content' => '錯掛時不可建立'], $parent)->assertStatus(409);
+        $assessment->update(['StudentClassID' => $record['course_id']]);
+        $this->putJson($url, ['content' => '原留言'], $parent)->assertOk();
+        $assessment->update(['StudentClassID' => $target]);
         $denied = function () use ($url, $parent) {
             $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
             $this->postJson($url.'/reply', ['content' => '不可加入'], $parent)->assertStatus(409);
@@ -328,25 +400,37 @@ class ParentLearningRecordFeedbackTest extends TestCase
             'class_session_id' => $other['session_id'], 'old_student_class_id' => $record['course_id'],
             'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
         ]);
+        $denied(); // A move on a different lesson cannot repair a mismatch here.
+        DB::table('ClassSession')->where('id', $record['session_id'])->update(['StudentClassID' => $target]);
+        $this->getJson($url, $parent)->assertOk(); // The two live rows now agree, as in transfer-sessions.
+        $feedback = DB::table('learning_record_feedbacks')->where('learning_record_id', $record['record_id']);
+        $feedback->update(['class_session_id' => null]);
         $denied();
+        $feedback->update(['class_session_id' => $record['session_id']]);
+        $source = DB::table('StudentClass')->where('ID', $record['course_id']);
+        $conflicts = function () use ($source, $other, $denied) {
+            foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2,
+                'teaching_campus_id' => $other['campus_id']] as $column => $different) {
+                $original = $source->value($column);
+                $source->update([$column => $different]);
+                $denied();
+                $source->update([$column => $original]);
+            }
+        };
+        $conflicts();
+
         $move = DB::table('class_session_reassignments')->where('id', $audit);
         $move->update(['class_session_id' => $record['session_id'], 'created_at' => now()->subDay()]);
         $denied();
-        $move->update(['created_at' => now()]);
+        // A prior move *to* the original contract agrees with the snapshot taken afterwards.
+        $move->update(['old_student_class_id' => $target, 'new_student_class_id' => $record['course_id']]);
         $this->getJson($url, $parent)->assertOk();
-        $source = DB::table('StudentClass')->where('ID', $record['course_id']);
-        foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2,
-            'teaching_campus_id' => $other['campus_id']] as $column => $different) {
-            $original = $source->value($column);
-            $source->update([$column => $different]);
-            $denied();
-            $source->update([$column => $original]);
-        }
-
-        $destination = DB::table('StudentClass')->where('ID', $target);
-        $destination->update(['TeacherID' => $other['teacher_id']]);
+        $move->update(['old_student_class_id' => $record['course_id'], 'new_student_class_id' => $target, 'created_at' => now()]);
+        $this->getJson($url, $parent)->assertOk();
+        $conflicts();
+        $assessment->update(['TeacherID' => $other['teacher_id']]);
         $denied();
-        $destination->update(['TeacherID' => $record['teacher_id']]);
+        $assessment->update(['TeacherID' => $record['teacher_id']]);
 
         // Both ends appear in the log, but there is no recorded path between them.
         $intermediate = $this->course($record['student_id'], $record['teacher_id']);
@@ -358,7 +442,11 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $denied();
         DB::table('class_session_reassignments')->where('id', $nextMove)->update(['old_student_class_id' => $intermediate]);
         $this->getJson($url, $parent)->assertOk();
-        DB::table('StudentClass')->where('ID', $intermediate)->update(['TeacherID' => $other['teacher_id']]);
+        // A matching suffix must not hide an earlier move after feedback was submitted.
+        $feedback->update(['student_class_id' => $intermediate, 'created_at' => now()->subMinute()]);
+        $denied();
+        $feedback->update(['student_class_id' => $record['course_id']]);
+        DB::table('StudentClass')->where('ID', $intermediate)->update(['StudentID' => $other['student_id']]);
         $denied();
         $this->assertDatabaseCount('learning_record_feedback_replies', 0);
     }
