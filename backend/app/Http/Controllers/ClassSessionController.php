@@ -31,6 +31,7 @@ use App\Services\ScheduleGuardService;
 use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\PoolLessonAttendance;
@@ -1055,7 +1056,7 @@ class ClassSessionController extends Controller
         }
 
         try {
-            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
+            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $campusIds) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
                 if (strtolower(trim((string) ($session->Status ?? 'scheduled'))) !== $currentStatus) {
@@ -1063,6 +1064,24 @@ class ClassSessionController extends Controller
                         response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409));
                 }
                 $reason = trim((string) ($data['reason'] ?? ''));
+
+                if ($currentStatus === 'cancelled' && $newStatus === 'scheduled') {
+                    if ((int) $session->StudentClassID !== (int) $studentClass->getKey()) {
+                        return response()->json(['message' => '堂次已改掛，請重新整理後再確認。'], 409);
+                    }
+                    $studentClass = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
+                    $currentCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
+                    if ($role !== 'super_admin' && !in_array($currentCampus, $campusIds, true)) {
+                        return response()->json(['message' => 'Forbidden'], 403);
+                    }
+                    if ($studentClass->isUsageSettlementLocked()) {
+                        return response()->json(['message' => '課程已結算，無法復原。'], 409);
+                    }
+                    $target = clone $session;
+                    $target->StartTime = $data['start_time'] ?? $session->StartTime;
+                    $target->EndTime = $data['end_time'] ?? $session->EndTime;
+                    CancelledLessonCapacity::guard($studentClass, $target, CancelledLessonCapacity::lockPlan($studentClass));
+                }
 
                 // A direct status change must not bypass the attendance form, even if it does not debit.
                 if ($currentStatus === 'scheduled' && in_array($newStatus, ['absent', 'leave'], true)
@@ -1293,6 +1312,8 @@ class ClassSessionController extends Controller
             if ($studentClass->isUsageSettlementLocked()) {
                 return response()->json(['message' => '此課程已結算鎖定，請先由帳務流程解除鎖定後再復原。'], 422);
             }
+            // Lock the common pool before the first snapshot read. Another subject may have filled the last slot.
+            $plan = CancelledLessonCapacity::lockPlan($studentClass);
             $audit = $this->latestCancellationAudit($session);
             if (!$audit || (int) $audit->getKey() !== (int) $data['expected_audit_id']) {
                 return response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409);
@@ -1312,6 +1333,11 @@ class ClassSessionController extends Controller
             }
 
             if ($previousStatus === 'scheduled') {
+                // Undoing an audited past "not held" restores its existing reservation, not a new booking.
+                if (data_get($audit->getAttribute('new_data'), 'source') !== 'not_held'
+                    || !Carbon::parse($session->SessionDate)->isBefore(Carbon::today())) {
+                    CancelledLessonCapacity::guard($studentClass, $session, $plan);
+                }
                 app(ScheduleGuardService::class)->checkBookingChange($studentClass, $session, 'teacher_schedule_conflict',
                     partnerCapacityOnly: !$studentClass->teaching_campus_id);
             }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exceptions\SlotOccupiedException;
 use App\Services\AttendanceSubjectGuard;
 use App\Services\Scheduling\PoolLessonAttendance;
+use App\Services\Scheduling\ReleasedClassSession;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
@@ -552,6 +553,10 @@ class AttendanceController extends Controller
             if ($status !== 'leave') {
                 AttendanceEffectsService::assertCanRecordAttendance($classSession, $status);
             }
+            // A newly created taught slot takes a vacancy once. Marking an existing booking does not take another.
+            if ($deductible && $classSession->wasRecentlyCreated) {
+                ReleasedClassSession::take($studentClass, $classSession);
+            }
 
             // ── leave + 既有堂次 → KEEP dates + append tail（同課程管理 POST schedules leave）
             if ($status === 'leave' && !empty($data['ClassSessionID'])) {
@@ -622,7 +627,7 @@ class AttendanceController extends Controller
                     throw $e;
                 }
             } else {
-                [$signInDT, $signOutDT, $hours] = $this->resolveTimes($data, $classSession);
+                [$signInDT, $signOutDT, $hours] = AttendanceEffectsService::resolveTimes($data, $classSession);
 
                 /** @var StudentSignIn $signIn */
                 $signIn = StudentSignIn::query()->create([
@@ -950,23 +955,6 @@ class AttendanceController extends Controller
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
-    }
-
-    private function resolveTimes(array $data, ClassSession $classSession): array
-    {
-        if (!empty($data['SignInDT'])) {
-            $signIn = Carbon::parse($data['SignInDT']);
-            $signOut = !empty($data['SignOutDT']) ? Carbon::parse($data['SignOutDT']) : null;
-        } else {
-            $signIn = Carbon::parse($classSession->SessionDate . ' ' . $classSession->StartTime);
-            $signOut = Carbon::parse($classSession->SessionDate . ' ' . $classSession->EndTime);
-        }
-
-        // Preserve Carbon 2 absolute, whole-minute duration semantics.
-        $minutes = $signOut ? max((int) $signOut->diffInMinutes($signIn, true), 0) : 0;
-        $hours = $minutes > 0 ? (int) ceil($minutes / 60) : null;
-
-        return [$signIn, $signOut, $hours];
     }
 
     private function applyAttendanceEffects(ClassSession $classSession, string $status): void
@@ -1428,6 +1416,9 @@ class AttendanceController extends Controller
                         'EndTime'        => $endTime,
                         'Status'         => 'attended',
                     ])['session'];
+                    if ($session->wasRecentlyCreated) {
+                        ReleasedClassSession::take($studentClass, $session);
+                    }
                     $classSessionId = $session->id;
                 }
 

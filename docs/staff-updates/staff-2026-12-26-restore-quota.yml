@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-26-restore-quota
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 復原取消的課前會先核對堂數
+    summary: 如果已經補排且沒有剩餘名額，系統會保留現有安排，提醒您核對課表。
+    items:
+      - category: fixed
+        text: 取消的課已另排時間時，避免復原後多排一堂。請核對要保留的時段，確認尚有名額再復原。
+      - category: improved
+        text: 團班同一時段已排其他科時，復原同方案這個時段的課仍只算一堂。
+      - category: fixed
+        text: 取消補課後不會自動排回。另排時只使用一個名額，補課時間有變動會提醒您核對。
+    source_refs:
+      - "changelog:2026-12-26:restore-quota"

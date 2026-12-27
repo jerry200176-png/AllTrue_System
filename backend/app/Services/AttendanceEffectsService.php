@@ -22,6 +22,29 @@ class AttendanceEffectsService
     private const LATE_GRACE_MINUTES = 15;
 
     /**
+     * Calculate a manual sign-in interval without changing the lesson or its quota.
+     *
+     * @param array<string, mixed> $data
+     * @return array{0: Carbon, 1: ?Carbon, 2: ?int}
+     */
+    public static function resolveTimes(array $data, ClassSession $classSession): array
+    {
+        if (!empty($data['SignInDT'])) {
+            $signIn = Carbon::parse($data['SignInDT']);
+            $signOut = !empty($data['SignOutDT']) ? Carbon::parse($data['SignOutDT']) : null;
+        } else {
+            $signIn = Carbon::parse($classSession->SessionDate . ' ' . $classSession->StartTime);
+            $signOut = Carbon::parse($classSession->SessionDate . ' ' . $classSession->EndTime);
+        }
+
+        // Preserve Carbon 2 absolute, whole-minute duration semantics.
+        $minutes = $signOut ? max((int) $signOut->diffInMinutes($signIn, true), 0) : 0;
+        $hours = $minutes > 0 ? (int) ceil($minutes / 60) : null;
+
+        return [$signIn, $signOut, $hours];
+    }
+
+    /**
      * Resolve the ClassSession status string from a StudentSingIn status code.
      *
      * Used by manual attendance path.
