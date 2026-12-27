@@ -109,13 +109,25 @@ test.describe('resolve reply preview', () => {
       await expect(reply).toHaveValue(body);
       await expect(complete).toHaveCount(0);
       await expect(send).toBeEnabled();
-      for (const text of ['請暫停測試，等我通知。', body + '請先別重試。', body + '原先的重試先取消。']) {
+      for (const text of [
+        '請暫停測試，等我通知。',
+        body + '請先別重試。',
+        body + '原先的重試先取消。',
+        '請先等我們通知再重試。',
+        '暫時請不要測試這個功能。',
+      ]) {
         await reply.fill(text);
         await expect(send).toBeDisabled();
         await expect(complete).toHaveCount(0);
         await expect(reply).toHaveAccessibleDescription(/現在可以重試/);
         await expect(reply).toHaveValue(text);
       }
+      const resumed = '已重新開放，請再試一次。正常請按「結果正確」，仍有問題請按「仍需處理」。';
+      await reply.fill(resumed);
+      await expect(send).toBeEnabled();
+      await expect(complete).toHaveCount(0);
+      await expect(reply).not.toHaveAccessibleDescription(/現在可以重試/);
+      await expect(reply).toHaveValue(resumed);
       await reply.fill(body);
       await expect(send).toBeEnabled();
       expect(posted).toEqual([]);
