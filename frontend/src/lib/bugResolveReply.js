@@ -42,7 +42,7 @@ export function missingResolveReplyPhrases(text, serverOutcomes) {
 }
 
 // Match BugReportService::asksForRetest, using the server's outcome labels.
-export const RESOLVE_RETEST = /(?:請|麻煩[您你])[^。！？!?；;\r\n]{0,100}(?:確認|重試|再試|試一次|重新整理|更新頁面)|(?:重新整理|更新頁面)後(?:確認|重試|再試|試一次)/u;
+export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$)))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
 const RETEST_OUTCOME_REFERENCE = /(?:[「『“"'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*/u;
 
 // Return only the missing text. The editor appends it on request, never sends it.

@@ -57,9 +57,10 @@ describe('resolve reply template (GitHub #3750)', () => {
     for (const draft of ['已完成。', '麻煩您再試。', '請重試一次。' + SERVER.reopen, SERVER.confirm + SERVER.reopen]) {
       const extra = resolveReplyAddition(draft, SERVER);
       expect(extra).not.toBe('');
-      expect(resolveReplyAddition(draft + extra, SERVER)).toBe('');
-      expect(missingResolveReplyPhrases(draft + extra, SERVER)).toEqual([]);
-      expect(RESOLVE_RETEST.test(draft + extra)).toBe(true);
+      const completed = draft + '\n' + extra; // completeReply starts the addition on its own line.
+      expect(resolveReplyAddition(completed, SERVER)).toBe('');
+      expect(missingResolveReplyPhrases(completed, SERVER)).toEqual([]);
+      expect(RESOLVE_RETEST.test(completed)).toBe(true);
     }
     expect(resolveReplyAddition('   ', SERVER)).toBe('');
     expect(resolveReplyAddition('已回覆', undefined)).toBe('');

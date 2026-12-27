@@ -10,5 +10,13 @@
   ["legacy buttons with spacing", "結果正常請按「 確認已修好 」，否則按「問題仍存在」。", false],
   ["square bracket buttons", "沒問題請按 [確認已修好]，否則按 [問題仍存在]。", false],
   ["plain button position", "正常請點下方的確認已修好，否則點問題仍存在。", false],
-  ["explicit request before buttons", "請再試一次。沒問題請按下方的確認已修好，否則按問題仍存在。", true]
+  ["explicit request before buttons", "請再試一次。沒問題請按下方的確認已修好，否則按問題仍存在。", true],
+  ["result control with screen locator", "請點擊畫面中的確認已修好，或選擇問題仍存在。", false],
+  ["prohibited retry", "請勿重試。結果可選確認已修好或問題仍存在。", false],
+  ["wait for staff verification", "請稍候，我們會重新整理後確認。結果可選確認已修好或問題仍存在。", false],
+  ["promised future invitation", "等更新上線後，會再請您幫忙確認。結果可選確認已修好或問題仍存在。", false],
+  ["negated refresh sequence", "請先不要重新整理後再試一次。正常請按確認已修好，否則按問題仍存在。", false],
+  ["retry button is only a label", "請確認按鈕名稱是重試。結果可選確認已修好或問題仍存在。", false],
+  ["retry after a duplicate submission warning", "請勿重複送出，但可以回到原畫面再試一次。正常請按確認已修好，否則按問題仍存在。", true],
+  ["retry on the affected screen", "麻煩您回到原畫面重試。正常請按確認已修好，否則按問題仍存在。", true]
 ]
