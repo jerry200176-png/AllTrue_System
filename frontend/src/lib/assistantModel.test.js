@@ -41,6 +41,11 @@ describe('assistantModel (#6468)', () => {
     ['the student who was typed', '王小明 下週三 頂一下', { intent: 'substitute', date: '2026-12-30' }],
     ['the second student who was typed', '王小明和李華下週三要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
     ['the student who was typed, for another one', '李華下週三要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['a second day the leave has no place for', '王小明下週三和下週五要休息', { intent: 'leave', student: 0, date: '2026-12-30', new_date: '2027-01-01' }],
+    ['a second time the leave has no place for', '王小明下週三16:00和18:00要休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00', new_time: '18:00' }],
+    ['the subject that was typed', '王小明下週三數學要休息', { intent: 'leave', student: 0, date: '2026-12-30', subject: 0 }],
+    ['the teacher who was typed', '王小明下週三陳大文那堂要休息', { intent: 'leave', student: 0, date: '2026-12-30', teacher: 0 }],
+    ['the student who was typed, for a page', '王小明下週三來了嗎', { intent: 'attendance', student: 0, date: '2026-12-30' }],
     ['a place that is not in the list', '下週三 休息', { intent: 'leave', student: 9, date: '2026-12-30' }],
     ['the same words again', '王小明 12/30 請假', { intent: 'leave', student: 0, date: '2026-12-30' }],
   ])('offers nothing rather than lose %s', (_name, asked, fields) => {

@@ -35,18 +35,26 @@ const PAGES = { 'leave-list': '請假', attendance: '點名', calendar: '課表'
 const day = (ymd) => (ymd ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : '');
 const join = (...parts) => parts.filter(Boolean).join(' ');
 
-/** The answer as one sentence for the rules, or '' when it is not whole: a day, a time or a student that was typed is never dropped. */
+const count = (text) => {
+  const tokens = [...plain(text).matchAll(TOKEN)].map(({ groups }) => groups);
+  return { days: tokens.filter((token) => token.dow || token.rel || token.slash || token.month).length, times: tokens.filter((token) => token.hour).length };
+};
+
+/** Does the button still say everything that was typed? It is the button's own words that count, not the fields the model filled in. */
+function saysItAll(sentence, asked, names, lessons) {
+  const [typed, kept] = [count(asked), count(sentence)];
+  if (kept.days < typed.days || kept.times < typed.times) return false;
+  const students = (text) => takeNames(plain(text), lessons).found.map(({ name }) => name);
+  const [named, shown] = [students(asked), students(sentence)];
+  if (named.length > 1 || (named.length && named[0] !== shown[0])) return false;
+  return [...names.teachers, ...names.subjects].every((word) => !letters(word) || !letters(asked).includes(letters(word)) || letters(sentence).includes(letters(word)));
+}
+
+/** The answer as one sentence for the rules, or '' when it is not whole: nothing that was typed is ever dropped. */
 export function proposedSentence(asked, result, names, lessons) {
   const student = names.students[result.student] ?? '';
   const teacher = names.teachers[result.teacher] ?? '';
   const subject = names.subjects[result.subject] ?? '';
-  const typed = [...plain(asked).matchAll(TOKEN)].map(({ groups }) => groups);
-  const days = typed.filter((token) => token.dow || token.rel || token.slash || token.month).length;
-  const times = typed.filter((token) => token.hour).length;
-  if ([result.date, result.new_date].filter(Boolean).length < days || [result.time, result.new_time].filter(Boolean).length < times) return '';
-  const named = takeNames(plain(asked), lessons).found.map(({ name }) => name);
-  if (named.length > 1 || (named.length && named[0] !== student)) return '';
-
   const lesson = join(student, day(result.date), result.time);
   const who = teacher && (teacher.endsWith('老師') ? teacher : `${teacher}老師`);
   let sentence = PAGES[result.intent] ?? '';
@@ -54,5 +62,6 @@ export function proposedSentence(asked, result, names, lessons) {
   if (result.intent === 'reschedule' && student && result.date && (result.new_date || result.new_time)) sentence = join(lesson, '改', day(result.new_date), result.new_time);
   if (result.intent === 'substitute' && (student || result.date)) sentence = join(lesson, subject, who ? `換成${who}` : '換老師');
   if (result.intent === 'add-lesson' && (student || result.date)) sentence = join(lesson, subject, who, '找時段');
+  if (!sentence || !saysItAll(sentence, asked, names, lessons)) return '';
   return letters(sentence) === letters(asked) ? '' : sentence; // the same words again would only go round in a circle
 }
