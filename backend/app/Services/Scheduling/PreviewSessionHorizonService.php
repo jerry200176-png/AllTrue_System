@@ -106,15 +106,27 @@ final class PreviewSessionHorizonService
         $cEnd = $course->EndDate ? Carbon::parse((string) $course->EndDate) : null;
         $planned = $this->expander->expand($classified['contract_slots'], $today, $through, $cStart, $cEnd);
         $weekdays = array_map('intval', array_column($classified['contract_slots'], 'iso_weekday'));
-        $existingKeys = $this->loadExistingKeys($studentClassId, $today, $through, $weekdays);
-        if ($existingKeys === null) {
-            // An uncertain transfer can change which week consumes the last credit.
-            // Use the existing conflict path before making either a plan or a projection.
+        $slots = $this->loadExistingKeys($studentClassId, $today, $through, $weekdays);
+        $detail = $slots === null ? 'transfer_slot_unverified' : null;
+        [$existingKeys, $uncertain] = $slots ?? [[], []];
+        // A real lesson or dated decision settles the minute, even if an older row also points to it.
+        // Stale origins outside the current plan must not block a different minute or a later week.
+        if ($uncertain !== []) {
+            foreach ($planned as $slot) {
+                $key = $slot['date'].'|'.$slot['start_hm'];
+                if (isset($uncertain[$key]) && !isset($existingKeys[$key])) {
+                    $detail = 'past_slot_unverified';
+                    break;
+                }
+            }
+        }
+        if ($detail !== null) {
+            // A disputed occurrence can change which week consumes the last credit.
             return $this->wrap($today, $through, array_replace($base, [
                 'classification' => CommitmentReasonCodes::CLASS_CONFLICT,
                 'bucket' => 'commitment_conflict',
                 'primary_reason' => CommitmentReasonCodes::BLOCK_COMMITMENT_CONFLICT,
-                'detail' => 'transfer_slot_unverified',
+                'detail' => $detail,
                 'auto_ensure_eligible' => false,
                 'guess_required' => true,
             ]));
@@ -278,7 +290,7 @@ final class PreviewSessionHorizonService
 
     /**
      * @param list<int> $weekdays
-     * @return array<string,true>|null Null means the transfer minute needs review.
+     * @return array{array<string,true>,array<string,true>}|null Verified slots, possible past moves, or an unresolved transfer.
      */
     private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through, array $weekdays): ?array
     {
@@ -288,15 +300,23 @@ final class PreviewSessionHorizonService
             ->where('cs.StudentClassID', $studentClassId)
             ->where(self::liveLesson(...))
             ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
-            ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
+            ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM', 'IsContractException']);
         [$incoming, $outgoing, $unknown] = $this->transfers($studentClassId, $weekdays);
+        $uncertain = [];
         [$keys, $linked] = $this->linkedOrigins($studentClassId, $range, $outgoing);
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
             // An incoming lesson's birth slot belongs to the source, not the receiving contract.
             if (isset($incoming[(int) $r->id]) || isset($linked[(int) $r->id])) continue;
             $origin = self::frozenOrigin($r, $weekdays);
-            if ($origin !== null) $keys[$origin] = true;
+            if ($origin === null) continue;
+            // A weekly rebuild and a legacy early move can leave the same past non-exception row.
+            // Its birth minute alone proves neither that we should book nor that the lesson exists.
+            if ($r->SessionDate < $range[0] && !(bool) $r->IsContractException) {
+                $uncertain[$origin] = true;
+                continue;
+            }
+            $keys[$origin] = true;
         }
         foreach ($outgoing as $id => $row) {
             if ((int) $row->old_student_class_id !== $studentClassId) continue;
@@ -312,7 +332,7 @@ final class PreviewSessionHorizonService
             $keys[$key] = true;
         }
 
-        return $keys;
+        return [$keys, $uncertain];
     }
 
     /**

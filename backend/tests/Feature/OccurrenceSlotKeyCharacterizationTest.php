@@ -834,4 +834,97 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
             'course' => $course, 'tue' => $this->mkSession($course, self::TUE, 'scheduled'),
         ];
     }
+
+    public function test_ct1_past_unlinked_lesson_cannot_silently_decide_a_future_week(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-06 10:00:00', 'Asia/Taipei'));
+        $previousTuesday = '2026-07-07';
+        $pastWednesday = '2026-07-08';
+        $weeklyReflow = $this->seedSeries(withHistory: false);
+        $earlyMove = $this->seedSeries(withHistory: false);
+        $fixtures = [$weeklyReflow, $earlyMove];
+        $tuesdaySlot = ['weekday' => 2, 'time' => '16:30'];
+        $wednesdaySlot = ['weekday' => 3, 'time' => '16:30'];
+
+        foreach ($fixtures as $ctx) {
+            $previous = $this->mkSession($ctx['course'], $previousTuesday, 'scheduled');
+            foreach ([$previous->id => $previousTuesday, $ctx['tue']->id => self::TUE] as $id => $date) {
+                DB::table('ClassSession')->where('id', $id)->update([
+                    'OriginalSessionDate' => $date,
+                    'OriginalStartTimeHM' => '16:30',
+                ]);
+            }
+            DB::table('StudentClass')->where('ID', $ctx['course'])->update(['week1' => 3, 'time1' => '16:30:00']);
+        }
+
+        // Exercise the weekly reflow service directly after saving the new series slots.
+        $sync = app(ContractSessionSchedule::class);
+        $this->assertSame(1, $sync->syncFutureScheduledSessionTimes(
+            $weeklyReflow['course'], [$tuesdaySlot, $wednesdaySlot], 120,
+        ));
+
+        // The optional atomic flag is omitted to exercise the supported API path without a dated move chain.
+        $this->api($earlyMove['token'])->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $earlyMove['course'],
+            'old_date' => self::TUE,
+            'old_start_time' => '16:30',
+            'new_date' => $pastWednesday,
+            'start_time' => '16:30',
+            'end_time' => '18:30',
+        ])->assertOk()->assertJsonPath('session_id', (int) $earlyMove['tue']->id);
+
+        Carbon::setTestNow(Carbon::parse('2026-07-13 10:00:00', 'Asia/Taipei'));
+        foreach ($fixtures as $ctx) {
+            DB::table('StudentClass')->where('ID', $ctx['course'])->update(['week1' => null, 'time1' => null]);
+            $this->assertSame(0, $sync->syncFutureScheduledSessionTimes($ctx['course'], [$tuesdaySlot], 120));
+            $this->assertDatabaseHas('ClassSession', [
+                'id' => $ctx['tue']->id,
+                'StudentClassID' => $ctx['course'],
+                'SessionDate' => $pastWednesday,
+                'StartTime' => '16:30:00',
+                'Status' => 'scheduled',
+                'IsContractException' => 0,
+                'OriginalSessionDate' => self::TUE,
+                'OriginalStartTimeHM' => '16:30',
+            ]);
+            $this->assertSame(0, $this->sessionsAt($ctx['course'], self::TUE, '16:30'));
+            $this->assertDatabaseMissing('schedules', ['student_course_id' => $ctx['course']]);
+        }
+
+
+        // Moving a single lesson forward and rebuilding the weekly series can leave identical data.
+        // Neither permits a claim that the week is covered, or a second booking.
+        $today = Carbon::parse('2026-07-13', 'Asia/Taipei');
+        $before = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        foreach ($fixtures as $ctx) {
+            $dto = app(PreviewSessionHorizonService::class)->preview($ctx['course'], null, $today)['preview'];
+            $this->assertFalse($dto['auto_ensure_eligible']);
+            $this->assertSame(CommitmentReasonCodes::BLOCK_COMMITMENT_CONFLICT, $dto['primary_reason']);
+            $this->assertSame('past_slot_unverified', $dto['detail']);
+            $this->assertSame([], $dto['occurrences']);
+            $this->assertNull($dto['pool_projection']);
+            $result = app(EnsureSessionHorizonService::class)->ensure($ctx['course'], null, $today);
+            $this->assertTrue($result['ensure']['blocked']);
+            $later = app(PreviewSessionHorizonService::class)->preview($ctx['course'], null, $today->copy()->addWeeks(2))['preview'];
+            $this->assertNotSame('past_slot_unverified', $later['detail'] ?? null);
+        }
+        $this->assertSame($before, DB::table('ClassSession')->orderBy('id')->get()->toJson());
+
+        // The exact minute matters. An obsolete time cannot hide or block a current candidate.
+        DB::table('ClassSession')->where('id', $weeklyReflow['tue']->id)->update(['OriginalStartTimeHM' => '15:00']);
+        $key = self::TUE.'|16:30';
+        $this->assertSame('planned_covered', $this->previewStates($weeklyReflow['course'])[$key]);
+        // A real lesson or an explicit move independently accounts for the slot.
+        $this->mkSession($earlyMove['course'], self::TUE, 'scheduled');
+        $this->assertSame('exists', $this->previewStates($earlyMove['course'])[$key]);
+    }
+
+    public function test_ct1_linked_early_move_needs_no_manual_verification(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-06 10:00:00', 'Asia/Taipei'));
+        $ctx = $this->seedSeries(withHistory: false);
+        $this->reschedule($ctx['token'], $ctx['course'], self::TUE, '2026-07-08')->assertOk();
+        Carbon::setTestNow(Carbon::parse('2026-07-13 10:00:00', 'Asia/Taipei'));
+        $this->assertSame('exists', $this->previewStates($ctx['course'])[self::TUE.'|16:30']);
+    }
 }
