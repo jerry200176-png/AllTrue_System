@@ -150,15 +150,18 @@ async function readBusy(days, teachers) {
 /** One sentence the rules do know, from the model's reading, or ''. Whatever goes wrong, the usual answer stands. */
 async function secondReading(asked, { lessons, teachers, branchId, token, today, current }) {
   if (modelOff || !mayAskModel(asked)) return '';
+  let late = false;
   try {
     const [guess] = await inTime([(async () => {
       const names = modelNames(lessons, teachers.length ? teachers : await readTeachers(branchId, token));
+      if (late || !current()) return ''; // the wait is over, or the page or account moved on while the names were read: send nothing
       const body = await askModel({ token, branchId, sentence: asked, names });
       if (body?.available === false && current()) modelOff = true; // another campus may have it
       return body?.available ? proposedSentence(asked, body.result, names, lessons, today) : '';
     })()]);
     return guess;
   } catch {
+    late = true;
     return '';
   }
 }

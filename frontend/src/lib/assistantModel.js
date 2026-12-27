@@ -1,6 +1,6 @@
 import { addDays } from './calendarDateUtils.js';
 import { SUBJECTS, getSubjectLabel } from './constants.js';
-import { SUBJECT, TOKEN, hm, letters, mentionsLesson, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
+import { TOKEN, hm, letters, mentionsLesson, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
 
 /**
  * #6468: the second reading. When the rules cannot read a sentence, the server may ask a model (docs/REF_ASSISTANT_MODEL.md),
@@ -48,9 +48,17 @@ const WHEN = new RegExp(`${TOKEN.source}|(?<next>隔[天日]|翌日)`, 'g');
 const MOVED_TO = /(?:改期?|調課?|換|移|挪|搬|延後?|提前)\s*[到至成為]\s*$/;
 const NAMES_A_LESSON = /^\s*[的那這]/;
 const NEW_TEACHER = new RegExp(`(?:[換改][成給由為]?|交給|麻煩|請|由|找|讓)\\s*${TEACHER}`);
-// A piece of a day, a time or an amount that WHEN did not take (明年, 大後天, 下午, 一小時): something was said that nobody read.
-const UNREAD = /[\d一二兩三四五六七八九十廿半年月日週周號早晚午夜末]|天(?!氣)|星期|禮拜/;
-const NOT_A_NUMBER = /一[下起直定些樣]/g;
+// The words a button may leave out: they change neither who, when nor what. Any other word (前, 左右, 大概, 起, 英文,
+// 一小時) refuses the button. A missing word only loses a button; never add one that bounds, doubts or repeats a day or time.
+const SPARE = new RegExp([
+  '身體不舒服', '身體欠佳', '不舒服', '來不了', '生病', '感冒', '發燒', '有事', '天氣差', '休息',
+  '找時段', '調課', '補課', '加課', '代課', '上課', '頂一下', '幫忙', '找人', '交給', '找', '讓', '由', '頂', '補',
+  '延後到', '延到', '提前到', '挪到', '搬到', '移到', '改到', '改成', '改為', '改給', '換成', '換給', '挪', '移', '改', '換',
+  '可不可以', '能不能', '有沒有', '要不要', '可以', '別的', '麻煩', '謝謝', '一下', '老師', '同學', '學生',
+  '那堂', '這堂', '那節', '這節', '堂', '節', '課', '幫', '我', '請', '想', '要', '得', '的', '嗎', '吧', '了', '呢', '啊', '喔', '啦',
+].join('|'), 'g');
+const PUNCTUATION = /[\s,。、.!?;:|\u0001]/g;
+const allSpare = (text) => !text.replace(WHEN, '|').replace(SPARE, '|').replace(PUNCTUATION, '');
 
 /**
  * What the director's own words say, read by the rules alone: { student, teacher, subject, date, time, newDate, newTime },
@@ -64,9 +72,6 @@ function readWords(asked, names, lessons, today) {
   const text = subjects.rest;
   if ([students, teachers, subjects].some(({ found }) => found.length > 1)) return null;
 
-  // A subject or teacher the timetable does not have (英文, 陳老師): the lesson that day may be another one.
-  if (SUBJECT.test(text) || /老師|教師/.test(text.replace(`${TEACHER}老師`, ' '))) return null;
-
   const old = {};
   const moved = {};
   let end = -1;
@@ -75,7 +80,6 @@ function readWords(asked, names, lessons, today) {
   for (const { 0: raw, index, groups } of text.matchAll(WHEN)) {
     if (groups.leave || groups.move) continue;
     const before = text.slice(0, index);
-    if (before.endsWith('大')) return null; // 大後天
     if (end < 0 || text.slice(end, index).trim()) { // words in between: a new group of day and time
       side = MOVED_TO.test(before) ? moved : old;
       if (side === moved) runs += 1;
@@ -86,7 +90,7 @@ function readWords(asked, names, lessons, today) {
     if (side[kind]) return null; // two old days: which one is meant is a guess
     side[kind] = groups;
   }
-  if (runs > 1 || old.day?.next || UNREAD.test(text.replace(WHEN, ' ').replace(NOT_A_NUMBER, ' '))) return null;
+  if (runs > 1 || old.day?.next || !allSpare(text)) return null;
 
   const date = old.day ? readDay(old.day, { monday: mondayOf(today), today }) : '';
   let newDate = '';

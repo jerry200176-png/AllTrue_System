@@ -140,6 +140,22 @@ describe('assistantModel (#6468)', () => {
     expect([...offered].sort()).toEqual(['', '王小明 12/30 改 12/31 18:00']);
   });
 
+  // A word that bounds or doubts a day or time would be dropped, so the button would say more than was typed.
+  it.each(['前', '後', '左右', '以後', '以內', '內', '起', '大概', '附近', '或更晚', '才到'])('offers no move when the new time is followed by %s', (word) => {
+    expect(offer(`王小明下週三那堂挪到隔天18:00${word}`, { intent: 'reschedule', date: '2026-12-30', new_date: '2026-12-31', new_time: '18:00' })).toBe('');
+  });
+
+  it.each([
+    '王小明下週三那堂大概挪到隔天18:00', '王小明下週三那堂最晚挪到隔天18:00', '王小明下週三那堂可能挪到隔天18:00',
+    '王小明下週三以前那堂挪到隔天18:00', '王小明下週三那堂挪到隔天18:00~', '王小明下週三那堂提前走，挪到隔天18:00',
+  ])('offers no move when a word is left over: %s', (asked) => {
+    expect(offer(asked, { intent: 'reschedule', date: '2026-12-30', new_date: '2026-12-31', new_time: '18:00' })).toBe('');
+  });
+
+  it.each(['王小明下週三提早走', '王小明下週三16:00那堂會晚到', '王小明下週三之前想休息'])('offers no leave for %s', (asked) => {
+    expect(offer(asked, { intent: 'leave', date: '2026-12-30', time: asked.includes('16:00') ? '16:00' : null })).toBe('');
+  });
+
   it.each(['王小明和某某下週三要休息', '王小明、某某下週三要休息'])('is not asked about a second person nobody knows: %s', (text) => {
     expect(mayAskModel(text)).toBe(false);
   });

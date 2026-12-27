@@ -395,6 +395,25 @@ describe('DirectorAssistant (#6468)', () => {
     expect(asked.map(({ branch_id }) => branch_id)).toEqual([3, 4]);
   });
 
+  it.each([
+    ['the campus changes', async () => { await view.setProps({ branchId: 4 }); }],
+    ['the wait is over', async () => { await vi.advanceTimersByTimeAsync(10000); }],
+  ])('sends nothing to the model when %s while the teachers are read', async (_name, happen) => {
+    await open();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-24T10:00:00+08:00') });
+    const usual = globalThis.fetch;
+    let release;
+    vi.stubGlobal('fetch', (url, init) => (String(url).startsWith('/api/v1/teachers')
+      ? new Promise((resolve) => { release = () => resolve(usual(url, init)); }) : usual(url, init)));
+    await view.get('input').setValue('王小明下週三感冒要休息');
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    await happen();
+    release();
+    await flushPromises();
+    expect(asked).toEqual([]);
+  });
+
   it('gives up on a lookup that never comes back', async () => {
     await open();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-24T10:00:00+08:00') });
