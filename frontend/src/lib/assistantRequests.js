@@ -59,7 +59,7 @@ function read(text, { sessions, teachers, today }) {
       if (groups.move) return raw;
       if (groups.hour) {
         // TOKEN has named groups. The third argument from the end is the offset before replacement.
-        const start = args.at(-3);
+        const start = args[args.length - 3];
         if (previousTimeEnd !== undefined) timeGaps.push(rest.slice(previousTimeEnd, start));
         previousTimeEnd = start + raw.length;
       }
