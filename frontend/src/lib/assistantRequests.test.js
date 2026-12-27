@@ -176,6 +176,14 @@ describe('找時段 (#6468)', () => {
     expect(search('下週三 16:00 18:00 20:00 找時段').choices.map(({ name }) => name)).toEqual(['16:00', '18:00', '20:00']);
   });
 
+  it.each([
+    ['下週三 16:00 或 18:00 找時段', ['16:00', '18:00']], ['下週三 下午4點或下午6點 有空嗎', ['下午4點', '下午6點']],
+  ])('asks which of two offered times, never the hours between: %s', (text, names) => {
+    const result = search(text);
+    expect([result.ok, result.message, result.choices.map(({ name }) => name)]).toEqual([false, '一次只能找一個時間，是哪一個？', names]);
+    expect(search(result.choices[1].sentence).ok).toBe(true);
+  });
+
   it('asks which contract when two are for the same subject, and keeps to the one tapped', () => {
     const second = lesson(8, 1, '王小明', '2026-12-31', '16:00', '17:00', 'Math', 12);
     for (const rows of [[...sessions, second], [second, ...sessions]]) {

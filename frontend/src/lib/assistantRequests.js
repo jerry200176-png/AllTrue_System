@@ -160,6 +160,8 @@ function readWhen(r, ending) {
   const only = (kind, raws) => raws.map((raw) => ({ name: raw, sentence: sentenceFor(r, ending, { when: unique(r.when.filter((x) => x.type !== kind || x.raw === raw).map((x) => x.raw)).join(' ') }) }));
   if (times.length > 2) return no('一次只能找一個時間，是哪一個？', only('time', unique(times.map(({ raw }) => raw))), true);
   if (!times.length && parts.length > 1) return no('是哪個時段？', only('part', parts), true);
+  // 「16:00 或 18:00」 is one of two times, not the hours between them.
+  if (times.length === 2 && /(?:\d:\d\d|點[^<>]*)>\s*或\s*<[^<>]*(?:\d:|\d\s*點)/.test(r.marked)) return no('一次只能找一個時間，是哪一個？', only('time', unique(times.map(({ raw }) => raw))), true);
   const part = PARTS[parts[0]] || [];
   return { dates, from: times[0]?.value || part[0], to: times.length ? times[1]?.value : part[1] };
 }
