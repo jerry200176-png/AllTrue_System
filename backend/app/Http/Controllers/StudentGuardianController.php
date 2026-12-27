@@ -27,7 +27,7 @@ class StudentGuardianController extends Controller
         $rows = app(GuardianSyncService::class)->listForStudent((int) $student->getKey());
 
         return response()->json([
-            'guardians' => array_map([$this, 'transform'], $rows),
+            'guardians' => array_map(fn ($row) => $this->transform($row, $student), $rows),
         ]);
     }
 
@@ -93,10 +93,10 @@ class StudentGuardianController extends Controller
             if ($link->status !== StudentGuardian::STATUS_ACTIVE) {
                 return response()->json(['message' => '請先核對這位家長的聯絡狀態。'], 409);
             }
-            return response()->json(['already_exists' => true] + $this->transform($link));
+            return response()->json(['already_exists' => true] + $this->transform($link, $student));
         }
 
-        return response()->json($this->transform($link), 201);
+        return response()->json($this->transform($link, $student), 201);
     }
 
     public function update(Request $request, Student $student, int $studentGuardianId)
@@ -134,7 +134,7 @@ class StudentGuardianController extends Controller
 
         $guardian = $link->guardian;
         $payload = array_merge([
-            'display_name' => $guardian !== null ? $guardian->display_name : null,
+            'display_name' => null, // An omitted field never copies a shared name.
             'phone' => $guardian !== null ? $guardian->phone : null,
             'line_user_id' => $guardian !== null ? $guardian->line_user_id : null,
             'role' => $link->role,
@@ -145,7 +145,7 @@ class StudentGuardianController extends Controller
 
         $updated = app(GuardianSyncService::class)->updateRelationship($student, $link, $payload, StudentGuardian::SOURCE_STAFF);
 
-        return response()->json($this->transform($updated));
+        return response()->json($this->transform($updated, $student));
     }
 
     public function destroy(Request $request, Student $student, int $studentGuardianId)
@@ -185,7 +185,7 @@ class StudentGuardianController extends Controller
         return null;
     }
 
-    private function transform(StudentGuardian $link): array
+    private function transform(StudentGuardian $link, Student $student): array
     {
         $g = $link->guardian;
         $lineUserId = $g !== null ? (string) ($g->line_user_id ?? '') : '';
@@ -201,7 +201,7 @@ class StudentGuardianController extends Controller
             'notify_learning_feedback' => (bool) $link->notify_learning_feedback,
             'notify_tuition' => (bool) $link->notify_tuition,
             'source' => (string) $link->source,
-            'display_name' => $g !== null ? $g->display_name : null,
+            'display_name' => GuardianSyncService::localContactName($student, $g),
             'phone' => $g !== null ? $g->phone : null,
             'line_user_id_masked' => $this->maskLineUserId($lineUserId),
         ];

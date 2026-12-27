@@ -287,7 +287,11 @@ final class GuardianSyncService
                 }
 
                 if ($targetGuardian && (int) $targetGuardian->getKey() === (int) $currentGuardian->getKey()) {
-                    if ($name !== null) {
+                    if ($name !== null && self::outsideCampus($student, $currentGuardian)) {
+                        if ($name !== self::localContactName($student, $currentGuardian)) {
+                            throw \Illuminate\Validation\ValidationException::withMessages(['display_name' => '此聯絡人跨分校共用，請保留原稱呼。']);
+                        }
+                    } elseif ($name !== null) {
                         $currentGuardian->display_name = $name;
                     }
                     if ($phone !== '') {
@@ -671,13 +675,30 @@ final class GuardianSyncService
         throw new LineSubjectLockTimeoutException('LINE subject changed repeatedly while acquiring lock');
     }
 
+    /** Phone sharing across campuses does not grant access to another campus's contact label. */
+    public static function localContactName(Student $student, ?Guardian $guardian): ?string
+    {
+        if (!$guardian || !$student->CampusID) return null;
+        if (!self::outsideCampus($student, $guardian)) return $guardian->display_name;
+
+        $phone = Guardian::normalizePhone($student->parent_phone);
+        return $phone !== '' && $phone === $guardian->phone_normalized ? $student->parent_name : null;
+    }
+
+    private static function outsideCampus(Student $student, Guardian $guardian): bool
+    {
+        return !$student->CampusID || StudentGuardian::query()->where('guardian_id', $guardian->getKey())
+            ->where(fn ($q) => $q->whereNull('campus_id')->orWhere('campus_id', '!=', $student->CampusID))
+            ->sharedLock()->exists();
+    }
+
     private function mirrorPrimaryToLegacyStudent(Student $student, ?Guardian $guardian): void
     {
         if (!$guardian) {
             return;
         }
         // Keep legacy columns in sync while dual-writing so flag-off rollback stays correct.
-        $student->setAttribute('parent_name', $guardian->display_name);
+        $student->setAttribute('parent_name', self::localContactName($student, $guardian));
         if (trim((string) ($guardian->phone ?? '')) !== '') {
             $student->setAttribute('parent_phone', $guardian->phone);
         }

@@ -179,6 +179,49 @@ class StudentGuardianStaffApiTest extends TestCase
         $this->assertDatabaseMissing('student_guardians', ['student_id' => $other->id]);
     }
 
+    public function test_matching_a_phone_across_campuses_does_not_copy_a_contact_name(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $first = $this->student();
+        $local = $this->student();
+        $other = $this->student(['CampusID' => 2, 'parent_name' => null, 'parent_phone' => null]);
+        $a = ['Authorization' => 'Bearer '.$this->directorToken()];
+        $b = ['Authorization' => 'Bearer '.$this->directorToken(2)];
+        $path = "/api/v1/students/{$other->id}/guardians";
+        $input = ['phone' => '0912333070', 'is_primary' => true];
+        $this->postJson("/api/v1/students/{$first->id}/guardians", $input + ['display_name' => '校內稱呼'], $a)->assertCreated();
+        $this->postJson("/api/v1/students/{$local->id}/guardians", $input, $a)->assertCreated()->assertJsonPath('display_name', '校內稱呼');
+        $this->postJson($path, $input, $b)->assertCreated()->assertJsonPath('display_name', null);
+        $this->postJson($path, $input, $b)->assertOk()->assertJsonPath('display_name', null);
+        $id = $this->getJson($path, $b)->assertOk()->assertJsonPath('guardians.0.display_name', null)->json('guardians.0.id');
+        $this->putJson($path.'/'.$id, ['display_name' => '跨校改名'], $b)->assertStatus(422);
+        $this->putJson($path.'/'.$id, ['notify_learning_feedback' => false], $b)->assertOk()->assertJsonPath('display_name', null);
+        $this->assertSame('校內稱呼', StudentGuardian::findOrFail($id)->guardian->display_name);
+        $this->assertNull($other->fresh()->parent_name);
+        $this->assertSame('校內稱呼', $first->fresh()->parent_name);
+        $this->assertSame($input['phone'], $other->fresh()->parent_phone);
+        $this->assertSame(1, StudentGuardian::query()->whereIn('student_id', [$first->id, $other->id])->distinct()->count('guardian_id'));
+    }
+
+    public function test_relationship_changes_retire_an_earlier_confirmation_in_the_same_second(): void
+    {
+        $this->freezeTime();
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $student = $this->student();
+        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
+        $path = "/api/v1/students/{$student->id}/guardians";
+        $input = ['phone' => '0912333071'];
+        $id = $this->postJson($path, $input, $headers)->assertCreated()->json('id');
+        $this->deleteJson($path.'/'.$id, [], $headers)->assertOk();
+        $confirmation = $this->postJson($path, $input, $headers)->assertStatus(409)->json('restore_confirmation');
+        $sync = app(\App\Services\ParentBinding\GuardianSyncService::class);
+        $link = $sync->upsertRelationship($student->fresh(), $input);
+        $this->assertSame($id, $link->getKey());
+        $sync->revoke($link);
+        $this->postJson($path, $input + ['restore_confirmation' => $confirmation], $headers)->assertStatus(409);
+        $this->assertDatabaseHas('student_guardians', ['id' => $id, 'status' => 'revoked']);
+    }
+
     public function test_a_phone_add_cannot_present_a_relationship_from_a_different_campus_as_current(): void
     {
         config(['perfflags.multi_guardian_enabled' => true]);
