@@ -4,6 +4,7 @@ export class RescheduleApiError extends Error {
     this.name = 'RescheduleApiError';
     this.status = status;
     this.code = code;
+    this.uncertain = code === 'network_error' || status === 408 || status >= 500 || (status >= 200 && status < 400);
     this.conflicts = conflicts;
   }
 }
@@ -29,7 +30,7 @@ export async function commitReschedule({ token, payload, fetchImpl = fetch }) {
 
   const body = await response.json().catch(() => ({}));
   if (!response.ok || body?.committed !== true) {
-    throw new RescheduleApiError(body?.message || '調課未完成，資料沒有變更', {
+    throw new RescheduleApiError(body?.message || '調課結果無法確認，請重新載入課表', {
       status: response.status,
       code: body?.code || 'reschedule_failed',
       conflicts: Array.isArray(body?.conflicts) ? body.conflicts : [],

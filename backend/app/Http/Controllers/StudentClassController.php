@@ -610,6 +610,7 @@ class StudentClassController extends Controller
                 : null;
             if ($pkg !== null) {
                 $planning = $packagePlanningMap[(int) $class->PackageID] ?? [];
+                $class->setAttribute('package_can_rebalance', $planning['can_rebalance'] ?? false);
                 $class->setAttribute('package_remaining_sessions', $planning['remaining_sessions'] ?? max(0, (int) $pkg->remaining_sessions));
                 $class->setAttribute('package_total_sessions', (int) $pkg->total_sessions);
                 $class->setAttribute('package_used_sessions', $planning['actual_consumed'] ?? (int) $pkg->used_sessions);

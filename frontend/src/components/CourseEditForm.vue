@@ -177,17 +177,24 @@
         </div>
 
         <div v-if="form.payment_type === 'session'" class="form-group">
-          <label :for="`${fieldId}-sessions`">購買堂數</label>
+          <label :for="`${fieldId}-sessions`">{{ packageInfo ? '方案共用總堂數' : '購買堂數' }}</label>
           <input
+            v-if="packageInfo"
+            :id="`${fieldId}-sessions`"
+            :value="packageInfo.total_sessions ?? form.sessions_purchased"
+            type="number"
+            disabled
+          />
+          <input
+            v-else
             :id="`${fieldId}-sessions`"
             v-model.number="form.sessions_purchased"
             type="number"
             min="0"
             placeholder="8"
-            :disabled="!!packageInfo || lockedFields.has('sessions_purchased')"
+            :disabled="lockedFields.has('sessions_purchased')"
           />
-          <span v-if="packageInfo" class="field-hint field-hint--info">此為共用方案堂數，請用課程列的「續課／設定總堂數」調整（會同步方案所有科目）</span>
-          <span v-else-if="lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正或加堂請用「合約／堂次調整」裡的「更正未付款堂數」（還沒收款、還沒開帳單）；已開帳單後要加課請用「續課」。</span>
+          <span v-if="!packageInfo && lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正或加堂請用「合約／堂次調整」裡的「更正未付款堂數」（還沒收款、還沒開帳單）；已開帳單後要加課請用「續課」。</span>
         </div>
 
         <template v-if="form.payment_type === 'monthly'">
@@ -238,7 +245,12 @@
 
     <!-- Section 3: 排課時段 -->
     <section class="form-section">
-      <h4 class="form-section-title">上課時段</h4>
+      <h4 class="form-section-title">
+        上課時段
+        <span v-if="packageInfo && form.payment_type === 'session'" aria-live="polite">
+          {{ form.scheduling_policy === 'manual_occurrence' ? '逐堂選日期' : '每週 ' + (form.day_time_slots || []).length + ' 堂' }}
+        </span>
+      </h4>
       <div class="form-section-grid">
         <div class="form-group span-full">
           <!-- in-app #613: the rows are the schedule (their weekdays are the course's days); the planner opens on request. -->

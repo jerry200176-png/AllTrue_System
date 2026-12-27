@@ -250,18 +250,6 @@ parameters:
 			path: app/Http/Controllers/LearningRecordController.php
 
 		-
-			message: '#^Offset ''completed_sessions'' on array\{date\: string, expected_sessions\: int, completed_sessions\: int, completion_rate_pct\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Http/Controllers/LearningRecordController.php
-
-		-
-			message: '#^Offset ''expected_sessions'' on array\{date\: string, expected_sessions\: int, completed_sessions\: int, completion_rate_pct\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Http/Controllers/LearningRecordController.php
-
-		-
 			message: '#^Unreachable statement \- code above always terminates\.$#'
 			identifier: deadCode.unreachable
 			count: 1
@@ -392,18 +380,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 2
 			path: app/Http/Controllers/StudentClassController.php
-
-		-
-			message: '#^Anonymous function has an unused use \$startTime\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/SubstituteController.php
-
-		-
-			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
-			identifier: greater.alwaysTrue
-			count: 1
-			path: app/Http/Controllers/SubstituteController.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>Source" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'

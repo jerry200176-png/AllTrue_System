@@ -57,6 +57,10 @@
         <div class="stp-progress__bar"></div>
       </div>
 
+      <Button v-if="!loadingAvailability && enriched.some(t => !t.hasAvailabilityData)"
+        type="button" variant="outline" data-testid="retry-teacher-lookup" @click="refreshAvailability">
+        空堂未查全，重新查詢
+      </Button>
       <section class="stp-list" aria-live="polite">
         <div v-if="loadingAvailability" class="stp-skel">
           <div v-for="n in 3" :key="n" class="stp-skel__row">
@@ -85,10 +89,10 @@
               t.conflict && 'stp-card--conflict',
               t.capacityWarn && !t.conflict && 'stp-card--warn',
               t.crossCampusWarn && !t.conflict && !t.capacityWarn && 'stp-card--cross',
-              t.conflict && 'stp-card--disabled',
+              (t.conflict || !t.hasAvailabilityData) && 'stp-card--disabled',
             ]"
-            :tabindex="t.conflict ? -1 : 0"
-            :aria-disabled="t.conflict"
+            :tabindex="t.conflict || !t.hasAvailabilityData ? -1 : 0"
+            :aria-disabled="t.conflict || !t.hasAvailabilityData"
             @click="selectTeacher(t)"
             @keydown.enter.prevent="selectTeacher(t)"
             @keydown.space.prevent="selectTeacher(t)"
@@ -130,7 +134,7 @@
                   v-else-if="!loadingAvailability && !t.hasAvailabilityData"
                   class="stp-tag stp-cap-tag stp-cap-tag--unknown"
                   title="無法取得可用性資訊"
-                >─</span>
+                >未確認</span>
                 <span class="stp-tag stp-tag--branch" :title="t.branchLabel">
                   {{ t.branchLabel || '未綁分校' }}
                 </span>
@@ -263,6 +267,7 @@
 </template>
 
 <script setup>
+import { Button } from '@/components/ui/button';
 // SubstituteTeacherPickerModal — 代課流程 UX 優化（PRD 9c058f19 FR-001~004a）
 // 卡片式老師選擇；跨分校衝堂標籤；搜尋；inline 錯誤；skeleton；送出後交由上層 handleSubmit 呼叫 API。
 import { computed, ref, watch } from 'vue';
@@ -343,7 +348,8 @@ function validateReschedFields() {
 
 // Opening, or the host switching to another lesson while open (lesson picker), starts from a clean slate:
 // no teacher, reason or 換時 fields from the previous lesson, and availability for the new lesson's slot.
-const lessonKey = () => [props.context?.session_date, props.context?.start_time, props.context?.end_time].join('|');
+const lessonKey = () => [props.context?.student_id, props.context?.session_campus_id, props.context?.current_teacher_id,
+  props.context?.session_date, props.context?.start_time, props.context?.end_time].join('|');
 let openedLessonKey = null;
 async function resetForLesson() {
   openedLessonKey = lessonKey();
@@ -363,7 +369,7 @@ async function resetForLesson() {
 watch(
   () => props.modelValue,
   async (v) => {
-    if (!v) return;
+    if (!v) { ++availabilityReqToken; loadingAvailability.value = false; return; }
     await resetForLesson();
   }
 );
@@ -405,9 +411,10 @@ async function refreshAvailability() {
             startTime: effectiveStart.value || undefined,
             endTime: effectiveEnd.value || undefined,
           });
-          return [t.id, Array.isArray(r?.busy_slots) ? r.busy_slots : [], r?.diagnostic_trace_id || null];
+          if (!Array.isArray(r?.busy_slots) || r.busy_slots.some(s => !s?.start_time || !s?.end_time)) return null;
+          return [t.id, r.busy_slots, r?.diagnostic_trace_id || null];
         } catch (e) {
-          return [t.id, []];
+          return null;
         }
       })
     );
@@ -507,7 +514,7 @@ const filteredTeachers = computed(() => {
 });
 
 function selectTeacher(t) {
-  if (t.conflict) return;
+  if (t.conflict || !t.hasAvailabilityData || loadingAvailability.value) return;
   selectedTeacherId.value = t.id;
   inlineError.value = '';
 }
@@ -589,7 +596,7 @@ const canRestoreOriginal = computed(() =>
 );
 
 const canSubmit = computed(() => {
-  if (selectedTeacherId.value == null) return false;
+  if (loadingAvailability.value || !selectedTeacher.value?.hasAvailabilityData || selectedTeacher.value.conflict) return false;
   if (showReschedule.value) {
     // 展開換時區塊時：必須同填或同省
     const filled = (newDate.value ? 1 : 0) + (newStart.value ? 1 : 0);
@@ -601,6 +608,8 @@ const canSubmit = computed(() => {
 
 const submitDisabledTooltip = computed(() => {
   if (selectedTeacherId.value == null) return '請先選擇代課老師';
+  if (loadingAvailability.value || !selectedTeacher.value?.hasAvailabilityData) return '空堂尚未確認';
+  if (selectedTeacher.value.conflict) return '這位老師在新時段無法代課';
   if (showReschedule.value) {
     const filled = (newDate.value ? 1 : 0) + (newStart.value ? 1 : 0);
     if (filled === 1) return '請同時填寫新日期與新開始時間，或收合換時間區塊';

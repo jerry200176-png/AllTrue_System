@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-one-lesson-change
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: digest
+    title: 調課和換老師可以一起完成
+    summary: 從行事曆或課程管理選「調課或換老師」。先選時間，預設由原本的老師上課。
+    items:
+      - category: improved
+        text: 如果要換老師，取消勾選「不換老師」，再從這段時間有空的老師中選擇。只要換老師就保留原時間。
+      - category: fixed
+        text: 送出後若無法確認結果，請先重新載入課表。若這堂課後來又有更動，先前的復原按鈕不會撤掉新的代課。
+    source_refs:
+      - "changelog:2026-12-27:one-lesson-change"

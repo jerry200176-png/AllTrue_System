@@ -108,12 +108,23 @@ describe('CalendarSessionEditModal', () => {
     expect(w.emitted('reschedule')).toHaveLength(1);
   });
 
-  it('emits substitute-v2 when feature flag on', async () => {
+  it('uses one time-first action for a change of time, teacher or both', async () => {
     const w = await mountSession({
       props: { show: true, form, session: { ...session, featureSubstituteV2: true }, options: {} },
     });
-    await w.find('.action-btn.substitute').trigger('click');
-    expect(w.emitted('substitute-v2')).toHaveLength(1);
+    expect(w.find('.action-btn.substitute').exists()).toBe(false);
+    const button = w.get('.action-btn.reschedule');
+    expect(button.text()).toContain('調課或換老師');
+    await button.trigger('click');
+    expect(w.emitted('reschedule')).toHaveLength(1);
+  });
+
+  it('still routes to the original picker when the feature is off', async () => {
+    const w = await mountSession({
+      props: { show: true, form, session: { ...session, featureSubstituteV2: false }, options: {} },
+    });
+    await w.get('.action-btn.substitute').trigger('click');
+    expect(w.emitted('substitute')).toHaveLength(1);
   });
 
   it('never exposes whole-course deletion from a single calendar session', async () => {

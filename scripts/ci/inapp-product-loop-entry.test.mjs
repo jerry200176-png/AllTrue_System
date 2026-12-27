@@ -21,6 +21,7 @@ assert.ok(fs.existsSync(skillAgents), 'canonical skill missing under .agents/ski
 for (const n of [
   'alltrue-inapp-product-loop', 'alltrue-code-review', 'alltrue-debugging', 'alltrue-release', 'alltrue-security',
   'alltrue-testing', 'security-audit', 'design-taste-frontend', 'redesign-existing-projects',
+  'verify',
 ]) {
   const link = path.join(root, '.claude/skills', n);
   assert.ok(fs.lstatSync(link).isSymbolicLink(), `.claude/skills/${n} must be a symlink`);

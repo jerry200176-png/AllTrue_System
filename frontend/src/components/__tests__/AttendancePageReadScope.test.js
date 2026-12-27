@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { findAttendanceLessons } from '../../lib/findAttendanceLessons';
 import { flushPromises, mount } from '@vue/test-utils';
 import AttendancePage from '../../pages/AttendancePage.vue';
 
@@ -670,5 +671,123 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(makeup().find('select').exists()).toBe(false);
     expect(next().text()).not.toContain(complete);
     expect(writes).toEqual([]);
+  });
+});
+
+describe('today lesson finder #6671', () => {
+  const at = { ...lesson, status: 'scheduled', session_status: 'scheduled', start_time: '17:00', end_time: '19:00' };
+  const listToday = () => list([
+    at,
+    { ...at, class_session_id: 32, id: 32, student_id: 8, student_name: '另一位', subject_name: '英文' },
+    { ...at, class_session_id: 33, id: 33, student_id: 9, student_name: '待確認', subject_review_required: true },
+    { ...at, class_session_id: 34, id: 34, student_id: 10, student_name: '已到教室', status: 'attended', session_status: 'attended' },
+  ]);
+  const input = () => pending().get('[aria-label="搜尋今日課堂"]');
+  const find = async query => {
+    await action(pending(), '找課').trigger('click');
+    await input().setValue(query);
+    await flushPromises();
+  };
+  it.each(['teacher', 'director'])('separates held, marked and pending without transmitting the search (%s)', async role => {
+    await open({ role, today: listToday });
+    const calls = fetch.mock.calls.length;
+    await find('數學 １７～１９');
+    expect(pending().text()).toContain('待點名 1');
+    expect(pending().text()).toContain('待核對 1');
+    expect(pending().text()).toContain('已標記 1');
+    expect(pending().text()).not.toContain('另一位');
+    await input().setValue('待確認');
+    expect(pending().get('[data-test="subject-review"]').text()).toContain('待確認');
+    expect(pending().find('input[type="checkbox"]').exists()).toBe(false);
+    await input().setValue('已到教室');
+    expect(pending().text()).toContain('已標記 1');
+    expect(pending().text()).not.toContain('科目待核對');
+    await input().setValue('沒有這堂');
+    expect(pending().text()).toContain('今日清單查無符合的課');
+    expect(pending().text()).not.toContain(complete);
+    expect(pending().find('input[type="checkbox"]').exists()).toBe(false);
+    expect(fetch.mock.calls).toHaveLength(calls);
+    expect(writes).toEqual([]);
+  });
+  it('drops hidden selections and limits batch marking to the matching pending row', async () => {
+    await open({ today: listToday, write: () => answer({ success: true, results: [] }) });
+    await pending().get('input[type="checkbox"]').setValue(true);
+    expect(action(pending(), '全部到班（2）')).toBeDefined();
+    await find('測試分校甲 17:00–19:00');
+    expect(action(pending(), '全部到班（1）')).toBeDefined();
+    await input().setValue('');
+    expect(action(pending(), '全部到班（2）')).toBeUndefined();
+    await action(pending(), '全部到班（1）').trigger('click');
+    await flushPromises();
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1].items.map(i => i.ClassSessionID)).toEqual([31]);
+  });
+  it.each(['遲到', '請假'])('excludes %s from both previous and fresh 全部到班 selections', async label => {
+    await open({ today: listToday });
+    const all = pending().get('input[type="checkbox"]');
+    await all.setValue(true);
+    await action(pending(), label).trigger('click');
+    await flushPromises();
+    expect(pending().get('tbody input[type="checkbox"]').element.disabled).toBe(true);
+    expect(action(pending(), '全部到班（1）')).toBeDefined();
+    await all.setValue(false);
+    await all.setValue(true);
+    await action(pending(), '全部到班（1）').trigger('click');
+    await flushPromises();
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1].items.map(i => i.ClassSessionID)).toEqual([32]);
+  });
+  it('uses a fresh selection when an attendance id reappears under a new scope', async () => {
+    await open({ today: listToday });
+    await action(pending(), '請假').trigger('click');
+    expect(pending().find('[aria-pressed="true"]').text()).toBe('請假');
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(pending().find('[aria-pressed="true"]').exists()).toBe(false);
+    expect(pending().get('tbody input[type="checkbox"]').element.disabled).toBe(false);
+    expect(writes).toEqual([]);
+  });
+  it('clears private search on branch change and restores focus on Escape', async () => {
+    await open({ today: listToday });
+    await find('測試分校甲');
+    expect(document.activeElement).toBe(input().element);
+    await input().trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(document.activeElement).toBe(action(pending(), '找課').element);
+    await find('另一位');
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(pending().find('[aria-label="搜尋今日課堂"]').exists()).toBe(false);
+    expect(action(pending(), '找課').attributes('aria-expanded')).toBe('false');
+    await action(pending(), '找課').trigger('click');
+    expect(input().element.value).toBe('');
+    expect(writes).toEqual([]);
+  });
+  it('never presents an incomplete response as no results', async () => {
+    await open({ today: () => answer({ data: [at], total: 501, current_page: 1, last_page: 2 }) });
+    await find('找不到的課');
+    expect(pending().text()).not.toContain('今日清單查無符合的課');
+    expect(pending().text()).toContain('部分待點名資料不完整');
+  });
+});
+
+describe('findAttendanceLessons', () => {
+  const first = { start_time: '09:00:00', end_time: '11:30:00', student_name: '測試甲', teacher_name: '陳老師', subject_name: '數學', note: '不可搜尋的備註' };
+  const second = { ...first, student_name: '測試乙', subject_name: '英文', end_time: '11:00' };
+  const rows = [first, second];
+  it.each(['9 ~ 11:30', '９：００～１１：３０', '09:00 至 11:30', '9—11:30'])('matches the full interval %s', text => {
+    expect(findAttendanceLessons(rows, text)).toEqual([first]);
+  });
+  it('keeps both students at a shared start and intersects additional terms', () => {
+    expect(findAttendanceLessons(rows, '９')).toEqual(rows);
+    expect(findAttendanceLessons(rows, '陳 數學 9')).toEqual([first]);
+    expect(findAttendanceLessons(rows, '乙 9–11')).toEqual([second]);
+    expect(findAttendanceLessons(rows, '甲 英文')).toEqual([]);
+  });
+  it('does not infer matches from ids, end time, free text or absent fields', () => {
+    expect(findAttendanceLessons(rows, '備註')).toEqual([]);
+    expect(findAttendanceLessons(rows, '11:30')).toEqual([]);
+    expect(findAttendanceLessons([{ id: 9 }], '9')).toEqual([]);
+    expect(findAttendanceLessons(rows, ' 　')).toBe(rows);
   });
 });
