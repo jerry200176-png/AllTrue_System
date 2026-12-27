@@ -200,6 +200,16 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame(1, (int) $course->refresh()->RemainingSessions);
     }
 
+    public function test_a_failed_attendance_must_not_create_a_future_lesson(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $this->markExtra($course, '2027-01-03')->assertStatus(422);
+        $this->assertSame(['01-08'], $this->planned($course));
+        $this->assertSame([$first->id], $this->held($course));
+        $this->assertSame(2, (int) $course->refresh()->RemainingSessions);
+    }
+
     public function test_a_completed_ad_hoc_lesson_takes_one_release_without_filling_another(): void
     {
         [$course, $first, $second] = $this->weekly(3);
