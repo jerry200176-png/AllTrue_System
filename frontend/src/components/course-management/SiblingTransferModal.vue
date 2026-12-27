@@ -100,8 +100,8 @@ async function loadStudents() {
 watch(() => props.show, async (v) => {
   dropPreview();
   if (!v) {
-    // Give focus back to whatever opened the dialog (the ⋯ menu or the drawer), unless it is gone.
-    if (opener?.isConnected) opener.focus();
+    const active = document.activeElement;
+    if (opener?.isConnected && (active === document.body || panelRef.value?.contains(active))) opener.focus();
     opener = null;
     return;
   }
@@ -111,7 +111,9 @@ watch(() => props.show, async (v) => {
   error.value = '';
   idempotencyKey = newKey();
   await nextTick();
-  panelRef.value?.querySelector('#sib-target')?.focus();
+  if (busy.value) {
+    if (document.activeElement === opener || document.activeElement === document.body) panelRef.value?.focus();
+  } else panelRef.value?.querySelector('#sib-target')?.focus();
   loadStudents();
 });
 const onKeydown = (e) => {
@@ -137,6 +139,11 @@ async function run(previewOnly) {
   busy.value = true;
   error.value = '';
   const seq = previewSeq;
+  const panel = panelRef.value;
+  const active = document.activeElement;
+  const parkFocus = active === document.body || panel?.contains(active);
+  // Park focus inside the dialog before Vue renders the disabled controls.
+  if (parkFocus) panel?.focus({ preventScroll: true });
   try {
     const res = await authedFetch(`/api/v1/student-classes/${props.courseId}/sibling-transfer`, {
       method: 'POST',
@@ -176,8 +183,8 @@ async function run(previewOnly) {
   } finally {
     busy.value = false;
     await nextTick();
-    // The pressed button was disabled, and may be gone: focus falls to <body>, where Esc and the Tab trap do nothing.
-    if (props.show && panelRef.value && !panelRef.value.contains(document.activeElement)) (previewRef.value ?? panelRef.value).focus();
+    // Move from the parked focus only while this preview still owns it.
+    if (parkFocus && previewOnly && seq === previewSeq && document.activeElement === panel) previewRef.value?.focus();
   }
 }
 </script>

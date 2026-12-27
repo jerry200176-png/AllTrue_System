@@ -123,12 +123,24 @@ describe('SiblingTransferModal', () => {
     expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
   });
 
-  it('puts focus on the amounts once they show, so Esc and Tab keep working after the pressed button is gone', async () => {
-    queue(reply(true, { preview: true, plan }));
+  it('keeps Tab in the dialog while waiting, then focuses the amounts and handles Esc', async () => {
+    let respond;
+    queue(new Promise((resolve) => { respond = resolve; }));
     const w = await open();
     await fill(w);
-    button(w, '下一步：看金額').element.focus();
-    await button(w, '下一步：看金額').trigger('click');
+    const next = button(w, '下一步：看金額');
+    const panel = w.get('[role="dialog"]').element;
+    next.element.focus();
+    await next.trigger('click');
+    expect(next.attributes('disabled')).toBeDefined();
+    expect(document.activeElement).toBe(panel);
+    for (const shiftKey of [false, true]) {
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(panel);
+    }
+    respond(reply(true, { preview: true, plan }));
     await flushPromises();
     const preview = w.get('[data-testid="sibling-preview"]').element;
     expect(document.activeElement).toBe(preview);
@@ -136,20 +148,48 @@ describe('SiblingTransferModal', () => {
     expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('returns focus to the dialog when a request fails, and never takes it from a control inside', async () => {
-    queue(reply(false, { message: '只能轉讓給同一分校的學生。' }));
+  it('leaves focus on the dialog when a preview fails', async () => {
     queue(reply(false, { message: '只能轉讓給同一分校的學生。' }));
     const w = await open();
     await fill(w);
-    document.activeElement.blur(); // what a browser does when the focused button is disabled
+    button(w, '下一步：看金額').element.focus();
     await button(w, '下一步：看金額').trigger('click');
     await flushPromises();
     expect(document.activeElement).toBe(w.get('[role="dialog"]').element);
-    w.get('#sib-reason').element.focus();
-    await button(w, '下一步：看金額').trigger('click');
-    await flushPromises();
-    expect(document.activeElement.id).toBe('sib-reason');
   });
+
+  it.each(['same opening', 'course changed', 'closed', 'reopened'])(
+    'leaves focus in the other dialog when a preview returns (%s)',
+    async (context) => {
+      let respond;
+      queue(new Promise((resolve) => { respond = resolve; }));
+      const opener = document.createElement('button');
+      document.body.append(opener);
+      opener.focus();
+      const w = await open();
+      await fill(w);
+      const next = button(w, '下一步：看金額');
+      next.element.focus();
+      await next.trigger('click');
+      if (context === 'course changed') await w.setProps({ courseId: 11 });
+      if (context === 'reopened') {
+        await w.setProps({ show: false });
+        await w.setProps({ show: true });
+      }
+      const otherDialog = document.createElement('div');
+      otherDialog.setAttribute('role', 'dialog');
+      const otherButton = document.createElement('button');
+      otherDialog.append(otherButton);
+      document.body.append(otherDialog);
+      otherButton.focus();
+      if (context === 'closed') await w.setProps({ show: false });
+      expect(document.activeElement).toBe(otherButton);
+      respond(reply(true, { preview: true, plan }));
+      await flushPromises();
+      expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(context === 'same opening');
+      expect(document.activeElement).toBe(otherButton);
+    },
+  );
 
   it('an old wait cannot unlock a newer preview, and a preview without amounts is refused', async () => {
     queue(reply(true, { preview: true, plan }));
