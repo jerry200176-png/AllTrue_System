@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-27-director-qa-answers
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: digest
+    title: 問 AI 排課怎麼做，會照實際畫面回答
+    summary: 已連接 AI 的主任，可以用平常的說法問排課與課程的操作。
+    items:
+      - category: improved
+        text: 例如「請假按錯了怎麼改回來」，會說去哪個畫面、按哪個按鈕；系統做不到的也會直接說。
+    source_refs:
+      - "changelog:2026-12-27:director-qa-answers"
