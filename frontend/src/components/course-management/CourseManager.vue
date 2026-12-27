@@ -28,6 +28,7 @@ export default {
     actionModel: { type: Object, default: null },
     canReport: { type: Boolean, default: false },
     canMoveLesson: { type: Function, default: () => false },
+    unifiedLessonChange: { type: Boolean, default: false },
     // in-app #486: 預覽分期更正 is a headquarters (POP-only) tool; a director can open it but never finish it.
     canPreviewCorrection: { type: Boolean, default: false },
     tab: { type: String, default: 'overview' },
@@ -421,8 +422,8 @@ export default {
                   <ChevronRight :size="22" class="tw:text-tpl-secondary" aria-hidden="true" />
                 </button>
                 <span v-if="canMoveLesson(u)" class="cmw__session-moves">
-                  <Button variant="secondary" :class="cls.second" data-testid="lesson-reschedule" :aria-label="`調課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'reschedule', unit: u })">調課</Button>
-                  <Button variant="secondary" :class="cls.second" data-testid="lesson-substitute" :aria-label="`代課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'substitute', unit: u })">代課</Button>
+                  <Button variant="secondary" :class="cls.second" data-testid="lesson-reschedule" :aria-label="`${unifiedLessonChange ? '調課或換老師' : '調課'} ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'reschedule', unit: u })">{{ unifiedLessonChange ? '調課或換老師' : '調課' }}</Button>
+                  <Button v-if="!unifiedLessonChange" variant="secondary" :class="cls.second" data-testid="lesson-substitute" :aria-label="`代課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'substitute', unit: u })">代課</Button>
                 </span>
               </div>
             </div>

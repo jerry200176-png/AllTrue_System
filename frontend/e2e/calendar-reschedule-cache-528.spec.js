@@ -322,6 +322,100 @@ test('6468: an unknown sentence, a wrong name, a cut line and a campus round tri
   await expect(answers).toContainText('什麼都沒有改，請再試一次');
 });
 
+test('6698: a rejected time can be corrected, a lost receipt cannot be resent', async ({ page, context }) => {
+  const { card, writes } = await installCalendar(page, context);
+  const attempts = [];
+  await page.route('**/api/v1/learning-records/reschedule-session', route => {
+    attempts.push(route.request().postDataJSON().start_time);
+    if (attempts.length === 1) return route.fulfill({ status: 409, json: { message: '時段已滿' } });
+    return route.abort('connectionclosed');
+  });
+  await card.click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '改這堂課' });
+  const submit = dialog.getByRole('button', { name: '確認調課', exact: true });
+  await dialog.getByLabel('新開始時間').selectOption('17:30');
+  await submit.click();
+  await expect(dialog).toContainText('時段已滿');
+  await dialog.getByLabel('新開始時間').selectOption('18:00');
+  await submit.click();
+  await expect(dialog).toContainText('未能確認結果');
+  await expect(submit).toBeDisabled();
+  await dialog.press('Enter');
+  expect(attempts).toEqual(['17:30', '18:00']);
+  expect(writes).toEqual([]);
+});
+
+for (const [move, legacy] of [[false, false], [true, false], [true, true]]) {
+  test('6698: a substituted lesson uses one write with time change = ' + move + (legacy ? ' on the legacy server' : ''), async ({ page, context }) => {
+    const { card, writes } = await installCalendar(page, context);
+    const calls = [];
+    const reads = [];
+    const revision = legacy ? undefined : 'dc69303c-7813-44a0-9641-9f69e6f03f50';
+    const undos = [];
+    await page.route('**/api/v1/class-sessions/7001/substitute/undo', route => {
+      undos.push(route.request().postDataJSON());
+      if (!move) return route.fulfill({ status: 409, json: { message: '這堂課已有更新' } });
+      return route.fulfill({ json: { class_session_id: 7001, substitution_revision: revision } });
+    });
+    let commit;
+    const proceed = new Promise(resolve => { commit = resolve; });
+    await page.route('**/api/v1/teachers/availability?**', route => {
+      const q = new URL(route.request().url()).searchParams;
+      reads.push(q.get('date'));
+      expect(q.get('exclude_student_id')).toBe('1');
+      expect(q.get('start_time')).toBe(move ? '17:30' : '20:00');
+      expect(q.getAll('teacher_ids[]')).toEqual(['6']);
+      return route.fulfill({ json: { date: q.get('date'), teachers: [{ teacher_id: 6, busy_slots: [] }] } });
+    });
+    await page.route('**/api/v1/class-sessions/*/substitute', async route => {
+      const body = route.request().postDataJSON();
+      calls.push([new URL(route.request().url()).pathname, body]);
+      await proceed;
+      return route.fulfill({ json: {
+        class_session_id: 7001, substitute_teacher_id: 6, rescheduled: move, substitution_revision: revision, undo_window_seconds: 25,
+        session_date: body.new_date || '2026-11-09',
+        start_time: body.new_start_time || '20:00', end_time: body.new_end_time || '22:00',
+      } });
+    });
+    await card.click();
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '改這堂課' });
+    await expect(dialog.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+    await expect(dialog.getByLabel(/不換老師/)).toBeChecked();
+    if (move) {
+      await dialog.getByLabel('新日期').fill('2026-11-11');
+      await dialog.getByLabel('新開始時間').selectOption('17:30');
+    }
+    expect(reads).toEqual([]);
+    await dialog.getByLabel(/不換老師/).uncheck();
+    await dialog.getByTestId('lesson-teacher').selectOption('6');
+    await dialog.getByLabel('原因（選填）').fill('合成測試');
+    await dialog.getByRole('button', { name: move ? '確認調課並換老師' : '確認換老師' }).click();
+    await expect.poll(() => calls.length).toBe(1);
+    await expect(dialog.getByTestId('lesson-teacher')).toBeDisabled();
+    await dialog.press('Enter');
+    commit();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([]);
+    expect(calls).toEqual([['/api/v1/class-sessions/7001/substitute', {
+      substitute_teacher_id: 6, reason: '合成測試',
+      ...(move ? { new_date: '2026-11-11', new_start_time: '17:30', new_end_time: '19:30' } : {}),
+    }]]);
+    const toast = page.getByRole('status').filter({ hasText: '已指派' });
+    if (legacy) {
+      await expect(toast).toBeVisible();
+      await expect(toast.getByRole('button', { name: '復原', exact: true })).toHaveCount(0);
+      expect(undos).toEqual([]);
+      return;
+    }
+    await toast.getByRole('button', { name: '復原', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: move ? '已復原' : '這堂課已有更新' })).toBeVisible();
+    expect(undos).toEqual([{ substitution_revision: revision }]);
+    expect(writes).toEqual([]);
+  });
+}
+
 test.describe('Calendar reschedule controls in portrait', () => {
   test.use({ hasTouch: true, isMobile: true });
 
@@ -330,9 +424,9 @@ test.describe('Calendar reschedule controls in portrait', () => {
       await page.setViewportSize(viewport);
       const { card, writes } = await installCalendar(page, context);
       await card.click();
-      await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+      await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
 
-      const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+      const dialog = page.getByRole('dialog', { name: '改這堂課', exact: true });
       const date = dialog.getByLabel('新日期');
       const time = dialog.getByLabel('新開始時間');
       const cancel = dialog.getByRole('button', { name: '取消', exact: true });
@@ -379,8 +473,8 @@ for (const width of [390, 820]) {
       return route.fulfill({ json: { committed: true } });
     });
     await card.click();
-    await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '改這堂課', exact: true });
     await expect(dialog.getByRole('button', { name: '幫我看怎麼挪' })).toHaveCount(0);
     await dialog.getByLabel('新開始時間').selectOption('17:00');
     await dialog.getByRole('button', { name: '幫我看怎麼挪' }).click();
@@ -406,7 +500,7 @@ for (const width of [390, 820]) {
 
 async function reschedule(page, card, date, start) {
   await card.click();
-  await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
   await page.locator('#cal-reschedule-date').fill(date);
   await page.locator('#cal-reschedule-start').selectOption(start);
   const completion = page.waitForEvent('dialog');
@@ -561,7 +655,7 @@ test('568: cancelled old contract cannot survive a fresh read after renewal resc
   await expect(card).toHaveCount(1);
   for(let i=0;i<2;i++)await page.getByRole('button',{name:'下一週',exact:true}).click();
   await expect(card).toHaveCount(1);await card.click();
-  await page.getByRole('button',{name:'🔄 調課',exact:true}).click();
+  await page.getByRole('button',{name:'調課或換老師',exact:true}).click();
   await page.locator('#cal-reschedule-date').fill('2026-11-21');
   await page.locator('#cal-reschedule-start').selectOption('10:00');
   const completion=page.waitForEvent('dialog');

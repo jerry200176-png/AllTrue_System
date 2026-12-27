@@ -872,6 +872,7 @@
       :overview-needs="courseManagerOverviewNeeds(courseManagerCourse)"
       :action-model="courseManagerActionModel(courseManagerCourse)"
       :can-move-lesson="(u) => isLessonMovable(courseManagerCourse, u)"
+      :unified-lesson-change="featureSubstituteV2"
       :can-preview-correction="userRole === 'super_admin'"
       :session-units="primarySessionUnits(courseManagerCourse)"
       :cancelled-units="movedOrCancelledUnits(courseManagerCourse)"
@@ -1362,7 +1363,8 @@
       :show="showSessionEditModal"
       :form="sessionEditForm"
       :mode="sessionEditMode"
-      :submitting="sessionEditSubmitting"
+      :submitting="sessionEditSubmitting || (changingLesson && lessonEdit.saving)"
+      :lesson-edit="changingLesson ? lessonEdit : null"
       :time-options="TIME_OPTIONS_30"
       :today-ymd="todayYmd"
       :makeup-loading="makeupLoading"
@@ -1376,7 +1378,7 @@
       @start-retro-leave="startRetroLeave"
       @do-retro-leave="doRetroLeave"
       @start-reschedule="startSessionReschedule"
-      @do-reschedule="doSessionReschedule"
+      @do-reschedule="changingLesson ? lessonEdit.submit() : doSessionReschedule()"
       @fetch-makeup="fetchMakeupSlotsForEdit"
       @start-substitute="startSubstitute"
       @do-substitute="doSubstitute"
@@ -1649,7 +1651,8 @@ import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
 } from '../lib/authoritativeMutationRoutes.js';
-import { fetchTeacherAvailability, undoSubstitute } from '../lib/substituteApi.js';
+import { useLessonChange } from '../composables/calendar/useLessonChange';
+import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo } from '../lib/substituteApi.js';
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
 import { trackedFetch } from '../lib/loadingBar';
@@ -5203,6 +5206,7 @@ const {
   startEditNoteTime, doEditNoteTime,
   chipActionDialog, closeChipActionDialog, confirmChipActionDialog,
 } = useSessionEditFlow({
+  unifiedLessonChange: FEATURE_SUBSTITUTE_V2,
   supabase,
   branchId: computed(() => props.branchId),
   dayOfWeekFromDate,
@@ -5282,11 +5286,13 @@ const openSubstituteV2FromEdit = () => {
   showSubstituteV2Modal.value = true;
 };
 
-const onSubstituteV2Submit = async (submitPayload) => {
+const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
   const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
-  const sessionId = substituteV2SessionId.value;
+  const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
   try {
     const token = await getAccessToken();
+    if (ticket && !ticket.owns()) return;
+    if (!token && ticket) return ticket.fail('請重新登入');
     if (!token) {
       substituteV2PickerRef.value?.setError?.('請重新登入');
       return;
@@ -5310,16 +5316,20 @@ const onSubstituteV2Submit = async (submitPayload) => {
       body: JSON.stringify(body),
     }, token);
     const json = await res.json().catch(() => ({}));
+    if (ticket && !ticket.owns()) return;
     if (!res.ok) {
+      if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
       const msg = json.message || res.statusText || '代課設定失敗';
       substituteV2PickerRef.value?.setError?.(msg);
       return;
     }
+    if (ticket && !ticket.accept(json)) return;
     showSubstituteV2Modal.value = false;
 
     // 對齊 SmartCalendar：先在本地 patch 這堂的授課老師，再整體重載
-    const ctx = substituteV2Context.value || {};
+    const ctx = ticket?.context || substituteV2Context.value || {};
     const courseKey = sessionEditForm.value?.student_class_id || sessionEditForm.value?.course?.id;
+    ticket?.complete();
     const teacherName =
       json.substitute_teacher_name ||
       (teachers.value || []).find((t) => Number(t.id) === Number(substitute_teacher_id))?.username ||
@@ -5363,28 +5373,35 @@ const onSubstituteV2Submit = async (submitPayload) => {
       variant: 'success',
       durationMs,
       undoDescription: isCombined ? '代課與換時已撤銷，家長通知已作廢' : '代課已撤銷，家長通知已作廢',
-      onUndo: async () => {
-        await undoSubstitute(sessionId);
+      onUndo: substitutionUndo(sessionId, json.substitution_revision, async (receipt) => {
         // PRD f0cce4d5 P2：Undo 也先就地還原本地 row（老師 + 若含換時則還原時間），不等重載
         const undoPatch = sessionViewModelPatchFromApi({
           id: sessionId,
-          teacher_id: ctx.original_teacher_id,
+          teacher_id: receipt.restored_teacher_id || ctx.original_teacher_id,
           teacher_name: ctx.original_teacher_name,
-          session_date: isCombined ? origDate : undefined,
-          start_time: isCombined ? origStart : undefined,
-          end_time: isCombined ? origEnd : undefined,
+          session_date: isCombined ? receipt.restored_session_date || origDate : undefined,
+          start_time: isCombined ? receipt.restored_start_time || origStart : undefined,
+          end_time: isCombined ? receipt.restored_end_time || origEnd : undefined,
         });
         if (undoPatch) updateLocalSessionRow(courseKey, undoPatch);
         await loadCourses();
-      },
+      }),
     });
     await loadCourses();
   } catch (e) {
+    if (ticket) return ticket.accept(null);
     substituteV2PickerRef.value?.setError?.(e?.message || '代課設定失敗');
     // Expected validation/business rejection should stay in form state, not global error channel.
     console.warn('[CourseManagement] substitute submit failed', e);
   }
 };
+
+const changingLesson = computed(() => featureSubstituteV2 && showSessionEditModal.value && sessionEditMode.value === 'reschedule');
+const lessonEdit = useLessonChange({
+  form: sessionEditForm, open: changingLesson, teachers, branchId: computed(() => props.branchId),
+  fetchBatch: fetchTeachersAvailability, submitTeacher: onSubstituteV2Submit,
+  submitTime: doSessionReschedule, close: closeSessionEdit,
+});
 
 const loadStudents = async () => {
   const branchId = props.branchId != null ? String(props.branchId) : '';
