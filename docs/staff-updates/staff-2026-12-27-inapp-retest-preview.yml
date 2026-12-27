@@ -12,6 +12,6 @@ updates:
       - category: fixed
         text: 留言送出期間會暫停同一則回報的送出按鈕，避免連按重複留言。
       - category: fixed
-        text: 最後一則公開支援回覆沒有明確邀請重試時，系統會停止原來的驗收計時。
+        text: 最新公開回覆沒有明確邀請重試，或邀請後又說仍無法使用、請等通知，系統都會暫停自動結案。
     source_refs:
       - "changelog:2026-12-27:inapp-retest-preview"

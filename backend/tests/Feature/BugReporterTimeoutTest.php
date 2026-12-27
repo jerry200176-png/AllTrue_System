@@ -309,7 +309,8 @@ class BugReporterTimeoutTest extends TestCase
         $resolvedAt = now()->subDays(15);
         $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
         $eligibleIds = [];
-        foreach ($cases as [$_name, $body, $asksForRetest]) {
+        foreach ($cases as [$name, $body, $asksForRetest]) {
+            self::assertSame($asksForRetest, BugReportService::asksForRetest($body), $name);
             $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
             BugReportComment::query()->where('bug_report_id', $bug->id)->update(['body' => $body]);
             if ($asksForRetest) $eligibleIds[] = $bug->id;
@@ -436,6 +437,9 @@ class BugReporterTimeoutTest extends TestCase
     public static function withdrawnInvitations(): iterable
     {
         yield 'not deployed' => ['修正尚未上線，請勿重試。'];
+        yield 'unresolved' => ['請再試一次。問題仍未解決。'];
+        yield 'service unavailable' => ['已修好並上線。請再試一次。抱歉，目前仍然無法使用。'];
+        yield 'wait for engineer' => ['請再試一次。請先等工程師通知。'];
         $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
         foreach ($cases as $case) {
             if ($case[3] ?? false) yield $case[0] => [$case[1]];
@@ -452,6 +456,7 @@ class BugReporterTimeoutTest extends TestCase
         $this->comment($bug, $admin->id, $now->copy()->subDays(15), false, $withdrawal);
 
         $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
+        $this->assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code']);
         $this->assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 7)['code']);
         $this->assertSame('resolved', $bug->fresh()->status);
 

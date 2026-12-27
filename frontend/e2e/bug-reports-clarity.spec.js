@@ -121,7 +121,15 @@ test.describe('resolve reply preview', () => {
         await expect(complete).toHaveCount(0);
         await expect(reply).toHaveValue(text);
       }
+      const nextUse = '麻煩您下次用到時再試一次：';
+      const outcomes = '沒問題請按「結果正確」，還是不對請按「仍需處理」。';
+      const detailLink = '\n\n詳情：https://github.com/example/team/issues/123';
+      await reply.fill(nextUse + outcomes + detailLink);
+      await expect(send).toBeEnabled();
+
       for (const text of [
+        outcomes + detailLink,
+        nextUse + '沒問題請按「仍需處理」，還是不對請按「結果正確」。' + detailLink,
         '功能已關閉，請重新整理頁面。' + choices,
         '請再試一次。抱歉，問題還在，我們繼續查。' + choices,
         '請再試一次。更正：剛剛發錯單，請忽略。' + choices,

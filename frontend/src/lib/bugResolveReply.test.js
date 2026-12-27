@@ -58,6 +58,11 @@ describe('resolve reply template (GitHub #3750)', () => {
     const serverPattern = retestSource.match(/RETEST_REQUEST_PATTERN = '([^']+)'/)?.[1];
     const clientPattern = String(RESOLVE_RETEST).replaceAll('Script=Han', 'Han');
     expect(serverPattern).toBe(clientPattern);
+    const clientSource = readFileSync(resolve(__dirname, 'bugResolveReply.js'), 'utf8');
+    for (const name of ['RETEST_ACTION_END', 'RETEST_CHOICE', 'RETEST_FOLLOWUP']) {
+      const pattern = clientSource.split('const ' + name + ' = ')[1].split('\n')[0].slice(0, -1);
+      expect(retestSource).toContain("const " + name + " = '" + pattern + "';");
+    }
     for (const draft of ['已完成。', SERVER.confirm + SERVER.reopen, '我會再來處理。']) {
       expect(resolveReplyAddition(draft, SERVER)).toBe('');
     }
@@ -78,7 +83,9 @@ describe('resolve reply template (GitHub #3750)', () => {
   it.each(retestCases)('requires a positive invitation and never inserts one for %s', (_name, body, asksForRetest, blocked = false) => {
     expect(isRetestInvitation(body, RESOLVE_REPLY_OUTCOMES)).toBe(asksForRetest);
     if (blocked) {
-      const withoutButtons = body.split('正常請按')[0];
+      // Keep any correction AFTER the buttons when testing the incomplete draft.
+      const withoutButtons = body.replace(/(?:正常請按|結果可選)[^。]*問題仍存在」?。/u, '');
+      expect(withoutButtons).not.toContain(RESOLVE_REPLY_OUTCOMES.confirm);
       expect(resolveReplyAddition(withoutButtons, RESOLVE_REPLY_OUTCOMES)).toBe('');
     }
     expect(resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES)).toBe('');

@@ -148,21 +148,30 @@ final class PopInappResolveAfterDeployTest extends TestCase
             (int) BugReportComment::query()->where('bug_report_id', $bug)->value('author_user_id')]);
     }
 
-    public static function retestReplies(): iterable
+    public static function resolveReplyDrafts(): iterable
     {
-        $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
-        foreach ($cases as [$name, $reply, $asksForRetest]) {
-            yield $name => [$reply, $asksForRetest];
-        }
+        $buttons = '沒問題請按「確認已修好」，還是不對請按「問題仍存在」。';
+        $invite = '麻煩您下次用到時再試一次：';
+        yield 'explicit invitation and linked details' => [$invite . $buttons, []];
+        yield 'buttons without a request' => [$buttons, ['reply_missing_retest_request']];
+        yield 'reversed outcomes' => [$invite . '沒問題按「問題仍存在」，還是不對按「確認已修好」。', ['reply_missing_retest_request']];
+        yield 'a second issue URL is forbidden' => [
+            $invite . $buttons . '詳情：https://github.com/example/team/issues/123',
+            ['reply_missing_retest_request', 'url_not_allowed', 'host_not_allowed'],
+        ];
+        yield 'invitation followed by a hold' => [$invite . $buttons . '請先等通知。', ['reply_missing_retest_request']];
+        yield 'negative request without buttons' => ['麻煩您下次用到時先不要再試一次。', ['reply_missing_retest_request', 'reply_missing_outcome_phrases']];
+        yield 'invitation without buttons' => ['麻煩您下次用到時再試一次。', ['reply_missing_outcome_phrases']];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('retestReplies')]
-    public function test_resolve_dry_run_checks_for_a_retest_instruction_beyond_the_buttons(string $reply, bool $asksForRetest): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('resolveReplyDrafts')]
+    public function test_resolve_dry_run_validates_the_complete_linked_reply(string $message, array $expected): void
     {
         $bug = $this->bug('in_progress');
-        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $reply . ' 追蹤：' . $this->issueUrl()]));
+        $reply = $message . "\n\n詳情：" . $this->issueUrl();
+        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $reply]));
 
-        self::assertSame($asksForRetest ? [] : ['reply_missing_retest_request'], $this->dryRunErrors($id));
+        self::assertSame($expected, $this->dryRunErrors($id));
         $this->assertNothingWritten($bug, 0);
     }
 

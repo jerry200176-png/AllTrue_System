@@ -1131,6 +1131,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R53. 修完 in-app bug 上線後必須回寫 Bug 回報系統（不可只關 GitHub）
 
+- **驗收邀請（#6720）**：同一則公開留言的後文也能撤銷邀請。從第一個明確重試要求檢查到文末，遇到無法判定的後文就停止計時。新增可用文案時，在 `backend/tests/Fixtures/inapp_retest_replies.json` 補正反例，讓草稿、預演和逾時結案讀同一組案例，包含按鈕後更正與重新邀請後等滿 72 小時。
 - **觸發情境**：2026-05-23 分診流程已建立「開 issue + in-app 回覆」，但 AI 容易在 PR merge 後只更新 GitHub／CHANGELOG，忘記在 App 內留言請回報者驗收，老師以為沒下文。
 - **強制規則**：
   1. **分診**（未改 code）：`triaged` + **公開**留言（含 GitHub 連結、已看附件 id）— 見 `CHAT_BUG_SYSTEM.md` §3.7 Phase A。
