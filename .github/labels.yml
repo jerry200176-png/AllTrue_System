@@ -335,6 +335,10 @@
   color: "5319e7"
   description: "Repository hygiene reports and queue alarms"
 
+- name: "do-not-touch"
+  color: "ededed"
+  description: "Pause automatic queue actions until the owner clears the hold"
+
 - name: "hold"
   color: "ededed"
   description: "Legacy/process label (see mapping above)"

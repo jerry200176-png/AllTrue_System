@@ -98,6 +98,19 @@ def _paths_at(sha: str) -> set[str]:
 
 
 class PrDeclarationGateTest(unittest.TestCase):
+    def test_autoland_inherits_all_governance_t3_prefixes(self):
+        from scripts.governance.autonomy_gate import _T3_PREFIXES
+        from scripts.governance.pr_requires_security import auto_queue_eligible
+
+        ordinary = ["frontend/src/View.vue", "docs/notes.md"]
+        self.assertTrue(auto_queue_eligible(ordinary))
+        for prefix in _T3_PREFIXES:
+            with self.subTest(prefix=prefix):
+                self.assertFalse(auto_queue_eligible([*ordinary, prefix + "example"]))
+                self.assertFalse(auto_queue_eligible([prefix.replace("/", "\\") + "sample", *ordinary]))
+        for invalid in (None, {}, [], ["", *ordinary], [False], "docs/notes.md"):
+            self.assertFalse(auto_queue_eligible(invalid))
+
     def test_production_smoke_assertion_cannot_take_t0_auto_merge(self):
         path = "frontend/e2e/dashboard-workbench.spec.js"
         patch = (

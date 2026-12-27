@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.governance.autonomy_gate import (  # noqa: E402
-    _MIGRATION_PREFIX,
+    _T3_PREFIXES,
     _RISK_RE,
     _TIER_RE,
     commit_effective_class,
@@ -39,15 +39,17 @@ def requires_security(body: str, files: list[dict]) -> bool:
     return tier is None or tier >= 3
 
 
+def auto_queue_eligible(paths: object) -> bool:
+    """Path-based veto only. The normal risk, review and release gates still apply."""
+    return isinstance(paths, list) and bool(paths) and all(
+        isinstance(path, str) and path and not is_control_plane_path(path)
+        and not path.replace("\\", "/").startswith(_T3_PREFIXES) for path in paths
+    )
+
+
 if __name__ == "__main__":
     data = json.load(sys.stdin)
     if sys.argv[1:] == ["--auto-queue"]:
-        # This opt-in filter can only stop the automatic label. All existing risk and activation gates still apply.
-        paths = data.get("paths")
-        eligible = isinstance(paths, list) and bool(paths) and all(
-            isinstance(path, str) and path and not is_control_plane_path(path)
-            and not path.replace("\\", "/").startswith(_MIGRATION_PREFIX) for path in paths
-        )
-        print("eligible" if eligible else "explicit")
+        print("eligible" if auto_queue_eligible(data.get("paths")) else "explicit")
     else:
         print("r3" if requires_security(str(data.get("body") or ""), data.get("files") or []) else "lower")

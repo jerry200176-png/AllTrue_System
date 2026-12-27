@@ -461,6 +461,7 @@ function note(n, sha, reason, text) {
 }
 
 function reject(n, sha, d) {
+  if (!queueClearance(n, sha, 'queue')) return;
   const m = marker(d.reason, sha);
   if (!seen(n, m)) gh('pr', 'comment', String(n), '--repo', REPO, '--body', `land-queue: ${d.text}\n\n${m}`);
   try { gh('pr', 'edit', String(n), '--repo', REPO, '--remove-label', 'queue'); } catch (e) { console.log(`label removal: ${e.message}`); }
@@ -588,18 +589,35 @@ function stepBatch(name, tipSha, queue, required) {
   return true;
 }
 
-function startBatch(queue, required) {
+// A head can become ready between the existing batch scan and serial scan after main moves.
+// Reuse the second read only if no first-pass candidate was ready. Never overtake a serial-only
+// candidate, retry a failed batch build, or carry a decision across heads. No polling or third scan.
+export function lateBatchMember(waiting, n, pr, decision) {
+  if (decision.action !== 'wait' || decision.reason !== 'batch-next' || !pr.sha || waiting.get(n) !== pr.sha) return null;
+  return { n, pr, serial: false };
+}
+
+function startBatch(queue, required, waiting) {
   const cands = [];
   for (const p of queue) {
     const pr = load(p.number);
     const d = decide(neutral(pr), required);
+    if (d.action === 'wait') {
+      console.log('#' + p.number + ' not ready for batch: ' + (d.reason || pr.mergeStateStatus));
+      if (!pr.queueBlock) waiting.set(p.number, pr.sha);
+    }
     // Untrusted authors are serial-only: their branch is never executed by batch CI.
     if (d.action === 'reject') reject(p.number, pr.sha, d);
     else if (d.action === 'merge') cands.push({ n: p.number, pr, serial: !TRUSTED_AUTHORS.has(pr.authorAssociation) || serialOnly(p.number, p.labeledAt) });
   }
   for (const c of cands) c.serial = batchSerial(c.pr, c.serial); // adds the intentional-revert rule
+  if (cands.length) waiting.clear();
   const batch = planBatch(cands);
   if (!batch.length || (batch.length === 1 && !isBehind(batch[0].pr))) return false; // up to date: serial merge, no extra CI
+  return cutBatch(batch);
+}
+
+function cutBatch(batch) {
   const base = mainTip();
   const name = `${BATCH_PREFIX}${process.env.GITHUB_RUN_ID || Date.now()}`;
   // Cut from an empty child of main, not main itself: the merges API fast-forwards when a head descends
@@ -607,17 +625,22 @@ function startBatch(queue, required) {
   const root = JSON.parse(gh('api', '-X', 'POST', `/repos/${REPO}/git/commits`, '-f', `message=${BATCH_BASE_MESSAGE}`, '-f', `tree=${api(`git/commits/${base}`).tree.sha}`, '-f', `parents[]=${base}`)).sha;
   gh('api', '-X', 'POST', `/repos/${REPO}/git/refs`, '-f', `ref=refs/heads/${name}`, '-f', `sha=${root}`);
   let tip = root;
+  const included = [];
   for (const c of batch) {
+    if (!queueClearance(c.n, c.pr.sha, 'queue')) {
+      console.log('#' + c.n + ' omitted: queue intent or head changed before batch');
+      continue;
+    }
     try {
       const r = JSON.parse(gh('api', '-X', 'POST', `/repos/${REPO}/merges`, '-f', `base=${name}`, '-f', `head=${c.pr.sha}`, '-f', `commit_message=${memberMessage(c.n, c.pr.sha)}`) || 'null');
-      if (r) tip = r.sha;
+      if (r?.sha && r.sha !== tip) { tip = r.sha; included.push(c.n); }
     } catch (e) {
       console.log(`#${c.n} left out of batch: ${e.message}`);
       if (/409|conflict/i.test(e.message)) note(c.n, c.pr.sha, 'batch-conflict', `conflicts with other queued PRs in batch ${name}; it stays queued and lands after them or on its own.`);
     }
   }
   if (tip === root) { dropBranch(name); return false; }
-  console.log(`batch ${name} cut from ${base}: ${batch.map((c) => '#' + c.n).join(' ')}`);
+  console.log(`batch ${name} cut from ${base}: ${included.map((n) => '#' + n).join(' ')}`);
   kickChecksIfMissing(undefined, { sha: tip, headRefName: name, rollup: [] });
   return true;
 }
@@ -635,11 +658,13 @@ function processQueue() {
     if (!owned) console.log(`${b.ref}: not a land-queue batch (no queue base commit); left untouched`);
     return owned;
   });
+  const waiting = new Map();
+  const late = [];
   if (strict) open.forEach((b) => dropBranch(b.ref.replace('refs/heads/', ''))); // ruleset flipped back: abandon batches
   else {
     for (const b of open.slice(1)) dropBranch(b.ref.replace('refs/heads/', '')); // one batch at a time
     if (open.length ? stepBatch(open[0].ref.replace('refs/heads/', ''), open[0].object.sha, queue, required) : false) return;
-    if (startBatch(queue, required)) return;
+    if (startBatch(queue, required, waiting)) return;
   }
   for (const { number: n, labeledAt } of queue) {
     const pr = load(n);
@@ -656,7 +681,7 @@ function processQueue() {
         note(n, pr.sha, 'needs-manual-update', 'main changed workflow files, which the queue token may not merge. Merge main into this branch yourself (`gh pr update-branch`); the queue keeps the label and continues once it is up to date. (Set secret LAND_QUEUE_TOKEN to let the queue do this.)');
         continue; // keep the label; try the next queued PR
       }
-      break;
+      return;
     }
     if (d.action === 'reject') { reject(n, pr.sha, d); continue; }
     if (d.action === 'rerun') {
@@ -687,13 +712,16 @@ function processQueue() {
     }
     // One serial merge per run: main moved, so every other head's behindBy is stale (strict used to refuse them).
     // load()'s thread count may be stale; guardedSquash re-reads it and skips this PR unless it is still 0.
-    if (d.action === 'merge') { if (guardedSquash(n, pr.sha, unresolvedThreads, readReview, squash)) break; continue; }
+    if (d.action === 'merge') { if (guardedSquash(n, pr.sha, unresolvedThreads, readReview, squash)) return; continue; }
+    const member = lateBatchMember(waiting, n, pr, d);
+    if (member) { late.push(member); continue; }
     if (d.reason === 'review-pending') note(n, pr.sha, d.reason, d.text); // once per head SHA
     const notice = waitingNotice(pr, required, d, labeledAt, Date.now(), maxWaitMinutes);
     if (notice) note(n, pr.sha, notice.reason, notice.text);
     kickChecksIfMissing(n, pr);
     continue; // wait: don't block the PRs behind it (no head-of-line blocking)
   }
+  if (!strict && late.length) cutBatch(planBatch(late));
 }
 
 async function main() {

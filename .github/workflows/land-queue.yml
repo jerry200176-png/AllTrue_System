@@ -23,14 +23,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: land-queue
-  cancel-in-progress: false
-
 jobs:
   land:
     name: Land queue head
     if: ${{ github.event_name != 'pull_request_target' || github.event.label.name == 'queue' }}
+    # Only eligible jobs compete for the single pending sweep. Never cancel an active writer.
+    concurrency:
+      group: land-queue
+      cancel-in-progress: false
     permissions:
       contents: write       # update-branch, squash merge
       pull-requests: write  # comment, label removal, merge

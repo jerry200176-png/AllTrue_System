@@ -2,7 +2,7 @@ name: Autoland
 
 # Kodiak-style `autoland` label (#4953 W1): adds `queue` server-side once the land-queue / review-gate gates are green,
 # replacing local polling loops. It only adds a label and then dispatches land-queue.yml, which still does the
-# update-branch and merge. The run reads no event payload (every trigger is just a prompt for a full sweep), and
+# update-branch and merge. Only the job filter reads event labels. Each eligible run rechecks live state and
 # nothing here approves a deployment or environment. pull_request_target + default-branch checkout only: PR code is
 # never checked out or executed (same trust model as land-queue.yml and review-gate.yml).
 on:
@@ -22,14 +22,23 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: autoland
-  cancel-in-progress: false
-
 jobs:
   autoland:
     name: Autoland label to queue
-    if: ${{ (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'pull_request_target' || github.event.label.name == 'autoland' || github.event.action != 'labeled') }}
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'check_suite' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        contains(github.event.issue.labels.*.name, 'autoland') &&
+        !contains(github.event.issue.labels.*.name, 'queue')) ||
+      ((github.event_name == 'pull_request_review' || github.event_name == 'pull_request_target') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'autoland') &&
+        contains(github.event.pull_request.labels.*.name, 'autoland') &&
+        !contains(github.event.pull_request.labels.*.name, 'queue'))
+    # Only eligible jobs compete for the single pending sweep. Never cancel an active writer.
+    concurrency:
+      group: autoland
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write  # add the `queue` label

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
-import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
+import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, lateBatchMember, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1323,6 +1323,26 @@ test('the live queue snapshot rejects missing, partial or malformed intent befor
   assert.equal(queueSnapshot({ ...p, labels: { ...labels, nodes: liveLabels('queue', 'hold') } }, 'queue').queueBlock, 'hold');
 });
 
+test('a head becoming batch-ready on the serial read can join this run without a third scan', () => {
+  const waiting = new Map([[19, H]]);
+  const fresh = pr({ sha: H, behindBy: 1, authorAssociation: 'OWNER', labels: ['queue'] });
+  const ready = (p, strict = false, serial = false) => serialDecision(p, req, !strict && !batchSerial(p, serial));
+  const member = (p, ...args) => lateBatchMember(waiting, 19, p, ready(p, ...args));
+  assert.equal(ready({ ...fresh, mergeStateStatus: 'UNKNOWN' }).action, 'wait');
+  assert.deepEqual(member(fresh), { n: 19, pr: fresh, serial: false });
+  assert.equal(member(fresh, true), null);
+  assert.equal(member(fresh, false, true), null);
+  for (const delta of [{ labels: ['queue', 'hold'] }, { labels: ['queue', 'intentional-revert'] },
+    { authorAssociation: 'NONE' }, { queueBlock: 'intent-changed' }, { sha: 'b'.repeat(40) },
+    { sha: null }, { review: { ok: false } }, { unresolvedThreads: 1 }, { unresolvedThreads: null },
+    { rollup: [] }, { behindBy: 0 }, { mergeStateStatus: 'UNKNOWN' }, { mergeStateStatus: 'DIRTY' }]) {
+    assert.equal(member({ ...fresh, ...delta }), null);
+  }
+  assert.equal(lateBatchMember(waiting, 18, fresh, ready(fresh)), null);
+  waiting.clear(); // first pass had an eligible candidate, including a serial-only one
+  assert.equal(member(fresh), null);
+});
+
 test('serial and batch squash require live intent after threads and final review', () => {
   for (const ok of [true, false, null, undefined, 'yes']) {
     const calls = [];
@@ -1355,7 +1375,9 @@ test('broad autoland cannot opt migrations or control-plane changes in, even whe
     };
     assert.equal(eligible([file]), true);
     for (const filename of ['backend/database/migrations/change.php', '.github/scripts/review-gate.mjs',
-      '.github/workflows/ship.yml', 'scripts/governance/autonomy_gate.py', 'AGENTS.md']) {
+      '.github/workflows/ship.yml', '.github/labels.yml', 'scripts/governance/autonomy_gate.py', 'AGENTS.md',
+      'scripts/production-deploy/release.sh', 'scripts/ops/recover.py', '.claude/hooks/guard.py',
+      'backend/app/Console/Commands/RepairCourse.php', 'backend/app/Http/Middleware/Campus.php']) {
       assert.equal(eligible([{ ...file, filename }]), false);
       assert.equal(eligible([{ ...file, status: 'renamed', previous_filename: filename }]), false);
     }
