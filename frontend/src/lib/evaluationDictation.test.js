@@ -60,6 +60,47 @@ assert.deepEqual(splitDictation(null), { fields: {}, unmatched: '' });
 assert.equal(splitDictation('週考 缺考').fields.QuizScore, '缺考');
 assert.equal(splitDictation('授課進度 第一節。授課進度 第二節').fields.Progress, '第一節\n第二節');
 
+// What a choice did not use goes back to the teacher; words that only stress it do not.
+assert.deepEqual(
+  splitDictation('上次作業已完成，今天精神不佳，授課進度多項式'),
+  { fields: { HomeworkStatus: 'completed', Progress: '多項式' }, unmatched: '今天精神不佳' },
+);
+for (const [said, field, choice, left] of [
+  ['上次作業沒帶因為停電', 'HomeworkStatus', 'missing', '沒帶因為停電'],
+  ['上課狀況有點吵，不過很認真', 'Performance', 'good', '有點吵，不過很認真'],
+  ['上課狀況不太專心，還好', 'Performance', 'average', '不太專心'],
+  ['上次作業都已經寫完了', 'HomeworkStatus', 'completed', ''],
+  ['上課狀況今天表現非常好，很專心', 'Performance', 'good', '今天表現非常好'],
+]) {
+  assert.deepEqual(splitDictation(said), { fields: { [field]: choice }, unmatched: left }, said);
+}
+// Two different choices, or a negated one: nothing is picked.
+for (const said of ['上課狀況：很好，今天精神不佳', '上課狀況：沒有不專心', '上課狀況：不是普通', '上次作業：還沒全部寫完']) {
+  assert.deepEqual(splitDictation(said), { fields: {}, unmatched: said }, said);
+}
+
+// 是 and 為 are content unless a separator or a score follows.
+assert.equal(splitDictation('授課進度是非題練習').fields.Progress, '是非題練習');
+assert.equal(splitDictation('授課進度為什麼要通分').fields.Progress, '為什麼要通分');
+assert.equal(splitDictation('為什麼遲到，授課進度 分數').unmatched, '為什麼遲到');
+assert.equal(splitDictation('授課進度是：多項式').fields.Progress, '多項式');
+assert.equal(splitDictation('週考成績是85分').fields.QuizScore, '85');
+
+// 今天上課 and 今天教室 are sentences, not the short cues 今天上 and 今天教.
+assert.deepEqual(
+  splitDictation('授課進度 多項式，學習進度與家長溝通 今天上課很認真'),
+  { fields: { Progress: '多項式', Comment: '今天上課很認真' }, unmatched: '' },
+);
+assert.deepEqual(splitDictation('評語 今天教室很吵').fields, { Comment: '今天教室很吵' });
+assert.equal(splitDictation('今天上 多項式').fields.Progress, '多項式');
+
+// The backend refuses more than 2000 characters, counting what is already typed: nothing is cut, all of it stays.
+const long = '字'.repeat(2000);
+assert.equal(splitDictation(`卡在 ${long}`).fields.StuckPoints, long);
+assert.deepEqual(splitDictation(`卡在 ${long}字`), { fields: {}, unmatched: `卡在 ${long}字` });
+assert.deepEqual(splitDictation(`卡在 ${long}，補強 多做三題`, { StuckPoints: '已打的字' }), { fields: { Remedy: '多做三題' }, unmatched: `卡在 ${long}` });
+assert.deepEqual(splitDictation(`授課進度 ${long}。授課進度 第二節`), { fields: { Progress: long }, unmatched: '授課進度 第二節' });
+
 // Filling the form: choices and the score are set, typed text is kept.
 const form = { HomeworkStatus: 'completed', Performance: 'good', QuizScore: '70', Progress: '已打的字', Comment: '' };
 applyDictation(form, { HomeworkStatus: 'partial', QuizScore: '85', Progress: '講的字', Comment: '很認真' });

@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import EvaluationDictation from '../EvaluationDictation.vue';
 import LearningRecordsPage from '../../../pages/LearningRecordsPage.vue';
@@ -7,7 +7,30 @@ vi.mock('../../../supabase', () => ({ supabase: { auth: { getSession: vi.fn(asyn
 
 afterEach(() => vi.unstubAllGlobals());
 
+// A browser that can hear Mandarin on the device, unless a test says otherwise.
+let made;
+let answer;
+class OnDevice {
+  static available = vi.fn(async () => answer);
+  static install = vi.fn();
+  constructor() { made.push(this); }
+  start = vi.fn();
+  stop = vi.fn();
+  abort = vi.fn();
+}
+OnDevice.prototype.processLocally = false;
+const heard = text => ({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] });
+async function open(Recognition = OnDevice, props = {}) {
+  made = [];
+  if (Recognition) vi.stubGlobal('SpeechRecognition', Recognition);
+  const w = mount(EvaluationDictation, { props });
+  await flushPromises();
+  return { w, listen: () => w.find('[data-testid="lr-dictation-listen"]'), fill: () => w.find('[data-testid="lr-dictation-fill"]') };
+}
+
 describe('EvaluationDictation', () => {
+  beforeEach(() => { answer = 'available'; vi.clearAllMocks(); });
+
   it('sends the sorted fields up and keeps what matched no field for the teacher', async () => {
     const w = mount(EvaluationDictation);
     expect(w.find('[data-testid="lr-dictation-listen"]').exists()).toBe(false); // this browser cannot listen: typing or the keyboard mic still works
@@ -29,15 +52,67 @@ describe('EvaluationDictation', () => {
     expect(w.find('[data-testid="lr-dictation-status"]').text()).toContain('沒對到格子');
   });
 
-  it('adds what the browser heard to the box', async () => {
-    let heard;
-    vi.stubGlobal('SpeechRecognition', class { start() { heard = this; } stop() { this.onend(); } abort() {} });
-    const w = mount(EvaluationDictation);
-    await w.find('[data-testid="lr-dictation-listen"]').trigger('click');
-    expect(heard.lang).toBe('zh-TW');
-    heard.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: '授課進度 配方法' }], { isFinal: true })] });
+  it('listens only on the device and adds what was heard to the box', async () => {
+    const { w, listen } = await open();
+    expect(OnDevice.available).toHaveBeenCalledWith({ langs: ['zh-TW'], processLocally: true });
+    expect(made).toHaveLength(0);
+    await listen().trigger('click');
+    expect(made[0]).toMatchObject({ lang: 'zh-TW', processLocally: true });
+    expect(made[0].start).toHaveBeenCalledTimes(1);
+    made[0].onresult(heard('授課進度 配方法'));
     await w.vm.$nextTick();
     expect(w.find('textarea').element.value).toBe('授課進度 配方法，');
+  });
+
+  it.each(['downloadable', 'downloading', 'unavailable', undefined])('has no microphone button and downloads nothing when the browser answers %s', async (said) => {
+    answer = said;
+    const { listen } = await open();
+    expect(listen().exists()).toBe(false);
+    expect(OnDevice.install).not.toHaveBeenCalled();
+  });
+
+  it('has no microphone button where on-device listening cannot be confirmed', async () => {
+    const onlyThroughServer = class {};
+    const cannotPromise = class { static available = async () => 'available'; }; // no processLocally to set
+    const refuses = class { static available = async () => { throw new Error('no'); }; };
+    refuses.prototype.processLocally = false;
+    for (const Recognition of [onlyThroughServer, cannotPromise, refuses]) {
+      expect((await open(Recognition)).listen().exists()).toBe(false);
+    }
+  });
+
+  it('waits for the last words before it fills the form', async () => {
+    const { w, listen, fill } = await open();
+    await listen().trigger('click');
+    made[0].onresult(heard('授課進度 配方法'));
+    await w.vm.$nextTick();
+    await fill().trigger('click');
+    expect(made[0].stop).toHaveBeenCalledTimes(1);
+    expect(w.emitted('fill')).toBeUndefined();
+    expect(fill().attributes('disabled')).toBeDefined();
+    made[0].onresult(heard('卡在 負號'));
+    made[0].onend();
+    await w.vm.$nextTick();
+    expect(w.emitted('fill')).toEqual([[{ Progress: '配方法', StuckPoints: '負號' }]]);
+    expect(w.find('textarea').element.value).toBe('');
+  });
+
+  it('also waits when the teacher pressed stop first', async () => {
+    const { w, listen, fill } = await open();
+    await listen().trigger('click');
+    await listen().trigger('click');
+    await fill().trigger('click');
+    made[0].onresult(heard('授課進度 配方法'));
+    made[0].onend();
+    expect(w.emitted('fill')).toEqual([[{ Progress: '配方法' }]]);
+  });
+
+  it('keeps what does not fit under the typed text', async () => {
+    const { w, fill } = await open(null, { form: { StuckPoints: '字'.repeat(1999) } });
+    await w.find('textarea').setValue('卡在 負號');
+    await fill().trigger('click');
+    expect(w.emitted('fill')).toBeUndefined();
+    expect(w.find('textarea').element.value).toBe('卡在 負號');
   });
 
   it('shows a changed score or choice and waits for the teacher to confirm it', async () => {
@@ -55,14 +130,12 @@ describe('EvaluationDictation', () => {
   });
 
   it('stops listening and drops a late result when it goes away', async () => {
-    let heard;
-    const abort = vi.fn();
-    vi.stubGlobal('SpeechRecognition', class { start() { heard = this; } stop() {} abort() { abort(); } });
-    const w = mount(EvaluationDictation);
-    await w.find('[data-testid="lr-dictation-listen"]').trigger('click');
+    const { w, listen, fill } = await open();
+    await listen().trigger('click');
+    await fill().trigger('click');
     w.unmount();
-    expect(abort).toHaveBeenCalledTimes(1);
-    expect(heard.onresult).toBeNull();
+    expect(made[0].abort).toHaveBeenCalledTimes(1);
+    expect([made[0].onresult, made[0].onend]).toEqual([null, null]);
   });
 });
 

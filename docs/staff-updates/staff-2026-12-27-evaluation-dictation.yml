@@ -9,7 +9,7 @@ updates:
     summary: 講一段話，系統照格子名稱幫你分好，看過再送出。
     items:
       - category: added
-        text: 填評量時在「用講的」講或打一段話，按「填入下方」就會分到各格。
+        text: 填評量時在「用講的」打一段話，或用手機鍵盤的麥克風講，按「填入下方」就會分到各格。
       - category: added
         text: 先講格子名稱再講內容，例如「授課進度 多項式乘法，卡在 分配律」。
       - category: added
