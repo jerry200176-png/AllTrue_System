@@ -76,6 +76,46 @@ describe('DirectorAssistant (#6468)', () => {
     expect(log()).toContain('我會調課、請假');
   });
 
+  it('puts spoken words in the box, and only the director sends them', async () => {
+    const made = [];
+    vi.stubGlobal('SpeechRecognition', class {
+      constructor() { made.push(this); }
+      start() {}
+      stop() {}
+      abort() { this.aborted = true; }
+    });
+    const say = (words) => made.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: words }], { isFinal: true })] });
+    await open();
+    const speak = view.get('[data-testid="director-assistant-speak"]');
+    expect([speak.text(), speak.attributes('aria-pressed'), speak.attributes('type')]).toEqual(['用講的', 'false', 'button']);
+    await view.get('input').setValue('王小明');
+    await speak.trigger('click');
+    expect([speak.text(), speak.attributes('aria-pressed')]).toEqual(['正在聽', 'true']);
+    say('下週三');
+    say('請假');
+    await flushPromises();
+    expect(view.get('input').element.value).toBe('王小明 下週三 請假');
+    expect(log()).toBe('');
+    expect(kept).toEqual([]);
+    expect(view.emitted('navigate')).toBeUndefined();
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'leave', date: '2026-12-30' });
+    expect([made[0].aborted, speak.attributes('aria-pressed')]).toEqual([true, 'false']);
+    say('太晚了');
+    await flushPromises();
+    expect(view.get('input').element.value).toBe('');
+    await speak.trigger('click');
+    await view.setProps({ branchId: 4 }); // another campus: the microphone does not stay on
+    await flushPromises();
+    expect(made[1].aborted).toBe(true);
+  });
+
+  it('has no microphone button where the browser cannot listen', async () => {
+    await open();
+    expect(view.find('[data-testid="director-assistant-speak"]').exists()).toBe(false);
+  });
+
   it('shows the sentence and one progress line while it looks', async () => {
     await open();
     let answer;
