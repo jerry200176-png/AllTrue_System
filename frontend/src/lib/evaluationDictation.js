@@ -68,8 +68,8 @@ const EXAM = new RegExp(`${NEXT}[週小]?考`);
 const JOINED = /考|(?:為了|準備|如果|要是|以便|[下等到給在跟和或是說有的])$/;
 // A second phrase or person inside the captured text: two things were said without a pause, so do not pick one.
 const MIXED = new RegExp(`${NEXT}(?:(?:不(?:是|會|要)?|沒(?:有)?)?[週小]?考|$)|${/[教上講][了到]|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/.source}`);
-const UNCERTAIN_EXAM = /不是(?!非)|並非|不(?:一定|會|用|要|再|考|包含|確定)|沒(?:有)?(?:考|決定|公布)|取消|延期|延後|可能|也許|暫定|未定|待定|未公布|(?:再|另行)(?:確認|決定)/;
-const QUESTION = /[?？嗎]|呢$|是否|是不是|有沒有|要不要|能不能|可不可以|[什甚][麼么]|啥|哪(?!吒)|幾(?!何)/;
+const UNCERTAIN_EXAM = /還是(?:第|[0-9一二三四五六七八九十])|不是(?!非)|並非|不(?:一定|會|用|要|再|考|包含|確定)|沒(?:有)?(?:考|決定|公布)|取消|延期|延後|可能|也許|暫定|未定|待定|未公布|(?:再|另行)(?:確認|決定)/;
+const QUESTION = /[?？嗎]|呢$|請問|可否|能否|是否|是不是|有沒有|要不要|能不能|可不可以|[什甚][麼么]|啥|哪(?!吒)|幾(?!何)/;
 const UNCERTAIN_EXAM_PREFIX = new RegExp(`(?:不是|並非|不會|不用|不能|不|沒(?:有)?|別)(?:知道|確定|決定|說|提到|宣布|公布)?\\s*(?:${NEXT})?\\s*$|(?:聽說|可能|也許)\\s*(?:${NEXT})?\\s*$`);
 const NEGATED_LABEL = /(?:不要|不可以|不能|不是|別|勿|並非|沒有)\s*(?:把|將|說|寫成|填成)?[\s，。．、；;,]*$/;
 const CLAUSE_END = /[，。．、；;,!！?？\r\n]/;
@@ -154,14 +154,21 @@ function nextBoundary(text, end) {
 function spokenAt(text, i) {
   if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
   const end = nextBoundary(text, i + 1);
-  if (/[?？]/.test(text[end] ?? '') || QUESTION.test(text.slice(i, end).trim())) return null;
+  if (/[?？]/.test(text[end] ?? '') || isQuestion(text.slice(i, end))) return null;
   return splitBeforeExam(text, i, end) ?? readList(text, i, end);
 }
 
-function questionUnderLabel(value, field) {
-  // 「授課進度為什麼要通分」 names the topic. An actual question mark or another question cue still wins.
-  const content = field === 'Progress' ? value.replace(/^\s*[:：]?\s*為[什甚][麼么]/, '') : value;
-  return QUESTION.test(content.trim());
+function isQuestion(value, field) {
+  // An explicit parent-facing comment is prose. Its questions are part of the message.
+  if (field === 'Comment') return false;
+  // A past lesson can report an indefinite number of exercises or name an embedded topic.
+  let content = value.trim()
+    .replace(/^((?:今天\s*)?(?:教了|上了|講了)\s*)幾題(?=\s*(?:應用|練習|計算|選擇|是非)題)/, '$1')
+    .replace(/^((?:今天\s*)?(?:教[了到]|上[了到]|講[了到]|卡在)\s*)為[什甚][麼么]/, '$1');
+  if (field === 'Progress' || field === 'StuckPoints') {
+    content = content.replace(/^\s*[:：]?\s*為[什甚][麼么]/, '');
+  }
+  return QUESTION.test(content);
 }
 
 function findCues(text) {
@@ -180,8 +187,8 @@ function findCues(text) {
         const end = nextBoundary(text, start);
         const clause = text.slice(start, end);
         const before = text.slice(Math.max(open?.end ?? 0, i - 48), i).split(CLAUSE_END).pop();
-        if (questionUnderLabel(before, open?.field) || /[?？]/.test(text[end] ?? '')
-          || questionUnderLabel(clause, label.field)
+        if (isQuestion(before, open?.field) || (label.field !== 'Comment' && /[?？]/.test(text[end] ?? ''))
+          || isQuestion(clause, label.field)
           || (label.field === 'NextWeekTestScope' && (ENDS_WITH_NOT.test(prefix)
             || UNCERTAIN_EXAM_PREFIX.test(prefix) || UNCERTAIN_EXAM.test(clause)))) label = null;
       }
@@ -284,7 +291,7 @@ export function splitDictation(spoken, form = {}) {
       return;
     }
     if (!value) return;
-    if (questionUnderLabel(value, hit.field) || (hit.field === 'NextWeekTestScope' && UNCERTAIN_EXAM.test(value))) {
+    if (isQuestion(value, hit.field) || (hit.field === 'NextWeekTestScope' && UNCERTAIN_EXAM.test(value))) {
       unmatched.push(said);
       return;
     }
