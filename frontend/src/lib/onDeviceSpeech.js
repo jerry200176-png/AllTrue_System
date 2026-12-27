@@ -7,6 +7,8 @@ const LANG = 'zh-TW';
  * Issue 6726. The evaluation form and the director assistant use this same file.
  */
 export async function findOnDeviceRecognition() {
+  // Under test automation nobody is speaking, and Chrome's headless test build crashes the page on this question.
+  if (globalThis.navigator?.webdriver) return null;
   const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
   // Setting an unknown property does nothing, so an older browser would still listen through its vendor.
   if (typeof Recognition?.available !== 'function' || !('processLocally' in Recognition.prototype)) return null;
