@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  * Only the explicit HQ pair flow may return a group debit, and only if no handoff
  * is possible. All reads are current, in the caller's transaction. No writes here.
  */
-final class HqGroupLessonPair
+final class ClassSessionHqGroupPair
 {
     /**
      * @param array{keep:int,drop:int,basis:array<string,mixed>} $pair

@@ -15,7 +15,7 @@ use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
 use App\Services\Scheduling\ClassSessionHqCorrection;
 use App\Services\Scheduling\ClassSessionKeptEvidence;
-use App\Services\Scheduling\HqGroupLessonPair;
+use App\Services\Scheduling\ClassSessionHqGroupPair;
 use App\Support\DeadlockRetry;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
@@ -172,7 +172,7 @@ final class DuplicateSessionManualResolveService
                 if ($pair !== null && $refusals === [] && $sid === $pair['drop'] && $course instanceof StudentClass
                     && $deduction['refusal_code'] === 'unsupported_group_package_debit'
                     && ($keeper = $lockedCourses->get($keepScId)) instanceof StudentClass) {
-                    $groupPlan = HqGroupLessonPair::inspect($pair, $course, $keeper, $studentCampusId);
+                    $groupPlan = ClassSessionHqGroupPair::inspect($pair, $course, $keeper, $studentCampusId);
                     if ($groupPlan !== null) {
                         $versions[] = $groupPlan['version'];
                         unset($groupPlan['version']);
@@ -259,7 +259,7 @@ final class DuplicateSessionManualResolveService
                     $groupAudit = [];
                     if ($plan['group'] !== null && $pair !== null) {
                         $estimate = $plan['group'];
-                        $after = HqGroupLessonPair::current($estimate['package_id'], $studentId, $studentCampusId, $pair['keep'], $sid, true);
+                        $after = ClassSessionHqGroupPair::current($estimate['package_id'], $studentId, $studentCampusId, $pair['keep'], $sid, true);
                         if (!$after || $after['used'] !== $estimate['used_after'] || $after['remaining'] !== $estimate['remaining_after']
                             || $courseRevs !== [] || count($pkgRevs) !== 1 || $pkgRevs[0]['delta'] !== 1) {
                             throw new \RuntimeException('Group debit reversal diverged from preview.');
@@ -285,7 +285,7 @@ final class DuplicateSessionManualResolveService
                 }
 
                 foreach ($restoreSessions as $spec) {
-                    if (isset($spec['group_plan']) && !HqGroupLessonPair::memberMatches($spec['student_class_id'], $spec['group_plan'], true)) {
+                    if (isset($spec['group_plan']) && !ClassSessionHqGroupPair::memberMatches($spec['student_class_id'], $spec['group_plan'], true)) {
                         throw new \RuntimeException('Group member recount diverged from preview.');
                     }
                 }
@@ -436,9 +436,9 @@ final class DuplicateSessionManualResolveService
                 }
 
                 if (isset($spec['group_plan'])) {
-                    $group = $isPair ? HqGroupLessonPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], $sid, true) : null;
+                    $group = $isPair ? ClassSessionHqGroupPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], $sid, true) : null;
                     if (!$group || $group['version'] !== ($spec['group_state'] ?? '') || $group['remaining'] < 1
-                        || !HqGroupLessonPair::memberMatches($scId, $spec['group_plan'], true)) {
+                        || !ClassSessionHqGroupPair::memberMatches($scId, $spec['group_plan'], true)) {
                         $addRefusal('group_debit_changed', '共用方案的成員、時段或扣堂已變更，請重新核對後再處理');
                     }
                 }
@@ -545,9 +545,9 @@ final class DuplicateSessionManualResolveService
 
                 foreach ($sessionSpecs as $spec) {
                     if (isset($spec['group_plan'])) {
-                        $group = HqGroupLessonPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], (int) $spec['session_id'], false);
+                        $group = ClassSessionHqGroupPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], (int) $spec['session_id'], false);
                         if (!$group || $group['used'] !== $spec['group_plan']['used_before'] || $group['remaining'] !== $spec['group_plan']['remaining_before']
-                            || !HqGroupLessonPair::memberMatches((int) $spec['student_class_id'], $spec['group_plan'], false)) {
+                            || !ClassSessionHqGroupPair::memberMatches((int) $spec['student_class_id'], $spec['group_plan'], false)) {
                             throw new \RuntimeException('Group debit restore diverged from audit.');
                         }
                     }
