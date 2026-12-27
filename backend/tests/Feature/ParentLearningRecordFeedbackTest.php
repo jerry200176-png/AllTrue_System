@@ -456,7 +456,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
-    // #6707: A → B (reassignment), B → C (transfer), feedback at C, C → D (transfer).
+    // #6707: A → B (reassignment), B → C (transfer), feedback at C, C → D → E (transfers).
     public function test_feedback_created_between_transfers_after_reassignment_requires_the_actual_lesson_moves(): void
     {
         Http::fake();
@@ -469,7 +469,8 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $b = $this->course($s['student_id'], $s['teacher_id']);
         $c = $this->course($s['student_id'], $s['teacher_id']);
         $d = $this->course($s['student_id'], $s['teacher_id']);
-        DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $b, $c, $d])
+        $e = $this->course($s['student_id'], $s['teacher_id']);
+        DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $b, $c, $d, $e])
             ->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
         $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
             ['new_student_class_id' => $b, 'reason' => '同生改掛'], $director)->assertOk();
@@ -482,13 +483,15 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $this->travel(2)->seconds();
         $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
         $transfer($c, $d);
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
+        $transfer($d, $e);
         $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $c]);
-        $this->assertDatabaseHas('ClassSession', ['id' => $s['session_id'], 'StudentClassID' => $d]);
-        $this->assertDatabaseHas('LearningRecord', ['id' => $s['record_id'], 'StudentClassID' => $d]);
+        $this->assertDatabaseHas('ClassSession', ['id' => $s['session_id'], 'StudentClassID' => $e]);
+        $this->assertDatabaseHas('LearningRecord', ['id' => $s['record_id'], 'StudentClassID' => $e]);
         $this->assertSame([$b], DB::table('class_session_reassignments')->where('class_session_id', $s['session_id'])
             ->pluck('new_student_class_id')->all());
         $moves = DB::table('schedule_audit_logs')->where('session_id', $s['session_id'])->orderBy('id')->get();
-        $this->assertSame([[$b, $c], [$c, $d]], $moves->map(fn ($row) => [
+        $this->assertSame([[$b, $c], [$c, $d], [$d, $e]], $moves->map(fn ($row) => [
             json_decode($row->old_data)->StudentClassID, json_decode($row->new_data)->StudentClassID,
         ])->all());
 
@@ -520,22 +523,26 @@ class ParentLearningRecordFeedbackTest extends TestCase
                 $row->update([$column => $move->$column]);
             }
         }
-        $prior = DB::table('StudentClass')->where('ID', $b);
-        foreach (['StudentID' => $other['student_id'], 'teaching_campus_id' => $other['campus_id'], 'SubjectID' => 2] as $column => $wrong) {
-            $original = $prior->value($column);
-            $prior->update([$column => $wrong]);
-            $this->getJson($url, $parent)->assertStatus(409);
-            $prior->update([$column => $original]);
+        foreach ([$b, $d] as $intermediate) {
+            $prior = DB::table('StudentClass')->where('ID', $intermediate);
+            foreach (['StudentID' => $other['student_id'], 'teaching_campus_id' => $other['campus_id'], 'SubjectID' => 2] as $column => $wrong) {
+                $original = $prior->value($column);
+                $prior->update([$column => $wrong]);
+                $this->getJson($url, $parent)->assertStatus(409);
+                $prior->update([$column => $original]);
+            }
         }
         // Within a single timestamp the two ordered snapshots still bracket the feedback contract.
         DB::table('schedule_audit_logs')->where('session_id', $s['session_id'])->update(['created_at' => $feedback->value('created_at')]);
         $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
-        // Do not pick a convenient pair of snapshots and silently skip conflicting history.
-        DB::table('schedule_audit_logs')->insert([
+        // Neither a conflicting move nor one with only a source can be ignored.
+        $extra = DB::table('schedule_audit_logs')->insertGetId([
             'session_id' => $s['session_id'], 'branch_id' => $s['campus_id'], 'action_type' => 'update',
-            'old_data' => json_encode(['StudentClassID' => $d]), 'new_data' => json_encode(['StudentClassID' => $unrelated]),
+            'old_data' => json_encode(['StudentClassID' => $e]), 'new_data' => json_encode(['StudentClassID' => $unrelated]),
             'created_at' => now(),
         ]);
+        $this->getJson($url, $parent)->assertStatus(409);
+        DB::table('schedule_audit_logs')->where('id', $extra)->update(['new_data' => null]);
         $this->getJson($url, $parent)->assertStatus(409);
     }
 

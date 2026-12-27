@@ -114,13 +114,27 @@ final class LearningRecordFeedbackScope
             });
     }
 
-    /**
-     * transfer-sessions saves ClassSession through the observer. If the last reassignment
-     * predates feedback but ended elsewhere, require the actual arrival AND departure.
-     * A same-subject contract alone cannot establish where the family submitted feedback.
-     */
+    /** Prove the continuous transfer path from the last reassignment through the feedback contract. */
     private static function transfersAcrossSubmission(): Builder
     {
+        $changes = fn (string $alias) => DB::table("schedule_audit_logs as $alias")
+            ->whereColumn("$alias.session_id", 'lesson.id')->where("$alias.action_type", 'update')
+            ->whereColumn("$alias.created_at", '>=', 'step.created_at')
+            ->whereNot(fn ($same) => $same->whereColumn("$alias.old_data->StudentClassID", '<=>', "$alias.new_data->StudentClassID"));
+        $previous = $changes('prior')->select('prior.new_data->StudentClassID')
+            ->whereColumn('prior.id', '<', 'move.id')->latest('prior.id')->limit(1);
+        $last = $changes('tail')->select('tail.new_data->StudentClassID')->latest('tail.id')->limit(1);
+
+        // Each source must equal the preceding destination. Audit IDs order changes in the same second.
+        $valid = DB::table('StudentClass as dest')->selectRaw('1')
+            ->whereColumn('move.branch_id', 'st.CampusID')->whereColumn('dest.ID', 'move.new_data->StudentClassID')
+            ->whereColumn('dest.StudentID', 'sc.StudentID')->whereColumn('dest.SubjectID', 'sc.SubjectID')
+            ->whereRaw(StudentClass::teachingCampusSql('dest').' = '.StudentClass::teachingCampusSql('sc'))
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(move.new_data, '$.StudentClassID')) = CAST(dest.ID AS CHAR)")
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(move.old_data, '$.StudentClassID')) =
+                COALESCE(({$previous->toSql()}), CAST(step.new_student_class_id AS CHAR))", $previous->getBindings())
+            ->whereRaw('IF(move.id <= arrival.id, move.created_at <= lf.created_at, move.created_at >= lf.created_at)');
+
         return DB::table('class_session_reassignments as step')->selectRaw('1')
             ->whereColumn('step.class_session_id', 'lesson.id')
             ->whereColumn('step.created_at', '<', 'lf.created_at')
@@ -131,23 +145,10 @@ final class LearningRecordFeedbackScope
                     ->orWhereNull('other.created_at')->orWhereColumn('other.created_at', '>=', 'lf.created_at')))
             ->whereExists(self::verifiedCoursePair()->whereColumn('target_course.SubjectID', 'original.SubjectID'))
             ->whereColumn('original.SubjectID', 'sc.SubjectID')
-            ->join('schedule_audit_logs as arrival', 'arrival.session_id', '=', 'step.class_session_id')
-            ->join('schedule_audit_logs as departure', 'departure.session_id', '=', 'step.class_session_id')
-            ->whereColumn('arrival.branch_id', 'st.CampusID')->whereColumn('departure.branch_id', 'st.CampusID')
-            ->where('arrival.action_type', 'update')->where('departure.action_type', 'update')
-            ->whereColumn('arrival.created_at', '>=', 'step.created_at')
-            ->whereColumn('arrival.created_at', '<=', 'lf.created_at')
-            ->whereColumn('departure.created_at', '>=', 'lf.created_at')
-            ->whereColumn('arrival.id', '<', 'departure.id')
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(arrival.old_data, '$.StudentClassID')) = CAST(step.new_student_class_id AS CHAR)")
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(arrival.new_data, '$.StudentClassID')) = CAST(original.ID AS CHAR)")
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(departure.old_data, '$.StudentClassID')) = CAST(original.ID AS CHAR)")
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(departure.new_data, '$.StudentClassID')) = CAST(sc.ID AS CHAR)")
-            ->whereNotExists(fn ($extra) => $extra->selectRaw('1')->from('schedule_audit_logs as extra')
-                ->whereColumn('extra.session_id', 'lesson.id')->where('extra.action_type', 'update')
-                ->whereColumn('extra.created_at', '>=', 'step.created_at')
-                ->whereColumn('extra.id', '<>', 'arrival.id')->whereColumn('extra.id', '<>', 'departure.id')
-                ->whereColumn('extra.old_data->StudentClassID', '<>', 'extra.new_data->StudentClassID'));
+            ->where(DB::raw('CAST(sc.ID AS CHAR)'), '=', $last)
+            ->whereExists($changes('arrival')->selectRaw('1')
+                ->whereColumn('arrival.new_data->StudentClassID', 'original.ID')
+                ->whereNotExists($changes('move')->selectRaw('1')->whereNotExists($valid)));
     }
 
     private static function verifiedCoursePair(): Builder
