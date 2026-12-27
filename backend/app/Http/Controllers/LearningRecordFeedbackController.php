@@ -15,7 +15,6 @@ use App\Services\ParentFeedbackAwaitingService;
 use App\Services\StudentIdentityService;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -651,26 +650,14 @@ class LearningRecordFeedbackController extends Controller
         ];
     }
 
-    private function currentFeedbackQuery(LearningRecordFeedback $feedback): Builder
-    {
-        return LearningRecordFeedbackScope::eligible()
-            ->where('lf.id', $feedback->getKey())
-            ->where('lf.learning_record_id', $feedback->learning_record_id)
-            ->where('lf.student_id', $feedback->student_id)
-            ->where('lf.student_class_id', $feedback->student_class_id)
-            ->where('lf.class_session_id', $feedback->class_session_id)
-            ->where('lf.teacher_id', $feedback->teacher_id)
-            ->where('lf.campus_id', $feedback->campus_id);
-    }
-
     /** @param callable(LearningRecordFeedback): void $notify */
     private function notifyAfterCommit(LearningRecordFeedback $feedback, callable $notify): void
     {
         // Freeze only the ID and expected owners in the query bindings.
-        $current = $this->currentFeedbackQuery($feedback);
+        $current = LearningRecordFeedbackScope::current($feedback);
         DB::afterCommit(static function () use ($current, $notify) {
             try {
-                // Keep the owners stable through dispatch. Never retry an external send.
+                // Only database work under this lock. The notifier defers LINE until this transaction commits.
                 DB::transaction(static function () use ($current, $notify) {
                     $row = $current->sharedLock()->first(['lf.*']);
                     if ($row) {
@@ -691,7 +678,7 @@ class LearningRecordFeedbackController extends Controller
      */
     private function lockedStaffFeedback(Request $request, LearningRecordFeedback $feedback)
     {
-        $current = $this->currentFeedbackQuery($feedback);
+        $current = LearningRecordFeedbackScope::current($feedback);
         $role = (string) $request->attributes->get('auth_role');
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');

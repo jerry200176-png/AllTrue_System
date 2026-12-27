@@ -418,6 +418,7 @@ UI「家長手機」欄 → 儲存到 Student.parent_phone
 - **禁止**：重要推播（學費等）對 bindings `->first()`；通知偏好 `where(student_id)->update` 一次改掉所有家長
 - **正確**：推播遍歷該生 campus 內所有 verified bindings；偏好只改 session 的 `line_user_id` 對應 binding；canonical 是 SLB，綁定時不要覆寫 legacy `Student.LineID`
 - 回歸：`MultiParentLineBindingConsistencyTest`
+- **家長回饋（#6707）**：第一位收件人的 LINE 請求可能很慢。每位送出前各用短交易重查原回饋歸屬、同校有效綁定和偏好，交易結束後才送。測試用 `Http::fake` 記錄交易層數，並在第一位送出時更動下一位的綁定或評量歸屬。
 
 ### R9. deploy.yml `git pull` 改為 `git fetch + reset --hard`
 
@@ -626,6 +627,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - 家長端若先回 `pending/approved/voided` 狀態錯誤，再檢查 `StudentID` 歸屬，攻擊者可用猜測 ID 從 `403/409` 差異推測別人評量狀態。
 - **正確順序**：解析 session → 找 record context → `StudentID === session.StudentID` → 才判斷 `Status/VoidedAt`。
+- **家長回饋與轉堂（#6707）**：`reassign-contract` 寫入 `class_session_reassignments`，`transfer-sessions` 由 `ClassSessionObserver` 寫入 `schedule_audit_logs`。回歸須涵蓋改掛後轉堂、建立留言、再轉堂，用同堂同校的前後合約核對留言當時的歸屬，不能只比最後一次改掛或同生同科。
 - **測試必補**：同一個外部 token 對「別人的 pending record」也必須回 `403`，不可回 `409`。（PR #51，2026-04-25）
 
 ---

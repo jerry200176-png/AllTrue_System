@@ -8,6 +8,7 @@ use App\Services\Line\ParentLinePush;
 use App\Models\LearningRecordFeedback;
 use App\Models\Notification;
 use App\Models\Student;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -57,8 +58,29 @@ class FeedbackPushNotifier
     /** 老師/主任回覆 → 通知家長（LINE，需綁定且未退訂）。 */
     public function notifyStaffReplied(LearningRecordFeedback $feedback): void
     {
-        $this->safe(fn () => $this->dispatchToParent($feedback));
-        $this->safe(fn () => $this->resolveStaffNotification($feedback));
+        $this->resolveStaffNotification($feedback);
+        if (!$this->enabledFor((int) $feedback->campus_id)) {
+            return;
+        }
+        $expected = clone $feedback;
+        DB::afterCommit(fn () => $this->safe(function () use ($expected) {
+            $send = fn () => $this->dispatchToParent($expected);
+            if ($this->mergeWindowSeconds() === 0) {
+                $send();
+                return;
+            }
+            // If another batch is in flight, wait after the response, then check its outcome
+            // and current recipients. Never discard a second reply based on a pending request.
+            $lock = Cache::lock("lrfb:{$expected->id}:to_parent", 120);
+            if ($lock->get($send) === false) {
+                $pending = fn () => $lock->block(30, $send);
+                app()->terminating(function () use (&$pending) {
+                    $attempt = $pending;
+                    $pending = null; // A reused application must not replay this reply.
+                    if ($attempt !== null) $this->safe($attempt);
+                });
+            }
+        }));
     }
 
     /**
@@ -139,29 +161,32 @@ class FeedbackPushNotifier
         $parents = app(ParentLinePush::class);
         $bindings = $parents->bindings((int) $feedback->student_id, $campusId)
             ->filter(fn ($b) => (bool) ($b->notify_learning_feedback ?? true));
-        if ($bindings->isEmpty()) {
-            return;
+        // A previous recipient may have taken seconds. Use a fresh locking read for each
+        // candidate, pinning the original thread AND the same verified, opted-in binding.
+        $recipient = LearningRecordFeedbackScope::current($feedback)
+            ->join('student_line_bindings as recipient', 'recipient.student_id', '=', 'lf.student_id')
+            ->join('Campus as campus', 'campus.id', '=', 'lf.campus_id')
+            ->whereColumn('recipient.campus_id', 'lf.campus_id')
+            ->whereNotNull('recipient.verified_at')->where('recipient.notify_learning_feedback', 1);
+        // LINE cannot retract a request after a concurrent revocation. Keep identities and
+        // details behind the portal's fresh authorization check.
+        $msg = "親愛的家長您好，\n\n家長系統有新通知，請登入查看。\n\n如不想再收到此類通知，可於家長系統設定中關閉。";
+        $sent = 0;
+        foreach ($bindings as $binding) {
+            if (!$this->enabledFor($campusId)) {
+                break;
+            }
+            $current = DB::transaction(fn () => (clone $recipient)
+                ->where('recipient.id', $binding->getKey())
+                ->where('recipient.bound_at', $binding->bound_at)
+                ->where('recipient.verified_at', $binding->verified_at)
+                ->sharedLock()->first(['recipient.line_user_id', 'campus.messaging_channel_token']));
+            if (!$current || $current->line_user_id !== $binding->line_user_id || empty($current->messaging_channel_token)) {
+                continue;
+            }
+            $sent += $parents->deliver(collect([$binding]), (int) $feedback->student_id, $campusId, 'learning_feedback',
+                fn ($parent) => $this->pushLine((string) $parent->line_user_id, $msg, $current->messaging_channel_token));
         }
-
-        $campus = DB::table('Campus')->where('id', $campusId)->first();
-        if (!$campus || empty($campus->messaging_channel_token)) {
-            return;
-        }
-
-        $student = Student::find($feedback->student_id);
-        $studentName = $student->name ?? '學生';
-        $msg = "親愛的家長您好，\n\n"
-            . "老師回覆了 {$studentName} 的學習回饋，歡迎至家長系統查看。\n\n"
-            . "如不想再收到此類通知，可於家長系統設定中關閉。";
-
-        $token = (string) $campus->messaging_channel_token;
-        $sent = $parents->deliver(
-            $bindings,
-            (int) $feedback->getAttribute('student_id'),
-            $campusId,
-            'learning_feedback',
-            fn ($binding) => $this->pushLine((string) $binding->line_user_id, $msg, $token)
-        );
 
         if ($sent > 0) {
             $this->recordPush($feedback, 'to_parent');
@@ -202,7 +227,7 @@ class FeedbackPushNotifier
             return false;
         }
         try {
-            $resp = app(LinePush::class)->send($token, $lineUserId, [['type' => 'text', 'text' => $text]]);
+            $resp = app(LinePush::class)->send($token, $lineUserId, [['type' => 'text', 'text' => $text]], 5);
             return $resp->successful();
         } catch (\Throwable $e) {
             Log::warning('feedback_push_line_failed: ' . $e->getMessage());

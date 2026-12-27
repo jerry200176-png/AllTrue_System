@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\LearningRecordFeedback;
 use App\Models\StudentClass;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -58,7 +59,8 @@ final class LearningRecordFeedbackScope
         $move->whereNotNull('lf.class_session_id')->whereNotNull('lesson.id')
             ->whereColumn('original.StudentID', 'sc.StudentID')
             ->whereRaw(StudentClass::teachingCampusSql('original').' = '.StudentClass::teachingCampusSql('sc'))
-            ->where(fn ($path) => $path->where(self::unloggedTransfer(...))->orWhereExists(self::reassignedCourse()));
+            ->where(fn ($path) => $path->where(self::unloggedTransfer(...))->orWhereExists(self::reassignedCourse())
+                ->orWhereExists(self::transfersAcrossSubmission()));
     }
 
     private static function unloggedTransfer(Builder $transfer): void
@@ -112,23 +114,64 @@ final class LearningRecordFeedbackScope
             });
     }
 
-    private static function verifiedMove(): Builder
+    /**
+     * transfer-sessions saves ClassSession through the observer. If the last reassignment
+     * predates feedback but ended elsewhere, require the actual arrival AND departure.
+     * A same-subject contract alone cannot establish where the family submitted feedback.
+     */
+    private static function transfersAcrossSubmission(): Builder
+    {
+        return DB::table('class_session_reassignments as step')->selectRaw('1')
+            ->whereColumn('step.class_session_id', 'lesson.id')
+            ->whereColumn('step.created_at', '<', 'lf.created_at')
+            ->whereColumn('step.new_student_class_id', '<>', 'original.ID')
+            ->whereNotExists(fn ($other) => $other->selectRaw('1')->from('class_session_reassignments as other')
+                ->whereColumn('other.class_session_id', 'lesson.id')
+                ->where(fn ($conflict) => $conflict->whereColumn('other.id', '>', 'step.id')
+                    ->orWhereNull('other.created_at')->orWhereColumn('other.created_at', '>=', 'lf.created_at')))
+            ->whereExists(self::verifiedCoursePair()->whereColumn('target_course.SubjectID', 'original.SubjectID'))
+            ->whereColumn('original.SubjectID', 'sc.SubjectID')
+            ->join('schedule_audit_logs as arrival', 'arrival.session_id', '=', 'step.class_session_id')
+            ->join('schedule_audit_logs as departure', 'departure.session_id', '=', 'step.class_session_id')
+            ->whereColumn('arrival.branch_id', 'st.CampusID')->whereColumn('departure.branch_id', 'st.CampusID')
+            ->where('arrival.action_type', 'update')->where('departure.action_type', 'update')
+            ->whereColumn('arrival.created_at', '>=', 'step.created_at')
+            ->whereColumn('arrival.created_at', '<=', 'lf.created_at')
+            ->whereColumn('departure.created_at', '>=', 'lf.created_at')
+            ->whereColumn('arrival.id', '<', 'departure.id')
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(arrival.old_data, '$.StudentClassID')) = CAST(step.new_student_class_id AS CHAR)")
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(arrival.new_data, '$.StudentClassID')) = CAST(original.ID AS CHAR)")
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(departure.old_data, '$.StudentClassID')) = CAST(original.ID AS CHAR)")
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(departure.new_data, '$.StudentClassID')) = CAST(sc.ID AS CHAR)")
+            ->whereNotExists(fn ($extra) => $extra->selectRaw('1')->from('schedule_audit_logs as extra')
+                ->whereColumn('extra.session_id', 'lesson.id')->where('extra.action_type', 'update')
+                ->whereColumn('extra.created_at', '>=', 'step.created_at')
+                ->whereColumn('extra.id', '<>', 'arrival.id')->whereColumn('extra.id', '<>', 'departure.id')
+                ->whereColumn('extra.old_data->StudentClassID', '<>', 'extra.new_data->StudentClassID'));
+    }
+
+    private static function verifiedCoursePair(): Builder
     {
         return DB::table('StudentClass as source_course')->selectRaw('1')
             ->join('StudentClass as target_course', 'target_course.ID', '=', 'step.new_student_class_id')
-            ->join('StudentClass as following_course', fn ($join) => $join->whereRaw('following_course.ID = COALESCE((
-                SELECT next_move.old_student_class_id FROM class_session_reassignments AS next_move
-                WHERE next_move.class_session_id = step.class_session_id AND next_move.id > step.id
-                ORDER BY next_move.id LIMIT 1
-            ), sc.ID)'))
             ->whereColumn('source_course.ID', 'step.old_student_class_id')
-            ->whereColumn('step.created_at', '>=', 'lf.created_at')
             ->whereColumn('source_course.StudentID', 'sc.StudentID')
             ->whereColumn('target_course.StudentID', 'sc.StudentID')
             ->whereRaw(StudentClass::teachingCampusSql('source_course').' = '.StudentClass::teachingCampusSql('sc'))
             ->whereRaw(StudentClass::teachingCampusSql('target_course').' = '.StudentClass::teachingCampusSql('sc'))
             ->where(fn ($subject) => $subject->whereColumn('source_course.SubjectID', 'target_course.SubjectID')
-                ->orWhereExists(self::sameSharedPlan()))
+                ->orWhereExists(self::sameSharedPlan()));
+    }
+
+    private static function verifiedMove(): Builder
+    {
+        return self::verifiedCoursePair()
+            ->join('StudentClass as following_course', fn ($join) => $join->whereRaw('following_course.ID = COALESCE((
+                SELECT next_move.old_student_class_id FROM class_session_reassignments AS next_move
+                WHERE next_move.class_session_id = step.class_session_id AND next_move.id > step.id
+                ORDER BY next_move.id LIMIT 1
+            ), sc.ID)'))
+            ->whereColumn('step.created_at', '>=', 'lf.created_at')
             ->where(fn ($start) => $start->whereColumn('step.id', '<>', 'origin.id')
                 ->orWhere(fn ($gap) => self::sameSubjectOrCutover($gap, 'original', 'source_course'))
                 // A shared-plan change may have just reached the feedback contract in this second.
@@ -147,6 +190,18 @@ final class LearningRecordFeedbackScope
             ->where('source_course.ScheduleMode', 'count')->where('target_course.ScheduleMode', 'count')
             ->where('source_course.ClassType', '!=', 'tutoring')->where('target_course.ClassType', '!=', 'tutoring')
             ->whereRaw(StudentClass::teachingCampusSql('sc').' = st.CampusID');
+    }
+
+    public static function current(LearningRecordFeedback $feedback): Builder
+    {
+        return self::eligible()
+            ->where('lf.id', $feedback->getKey())
+            ->where('lf.learning_record_id', $feedback->learning_record_id)
+            ->where('lf.student_id', $feedback->student_id)
+            ->where('lf.student_class_id', $feedback->student_class_id)
+            ->where('lf.class_session_id', $feedback->class_session_id)
+            ->where('lf.teacher_id', $feedback->teacher_id)
+            ->where('lf.campus_id', $feedback->campus_id);
     }
 
     public static function feedbackIds(): Builder
