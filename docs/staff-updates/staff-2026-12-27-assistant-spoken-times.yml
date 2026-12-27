@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-assistant-spoken-times
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理聽得懂「晚上六點」
+    summary: 用手機講話輸入時，「晚上六點」「下午三點半」都看得懂。
+    items:
+      - category: improved
+        text: 時間寫國字或數字都可以，例如「王小明下週三改到週五晚上六點」。
+      - category: improved
+        text: 只說「六點」時，會請你補上上午或下午。
+    source_refs:
+      - "changelog:2026-12-27:assistant-spoken-times"
