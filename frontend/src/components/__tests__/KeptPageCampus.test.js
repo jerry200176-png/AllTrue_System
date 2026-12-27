@@ -985,6 +985,20 @@ it('will not dispatch a void after the campus changes while resolving the sessio
   expect(laterCalls('/payment-reports/88/void')).toHaveLength(0);
 });
 
+it.each([
+  [{ package_id: 7, receipt_report_id: 55 }, 55],
+  [{ package_id: 7, receipt_report_id: 55, report_id: 88 }, 88],
+])('uses the captured package report for %o without looking up the anchor (#4011)', async (row, expected) => {
+  await showTuition();
+  const page = tuition();
+  page.openVoidDialog({ id: 4242, ...row });
+  page.voidReason = '合成原因';
+  await page.confirmVoid();
+  expect(laterCalls('payment-reports?student_class_id=')).toHaveLength(0);
+  expect(laterCalls('/payment-reports/', 'PUT')).toHaveLength(1);
+  expect(laterCalls(`/payment-reports/${expected}/void`, 'PUT')).toHaveLength(1);
+});
+
 it('one valid receipt lookup still voids once, even on a double submit', async () => {
   await showTuition();
   const page = tuition();
