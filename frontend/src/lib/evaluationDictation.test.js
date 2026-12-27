@@ -205,6 +205,30 @@ for (const said of ['今天教了加法下回考第二章', '今天教了加法�
   assert.deepEqual(splitDictation(said), { fields: { Progress: '加法', NextWeekTestScope: '第二章' }, unmatched: '' }, said);
 }
 assert.deepEqual(splitDictation('授課進度：；下次週考範圍：　'), { fields: {}, unmatched: '' });
+for (const asked of [
+  '下次考試要考哪些章節',
+  '下次考第幾單元呢',
+  '下次考哪一課',
+  '下次考哪三章',
+  '下次考第二章嗎還是第三章',
+  '下次考試範圍是否第二章',
+  '下次考第二章、第三章嗎',
+  '想確認下次考試範圍是否第二章',
+  '請問下次考試範圍第二章嗎',
+  '下次週考範圍：哪幾頁',
+  '下次週考範圍第二章、第三章嗎',
+  '今天教了加法下次考試是否第二章',
+]) {
+  assert.deepEqual(splitDictation(asked), { fields: {}, unmatched: asked }, asked);
+}
+assert.deepEqual(splitDictation('今天教了加法，下次考試是否第二章'), {
+  fields: { Progress: '加法' }, unmatched: '下次考試是否第二章',
+});
+for (const [said, scope] of [
+  ['下次考是非題', '是非題'], ['下次考幾何', '幾何'], ['下次考哪吒的故事', '哪吒的故事'],
+]) {
+  assert.equal(splitDictation(said).fields.NextWeekTestScope, scope, said);
+}
 assert.deepEqual(splitDictation('今天教了加法！下星期考第二章？'), {
   fields: { Progress: '加法' }, unmatched: '下星期考第二章？',
 });
