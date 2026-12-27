@@ -211,7 +211,189 @@ class SiblingContractTransferTest extends TestCase
         $this->transfer($token, $src, $sibling)->assertCreated();
     }
 
+    /** #6738: afterwards 轉課 on the sibling's contract may change subject and teacher when price = rate x lessons. */
+    public function test_the_new_contract_can_change_subject_and_teacher_with_course_transfer(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $id = (int) $this->transfer($token, $src, $sibling)->assertCreated()->json('transfer.target_course_id');
+        $teacher = $this->makeTeacher();
+
+        $this->courseTransfer($token, $id, $teacher, '/preview')->assertOk()
+            ->assertJsonPath('new_course.session_count', 4)->assertJsonPath('paid_transfer.transfer_amount', 6000);
+        $newId = (int) $this->courseTransfer($token, $id, $teacher)->assertCreated()->json('new_course.id');
+
+        $new = StudentClass::find($newId);
+        $this->assertSame([$this->mathId(), $teacher, $sibling->id, 4, 6000, 1, 'manual_occurrence'], [(int) $new->SubjectID, (int) $new->TeacherID,
+            (int) $new->StudentID, (int) $new->SessionCount, (int) $new->Charge, (int) $new->Paid, $new->scheduling_policy]);
+        $shell = StudentClass::find($id);
+        $this->assertSame([0, 0, 'completed'], [(int) $shell->SessionCount, (int) $shell->Charge, $shell->closed_reason]);
+        $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
+        $verdict = app(ContractMoneyVerdict::class)->forCourse($new);
+        $this->assertSame(['paid', 6000, 0], [$verdict->status, $verdict->applied, $verdict->outstanding]);
+    }
+
+    /** #6738: with an agreed price (paid != rate x lessons) 轉課 refuses, so the subject has to be picked in the sibling transfer. */
+    public function test_an_agreed_price_blocks_course_transfer_but_the_sibling_transfer_takes_the_subject_directly(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily(charge: 10000);
+        $id = (int) $this->transfer($token, $src, $sibling)->assertCreated()->json('transfer.target_course_id');
+        foreach (['/preview', ''] as $suffix) {
+            $this->courseTransfer($token, $id, $this->makeTeacher(), $suffix)->assertStatus(422)->assertJsonPath('code', 'transfer_paid_not_simple')
+                ->assertJsonPath('message', '此課程的收款情況較特殊（有折扣或金額與堂數×單價不符），無法自動轉課，請改用帳務更正流程。');
+        }
+
+        [$token, $src, $sibling] = $this->setUpFamily(charge: 10000);
+        $teacher = $this->makeTeacher();
+        $pick = ['target_subject_id' => $this->mathId(), 'target_teacher_id' => $teacher];
+        $seen = $this->transfer($token, $src, $sibling, $pick + ['preview' => true])->assertOk()->json('plan.preview_token');
+        $id = (int) $this->transfer($token, $src, $sibling, $pick + ['preview_token' => $seen])
+            ->assertCreated()->assertJsonPath('transfer.amount', 5000)->json('transfer.target_course_id');
+        $new = StudentClass::find($id);
+        $this->assertSame([$this->mathId(), $teacher, 4, 5000], [(int) $new->SubjectID, (int) $new->TeacherID, (int) $new->SessionCount, (int) $new->Charge]);
+    }
+
+    public function test_subject_and_teacher_default_to_the_source_and_an_override_changes_nothing_else(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $this->transfer($token, $src, $sibling, ['preview' => true])->assertOk()
+            ->assertJsonPath('plan.subject_id', (int) $src->SubjectID)->assertJsonPath('plan.teacher_id', (int) $src->TeacherID);
+        $kept = StudentClass::find((int) $this->transfer($token, $src, $sibling)->assertCreated()->json('transfer.target_course_id'));
+        $this->assertSame([(int) $src->SubjectID, (int) $src->TeacherID], [(int) $kept->SubjectID, (int) $kept->TeacherID]);
+
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $teacher = $this->makeTeacher();
+        $pick = ['target_subject_id' => $this->mathId(), 'target_teacher_id' => $teacher, 'idempotency_key' => 'key-subject-1'];
+        $pick['preview_token'] = $this->transfer($token, $src, $sibling, $pick + ['preview' => true])->assertOk()
+            ->assertJsonPath('plan.subject_id', $this->mathId())->assertJsonPath('plan.teacher_id', $teacher)
+            ->assertJsonPath('plan.subject_name', (string) DB::table('Subject')->where('id', $this->mathId())->value('Subject_Name'))
+            ->assertJsonPath('plan.teacher_name', '手足老師')->assertJsonPath('plan.amount', 6000)->json('plan.preview_token');
+        $this->assertSame(0, StudentClass::where('StudentID', $sibling->id)->count());
+
+        $moved = StudentClass::find((int) $this->transfer($token, $src, $sibling, $pick)->assertCreated()->json('transfer.target_course_id'));
+        $this->assertSame([$this->mathId(), $teacher], [(int) $moved->SubjectID, (int) $moved->TeacherID]);
+        $same = ['SessionCount', 'Charge', 'Pay', 'Paid', 'Rate', 'SessionDuration', 'ClassType', 'scheduling_policy', 'TotalHours'];
+        $this->assertSame($kept->only($same), $moved->only($same));
+        $this->assertSame((int) $kept->SubjectID, (int) $src->fresh()->SubjectID); // the source keeps its own subject
+
+        $audit = json_decode((string) DB::table('security_audit_events')->where('event_type', 'student_class.sibling_transfer')->latest('id')->value('metadata'), true);
+        $this->assertSame([(int) $src->SubjectID, $this->mathId(), (int) $src->TeacherID, $teacher],
+            [$audit['subject_before'], $audit['subject_after'], $audit['teacher_before'], $audit['teacher_after']]);
+
+        // The same request replays even after the new contract was edited; any other pick is refused, also one matching the edit.
+        $other = $this->makeTeacher();
+        $moved->forceFill(['SubjectID' => (int) $src->SubjectID, 'TeacherID' => $other])->save();
+        $this->transfer($token, $src, $sibling, $pick)->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('transfer.target_course_id', (int) $moved->ID);
+        $edited = ['target_subject_id' => (int) $src->SubjectID, 'target_teacher_id' => $other];
+        foreach ([$edited, ['target_subject_id' => null], ['target_subject_id' => null, 'target_teacher_id' => null]] as $change) {
+            $this->transfer($token, $src, $sibling, $change + $pick)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+        }
+        $this->assertSame(1, StudentClass::where('StudentID', $sibling->id)->count());
+    }
+
+    public function test_confirm_is_refused_when_the_previewed_figures_changed(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $see = fn () => (string) $this->transfer($token, $src, $sibling, ['preview' => true])->assertOk()->json('plan.preview_token');
+        $refused = function (string $seen) use ($token, $src, $sibling) {
+            $this->transfer($token, $src, $sibling, ['preview_token' => $seen])->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_preview_stale');
+            $this->assertSame(0, SiblingContractTransfer::count());
+            $this->assertSame(0, StudentClass::where('StudentID', $sibling->id)->count());
+        };
+
+        // One more lesson is marked attended: "all remaining" is now 3 lessons / 4500, not the 4 / 6000 shown.
+        $seen = $see();
+        DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'attended']);
+        $refused($seen);
+        // "Same as the original" was shown with the old teacher, then with the old subject.
+        $seen = $see();
+        $src->forceFill(['TeacherID' => $this->makeTeacher()])->save();
+        $refused($seen);
+        $seen = $see();
+        $src->forceFill(['SubjectID' => $this->mathId()])->save();
+        $refused($seen);
+
+        $this->transfer($token, $src, $sibling, ['preview_token' => $see()])->assertCreated()
+            ->assertJsonPath('transfer.moved_sessions', 3)->assertJsonPath('transfer.amount', 4500);
+    }
+
+    public function test_a_picked_subject_or_teacher_is_never_confirmed_without_the_preview(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $picks = [['target_subject_id' => $this->mathId()], ['target_teacher_id' => $this->makeTeacher()]];
+        $state = fn () => array_map(fn (string $t) => json_encode(DB::table($t)->orderBy('id')->get()), ['StudentClass', 'ClassSession', 'Invoice', 'InvoiceItem', 'Payment', 'contract_sibling_transfers']);
+        $seen = $this->transfer($token, $src, $sibling, $picks[0] + ['preview' => true])->assertOk()->assertJsonPath('plan.amount', 6000)->json('plan.preview_token');
+        // Shown 4 lessons / 6000; now it would be 3 / 4500. Dropping the token must not get around the check.
+        DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'attended']);
+        $before = $state();
+        foreach ($picks as $pick) {
+            foreach ([[], ['preview_token' => null], ['preview_token' => '']] as $missing) {
+                $this->transfer($token, $src, $sibling, $pick + $missing)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_preview_required');
+            }
+        }
+        $this->transfer($token, $src, $sibling, $picks[0] + ['preview_token' => $seen])->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_preview_stale');
+        $this->assertSame($before, $state());
+
+        // After a real transfer, a retry without the token (same or changed) is refused, never answered with the old one.
+        $sent = $picks[0] + ['idempotency_key' => 'key-pick-0001'];
+        $seen = $this->transfer($token, $src, $sibling, $sent + ['preview' => true])->assertOk()->json('plan.preview_token');
+        $this->transfer($token, $src, $sibling, $sent + ['preview_token' => $seen])->assertCreated()->assertJsonPath('transfer.amount', 4500);
+        $before = $state();
+        foreach ([[], ['sessions' => 1], ['reason' => '別的原因']] as $change) {
+            $this->transfer($token, $src, $sibling, $change + $sent)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+        }
+        $this->assertSame($before, $state());
+    }
+
+    public function test_a_previewed_request_replays_only_when_it_is_the_same_request(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $see = fn (array $extra = []) => (string) $this->transfer($token, $src, $sibling, $extra + ['preview' => true])->assertOk()->json('plan.preview_token');
+        $all = $see();
+        $two = $see(['sessions' => 2]);
+        $sent = ['idempotency_key' => 'key-preview-1', 'preview_token' => $all, 'reason' => '手足接課'];
+        $id = $this->transfer($token, $src, $sibling, $sent)->assertCreated()->json('transfer.id');
+
+        $this->transfer($token, $src, $sibling, $sent)->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('transfer.id', $id);
+        foreach ([['sessions' => 2, 'preview_token' => $two], ['sessions' => 2], ['reason' => '別的原因']] as $change) {
+            $this->transfer($token, $src, $sibling, $change + $sent)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+        }
+        $this->assertSame(1, SiblingContractTransfer::count());
+    }
+
+    public function test_refuses_a_subject_or_teacher_that_is_not_of_the_campus(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $foreignSubject = DB::table('Subject')->insertGetId(['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '他校科目', 'CampusID' => 2]);
+        $inactive = $this->makeTeacher();
+        User::whereKey($inactive)->update(['status' => 'inactive']);
+        $director = (int) AuthToken::where('token', $token)->value('user_id');
+        foreach ([true, false] as $preview) {
+            foreach ([$foreignSubject, 99999999] as $subject) {
+                $this->transfer($token, $src, $sibling, ['target_subject_id' => $subject, 'preview' => $preview])
+                    ->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_bad_subject');
+            }
+            foreach ([$this->makeTeacher(2), $inactive, $director, 99999999] as $teacher) {
+                $this->transfer($token, $src, $sibling, ['target_teacher_id' => $teacher, 'preview' => $preview])
+                    ->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_bad_teacher');
+            }
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+        $this->assertSame(0, StudentClass::where('StudentID', $sibling->id)->count());
+        $this->assertSame(8, (int) $src->fresh()->SessionCount);
+    }
+
     // ---- fixtures ----
+
+    private function courseTransfer(string $token, int $courseId, int $teacherId, string $suffix = '')
+    {
+        return $this->withHeaders(['Authorization' => "Bearer {$token}"])->postJson("/api/v1/student-classes/{$courseId}/split-contract{$suffix}",
+            ['start_date' => '2026-09-30', 'subject' => 'Math', 'teacher_id' => $teacherId, 'reason' => '手足上另一科']);
+    }
+
+    private function mathId(): int
+    {
+        return (int) \App\Services\FrontendSubjectIdResolver::resolve('Math');
+    }
 
     private function transfer(string $token, StudentClass $src, Student $target, array $extra = [])
     {
@@ -262,10 +444,10 @@ class SiblingContractTransferTest extends TestCase
         return [$this->token('A', 1), $src, $sibling, $invoice, $withStranger ? $mk(2, $phone) : null, $withOtherSibling ? $mk(1, $phone) : null];
     }
 
-    private function makeTeacher(): int
+    private function makeTeacher(int $campusId = 1): int
     {
         $u = User::create(['LoginName' => 'sib-teacher-' . uniqid() . '@test.com', 'Name' => '手足老師', 'PSW' => 'secret', 'type' => 'T', 'phone' => '0922222222']);
-        UserCampus::create(['CampusID' => 1, 'UserID' => $u->id, 'Admin' => 0, 'Approved' => 1]);
+        UserCampus::create(['CampusID' => $campusId, 'UserID' => $u->id, 'Admin' => 0, 'Approved' => 1]);
 
         return (int) $u->id;
     }
