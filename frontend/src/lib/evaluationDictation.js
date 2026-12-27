@@ -56,8 +56,8 @@ const SPOKEN = [
   ['Remedy', /^(?:需要|[要會再先])*(?:多練習?|再講一次)(?!.*(?:就|還是))(.+)$/, true],
   ['Remedy', /^(?:需要|[要會再先])*補強(?=\S)(.+)$/],
   ['NextHomework', /^回家要?[寫做](?![了得的不完]|作業|功課)(.+)$/],
-  ['NextHomework', /^(?:回家)?的?(?:作業|功課)(?:是|要[寫做])(?![沒有只都不])(.+)$/],
-  ['NextWeekTestScope', /^(?:下次|下[週周]|下禮拜|下星期)[要會]?(?:週考|小考|考試|考)(?:要考|範圍)?是?(?![試卷前後完得好差不再會要看慮沒哪]|加油|取消|延)(?!.*[\d一二三四五六七八九十百]\s*分)(.+)$/],
+  ['NextHomework', /^(?:回家)?的?(?:作業|功課)(?:是(?!非)|要[寫做])(?![沒有只都不])(.+)$/],
+  ['NextWeekTestScope', /^(?:下次|下[週周]|下禮拜|下星期)[要會]?(?:週考|小考|考試|考)(?:要考|範圍)?(?:是(?!非))?(?!是(?!非)|[試卷前後完得好差不再會要看慮沒哪]|範圍|加油|取消|延)(?!.*[\d一二三四五六七八九十百]\s*分)(.+)$/],
   ['NextCheck', /^下次(?:上課)?[要會再先]*(?:檢查|驗收)(?!什麼|一下$)(.+)$/],
 ];
 // No lookbehind in these patterns: Safari before 16.4 cannot parse it and the page would not load.
@@ -65,6 +65,8 @@ const SPOKEN = [
 const MIXED = /教了|上了|講到|不太會|不熟|卡在|搞不懂|多練|再講一次|補強|回家|(?:作業|功課)[是有沒只要]|考了|[週小]考|下次|下[週周]考|專心|分心|(?:^|[^其吉])[他她]|但|可是|不過|然後|而且|所以|因為/;
 const CLAUSE_END = /[，。、；;,!！?？\r\n]/;
 
+// A "not" and the words that soften it.
+const SOFT_NOT = '[不沒](?:太|是|有|很|怎麼|夠|算|那麼)*';
 const LABELS = { HomeworkStatus: '上次作業', Performance: '上課狀況' };
 // The same limits as the backend's create and update rules (LearningRecordController): longer text cannot be saved.
 const SCORE_LIMIT = 32;
@@ -104,17 +106,23 @@ function readClause(clause) {
   return found.length && found.every(f => f.field === found[0].field) ? found[0] : null;
 }
 
+// A pause right after 「不太」「沒有很」: the next clause is what it negates, so neither is read as a phrase of its own.
+const ENDS_WITH_NOT = new RegExp(`${SOFT_NOT}[\\s，。、；;,!！?？]*$`);
+
 function spokenAt(text, i) {
+  if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
   let end = i + 1;
   while (end < text.length && (text[end] === '、' || !CLAUSE_END.test(text[end])) && !labelAt(text, end)) end++;
   // 「、」 usually lists things inside one phrase (加法、減法), unless a later item is a phrase of its own.
   const items = text.slice(i, end).split('、');
-  const whole = readClause(text.slice(i, end));
-  if (whole && items.slice(1).every(item => [undefined, whole.field].includes(readClause(item)?.field))) {
-    return { ...whole, start: i, end };
+  for (let n = Math.min(items.length, 20); n > 0; n--) { // 20: a pasted endless list must not freeze the page
+    const said = items.slice(0, n).join('、');
+    const read = ENDS_WITH_NOT.test(said) ? null : readClause(said);
+    if (read && items.slice(1, n).every(item => [undefined, read.field].includes(readClause(item)?.field))) {
+      return { ...read, start: i, end: i + said.length };
+    }
   }
-  const first = readClause(items[0]);
-  return first && { ...first, start: i, end: i + items[0].length };
+  return null;
 }
 
 function findCues(text) {
@@ -130,7 +138,9 @@ function findCues(text) {
     } else if (spoken && open && open.value === undefined) {
       // Under a label: a comment is free text, and a label with nothing after it yet still wants its content.
       const empty = !text.slice(open.end, i).replace(EDGES, '');
-      useSpoken = open.field !== 'Comment' && (!empty || open.field === spoken.field);
+      // A choice label reads its own choice, so its whole answer is judged together.
+      const same = open.field === spoken.field;
+      useSpoken = open.field !== 'Comment' && (empty ? same : !(same && CHOICES[open.field]));
     }
     const hit = useSpoken ? spoken : label && { field: label.field, start: i, end: i + label.word.length };
     if (hit) {
@@ -147,7 +157,7 @@ function findCues(text) {
 // A choice word with a "not" earlier in its clause, or a "not enough" right after it, is never taken: 「不太專心」「沒有很認真」「還沒全部寫完」 go back to the teacher. A pause can put a comma after 「不太」.
 const NOT_ALREADY_A_WORD = /不錯|不過|不僅|不只/g;
 const NEGATION = /[不沒無]|從未|並非|很少|很難|缺乏/;
-const DANGLING_NOT = /([不沒](?:太|是|有|很|怎麼|夠|算|那麼)*)[\s，、,]+/g;
+const DANGLING_NOT = new RegExp(`(${SOFT_NOT})[\\s，、,]+`, 'g');
 function saidPlainly(value, word) {
   const text = value.replace(DANGLING_NOT, '$1');
   const parts = text.split(word);
@@ -198,36 +208,35 @@ export function splitDictation(spoken, form = {}) {
   const lead = text.slice(0, hits[0]?.start ?? text.length).replace(EDGES, '');
   if (lead) unmatched.push(lead);
 
+  // One answer into its field, or `said` back to the teacher. A choice or score keeps its first answer: a second,
+  // different one is for the teacher to settle. Text that would not fit the field stays whole.
+  const put = (field, value, said) => {
+    const one = CHOICES[field] || field === 'QuizScore';
+    const next = one ? value : append(fields[field], value); // same text field twice: keep both
+    const fits = one ? value.length <= SCORE_LIMIT : append(form[field], next).length <= TEXT_LIMIT;
+    if (fits && !(one && fields[field] && fields[field] !== value)) fields[field] = next;
+    else unmatched.push(said);
+    return fields[field] === next;
+  };
+
   hits.forEach((hit, n) => {
     const end = hits[n + 1]?.start ?? text.length;
+    const said = text.slice(hit.start, end).replace(EDGES, '').replace(/。$/, '');
     let value = text.slice(hit.end, end).replace(LINK_BEFORE_SEPARATOR, '').replace(EDGES, '').replace(/。$/, '');
     if (hit.value !== undefined) {
-      const single = CHOICES[hit.field] || hit.field === 'QuizScore';
-      const clash = single && fields[hit.field] && fields[hit.field] !== hit.value;
-      if (clash || hit.value.length > (single ? SCORE_LIMIT : TEXT_LIMIT)) unmatched.push(text.slice(hit.start, hit.end));
-      else fields[hit.field] = fields[hit.field] && !single ? `${fields[hit.field]}\n${hit.value}` : hit.value;
+      put(hit.field, hit.value, text.slice(hit.start, hit.end));
       if (value) unmatched.push(value); // the next clause was not recognised: it is not part of this one
       return;
     }
     if (!value) return;
     if (CHOICES[hit.field]) {
       const read = readChoice(hit.field, value);
-      if (read) fields[hit.field] = read.choice;
-      const left = read ? read.rest : `${LABELS[hit.field]}：${value}`;
-      if (left) unmatched.push(left);
+      if (!read) unmatched.push(`${LABELS[hit.field]}：${value}`);
+      else if (put(hit.field, read.choice, said) && read.rest) unmatched.push(read.rest);
       return;
     }
-    if (hit.field === 'QuizScore') {
-      value = value.replace(LINK_BEFORE_NUMBER, '').replace(/\s*分$/, '');
-      const both = append(fields.QuizScore, value);
-      if (both.length > SCORE_LIMIT) unmatched.push(value);
-      else fields.QuizScore = both;
-      return;
-    }
-    const both = append(fields[hit.field], value); // same label twice: keep both
-    // Too long for the field: all of it stays in the box, with its label, for the teacher to shorten.
-    if (append(form[hit.field], both).length > TEXT_LIMIT) unmatched.push(text.slice(hit.start, end).replace(EDGES, ''));
-    else fields[hit.field] = both;
+    if (hit.field === 'QuizScore') value = value.replace(LINK_BEFORE_NUMBER, '').replace(/\s*分$/, '');
+    put(hit.field, value, hit.field === 'QuizScore' && value.length > SCORE_LIMIT ? value : said);
   });
 
   return { fields, unmatched: unmatched.join('；') };

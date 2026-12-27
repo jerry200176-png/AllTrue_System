@@ -85,6 +85,16 @@ const casual = [
   ['回家作業沒寫完，上次作業沒寫完', { HomeworkStatus: 'partial' }, ''],
   // The first answer stays; a second, different one is for the teacher to settle.
   ['上課很專心，上課分心', { Performance: 'good' }, '上課分心'],
+  ['考了85分，週考成績90分', { QuizScore: '85' }, '週考成績90分'],
+  ['上課很專心，上課狀況不良', { Performance: 'good' }, '上課狀況不良'],
+  // A list before another phrase keeps all its items.
+  ['今天教了加法、減法、很專心', { Progress: '加法、減法', Performance: 'good' }, ''],
+  // A pause after 「不太」: both halves stay, and what came before is still read.
+  ['今天教了加法，不太，專心', { Progress: '加法' }, '不太，專心'],
+  ['今天教了加法、不太、專心', { Progress: '加法' }, '不太、專心'],
+  ['分配律不熟，很專心', { StuckPoints: '分配律不熟', Performance: 'good' }, ''],
+  ['下次考是非題', { NextWeekTestScope: '是非題' }, ''],
+  ['上課狀況很專心，他今天有點累，多練三題', { Performance: 'good', Remedy: '多練三題' }, '他今天有點累'],
 ];
 for (const [said, fields, unmatched] of casual) {
   assert.deepEqual(splitDictation(said), { fields, unmatched }, said);
@@ -93,11 +103,19 @@ for (const [said, fields, unmatched] of casual) {
 // Ambiguous: nothing is filled in.
 for (const said of [
   '今天上課有點吵', '沒有分心', '不太專心', '他不太會', '不太會分心', '沒帶', '作業有帶', '段考考了85分', '上次考了60分',
-  '下次考試會進步', '下次考90分', '下次考慮換班', '下次考試加油', '下次檢查一下', '都不熟', '今天他還是不太會', '之前分配律不熟', '分配律沒有不熟', '教了三次還是不懂', '回家寫得很亂',
+  '下次考試會進步', '下次考90分', '下次考慮換班', '下次考試加油', '下次考試是取消了', '下次考試是延期了', '作業是非題第三題', '下次檢查一下', '都不熟', '今天他還是不太會', '之前分配律不熟', '分配律沒有不熟', '教了三次還是不懂', '回家寫得很亂',
   '今天教了多項式但是分配律不太會', '今天教了多項式乘法他分配律不太會回家寫講義第3頁',
 ]) {
   assert.deepEqual(splitDictation(said), { fields: {}, unmatched: said }, said);
 }
+for (const not of ['不太', '不怎麼', '沒有很', '不是很', '不', '沒', '沒那麼']) {
+  for (const said of [`${not}，專心`, `他${not}， 專心`, `上課${not}。很專心`]) {
+    assert.deepEqual(splitDictation(said), { fields: {}, unmatched: said }, said);
+  }
+}
+// The same length limit as under a label.
+assert.deepEqual(splitDictation(`卡在${'字'.repeat(1999)}`, { StuckPoints: '已打' }), { fields: {}, unmatched: `卡在${'字'.repeat(1999)}` });
+assert.deepEqual(splitDictation('回家寫第三頁，多練三題', { NextHomework: '字'.repeat(2000) }), { fields: { Remedy: '多練三題' }, unmatched: '回家寫第三頁' });
 assert.deepEqual(splitDictation(`考了${'9'.repeat(40)}分`), { fields: {}, unmatched: `考了${'9'.repeat(40)}分` });
 
 // What a choice did not use goes back to the teacher; words that only stress it do not.
