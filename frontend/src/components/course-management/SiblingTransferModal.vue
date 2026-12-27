@@ -14,12 +14,25 @@
       <input id="sib-sessions" v-model.number="form.sessions" type="number" min="1" step="1" class="form-input" :disabled="busy" :aria-invalid="!sessionsValid" aria-describedby="sib-sessions-err" />
       <p v-if="!sessionsValid" id="sib-sessions-err" class="error" role="alert">堂數要是 1 以上的整數；要全部轉就留空。</p>
 
+      <label class="form-label" for="sib-subject">手足要上的科目</label>
+      <select id="sib-subject" v-model="form.target_subject_id" class="form-input" :disabled="busy">
+        <option value="">和原本一樣</option>
+        <option v-for="s in subjectChoices" :key="s.id" :value="s.id">{{ s.label }}</option>
+      </select>
+
+      <label class="form-label" for="sib-teacher">手足的老師</label>
+      <select id="sib-teacher" v-model="form.target_teacher_id" class="form-input" :disabled="busy">
+        <option value="">和原本一樣</option>
+        <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.username }}</option>
+      </select>
+
       <label class="form-label" for="sib-reason">原因（必填）</label>
       <textarea id="sib-reason" v-model.trim="form.reason" class="form-input" rows="2" maxlength="100" :disabled="busy" />
 
       <div v-if="plan" class="preview" role="status" data-testid="sibling-preview">
         <div>剩餘 {{ plan.remaining_sessions }} 堂，這次轉 <strong>{{ plan.moved_sessions }}</strong> 堂</div>
         <div>這份合約已繳 ${{ plan.paid_amount }}，轉給手足 <strong>${{ plan.amount }}</strong>，這份合約保留 ${{ plan.source_keeps_amount }}</div>
+        <div v-if="plan.subject_name || plan.teacher_name" data-testid="sibling-preview-lesson">手足的新合約：<strong>{{ [plan.subject_name, plan.teacher_name].filter(Boolean).join('／') }}</strong></div>
         <div class="preview-note">手足的新合約沒有固定上課時段，轉完後請在課程管理幫他排課。</div>
       </div>
       <label v-if="plan && !plan.family_link" class="ack" data-testid="sibling-ack">
@@ -49,9 +62,12 @@ const props = defineProps({
   courseId: { type: [Number, String], default: null },
   ownStudentId: { type: [Number, String], default: null },
   branchId: { type: [Number, String], default: null },
+  subjects: { type: Array, default: () => [] },
+  teachers: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['close', 'done']);
-const form = reactive({ target_student_id: '', sessions: null, reason: '', acknowledge_no_family_link: false });
+const emptyForm = () => ({ target_student_id: '', sessions: null, target_subject_id: '', target_teacher_id: '', reason: '', acknowledge_no_family_link: false });
+const form = reactive(emptyForm());
 const plan = ref(null);
 const error = ref('');
 const busy = ref(false);
@@ -63,6 +79,8 @@ let opener = null;
 let idempotencyKey = '';
 const newKey = () => (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 
+// The offline fallback subject list has no ids; the server only takes an id.
+const subjectChoices = computed(() => props.subjects.filter((s) => Number(s?.id) > 0));
 const candidates = computed(() => students.value.filter((s) => Number(s.id) !== Number(props.ownStudentId)));
 // Blank means "all remaining"; anything typed must be a whole number of at least 1 (0 must never fall back to "all").
 const hasSessions = computed(() => form.sessions !== null && form.sessions !== '' && form.sessions !== undefined);
@@ -98,7 +116,7 @@ watch(() => props.show, async (v) => {
     return;
   }
   opener = document.activeElement;
-  Object.assign(form, { target_student_id: '', sessions: null, reason: '', acknowledge_no_family_link: false });
+  Object.assign(form, emptyForm());
   plan.value = null;
   error.value = '';
   idempotencyKey = newKey();
@@ -111,7 +129,7 @@ const onKeydown = (e) => {
   else if (e.key === 'Escape' && !busy.value) emit('close');
 };
 // Any input change invalidates a previous preview.
-watch(() => [form.target_student_id, form.sessions], () => { plan.value = null; form.acknowledge_no_family_link = false; });
+watch(() => [form.target_student_id, form.sessions, form.target_subject_id, form.target_teacher_id], () => { plan.value = null; form.acknowledge_no_family_link = false; });
 
 const body = (preview) => ({
   target_student_id: Number(form.target_student_id),
@@ -119,6 +137,8 @@ const body = (preview) => ({
   idempotency_key: idempotencyKey,
   preview,
   ...(hasSessions.value ? { sessions: Number(form.sessions) } : {}),
+  ...(form.target_subject_id ? { target_subject_id: Number(form.target_subject_id) } : {}),
+  ...(form.target_teacher_id ? { target_teacher_id: Number(form.target_teacher_id) } : {}),
   ...(form.acknowledge_no_family_link ? { acknowledge_no_family_link: true } : {}),
 });
 

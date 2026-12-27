@@ -108,6 +108,28 @@ describe('SiblingTransferModal', () => {
     expect(w.emitted('done')[0][0].transfer.id).toBe(5);
   });
 
+  it('keeps subject and teacher unless picked, sends the picked ones and shows what will be created', async () => {
+    const lesson = { ...plan, subject_name: '數學', teacher_name: '乙師' };
+    queue(reply(true, { preview: true, plan }), reply(true, { preview: true, plan: lesson }), reply(true, { replayed: false, transfer: { id: 7 } }));
+    const w = await open({ subjects: [{ value: 'English', label: '英文' }, { id: 31, value: 'Math', label: '數學' }], teachers: [{ id: 8, username: '乙師' }] });
+    expect(w.findAll('#sib-subject option').map((o) => o.text())).toEqual(['和原本一樣', '數學']); // no id = cannot be sent
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(sent(0)).not.toHaveProperty('target_subject_id');
+    expect(sent(0)).not.toHaveProperty('target_teacher_id');
+
+    await w.find('#sib-subject').setValue('31');
+    await w.find('#sib-teacher').setValue('8');
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false); // the old preview no longer describes the request
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="sibling-preview-lesson"]').text()).toBe('手足的新合約：數學／乙師');
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(sent(2)).toMatchObject({ target_subject_id: 31, target_teacher_id: 8, preview: false });
+  });
+
   it('asks for an explicit confirmation when the two students share no family record', async () => {
     queue(reply(true, { preview: true, plan: { ...plan, family_link: false } }));
     queue(reply(true, { replayed: false, transfer: { id: 6 } }));

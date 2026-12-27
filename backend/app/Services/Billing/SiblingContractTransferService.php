@@ -12,9 +12,11 @@ use App\Models\SiblingContractTransfer;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentGuardian;
+use App\Services\FrontendSubjectIdResolver;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\SessionDeductionService;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -30,6 +32,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Shrinking the source SessionCount after deduction history is a named exception to {@see \App\Services\Scheduling\BillingContractLockGuard}
  * (as 轉課 split-contract is): the sessions leave together with their price, so nothing used is re-interpreted.
+ * The sibling may take another subject / teacher (#6738): only those two columns of the new contract change, never the money.
  * v1 refuses anything that is not a plain paid contract, with a code and a reason.
  */
 final class SiblingContractTransferService
@@ -58,7 +61,7 @@ final class SiblingContractTransferService
     }
 
     /**
-     * @param array{target_student_id:int, sessions?:int|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
+     * @param array{target_student_id:int, sessions?:int|null, target_subject_id?:int|null, target_teacher_id?:int|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
      * @return array{status:int, body:array<string, mixed>}
      */
     public function run(StudentClass $course, array $in, int $actorId, bool $preview): array
@@ -89,7 +92,7 @@ final class SiblingContractTransferService
 
         $prior = SiblingContractTransfer::query()->where('idempotency_key', $key)->first();
         if ($prior) {
-            if ((int) $prior->target_student_id !== (int) $in['target_student_id']) {
+            if ((int) $prior->target_student_id !== (int) $in['target_student_id'] || $this->asksForAnotherCourse($prior, $in)) {
                 $this->refuse('sibling_transfer_key_reused', '這個送出代碼已用在另一筆轉讓，請重新整理後再試。', 409);
             }
 
@@ -134,11 +137,12 @@ final class SiblingContractTransferService
             $this->refuse('sibling_transfer_nothing_to_move', '依已繳金額換算，這次轉出的金額為 0。');
         }
 
+        $lesson = $this->targetLesson($source, $target, $in);
         $plan = [
             'purchased_sessions' => $purchased, 'used_sessions' => $used, 'remaining_sessions' => $remaining,
             'moved_sessions' => $moving, 'paid_amount' => $paid, 'amount' => $amount, 'source_keeps_amount' => $kept,
             'family_link' => $familyLink,
-        ];
+        ] + $lesson;
         if ($preview) {
             return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan]];
         }
@@ -151,6 +155,8 @@ final class SiblingContractTransferService
             'source_course_id' => $courseId, 'target_course_id' => (int) $transfer->target_student_class_id,
             'target_student_id' => (int) $target->id, 'transfer_id' => (int) $transfer->id,
             'moved_sessions' => $moving, 'paid_amount' => $paid, 'amount' => $amount,
+            'subject_before' => (int) $source->SubjectID, 'subject_after' => $lesson['subject_id'],
+            'teacher_before' => (int) $source->TeacherID, 'teacher_after' => $lesson['teacher_id'],
             'family_link' => $familyLink, 'reason_hash' => hash('sha256', (string) $in['reason']),
         ]);
 
@@ -169,6 +175,43 @@ final class SiblingContractTransferService
         }
 
         return $target;
+    }
+
+    /**
+     * Subject and teacher of the sibling's contract: the source's own unless the director picked another. A picked subject
+     * must be shared or of this campus, a picked teacher active and bound to it. No slot check: the contract has no fixed slot.
+     *
+     * @return array{subject_id:int, subject_name:string, teacher_id:int, teacher_name:string}
+     */
+    private function targetLesson(StudentClass $source, Student $target, array $in): array
+    {
+        $campusId = (int) $target->CampusID;
+        $subjectId = (int) ($in['target_subject_id'] ?? 0);
+        if ($subjectId > 0 && !DB::table('Subject')->where('id', $subjectId)
+            ->where(fn ($q) => $q->whereNull('CampusID')->orWhere('CampusID', $campusId))->exists()) {
+            $this->refuse('sibling_transfer_bad_subject', '這個分校沒有這個科目，請重新選擇。沒有變更任何資料。');
+        }
+        $teacherId = (int) ($in['target_teacher_id'] ?? 0);
+        if ($teacherId > 0 && ($refusal = TeachingCampus::teacherRefusal($teacherId, $campusId, true)) !== null) {
+            $this->refuse('sibling_transfer_bad_teacher', $refusal);
+        }
+        $subjectId = $subjectId ?: (int) $source->SubjectID;
+        $teacherId = $teacherId ?: (int) $source->TeacherID;
+
+        return [
+            'subject_id' => $subjectId, 'subject_name' => FrontendSubjectIdResolver::resolveName($subjectId, ''),
+            'teacher_id' => $teacherId, 'teacher_name' => (string) (DB::table('User')->where('id', $teacherId)->value('Name') ?? ''),
+        ];
+    }
+
+    /** A retry that names a different subject / teacher is not the same transfer: never answer it with the old one. */
+    private function asksForAnotherCourse(SiblingContractTransfer $prior, array $in): bool
+    {
+        $subjectId = (int) ($in['target_subject_id'] ?? 0);
+        $teacherId = (int) ($in['target_teacher_id'] ?? 0);
+        $made = $subjectId || $teacherId ? StudentClass::query()->where('ID', $prior->target_student_class_id)->first() : null;
+
+        return $made && (($subjectId && $subjectId !== (int) $made->SubjectID) || ($teacherId && $teacherId !== (int) $made->TeacherID));
     }
 
     private function hasFamilyLink(StudentClass $source, Student $target): bool
@@ -257,7 +300,7 @@ final class SiblingContractTransferService
 
         $new = $this->renewal->createCourseRecord([
             'StudentID' => (int) $target->id, 'GradeID' => (int) ($target->ClassID ?: 1),
-            'SubjectID' => (int) $source->SubjectID, 'TeacherID' => (int) $source->TeacherID,
+            'SubjectID' => (int) $plan['subject_id'], 'TeacherID' => (int) $plan['teacher_id'],
             'by1' => (int) ($source->by1 ?? 1), 'Period' => (int) ($source->Period ?? 4),
             'StartDate' => $today, 'EndDate' => null, 'TotalHours' => (int) round(($moving * $duration) / 60),
             'Charge' => $amount, 'Pay' => $amount, 'PayDate' => $paidAt, 'Paid' => 1, 'Disconunt' => 0,
