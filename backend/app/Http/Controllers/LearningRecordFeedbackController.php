@@ -15,6 +15,7 @@ use App\Services\ParentFeedbackAwaitingService;
 use App\Services\StudentIdentityService;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -85,7 +86,7 @@ class LearningRecordFeedbackController extends Controller
                 'awaiting_dismissed_by' => null,
             ]);
 
-        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyParentReplied($feedback));
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyParentReplied(...));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -127,7 +128,7 @@ class LearningRecordFeedbackController extends Controller
         $readCol = $replierRole === 'teacher' ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
         DB::table($feedback->getTable())->where('id', $feedback->id)->update([$readCol => now()]);
 
-        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyStaffReplied($feedback));
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyStaffReplied(...));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -162,8 +163,7 @@ class LearningRecordFeedbackController extends Controller
             $readCol => now(),
         ]);
 
-        $feedback = $feedback->fresh();
-        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->resolveStaffNotification($feedback));
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->resolveStaffNotification(...));
 
         return response()->json([
             'message' => '已標記不需回覆',
@@ -255,7 +255,7 @@ class LearningRecordFeedbackController extends Controller
             $feedback = $existing->fresh();
         }
 
-        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyParentSubmitted($feedback));
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyParentSubmitted(...));
 
         return response()->json([
             'feedback' => $this->formatParentFeedback($feedback),
@@ -651,6 +651,38 @@ class LearningRecordFeedbackController extends Controller
         ];
     }
 
+    private function currentFeedbackQuery(LearningRecordFeedback $feedback): Builder
+    {
+        return LearningRecordFeedbackScope::eligible()
+            ->where('lf.id', $feedback->getKey())
+            ->where('lf.learning_record_id', $feedback->learning_record_id)
+            ->where('lf.student_id', $feedback->student_id)
+            ->where('lf.student_class_id', $feedback->student_class_id)
+            ->where('lf.class_session_id', $feedback->class_session_id)
+            ->where('lf.teacher_id', $feedback->teacher_id)
+            ->where('lf.campus_id', $feedback->campus_id);
+    }
+
+    /** @param callable(LearningRecordFeedback): void $notify */
+    private function notifyAfterCommit(LearningRecordFeedback $feedback, callable $notify): void
+    {
+        // Freeze only the ID and expected owners in the query bindings.
+        $current = $this->currentFeedbackQuery($feedback);
+        DB::afterCommit(static function () use ($current, $notify) {
+            try {
+                // Keep the owners stable through dispatch. Never retry an external send.
+                DB::transaction(static function () use ($current, $notify) {
+                    $row = $current->sharedLock()->first(['lf.*']);
+                    if ($row) {
+                        $notify((new LearningRecordFeedback())->newFromBuilder((array) $row));
+                    }
+                });
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
+    }
+
     /**
      * 員工端回覆/讀取的分校與師別授權，鏡像 markRead 的隔離邏輯。
      * teacher 僅限自己 teacher_id；director 限 campus_id ∈ auth_campus_ids；super_admin 全部。
@@ -659,16 +691,7 @@ class LearningRecordFeedbackController extends Controller
      */
     private function lockedStaffFeedback(Request $request, LearningRecordFeedback $feedback)
     {
-        // Bind the actor and every owner to one current version. A route-bound
-        // object may have been loaded before a merge, change of campus or void.
-        $current = LearningRecordFeedbackScope::eligible()
-            ->where('lf.id', $feedback->getKey())
-            ->where('lf.learning_record_id', $feedback->learning_record_id)
-            ->where('lf.student_id', $feedback->student_id)
-            ->where('lf.student_class_id', $feedback->student_class_id)
-            ->where('lf.class_session_id', $feedback->class_session_id)
-            ->where('lf.teacher_id', $feedback->teacher_id)
-            ->where('lf.campus_id', $feedback->campus_id);
+        $current = $this->currentFeedbackQuery($feedback);
         $role = (string) $request->attributes->get('auth_role');
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');

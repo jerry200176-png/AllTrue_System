@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\LearningRecordFeedback;
+use App\Models\LearningRecordFeedbackReply;
+use App\Models\StudentLineBinding;
 use App\Models\ParentSession;
 use App\Models\User;
 use App\Models\UserCampus;
@@ -11,6 +14,7 @@ use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -420,17 +424,69 @@ class ParentLearningRecordFeedbackTest extends TestCase
     {
         $s = $this->record();
         $headers = $this->bearer($this->parentToken($s['student_id']));
-        $depth = DB::transactionLevel();
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) use ($depth) {
-            $mock->shouldReceive('notifyParentSubmitted')->once()->andReturnUsing(function ($thread) use ($depth) {
-                $this->assertSame($depth, DB::transactionLevel());
-                $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $thread->id, 'content' => '再複習']);
+        $notifiedId = null;
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) use (&$notifiedId) {
+            $mock->shouldReceive('notifyParentSubmitted')->once()->andReturnUsing(function ($thread) use (&$notifiedId) {
+                $notifiedId = $thread->id;
             });
         });
-        $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', false);
+        DB::transaction(function () use ($s, $headers, &$notifiedId) {
+            $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', false);
+            $this->assertNull($notifiedId);
+        });
+        $this->assertNotNull($notifiedId);
+        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $notifiedId, 'content' => '再複習']);
         $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', true);
         $this->assertDatabaseCount('learning_record_feedbacks', 1);
         $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
+    public function test_submission_notification_checks_current_campus_after_commit(): void
+    {
+        $s = $this->record();
+        $newCampus = CampusFactory::new()->create();
+        config(['perfflags.feedback_push_enabled' => true]);
+        LearningRecordFeedback::created(function () use ($s, $newCampus) {
+            // The transfer commits before the notification callback gets its turn.
+            DB::afterCommit(fn () => DB::table('Student')->where('id', $s['student_id'])
+                ->update(['CampusID' => $newCampus->id]));
+        });
+
+        $this->submit($s, '合成回饋');
+        $this->assertDatabaseHas('Student', ['id' => $s['student_id'], 'CampusID' => $newCampus->id]);
+        $this->assertDatabaseCount('Notifications', 0);
+        $this->assertDatabaseCount('feedback_push_log', 0);
+    }
+
+    public function test_staff_reply_notification_checks_original_teacher_after_commit(): void
+    {
+        $s = $this->record();
+        $nextTeacher = $this->user('T');
+        config(['perfflags.feedback_push_enabled' => true]);
+        Http::fake();
+        $this->submit($s, '合成回饋');
+        $feedback = LearningRecordFeedback::where('learning_record_id', $s['record_id'])->firstOrFail();
+        $key = "lrfb:{$s['campus_id']}:{$s['record_id']}:to_staff";
+        $this->assertDatabaseHas('Notifications', ['SourceKey' => $key, 'ResolvedAt' => null]);
+        StudentLineBinding::create([
+            'student_id' => $s['student_id'], 'campus_id' => $s['campus_id'], 'line_user_id' => 'U-fixture',
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+            'notify_learning_feedback' => 1,
+        ]);
+        DB::table('Campus')->where('id', $s['campus_id'])->update(['messaging_channel_token' => 'fixture']);
+        LearningRecordFeedbackReply::created(function () use ($s, $feedback, $nextTeacher) {
+            DB::afterCommit(function () use ($s, $feedback, $nextTeacher) {
+                DB::table('LearningRecord')->where('id', $s['record_id'])->update(['TeacherID' => $nextTeacher->id]);
+                DB::table('learning_record_feedbacks')->where('id', $feedback->id)->update(['teacher_id' => $nextTeacher->id]);
+            });
+        });
+
+        $this->postJson("/api/v1/learning-record-feedbacks/{$feedback->id}/reply", ['content' => '合成回覆'],
+            $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']])))->assertOk();
+        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $feedback->id, 'teacher_id' => $nextTeacher->id]);
+        Http::assertNothingSent();
+        $this->assertDatabaseMissing('feedback_push_log', ['feedback_id' => $feedback->id, 'direction' => 'to_parent']);
+        $this->assertDatabaseHas('Notifications', ['SourceKey' => $key, 'ResolvedAt' => null]);
     }
 
     private function submit(array $s, string $content): void
