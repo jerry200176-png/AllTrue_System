@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { applyDictation, splitDictation } from './evaluationDictation.js';
+import { applyDictation, dictationOverwrites, splitDictation } from './evaluationDictation.js';
 
 // One paragraph with punctuation, as a phone's dictation writes it.
 assert.deepEqual(
@@ -34,6 +34,21 @@ assert.equal(splitDictation('上次作業沒帶').fields.HomeworkStatus, 'missin
 assert.equal(splitDictation('上課狀況不好').fields.Performance, 'bad');
 assert.equal(splitDictation('上課狀況 不專心').fields.Performance, 'bad');
 
+// A negated or softened good word is never taken as good (or as done); it goes back to the teacher.
+for (const said of [
+  '不太專心', '不怎麼專心', '沒有很專心', '不是很專心', '不是很好', '沒有很好', '不太認真', '不認真', '不夠認真', '沒那麼專心',
+  '沒有像以前那麼專心', '很難專心', '專心度不夠', '不太，專心', '不是很 專心', '今天不太專心，作業很認真',
+]) {
+  assert.deepEqual(splitDictation(`上課狀況${said}`), { fields: {}, unmatched: `上課狀況：${said}` }, said);
+}
+for (const said of ['還沒全部寫完', '不是都有寫', '沒有全部完成']) {
+  assert.equal(splitDictation(`上次作業${said}`).fields.HomeworkStatus, undefined, said);
+}
+assert.equal(splitDictation('上課狀況不太專心，還好').fields.Performance, 'average');
+for (const said of ['很專心', '不錯', '表現不錯很認真', '有點吵，不過很認真', '題目不太會但很專心', '非常專心', '特別認真']) {
+  assert.equal(splitDictation(`上課狀況${said}`).fields.Performance, 'good', said);
+}
+
 // Nothing is guessed: no label, an unknown choice, or a score that does not fit -> handed back.
 assert.deepEqual(splitDictation('今天他有點累'), { fields: {}, unmatched: '今天他有點累' });
 assert.deepEqual(splitDictation('他有點累，上次作業 交了'), { fields: {}, unmatched: '他有點累；上次作業：交了' });
@@ -49,5 +64,12 @@ assert.equal(splitDictation('授課進度 第一節。授課進度 第二節').f
 const form = { HomeworkStatus: 'completed', Performance: 'good', QuizScore: '70', Progress: '已打的字', Comment: '' };
 applyDictation(form, { HomeworkStatus: 'partial', QuizScore: '85', Progress: '講的字', Comment: '很認真' });
 assert.deepEqual(form, { HomeworkStatus: 'partial', Performance: 'good', QuizScore: '85', Progress: '已打的字\n講的字', Comment: '很認真' });
+
+// What needs a confirm: a score or choice that is there and would change. Free text never does.
+assert.deepEqual(
+  dictationOverwrites({ HomeworkStatus: 'completed', Performance: 'good', QuizScore: '70', Progress: '已打的字' }, { HomeworkStatus: 'completed', Performance: 'bad', QuizScore: '85', Progress: '講的字' }),
+  ['Performance', 'QuizScore'],
+);
+assert.deepEqual(dictationOverwrites({ QuizScore: '' }, { QuizScore: '85' }), []);
 
 console.log('evaluationDictation: ok');
