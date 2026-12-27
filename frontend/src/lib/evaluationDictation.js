@@ -66,13 +66,20 @@ const MIXED = /教了|上了|講到|不太會|不熟|卡在|搞不懂|多練|再
 const CLAUSE_END = /[，。、；;,!！?？\r\n]/;
 
 const LABELS = { HomeworkStatus: '上次作業', Performance: '上課狀況' };
-const TEXT_LIMIT = { QuizScore: 32 };
+// The same limits as the backend's create and update rules (LearningRecordController): longer text cannot be saved.
+const SCORE_LIMIT = 32;
+const TEXT_LIMIT = 2000;
 const BOUNDARY = /[\s，。、；;,.!！?？:：]/;
-const EDGES = /^[\s，。、；;,.:：是為]+|[\s，、；;,:：]+$/g;
+const EDGES = /^[\s，。、；;,.:：]+|[\s，、；;,:：]+$/g;
+// 「授課進度是：…」 and 「週考是 85」: here 是 only links. Anywhere else it may be content (是非題, 為什麼).
+const LINK_BEFORE_SEPARATOR = /^\s*[是為](?=[\s，、；;,:：])/;
+const LINK_BEFORE_NUMBER = /^[是為]\s*(?=[\d零一二兩三四五六七八九十百])/;
+// Ordinary words that only begin like the short cues 今天上 and 今天教: a sentence, not a label.
+const NOT_A_CUE = /^今天(?:上課(?!本)|上[午台學]|教室|[上教][了到])/;
 
 function labelAt(text, i) {
   // 「今天上課…」 and 「今天教了…」 are sentences, not labels: SPOKEN decides, or they go back to the teacher.
-  if (/^今天(?:上課(?!本)|[上教][了到])/.test(text.slice(i, i + 5))) return null;
+  if (NOT_A_CUE.test(text.slice(i, i + 5))) return null;
   const atClauseStart = i === 0 || BOUNDARY.test(text[i - 1]);
   let best = null;
   for (const [field, anywhere, clauseStart] of CUES) {
@@ -137,8 +144,53 @@ function findCues(text) {
   return hits;
 }
 
-/** @returns {{ fields: Record<string, string>, unmatched: string }} */
-export function splitDictation(spoken) {
+// A choice word with a "not" earlier in its clause, or a "not enough" right after it, is never taken: 「不太專心」「沒有很認真」「還沒全部寫完」 go back to the teacher. A pause can put a comma after 「不太」.
+const NOT_ALREADY_A_WORD = /不錯|不過|不僅|不只/g;
+const NEGATION = /[不沒無]|從未|並非|很少|很難|缺乏/;
+const DANGLING_NOT = /([不沒](?:太|是|有|很|怎麼|夠|算|那麼)*)[\s，、,]+/g;
+function saidPlainly(value, word) {
+  const text = value.replace(DANGLING_NOT, '$1');
+  const parts = text.split(word);
+  return parts.length > 1 && parts.every((after, n) => {
+    if (n === 0) return true;
+    const clause = parts.slice(0, n).join(word).split(/[\s，。、；;,.!！?？:：]|但/).pop();
+    return !NEGATION.test(clause.replace(NOT_ALREADY_A_WORD, '')) && !/^度?(?:不夠|不足|不了|不起來|不到)/.test(after);
+  });
+}
+
+// The plain good words (always the last CHOICES entry) must all be meant; for the others one is enough.
+function choiceIn(field, text) {
+  const plain = CHOICES[field][CHOICES[field].length - 1];
+  const other = CHOICES[field].find(entry => entry !== plain && entry[1].some(w => saidPlainly(text, w)));
+  if (other) return other;
+  const said = plain[1].filter(w => text.includes(w));
+  return said.length && said.every(w => saidPlainly(text, w)) ? plain : null;
+}
+
+// Words that add nothing to a choice. A clause with anything else in it is also handed back whole.
+const FILLER = /已經?|今天|上課|表現|作業|功課|全部|完成|非常|特別|十分|相當|[都很也還蠻滿算有是只才寫做的了\s.:：]/g;
+
+/** @returns {{ choice: string, rest: string } | null} null: no choice, or two different ones; the teacher decides. */
+function readChoice(field, value) {
+  const choice = choiceIn(field, value);
+  if (!choice) return null;
+  const rest = [];
+  for (const clause of value.split(/[，。、；;,!！?？\r\n]+/).filter(c => c.trim())) {
+    const own = choiceIn(field, clause);
+    if (own && own !== choice) return null;
+    const extra = choice[1].reduce((left, w) => left.split(w).join(''), clause).replace(FILLER, '');
+    if (!own || extra) rest.push(clause.trim());
+  }
+  return { choice: choice[0], rest: rest.join('，') };
+}
+
+const append = (now, value) => (String(now ?? '').trim() ? `${now}\n${value}` : value);
+
+/**
+ * `form` is what is already typed: spoken text goes under it, and both together must fit the field.
+ * @returns {{ fields: Record<string, string>, unmatched: string }}
+ */
+export function splitDictation(spoken, form = {}) {
   const text = String(spoken ?? '').trim();
   const hits = findCues(text);
   const fields = {};
@@ -147,37 +199,51 @@ export function splitDictation(spoken) {
   if (lead) unmatched.push(lead);
 
   hits.forEach((hit, n) => {
-    let value = text.slice(hit.end, hits[n + 1]?.start ?? text.length).replace(EDGES, '').replace(/。$/, '');
+    const end = hits[n + 1]?.start ?? text.length;
+    let value = text.slice(hit.end, end).replace(LINK_BEFORE_SEPARATOR, '').replace(EDGES, '').replace(/。$/, '');
     if (hit.value !== undefined) {
       const single = CHOICES[hit.field] || hit.field === 'QuizScore';
       const clash = single && fields[hit.field] && fields[hit.field] !== hit.value;
-      if (clash || hit.value.length > (TEXT_LIMIT[hit.field] ?? Infinity)) unmatched.push(text.slice(hit.start, hit.end));
+      if (clash || hit.value.length > (single ? SCORE_LIMIT : TEXT_LIMIT)) unmatched.push(text.slice(hit.start, hit.end));
       else fields[hit.field] = fields[hit.field] && !single ? `${fields[hit.field]}\n${hit.value}` : hit.value;
       if (value) unmatched.push(value); // the next clause was not recognised: it is not part of this one
       return;
     }
     if (!value) return;
     if (CHOICES[hit.field]) {
-      const choice = CHOICES[hit.field].find(([, words]) => words.some(w => value.includes(w)));
-      if (choice) fields[hit.field] = choice[0];
-      else unmatched.push(`${LABELS[hit.field]}：${value}`);
+      const read = readChoice(hit.field, value);
+      if (read) fields[hit.field] = read.choice;
+      const left = read ? read.rest : `${LABELS[hit.field]}：${value}`;
+      if (left) unmatched.push(left);
       return;
     }
-    if (hit.field === 'QuizScore') value = value.replace(/\s*分$/, '');
-    if (TEXT_LIMIT[hit.field] && value.length > TEXT_LIMIT[hit.field]) {
-      unmatched.push(value);
+    if (hit.field === 'QuizScore') {
+      value = value.replace(LINK_BEFORE_NUMBER, '').replace(/\s*分$/, '');
+      const both = append(fields.QuizScore, value);
+      if (both.length > SCORE_LIMIT) unmatched.push(value);
+      else fields.QuizScore = both;
       return;
     }
-    fields[hit.field] = fields[hit.field] ? `${fields[hit.field]}\n${value}` : value; // same label twice: keep both
+    const both = append(fields[hit.field], value); // same label twice: keep both
+    // Too long for the field: all of it stays in the box, with its label, for the teacher to shorten.
+    if (append(form[hit.field], both).length > TEXT_LIMIT) unmatched.push(text.slice(hit.start, end).replace(EDGES, ''));
+    else fields[hit.field] = both;
   });
 
   return { fields, unmatched: unmatched.join('；') };
 }
 
+/** The score and choices already in the form that these fields would change; the teacher confirms them first. */
+export function dictationOverwrites(form, fields) {
+  return Object.keys(fields).filter(field => {
+    const now = String(form[field] ?? '').trim();
+    return (CHOICES[field] || field === 'QuizScore') && now && now !== fields[field];
+  });
+}
+
 /** Puts the split result into the form. Typed text is never replaced: spoken text goes on a new line under it. */
 export function applyDictation(form, fields) {
   for (const [field, value] of Object.entries(fields)) {
-    if (CHOICES[field] || field === 'QuizScore' || !String(form[field] ?? '').trim()) form[field] = value;
-    else form[field] = `${form[field]}\n${value}`;
+    form[field] = CHOICES[field] || field === 'QuizScore' ? value : append(form[field], value);
   }
 }
