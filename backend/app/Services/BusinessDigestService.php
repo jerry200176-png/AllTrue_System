@@ -318,7 +318,9 @@ class BusinessDigestService
             $out[] = 'ZERO sessions materialized in the next 7 days — forward generation may be stalled.';
         }
         if (($m['retention']['dormant_prepaid_students'] ?? 0) > 0) {
-            $out[] = "dormant prepaid: {$m['retention']['dormant_prepaid_students']} students hold ~NT\${$m['retention']['dormant_prepaid_recoverable_ntd']} of paid-but-unscheduled balance — retain/refund/write-off decision (#1152).";
+            $amount = $m['retention']['dormant_prepaid_recoverable_ntd'] ?? null;
+            $balance = $amount === null ? 'paid-but-unscheduled balance (amount unknown)' : '~NT$' . $amount . ' of paid-but-unscheduled balance';
+            $out[] = "dormant prepaid: {$m['retention']['dormant_prepaid_students']} students hold {$balance} — retain/refund/write-off decision (#1152).";
         }
         if (($m['retention']['reenroll_candidates'] ?? 0) > 0) {
             $out[] = "re-enrollment: {$m['retention']['reenroll_candidates']} active students have exhausted balance and no upcoming class — outreach opportunity (#1149).";
@@ -360,9 +362,8 @@ class BusinessDigestService
     private function retentionSnapshot(?int $campusId, int $limit): array
     {
         $q = DB::table('Student as s')
-            ->join('StudentClass as sc', function ($j) {
-                $j->on('sc.StudentID', '=', 's.id')->where('sc.Stop', 0);
-            })
+            ->join('StudentClass as sc', 'sc.StudentID', '=', 's.id')
+            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->where('s.enable', 1)
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('StudentClass as sc2')

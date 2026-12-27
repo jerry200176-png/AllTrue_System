@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\BusinessDigestService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -36,6 +37,7 @@ final class DormantPlanBalanceTest extends TestCase
         $m = $this->digest->metrics($this->campus->id, false);
         $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
         $this->assertSame(1500, $m['retention']['dormant_prepaid_recoverable_ntd']);
+        $this->assertStringContainsString('hold ~NT$1500 of paid-but-unscheduled balance', implode("\n", $this->digest->anomalies($m)));
         $this->assertSame(0, $m['retention']['reenroll_candidates']);
         $card = collect($m['decision_center']['decisions'])->firstWhere('key', 'dormant_hold');
         $this->assertCount(1, $card['people']);
@@ -92,10 +94,79 @@ final class DormantPlanBalanceTest extends TestCase
         $m = $this->digest->metrics($this->campus->id, false);
         $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
         $this->assertNull($m['retention']['dormant_prepaid_recoverable_ntd']);
+        $flag = collect($this->digest->anomalies($m))->first(fn ($line) => str_starts_with($line, 'dormant prepaid:'));
+        $this->assertIsString($flag);
+        $this->assertStringContainsString('amount unknown', $flag);
+        $this->assertStringNotContainsString('NT$', $flag);
+        $this->assertSame(0, Artisan::call('ops:business-digest'));
+        $output = Artisan::output();
+        $this->assertMatchesRegularExpression('/dormant_recoverable_ntd[^\\n]*unknown/', $output);
+        $this->assertStringContainsString('amount unknown', $output);
         $this->assertNull($this->digest->dormantPeople($this->campus->id)[0]['approx_amount']);
         $plan->forceFill(['stop' => true])->save();
         $this->assertSame([], $this->digest->dormantPeople($this->campus->id));
         $this->assertSame(0, $this->digest->metrics($this->campus->id, false)['retention']['reenroll_candidates']);
+    }
+
+    public function test_a_legacy_active_single_keeps_an_exhausted_sibling_out_of_renewal(): void
+    {
+        $empty = $this->course(['RemainingSessions' => 0]);
+        $available = $this->course(['SubjectID' => 2, 'RemainingSessions' => 3]);
+        $this->course(['Stop' => 1, 'RemainingSessions' => 7]);
+        $other = $this->newStudent();
+        $other->forceFill(['CampusID' => Campus::factory()->create()->id])->save();
+        $this->course(['StudentID' => $other->id, 'SubjectID' => 2, 'RemainingSessions' => 4]);
+        $this->assertLegacySelection([(int) $empty->ID, (int) $available->ID], [2]);
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(0, $m['retention']['reenroll_candidates']);
+        $this->assertSame(1500, $m['retention']['dormant_prepaid_recoverable_ntd']);
+    }
+
+    public function test_an_active_plan_with_only_legacy_members_is_not_lost(): void
+    {
+        [, $math, $english] = $this->sharedPlan(4, 1, 0);
+        $this->assertLegacySelection([(int) $math->ID, (int) $english->ID], [1, 2]);
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame(1, $m['retention']['no_upcoming_students']);
+        $this->assertSame(1, $m['retention']['dormant_prepaid_students']);
+        $this->assertSame(1500, $m['retention']['dormant_prepaid_recoverable_ntd']);
+    }
+
+    /**
+     * Fresh installs require Stop NOT NULL. Exercise the actual owner and detail SELECTs
+     * against a nullable projection without changing the test schema or committing DDL.
+     * @param list<int> $expected
+     * @param list<int> $subjects
+     */
+    private function assertLegacySelection(array $expected, array $subjects): void
+    {
+        $db = DB::connection();
+        $alreadyLogging = $db->logging();
+        $db->enableQueryLog();
+        try {
+            $start = count($db->getQueryLog());
+            $this->digest->dormantPeople($this->campus->id);
+            $queries = array_slice($db->getQueryLog(), $start);
+        } finally {
+            if (!$alreadyLogging) {
+                $db->disableQueryLog();
+            }
+        }
+        $source = DB::table('StudentClass')->select(['ID', 'StudentID', 'PackageID', 'SubjectID', 'ScheduleMode', 'Rate'])
+            ->selectRaw('CASE WHEN Stop = 0 AND SubjectID IN (' . implode(',', array_fill(0, count($subjects), '?')) . ') THEN NULL ELSE Stop END AS Stop', $subjects);
+        $checked = 0;
+        foreach ($queries as $entry) {
+            if (!str_contains($entry['query'], '`StudentClass` as `sc2`')) {
+                continue;
+            }
+            $sql = str_replace('`StudentClass` as `sc`', '(' . $source->toSql() . ') as `sc`', $entry['query'], $count);
+            $this->assertSame(1, $count);
+            $rows = $db->select($sql, [...$source->getBindings(), ...$entry['bindings']]);
+            $ids = array_map(static fn ($row) => (int) ($row->ID ?? $row->id), $rows);
+            $this->assertEqualsCanonicalizing($expected, $ids);
+            $checked++;
+        }
+        $this->assertSame(2, $checked);
     }
 
     public function test_an_upcoming_lesson_on_another_course_covers_the_student_through_day_fourteen(): void
