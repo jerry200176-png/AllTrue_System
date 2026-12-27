@@ -119,6 +119,12 @@ final class ParentMessageLog
             + (Schema::hasColumn('line_parent_messages', 'reply_body') ? ['reply_body' => null] : []);
     }
 
+    /** What a parent is told on adding the campus as a friend: only while messages really are kept, '' otherwise. */
+    public function notice(int $campusId): string
+    {
+        return $this->capturing($campusId) ? "\n\n您在這裡傳的文字訊息，分校會保存 " . self::RETENTION_DAYS . ' 天，之後自動刪除。' : '';
+    }
+
     /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
     public function stillBound(LineParentMessage $message): array
     {
