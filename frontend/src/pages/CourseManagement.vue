@@ -473,7 +473,7 @@
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
                             </span>
-                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
+                            <SharedPoolRebalanceButton v-if="canRebalance(c)" :branch-id="props.branchId" :package-id="Number(c.PackageID ?? c.package_id)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"
@@ -897,6 +897,14 @@
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
       @toggle-cancelled="toggleCancelledSessions(courseManagerCourse.id)" @toggle-notes="toggleSessionNotes"
     >
+      <template #rebalance>
+        <SharedPoolRebalanceButton
+          v-if="canRebalance(courseManagerCourse)"
+          :branch-id="props.branchId"
+          :package-id="Number(courseManagerCourse.PackageID ?? courseManagerCourse.package_id)"
+          @done="reloadCoursesQuietly()"
+        />
+      </template>
       <template v-if="monthlySummaryState(courseManagerCourse)?.status === 'error'" #attendance-retry="{ focus }">
         <Button
           type="button" variant="secondary" class="tw:mt-2 tw:flex tw:h-auto tw:min-h-12 tw:w-full tw:whitespace-normal tw:rounded-full tw:py-2 tw:text-tpl-body"
@@ -4497,6 +4505,11 @@ watch(() => showLeaveModal.value, (open) => {
     leaveCascadePlanLoading.value = false;
   }
 });
+
+function canRebalance(c) {
+  return c?.package_can_rebalance === true && isPackageMember(c) && canQuickAddSession(c)
+    && ['director', 'admin', 'super_admin'].includes(props.userRole);
+}
 
 function canQuickAddSession(c) {
   if (classificationUnknown(c)) return false;

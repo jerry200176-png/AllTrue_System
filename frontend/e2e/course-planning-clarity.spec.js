@@ -469,3 +469,68 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   expect(submissions[0].duration_minutes).toBe(45);
   expect(submissions[0].auto_approve).toBe(false);
 });
+
+for (const width of [375, 1280]) {
+  test('shared pool rebalance checks the shortfall and the exact version @' + width, async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL).origin;
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const member = { ...course, PackageID: 7001, package_can_rebalance: true, package_remaining_sessions: 8,
+      status: 'active', Stop: 0, closed_reason: null, is_active_course: true, sessions_purchased: 8, sessions_used: 0, remaining_sessions: 8 };
+    const preview = { dry_run: true, preview_token: 'synthetic-confirmation', today: '2027-01-04', past_unrecorded_sessions: 0, remaining_sessions: 8, planned_after: 6,
+      shortfall_reason: '另有 2 堂不補課。', subjects: [{ subject: '數學', before: 0, after: 4, removed: [],
+      added: [6, 8, 10, 12].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 15:00–16:00') },
+    { subject: '英文', before: 8, after: 2, added: [],
+      removed: [6, 8, 10, 12, 14, 16].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 17:00–18:00') }] };
+    const writes = [];
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.install({ time: new Date('2026-08-20T20:00:00+08:00') });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'));
+    await installLocalClassSessionReads(context, origin);
+    await context.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/') && !isKnownStatefulRead(origin, 'GET', url), route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (req.method() === 'POST' && path === '/api/v1/course-packages/7001/rebalance') {
+        const body = req.postDataJSON();
+        writes.push(body);
+        if (body.dry_run === true) return route.fulfill({ json: preview });
+        if (width === 375) return route.fulfill({ status: 409, json: { code: 'pool_changed', message: '課表或堂數已變動，請重新預覽。' } });
+        return route.fulfill({ json: { ...preview, dry_run: false } });
+      }
+      if (req.method() !== 'GET') return route.abort('blockedbyclient');
+      if (path.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'director', name: 'Director', campuses: [1] } });
+      if (path.endsWith('/branches') || path.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+      const data = path.endsWith('/student-classes') ? [member] : [];
+      return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+    });
+    await installCoursePlanningRead(page, origin, {
+      branchId: 1, courseId: member.id, readWindow: () => ({ materialized: [], projected: [] }),
+    });
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=' + member.student_id + '&course_id=' + member.id);
+    await dismissOverlays(page);
+    const manager = page.getByTestId('course-manager');
+    await manager.getByRole('tab', { name: '堂次', exact: true }).click();
+    const start = manager.getByRole('button', { name: '預覽各科排課', exact: true });
+    await start.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('重排後預計上課 6 堂');
+    await expect(dialog).toContainText('另有 2 堂不補課');
+    await expect(dialog).toContainText('數學　0 → 4 堂');
+    await expect(dialog).toContainText('新增 2027-01-06 15:00–16:00');
+    await expect(dialog).toContainText('移除 2027-01-16 17:00–18:00');
+    await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(manager).toBeVisible();
+    expect(writes).toEqual([{ dry_run: true }]);
+    await start.click();
+    const confirm = dialog.getByRole('button', { name: '重排未來課程' });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(start).toBeEnabled();
+    if (width === 375) await expect(manager.getByRole('alert').filter({ hasText: '請重新預覽' })).toBeVisible();
+    expect(writes).toEqual([{ dry_run: true }, { dry_run: true }, { dry_run: false, preview_token: preview.preview_token }]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  });
+}
