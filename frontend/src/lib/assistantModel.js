@@ -40,16 +40,19 @@ const count = (text) => {
   return { days: tokens.filter((token) => token.dow || token.rel || token.slash || token.month).length, times: tokens.filter((token) => token.hour).length };
 };
 
-// Days the rules do not read as a day: 隔天 is one more; 十二月三十日 cannot be counted, so it is never left out quietly.
 const NEXT_DAY = /隔[天日]|翌日/g;
-const SPOKEN_DATE = /[一二兩三四五六七八九十廿]\s*[月號]|(?<![週周期拜])[一二三四五六七八九十]\s*日/;
+// A number the rules read as neither a day nor a time (一小時, 三堂, 十二月三十日) has no place on the button. 一下 is not a number.
+const NUMBER = /[\d一二兩三四五六七八九十廿半]/;
+const NOT_A_NUMBER = /一[下起直定些樣]/g;
 const DAY_PART = /上午|早上|中午|下午|傍晚|晚上|[今明昨]晚/;
 
 /** Does the button still say everything that was typed? It is the button's own words that count, not the fields the model filled in. */
 function saysItAll(sentence, asked, names, lessons) {
   const [typed, kept] = [count(asked), count(sentence)];
   const text = plain(asked);
-  if (SPOKEN_DATE.test(text) || (DAY_PART.test(text) && !kept.times)) return false;
+  const known = [...names.teachers, ...names.subjects].map(plain).filter(Boolean);
+  const unread = known.reduce((rest, word) => rest.replaceAll(word, ' '), takeNames(text, lessons).rest).replace(TOKEN, ' ').replace(NOT_A_NUMBER, ' ');
+  if (NUMBER.test(unread) || (DAY_PART.test(text) && !kept.times)) return false;
   if (kept.days < typed.days + (text.match(NEXT_DAY) ?? []).length || kept.times < typed.times) return false;
   const students = (words) => takeNames(plain(words), lessons).found.map(({ name }) => name);
   const [named, shown] = [students(asked), students(sentence)];
