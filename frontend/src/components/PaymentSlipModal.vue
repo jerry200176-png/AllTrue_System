@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount, onDeactivated } from 'vue';
+import { ref, computed, watch, nextTick, effectScope, onBeforeUnmount, onDeactivated } from 'vue';
 import LineBindingEntry from './LineBindingEntry.vue';
 import LinePairingDialog from './LinePairingDialog.vue';
 import { Copy, Download, FileText, Send } from '@lucide/vue';
@@ -93,10 +93,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
 import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
+import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { askConfirm } from '../composables/useConfirmDialog';
 
-const pageLifetime = usePageLifetime();
+const owner = storedPageOwner();
+let previewLifetime = { active: false };
 const props = defineProps({
   show: Boolean,
   invoiceId: { type: Number, default: null },
@@ -132,7 +134,7 @@ const canIssuePairing = computed(() => {
   return lineBound.value === false && [entry?.id, entry?.branch_id].every((n) => Number.isSafeInteger(n) && n > 0);
 });
 function openPairing() {
-  if (!pageLifetime.active || !props.show || !canIssuePairing.value || sending.value || exporting.value || pairingStudent.value) return;
+  if (!previewLifetime.active || !props.show || !canIssuePairing.value || sending.value || exporting.value || pairingStudent.value) return;
   const { line_pairing_student: entry, student_name: name, campus_name } = raw.value;
   pairingStudent.value = { id: entry.id, branch_id: entry.branch_id, name, campus_name };
 }
@@ -160,7 +162,7 @@ function giveFocusBack(event) {
 }
 
 // ─── Export (modern-screenshot, MIT) ─────────────────────────────
-async function renderBlob(options = {}) {
+async function renderBlob(options = {}, pageLifetime = previewLifetime) {
   const slip = raw.value;
   const { domToBlob } = await import('modern-screenshot');
   if (!pageLifetime.active || !slip || slip !== raw.value) throw new Error('繳費單已變更');
@@ -171,10 +173,10 @@ async function renderBlob(options = {}) {
 }
 // LINE shows a picture only up to 1MB: JPEG, and a smaller one when a long slip is still too big.
 const LINE_IMAGE_MAX_BYTES = 1000 * 1000;
-async function renderLineImage() {
+async function renderLineImage(pageLifetime) {
   await document.fonts?.ready;
   for (const scale of [2, 1.5, 1]) {
-    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
+    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale }, pageLifetime);
     if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
   }
   throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
@@ -191,14 +193,9 @@ async function warmUp() {
 // A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
 let loadSeq = 0;
 async function load() {
+  const pageLifetime = previewLifetime;
   if (!pageLifetime.active) return;
   const seq = ++loadSeq;
-  if (!props.invoiceId && !props.studentClassId) {
-    raw.value = null;
-    loading.value = exporting.value = false;
-    error.value = '找不到繳費單。';
-    return;
-  }
   loading.value = true;
   error.value = '';
   actionError.value = '';
@@ -207,6 +204,7 @@ async function load() {
   sending.value = false;
   raw.value = null;
   try {
+    if (!props.invoiceId && !props.studentClassId) throw new Error('找不到繳費單。');
     const data = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
     if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
@@ -225,7 +223,9 @@ async function load() {
   } finally {
     if (seq === loadSeq) exporting.value = false;
     // The retry button unmounts while loading; keep keyboard focus inside the dialog.
-    if (seq === loadSeq && props.show) nextTick(() => { if (seq === loadSeq) panelEl?.focus?.(); });
+    if (seq === loadSeq && props.show) nextTick(() => {
+      if (pageLifetime.active && seq === loadSeq) panelEl?.focus?.();
+    });
   }
 }
 function clearPairing() {
@@ -234,14 +234,19 @@ function clearPairing() {
 }
 onBeforeUnmount(clearPairing);
 onDeactivated(clearPairing);
-watch([() => props.show, () => props.invoiceId, () => props.studentClassId], ([visible]) => {
+watch([() => props.show, () => props.invoiceId, () => props.studentClassId], ([visible], _, onCleanup) => {
   clearPairing();
   raw.value = null;
-  if (visible) void load();
+  if (!visible || changedPageOwner(owner, storedPageOwner())) return;
+  // A new preview can belong to a different campus even while this modal stays mounted.
+  const preview = effectScope();
+  onCleanup(() => preview.stop());
+  previewLifetime = preview.run(usePageLifetime);
+  void load();
 }, { immediate: true });
 
 async function downloadPng() {
-  if (!pageLifetime.active || !docRef.value) return;
+  if (!previewLifetime.active || !docRef.value) return;
   actionError.value = '';
   exporting.value = true;
   try {
@@ -270,6 +275,7 @@ const slipTarget = (slip) => (slip.invoice_id ? { invoiceId: slip.invoice_id } :
 async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
+  const pageLifetime = previewLifetime;
   const slip = raw.value;
   if (!pageLifetime.active || !slip || sending.value || pairingStudent.value) return;
   // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
@@ -299,7 +305,7 @@ async function sendToParents() {
       showChanged(fresh);
       return;
     }
-    const image = await renderLineImage();
+    const image = await renderLineImage(pageLifetime);
     if (!pageLifetime.active) return;
     if (raw.value !== slip) return;
     const body = await sendSlipToParents(slip, image);
@@ -322,7 +328,7 @@ async function sendToParents() {
 }
 
 async function copyText() {
-  if (!pageLifetime.active) return;
+  if (!previewLifetime.active) return;
   try {
     await navigator.clipboard.writeText(slipPlainText(doc.value));
     textCopy.value = 'done';
@@ -333,7 +339,7 @@ async function copyText() {
 }
 
 async function copyToClipboard() {
-  if (!pageLifetime.active || !docRef.value) return;
+  if (!previewLifetime.active || !docRef.value) return;
   actionError.value = '';
   try {
     // Pass the promise straight in: Safari only allows clipboard writes
