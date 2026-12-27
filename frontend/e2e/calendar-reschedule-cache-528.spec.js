@@ -166,7 +166,7 @@ for (const width of [390, 1280]) {
     await box.fill('Synthetic Move 週二 請假');
     await box.press('Enter');
     await expect(assistant.getByRole('log')).toContainText('11/10（週二）找不到課');
-    await expect(assistant.getByRole('button')).toHaveText(['送出', 'Synthetic Move 下週三 請假', '課表']);
+    await expect(assistant.getByRole('button')).toHaveText(['用講的', '送出', 'Synthetic Move 下週三 請假', '課表']);
 
     await box.fill('請假');
     await box.press('Enter');
@@ -237,7 +237,8 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
   test(`6468: each example works in the demo on ${today}`, async ({ page, context }, info) => {
     await openDemoHome(page, context, today);
     const assistant = page.getByTestId('director-assistant');
-    const examples = await assistant.locator('button[type="button"]').allInnerTexts();
+    const [speak, ...examples] = await assistant.locator('button[type="button"]').allInnerTexts();
+    expect(speak.trim()).toBe('用講的'); // Chromium can listen
     expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 換老師', '找下週能排的時段']);
 
     await assistant.getByRole('button', { name: examples[0] }).click();
