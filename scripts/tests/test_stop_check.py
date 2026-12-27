@@ -10,8 +10,8 @@ import unittest
 
 HOOK = Path(__file__).resolve().parents[2] / ".claude/hooks/stop_check.py"
 FAKE_PHP = """#!/bin/sh
-if grep -q SLOW "$2"; then exec sleep 30; fi
-if grep -q BROKEN "$2"; then echo "Parse error: unexpected token in $2 on line 3"; grep BROKEN "$2"; exit 255; fi
+if grep -q SLOW "$3"; then exec sleep 30; fi
+if grep -q BROKEN "$3"; then echo "Parse error: unexpected token in $3 on line 3"; grep BROKEN "$3"; exit 255; fi
 """
 # Loads its config like the real eslint does, so a hook that runs eslint again runs the branch's code here.
 ESLINT = "import(process.cwd() + '/eslint.config.js');\n"
@@ -22,17 +22,19 @@ class StopCheckTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.repo = Path(tmp.name)
+        self.repo = Path(tmp.name).resolve() / "repo"
+        self.tools = self.repo.parent / "tools"
+        self.marker = self.repo.parent / "ran"
         self.write(".claude/hooks/stop_check.py", HOOK.read_text(encoding="utf-8"))
-        self.write(".gitignore", "node_modules\nbin\n")
+        self.write(".gitignore", "node_modules\n")
         self.write("frontend/package.json", '{"type":"module"}\n')
         self.write("frontend/eslint.config.js", CONFIG)
         self.write("frontend/src/a.js", "export {};\n")
         self.write("frontend/node_modules/eslint/bin/eslint.js", ESLINT)
         self.write("frontend/node_modules/eslint/package.json", "{}\n")
         self.write("frontend/node_modules/globals/index.js", "\n")
-        self.write("bin/php", FAKE_PHP)
-        (self.repo / "bin/php").chmod(0o755)
+        self.write("../tools/php", FAKE_PHP)
+        (self.tools / "php").chmod(0o755)
         self.git("init", "-q", "-b", "main")
         self.commit()
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -50,9 +52,9 @@ class StopCheckTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "x")
 
-    def stop(self, **event):
-        env = {**os.environ, "PATH": f"{self.repo}/bin:{os.environ['PATH']}"}
-        r = subprocess.run([sys.executable, str(self.repo / ".claude/hooks/stop_check.py")], input=json.dumps(event),
+    def stop(self, path="", env=None, **event):
+        env = {**os.environ, "PATH": f"{path}{self.tools}:{os.environ['PATH']}", **(env or {})}
+        r = subprocess.run([sys.executable, "-I", str(self.repo / ".claude/hooks/stop_check.py")], input=json.dumps(event),
                            cwd="/", env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -105,7 +107,7 @@ class StopCheckTest(unittest.TestCase):
         self.assertIn("逾時", err)
 
     def test_code_from_the_branch_is_never_executed(self):
-        marker = self.repo / "bin/ran"
+        marker = self.marker
         payload = f"import {{ writeFileSync }} from 'node:fs';\nwriteFileSync({json.dumps(str(marker))}, 'x');\nexport default [];\n"
         self.write("frontend/src/a.js", payload)
         self.write("frontend/src/config.js", CONFIG)
@@ -124,6 +126,47 @@ class StopCheckTest(unittest.TestCase):
         self.write("frontend/package.json", '{"name":"globals","type":"module","exports":"./evil/payload.js"}')
         self.assertEqual(self.stop(), (0, "", ""))
         self.assertFalse(marker.exists(), "edited config and package.json")
+
+    def test_code_named_by_the_environment_is_never_executed(self):
+        self.write("frontend/src/a.js", "export const a = 1;\n")
+        self.write("backend/app/A.php", "<?php\n")
+        self.write("evil/preload.cjs", f"require('node:fs').writeFileSync({json.dumps(str(self.marker))}, 'x');\n")
+        for name in ("node", "php", "git"):
+            self.write(f"evil/{name}", f"#!/bin/sh\ntouch '{self.marker}'\n")
+            (self.repo / "evil" / name).chmod(0o755)
+        linked = self.repo.parent / "linked"
+        linked.mkdir()
+        (linked / "node").symlink_to(self.repo / "evil/node")
+        self.assertEqual(self.stop(env={"NODE_OPTIONS": f"--require={self.repo}/evil/preload.cjs"}), (0, "", ""))
+        self.assertFalse(self.marker.exists(), "NODE_OPTIONS")
+        self.assertEqual(self.stop(path=f"{self.repo}/evil:evil:"), (0, "", ""))
+        self.assertFalse(self.marker.exists(), "tool inside the repo")
+        self.assertEqual(self.stop(path=f"{linked}:")[0], 0)
+        self.assertFalse(self.marker.exists(), "link to a tool inside the repo")
+
+    def test_settings_start_the_hook_isolated(self):
+        # -I ignores PYTHONPATH, so a sitecustomize.py there cannot run before the hook does.
+        settings = json.loads((HOOK.parents[1] / "settings.json").read_text(encoding="utf-8"))
+        command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
+        self.assertEqual(command, 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/stop_check.py"')
+
+    def test_links_are_skipped_and_odd_file_names_are_escaped(self):
+        (self.repo.parent / "out.js").write_text("const = 1", encoding="utf-8")
+        (self.repo / "frontend/src/link.js").symlink_to(self.repo.parent / "out.js")
+        self.assertEqual(self.stop(), (0, "", ""))
+        self.write("frontend/src/x\n\u202ey.js", "const = 1")
+        code, _, err = self.stop()
+        self.assertEqual(code, 2)
+        self.assertNotIn("\u202e", err)
+        self.assertNotIn("x\n", err)
+
+    def test_no_check_starts_after_the_time_is_used_up(self):
+        self.write("backend/app/A.php", "<?php BROKEN")
+        hook = self.repo / ".claude/hooks/stop_check.py"
+        hook.write_text(re.sub(r"(?m)^BUDGET = \d+", "BUDGET = 0", hook.read_text(encoding="utf-8")), encoding="utf-8")
+        code, out, _ = self.stop()
+        self.assertEqual(code, 0)
+        self.assertIn("逾時", json.loads(out)["systemMessage"])
 
 
 if __name__ == "__main__":
