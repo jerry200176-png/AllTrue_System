@@ -71,8 +71,18 @@ class BugReportService
     ];
 
     public const AWAITING_REPORTER_TIMEOUT_DAYS = 14;
-    public const RETEST_REQUEST_PATTERN = '/(?:請|麻煩您|麻煩你).{0,100}(?:確認|重試|再試|試一次)/u';
+    public const RETEST_REQUEST_PATTERN = '/(?:請|麻煩[您你])[^。！？!?；;\r\n]{0,100}(?:確認|重試|再試|試一次|重新整理|更新頁面)|(?:重新整理|更新頁面)後(?:確認|重試|再試|試一次)/u';
+    private const RETEST_OUTCOME_REFERENCE = '(?:[「『“"\'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*';
     public const AWAITING_REPORTER_QUESTION_PATTERN = '/(?<![申邀聲])(?:請(?![求款假])|麻煩).{0,60}?(?:回覆|回答|確認|提供|告訴|告知|說明|補|上傳)|[？?]/u';
+
+    public static function asksForRetest(string $reply): bool
+    {
+        // Keep ordinary requests like 「請確認已修好」 and ignore mentions of the outcome buttons.
+        $labels = implode('|', array_map(static fn (string $label): string => preg_quote($label, '/'), self::RESOLVE_REPLY_OUTCOMES));
+        $instructions = preg_replace('/' . self::RETEST_OUTCOME_REFERENCE . '(?:' . $labels . ')/u', ' ', $reply);
+
+        return $instructions !== null && preg_match(self::RETEST_REQUEST_PATTERN, $instructions) === 1;
+    }
 
     private const VALID_TRANSITIONS = [
         'new' => ['triaged', 'in_progress', 'closed'],
@@ -1136,7 +1146,7 @@ class BugReportService
             $ownReplies = !$ownResolveReply || (int) $resolveLog->changed_by !== $rawReporterId ? collect()
                 : $public->filter(static fn (BugReportComment $comment): bool => (int) $comment->author_user_id === $rawReporterId
                     && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
-                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
+                    && self::asksForRetest((string) $comment->getAttribute('body')));
             $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
             $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
             $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
@@ -1149,7 +1159,7 @@ class BugReportService
 
             $support = InappSupportCommentOrigin::ids($bug, $public);
             $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
-                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
+                    && self::asksForRetest((string) $comment->getAttribute('body')));
             if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
                 continue;
             }

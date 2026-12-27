@@ -18,6 +18,10 @@ const serviceSource = readFileSync(
   resolve(__dirname, '../../../backend/app/Services/BugReportService.php'),
   'utf8',
 );
+const retestCases = JSON.parse(readFileSync(
+  resolve(__dirname, '../../../backend/tests/Fixtures/inapp_retest_replies.json'),
+  'utf8',
+));
 
 function backendOutcomes() {
   const match = serviceSource.match(/RESOLVE_REPLY_OUTCOMES\s*=\s*\[([^\]]*)\]/);
@@ -61,6 +65,17 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(resolveReplyAddition('已回覆', undefined)).toBe('');
     expect(resolveReplyAddition(RESOLVE_REPLY_PLACEHOLDER, SERVER)).toBe('');
     expect(resolveReplyAddition(buildResolveReplyTemplate(SERVER).replace(RESOLVE_REPLY_PLACEHOLDER, '已更新'), SERVER)).toBe('');
+  });
+
+  it.each(retestCases)('previews the missing retest instruction for %s', (_name, body, asksForRetest) => {
+    const addition = resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES);
+    expect(addition).toBe(asksForRetest ? '' : '請再試一次。');
+    expect(resolveReplyAddition(body + addition, RESOLVE_REPLY_OUTCOMES)).toBe('');
+  });
+
+  it('ignores button labels supplied by the running backend even when they contain retest words', () => {
+    const labels = { confirm: '確認 (OK)', reopen: '重試？' };
+    expect(resolveReplyAddition('請按「確認 (OK)」，不行請按「重試？」。', labels)).toBe('請再試一次。');
   });
 
   it('reports which outcome a reply is missing', () => {

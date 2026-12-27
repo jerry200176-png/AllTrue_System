@@ -69,7 +69,7 @@ final class InappReportReplyGuard
         if ($resolve) {
             // Reuse the exact timeout predicate during the dry run. Button labels by themselves
             // can pass the evidence check but leave the reporter without a request to retest.
-            if (preg_match(BugReportService::RETEST_REQUEST_PATTERN, $reply) !== 1) {
+            if (!BugReportService::asksForRetest($reply)) {
                 $out[] = 'reply_missing_retest_request';
             }
             if (str_contains($reply, BugReportService::RESOLVE_REPLY_PLACEHOLDER)) {

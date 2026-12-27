@@ -41,15 +41,20 @@ export function missingResolveReplyPhrases(text, serverOutcomes) {
   return [serverOutcomes.confirm, serverOutcomes.reopen].filter((phrase) => !body.includes(phrase));
 }
 
-// Match BugReportService::RETEST_REQUEST_PATTERN, using the server's outcome labels.
-// Return only the missing text. The editor appends it on request, never sends it.
-export const RESOLVE_RETEST = /(?:請|麻煩您|麻煩你).{0,100}(?:確認|重試|再試|試一次)/u;
+// Match BugReportService::asksForRetest, using the server's outcome labels.
+export const RESOLVE_RETEST = /(?:請|麻煩[您你])[^。！？!?；;\r\n]{0,100}(?:確認|重試|再試|試一次|重新整理|更新頁面)|(?:重新整理|更新頁面)後(?:確認|重試|再試|試一次)/u;
+const RETEST_OUTCOME_REFERENCE = /(?:[「『“"'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*/u;
 
+// Return only the missing text. The editor appends it on request, never sends it.
 export function resolveReplyAddition(text, outcomes) {
   if (!validOutcomes(outcomes) || !text?.trim() || hasResolveReplyPlaceholder(text)) return '';
   const missing = missingResolveReplyPhrases(text, outcomes);
+  const labels = [outcomes.confirm, outcomes.reopen]
+    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const instructions = text.replace(new RegExp(RETEST_OUTCOME_REFERENCE.source + '(?:' + labels + ')', 'gu'), ' ');
   const parts = [];
-  if (!RESOLVE_RETEST.test(text)) parts.push('請再試一次。');
+  if (!RESOLVE_RETEST.test(instructions)) parts.push('請再試一次。');
   if (missing.includes(outcomes.confirm)) parts.push(`正常請按「${outcomes.confirm}」。`);
   if (missing.includes(outcomes.reopen)) parts.push(`仍有問題請按「${outcomes.reopen}」。`);
   return parts.join('');

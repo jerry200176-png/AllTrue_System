@@ -292,9 +292,11 @@ final class PopInappProgressReplyTest extends TestCase
     {
         $confirm = Templates::text('deployed_please_confirm');
         self::assertSame(1, preg_match(BugReportService::RETEST_REQUEST_PATTERN, $confirm));
+        self::assertTrue(BugReportService::asksForRetest($confirm));
         self::assertSame(1, preg_match(BugReportService::AWAITING_REPORTER_QUESTION_PATTERN, $confirm));
         foreach (['received', 'in_progress'] as $key) {
             self::assertSame(0, preg_match(BugReportService::RETEST_REQUEST_PATTERN, Templates::text($key)), $key);
+            self::assertFalse(BugReportService::asksForRetest(Templates::text($key)), $key);
             self::assertSame(0, preg_match(BugReportService::AWAITING_REPORTER_QUESTION_PATTERN, Templates::text($key)), $key);
         }
     }

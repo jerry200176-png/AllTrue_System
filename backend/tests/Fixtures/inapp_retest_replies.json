@@ -1,0 +1,14 @@
+[
+  ["quoted buttons alone", "修正已上線。正常請按「確認已修好」，有問題請按「問題仍存在」。", false],
+  ["unquoted buttons alone", "正常請點選確認已修好，有問題請按問題仍存在。", false],
+  ["quoted label in a different sentence", "請閱讀更新內容。選項是「確認已修好」和「問題仍存在」。", false],
+  ["refresh and confirm", "請重新整理後確認。正常請按「確認已修好」，有問題請按「問題仍存在」。", true],
+  ["documented update then click", "請您更新頁面後按「確認已修好」；若仍有問題請按「問題仍存在」並簡述。", true],
+  ["implicit request after refresh", "重新整理後再試一次。正常請按「確認已修好」，有問題請按「問題仍存在」。", true],
+  ["existing confirmation request", "已更新，請你協助確認是否恢復正常；正常請按「確認已修好」，有問題請按「問題仍存在」。", true],
+  ["explicit unquoted confirmation", "麻煩您確認已修好。正常請按「確認已修好」，有問題請按「問題仍存在」。", true],
+  ["legacy buttons with spacing", "結果正常請按「 確認已修好 」，否則按「問題仍存在」。", false],
+  ["square bracket buttons", "沒問題請按 [確認已修好]，否則按 [問題仍存在]。", false],
+  ["plain button position", "正常請點下方的確認已修好，否則點問題仍存在。", false],
+  ["explicit request before buttons", "請再試一次。沒問題請按下方的確認已修好，否則按問題仍存在。", true]
+]

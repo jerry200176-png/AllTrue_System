@@ -302,6 +302,22 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_only_replies_with_a_retest_instruction_qualify_for_resolved_timeout(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $resolvedAt = now()->subDays(15);
+        $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
+        $eligibleIds = [];
+        foreach ($cases as [$_name, $body, $asksForRetest]) {
+            $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
+            BugReportComment::query()->where('bug_report_id', $bug->id)->update(['body' => $body]);
+            if ($asksForRetest) $eligibleIds[] = $bug->id;
+        }
+
+        $this->assertEqualsCanonicalizing($eligibleIds, array_column(BugReportService::listEligibleForReporterTimeout(7), 'bug_id'));
+    }
+
     /** Text and an issue link never prove a self-attributed comment came from support. */
     public function test_self_filed_linked_wording_without_a_native_receipt_never_hides_a_real_reply(): void
     {

@@ -148,6 +148,24 @@ final class PopInappResolveAfterDeployTest extends TestCase
             (int) BugReportComment::query()->where('bug_report_id', $bug)->value('author_user_id')]);
     }
 
+    public static function retestReplies(): iterable
+    {
+        $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
+        foreach ($cases as [$name, $reply, $asksForRetest]) {
+            yield $name => [$reply, $asksForRetest];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('retestReplies')]
+    public function test_resolve_dry_run_checks_for_a_retest_instruction_beyond_the_buttons(string $reply, bool $asksForRetest): void
+    {
+        $bug = $this->bug('in_progress');
+        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $reply . ' 追蹤：' . $this->issueUrl()]));
+
+        self::assertSame($asksForRetest ? [] : ['reply_missing_retest_request'], $this->dryRunErrors($id));
+        $this->assertNothingWritten($bug, 0);
+    }
+
     public static function failingEvidence(): array
     {
         return [
@@ -677,7 +695,7 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'reply_no_retest' => $overrides['public_reply'] = '修正已上線。正常按「確認已修好」，還有狀況按「問題仍存在」。' . $this->issueUrl(),
             'reply_placeholder' => $overrides['public_reply'] = $this->reply(BugReportService::RESOLVE_REPLY_PLACEHOLDER),
             'reply_phrases' => $overrides['public_reply'] = '已修好並上線，請再試一次。追蹤：' . $this->issueUrl(),
-            'reply_no_url' => $overrides['public_reply'] = '已修好並上線。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。',
+            'reply_no_url' => $overrides['public_reply'] = '已修好並上線。請再試一次。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。',
             'reply_phone' => $overrides['public_reply'] = $this->reply('有問題請打 0912-345-678。'),
             'reply_fullwidth_phone' => $overrides['public_reply'] = $this->reply('有問題請打 ０９１２３４５６７８。'),
             'reply_link' => $overrides['public_reply'] = $this->reply('說明在 https://example.com/x 。'),
