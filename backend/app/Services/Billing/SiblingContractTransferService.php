@@ -88,11 +88,14 @@ final class SiblingContractTransferService
         Student::query()->whereIn('id', [$sourceStudentId, (int) $in['target_student_id']])->orderBy('id')->lockForUpdate()->get(['id']);
         $source = StudentClass::query()->where('ID', $courseId)->lockForUpdate()->first() ?? abort(404);
         // The stored key is scoped to the source contract: the same client key on two contracts can never collide.
-        $key = hash('sha256', $courseId . '|' . $in['idempotency_key']);
+        // A picked subject / teacher is part of the key, as requested: the same request replays even if the new contract is
+        // edited later, and a different pick is never answered with the old transfer (it stops at already_done below).
+        $pick = [(int) ($in['target_subject_id'] ?? 0), (int) ($in['target_teacher_id'] ?? 0)];
+        $key = hash('sha256', $courseId . '|' . $in['idempotency_key'] . ($pick === [0, 0] ? '' : '|pick:' . implode(',', $pick)));
 
         $prior = SiblingContractTransfer::query()->where('idempotency_key', $key)->first();
         if ($prior) {
-            if ((int) $prior->target_student_id !== (int) $in['target_student_id'] || $this->asksForAnotherCourse($prior, $in)) {
+            if ((int) $prior->target_student_id !== (int) $in['target_student_id']) {
                 $this->refuse('sibling_transfer_key_reused', '這個送出代碼已用在另一筆轉讓，請重新整理後再試。', 409);
             }
 
@@ -202,16 +205,6 @@ final class SiblingContractTransferService
             'subject_id' => $subjectId, 'subject_name' => FrontendSubjectIdResolver::resolveName($subjectId, ''),
             'teacher_id' => $teacherId, 'teacher_name' => (string) (DB::table('User')->where('id', $teacherId)->value('Name') ?? ''),
         ];
-    }
-
-    /** A retry that names a different subject / teacher is not the same transfer: never answer it with the old one. */
-    private function asksForAnotherCourse(SiblingContractTransfer $prior, array $in): bool
-    {
-        $subjectId = (int) ($in['target_subject_id'] ?? 0);
-        $teacherId = (int) ($in['target_teacher_id'] ?? 0);
-        $made = $subjectId || $teacherId ? StudentClass::query()->where('ID', $prior->target_student_class_id)->first() : null;
-
-        return $made && (($subjectId && $subjectId !== (int) $made->SubjectID) || ($teacherId && $teacherId !== (int) $made->TeacherID));
     }
 
     private function hasFamilyLink(StudentClass $source, Student $target): bool

@@ -273,10 +273,19 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame($kept->only($same), $moved->only($same));
         $this->assertSame((int) $kept->SubjectID, (int) $src->fresh()->SubjectID); // the source keeps its own subject
 
-        // Same key: the same request replays; naming another subject is refused instead of answered with the old transfer.
-        $this->transfer($token, $src, $sibling, $pick)->assertOk()->assertJsonPath('replayed', true);
-        $this->transfer($token, $src, $sibling, ['target_subject_id' => (int) $src->SubjectID] + $pick)
-            ->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_key_reused');
+        $audit = json_decode((string) DB::table('security_audit_events')->where('event_type', 'student_class.sibling_transfer')->latest('id')->value('metadata'), true);
+        $this->assertSame([(int) $src->SubjectID, $this->mathId(), (int) $src->TeacherID, $teacher],
+            [$audit['subject_before'], $audit['subject_after'], $audit['teacher_before'], $audit['teacher_after']]);
+
+        // The same request replays even after the new contract was edited; any other pick is refused, also one matching the edit.
+        $other = $this->makeTeacher();
+        $moved->forceFill(['SubjectID' => (int) $src->SubjectID, 'TeacherID' => $other])->save();
+        $this->transfer($token, $src, $sibling, $pick)->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('transfer.target_course_id', (int) $moved->ID);
+        $edited = ['target_subject_id' => (int) $src->SubjectID, 'target_teacher_id' => $other];
+        foreach ([$edited, ['target_subject_id' => null], ['target_subject_id' => null, 'target_teacher_id' => null]] as $change) {
+            $this->transfer($token, $src, $sibling, $change + $pick)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+        }
+        $this->assertSame(1, StudentClass::where('StudentID', $sibling->id)->count());
     }
 
     public function test_refuses_a_subject_or_teacher_that_is_not_of_the_campus(): void
