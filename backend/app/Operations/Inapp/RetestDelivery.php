@@ -73,6 +73,9 @@ final class RetestDelivery
             || ($m['author_id'] ?? null) !== (int) $comment->getAttribute('author_user_id')
             || ($m['created'] ?? null) !== $comment->getRawOriginal('created_at')
             || ($m['body_sha256'] ?? null) !== hash('sha256', (string) $comment->getAttribute('body'))) return null;
+        // Detail shows public replies in ID order. A reveal above the last displayed reply cannot supersede it.
+        if ($m['through_id'] > $comment->getKey() && $bug->comments()->where('is_internal_note', false)
+            ->where('id', '>', $comment->getKey())->exists()) return null;
         if (!InappRetestReply::usesLegacyFormat((string) $comment->getAttribute('body'))) return $at;
         $checked = self::verifiedAt($bug, $comment, $resolve);
 
