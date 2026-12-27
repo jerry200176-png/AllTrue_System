@@ -4918,7 +4918,7 @@ watch(showModal, (visible) => {
   submitError.value = '';
 }, { flush: 'sync' });
 
-// #6726: one dictation box per opened form, student and lesson. ClassSessionID is left out: it can arrive late for the same lesson.
+// Issue 6726: one dictation box per opened form, student and lesson. ClassSessionID is left out: it can arrive late for the same lesson.
 const dictationKey = computed(() => [contextEpoch.value, form.StudentID, form.SessionDate, form.Subject, form.TeacherID].join('|'));
 // Another student was picked: drop the waiting draft save, and saveDraft() no longer writes to the first student's draft.
 watch(() => String(form.StudentID || ''), () => {
