@@ -132,6 +132,17 @@ final class LearningRecordFeedbackScope
             SQL, [now()]);
     }
 
+    /**
+     * The optimizer may visit the current and original contracts in either order.
+     * In the caller's transaction take the common student first, then recheck all
+     * owners under the same lock mode. Never upgrade a shared lock on a write path.
+     */
+    public static function lockStudent(int $studentId, int $campusId, bool $forUpdate = true): bool
+    {
+        return DB::table('Student')->where('id', $studentId)->where('CampusID', $campusId)
+            ->lock($forUpdate)->first(['id']) !== null;
+    }
+
     public static function current(LearningRecordFeedback $feedback): Builder
     {
         return self::eligible()

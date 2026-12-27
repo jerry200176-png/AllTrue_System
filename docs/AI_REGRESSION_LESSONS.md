@@ -627,6 +627,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - 家長端若先回 `pending/approved/voided` 狀態錯誤，再檢查 `StudentID` 歸屬，攻擊者可用猜測 ID 從 `403/409` 差異推測別人評量狀態。
 - **正確順序**：解析 session → 找 record context → `StudentID === session.StudentID` → 才判斷 `Status/VoidedAt`。
+- **家長回饋併發（#6707）**  同一登入可能先被排隊。測試要用不同登入同時讀寫改掛過的同一堂課。驗權後先按學生及分校鎖定同一列，再以相同鎖型核對當前及原始合約，避免兩次聯表查詢反向取鎖。
 - **家長回饋與轉堂（#6707）**：`reassign-contract` 寫入 `class_session_reassignments`，`transfer-sessions` 由 `ClassSessionObserver` 寫入 `schedule_audit_logs`。回歸須涵蓋改掛後轉堂、建立留言、再轉堂，用同堂同校的前後合約核對留言當時的歸屬，不能只比最後一次改掛或同生同科。
 - **測試必補**：同一個外部 token 對「別人的 pending record」也必須回 `403`，不可回 `409`。（PR #51，2026-04-25）
 

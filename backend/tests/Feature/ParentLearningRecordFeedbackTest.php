@@ -278,6 +278,44 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public function test_different_logins_lock_the_student_before_either_course_on_moved_feedback(): void
+    {
+        [$s, $url, $parent, $director] = $this->moveFixture();
+        $other = $this->bearer($this->parentToken($s['student_id']));
+        $id = $this->putJson($url, ['content' => '舊課留言'], $parent)->assertOk()->json('feedback.id');
+        $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract", [
+            'new_student_class_id' => $this->course($s['student_id'], $s['teacher_id']), 'reason' => '同生同科續約',
+        ], $director)->assertOk();
+        // #6707: different sessions do not serialize on the parent token. Whichever
+        // contract the optimizer starts with, every locking join needs the same owner first.
+        $locks = [];
+        DB::listen(static function ($event) use (&$locks) {
+            if (preg_match('/(for update|lock in share mode)$/i', $event->sql)
+                && preg_match('/from `(?:Student|LearningRecord)`/i', $event->sql)) {
+                $locks[] = [$event->sql, $event->bindings];
+            }
+        });
+        foreach ([
+            fn () => $this->getJson($url, $other),
+            fn () => $this->postJson($url.'/reply', ['content' => '追問'], $parent),
+            fn () => $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '答覆'], $director),
+        ] as $action) {
+            $locks = [];
+            $action()->assertOk();
+            $this->assertNotEmpty($locks);
+            foreach ($locks as $i => [$sql, $bindings]) {
+                if ($i % 2 === 0) {
+                    $this->assertStringContainsString('from `Student` where', $sql);
+                    $this->assertSame([$s['student_id'], $s['campus_id']], array_map('intval', $bindings));
+                } else {
+                    $this->assertStringContainsString('join `StudentClass`', $sql);
+                    $this->assertSame(str_ends_with($locks[$i - 1][0], 'for update'), str_ends_with($sql, 'for update'));
+                }
+            }
+            $this->assertSame(0, count($locks) % 2);
+        }
+    }
+
     public function test_feedback_follows_successive_audited_contract_reassignments(): void
     {
         [$record, $url, $parent, $director] = $this->moveFixture();

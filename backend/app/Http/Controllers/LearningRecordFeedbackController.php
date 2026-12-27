@@ -608,8 +608,9 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => 'Only approved records can receive feedback'], 409);
         }
 
-        // Authorize first, then verify the same ownership in one locking read.
-        // Shared locks during authorization can deadlock when upgraded.
+        if (!LearningRecordFeedbackScope::lockStudent($ctx['student_id'], $ctx['campus_id'])) {
+            return $this->feedbackConflict();
+        }
         $current = LearningRecordFeedbackScope::eligible()
             ->where('lr.id', $record->getKey())
             ->where('sc.StudentID', $ctx['student_id'])
@@ -655,10 +656,13 @@ class LearningRecordFeedbackController extends Controller
     {
         // Freeze only the ID and expected owners in the query bindings.
         $current = LearningRecordFeedbackScope::current($feedback);
-        DB::afterCommit(static function () use ($current, $notify) {
+        $studentId = (int) $feedback->student_id;
+        $campusId = (int) $feedback->campus_id;
+        DB::afterCommit(static function () use ($current, $notify, $studentId, $campusId) {
             try {
                 // Only database work under this lock. The notifier defers LINE until this transaction commits.
-                DB::transaction(static function () use ($current, $notify) {
+                DB::transaction(static function () use ($current, $notify, $studentId, $campusId) {
+                    if (!LearningRecordFeedbackScope::lockStudent($studentId, $campusId, false)) return;
                     $row = $current->sharedLock()->first(['lf.*']);
                     if ($row) {
                         $notify((new LearningRecordFeedback())->newFromBuilder((array) $row));
@@ -691,6 +695,9 @@ class LearningRecordFeedbackController extends Controller
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $current->whereIn('st.CampusID', $campusIds);
+        }
+        if (!LearningRecordFeedbackScope::lockStudent((int) $feedback->student_id, (int) $feedback->campus_id)) {
+            return $this->feedbackConflict();
         }
         $row = $current->lockForUpdate()->first(['lf.*']);
 
