@@ -33,7 +33,7 @@ final class BillingDataQuality
 
     /**
      * @return array{as_of: string, rules: list<array{key: string, label: string}>,
-     *   campuses: list<array{campus_id: int, campus_name: string, counts: array<string, int>}>, totals: array<string, int>}
+     *   campuses: list<array{campus_id: int, campus_name: string, counts: array<string, int>}>, totals: array<string, int>, unknown_campus_count: int}
      */
     public function run(): array
     {
@@ -44,12 +44,13 @@ final class BillingDataQuality
                 $counts[(int) $row->campus_id][$key] = (int) $row->c;
             }
         }
-        // Founder 2026-12-27: a campus that is switched off, or a test campus, is not on the scoreboard or in the totals.
-        $off = DB::table('Campus')->where('active', 0)->orWhere('is_test', 1)->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $counts = array_diff_key($counts, array_flip($off));
-        $names = DB::table('Campus')->whereNotIn('id', $off)->pluck('name', 'id');
+        // Founder 2026-12-27: only a campus that exists, is switched on and is not a test campus is on the scoreboard and
+        // in the totals. A student whose campus id has no Campus row is counted apart, to be checked.
+        $known = DB::table('Campus')->get(['id', 'name', 'active', 'is_test'])->keyBy('id');
+        $names = $known->filter(fn ($campus) => (bool) $campus->active && ! $campus->is_test)->map(fn ($campus) => (string) $campus->name)->all();
+        $unknown = array_sum(array_map('array_sum', array_diff_key($counts, $known->all())));
         // Every campus in use has a row: a zero is a verified zero, not a missing campus.
-        $counts += array_fill_keys($names->keys()->map(fn ($id) => (int) $id)->all(), []);
+        $counts = array_intersect_key($counts, $names) + array_fill_keys(array_keys($names), []);
         ksort($counts);
         $campuses = [];
         $totals = $zero;
@@ -58,7 +59,7 @@ final class BillingDataQuality
             foreach ($row as $key => $count) {
                 $totals[$key] += $count;
             }
-            $campuses[] = ['campus_id' => $campusId, 'campus_name' => (string) ($names[$campusId] ?? ''), 'counts' => array_replace($zero, $row)];
+            $campuses[] = ['campus_id' => $campusId, 'campus_name' => $names[$campusId], 'counts' => array_replace($zero, $row)];
         }
 
         return [
@@ -66,6 +67,8 @@ final class BillingDataQuality
             'rules' => array_map(fn (string $key, string $label) => ['key' => $key, 'label' => $label], array_keys(self::RULES), self::RULES),
             'campuses' => $campuses,
             'totals' => $totals,
+            // Problems found, not distinct records: one record can match two rules, as in the columns.
+            'unknown_campus_count' => $unknown,
         ];
     }
 

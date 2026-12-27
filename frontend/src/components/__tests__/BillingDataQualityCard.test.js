@@ -39,6 +39,19 @@ describe('帳務資料品質', () => {
     );
   });
 
+  it('says in one line how many problems have no campus, only when there are some', async () => {
+    const mountWith = async (unknown_campus_count) => {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, unknown_campus_count } }) })));
+      const w = mount(BillingDataQualityCard, { props: { token: 't' } });
+      await flushPromises();
+      return w;
+    };
+    const w = await mountWith(4);
+    expect(w.get('[data-testid="bdq-unknown"]').text()).toBe('另有 4 項問題找不到所屬分校，需要確認，沒有算進下表。');
+    expect(w.findAll('[data-testid^="bdq-campus-"]')).toHaveLength(2);
+    expect((await mountWith(0)).find('[data-testid="bdq-unknown"]').exists()).toBe(false);
+  });
+
   it('says so when the request fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ message: 'Forbidden' }) })));
     const w = mount(BillingDataQualityCard, { props: { token: 't' } });

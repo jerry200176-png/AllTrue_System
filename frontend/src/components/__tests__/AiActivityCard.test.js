@@ -26,13 +26,18 @@ describe('AI 做了什麼', () => {
     expect(ops[0].findAll('td').map((td) => td.text())).toEqual(['2026-11-17 09:00', 'billing.period_rekey', 'executed', '1']);
   });
 
-  it('shows counted reasons and actions using only the known labels', async () => {
-    const reads = { ...REPORT.reads, failure_counts: { access_denied: 2, service_error: 1, unknown: 0, unrecognized: 99 } };
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, reads } }) })));
+  const mountWith = async (reads) => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, reads: { ...REPORT.reads, ...reads } } }) })));
     const w = mount(AiActivityCard, { props: { token: 't' } });
     await flushPromises();
-    // unrecognized has no known reason, so it is the system's: never hidden as the AI's own mistake.
-    expect(w.get('[data-testid="aia-reads"]').text()).toBe('共記錄 3 次讀取，系統失敗 100 次；AI 自己問錯 0 次；權限或憑證擋下 2 次。');
+    return w;
+  };
+  const line = w => w.get('[data-testid="aia-reads"]').text();
+
+  it('shows counted reasons and actions using only the known labels', async () => {
+    const w = await mountWith({ total: 9, refused: 4, failure_counts: { access_denied: 2, service_error: 1, unknown: 0, unrecognized: 1 } });
+    // A category this page does not know has no known cause: not the system's, not the AI's.
+    expect(line(w)).toBe('共記錄 9 次讀取，其中 4 次未成功：系統失敗 1 次、原因不明 1 次、權限或憑證擋下 2 次。');
     expect(w.get('details').element.open).toBe(false);
     expect(w.get('summary').text()).toBe('查看原因');
     expect(w.get('[aria-label="未成功的原因"]').findAll('li').map((li) => li.text())).toEqual([
@@ -41,12 +46,34 @@ describe('AI 做了什麼', () => {
     ]);
   });
 
-  it('tells the AI\'s own wrong questions apart from the system failing', async () => {
-    const reads = { ...REPORT.reads, total: 16411, failure_counts: { invalid_request: 141, not_found: 119, credential: 22 } };
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, reads } }) })));
-    const w = mount(AiActivityCard, { props: { token: 't' } });
-    await flushPromises();
-    expect(w.get('[data-testid="aia-reads"]').text()).toBe('共記錄 16411 次讀取，系統失敗 0 次；AI 自己問錯 260 次；權限或憑證擋下 22 次。');
+  it('gives every backend category its own part, and the parts add up to the failed total', async () => {
+    const failure_counts = { service_error: 1, rate_limited: 2, unknown: 4, invalid_request: 8, not_found: 16, access_denied: 32, credential: 64 };
+    const w = await mountWith({ total: 200, refused: 127, failure_counts });
+    expect(line(w)).toBe('共記錄 200 次讀取，其中 127 次未成功：系統失敗 1 次、查太頻繁被擋 2 次、原因不明 4 次、AI 自己問錯 24 次、權限或憑證擋下 96 次。');
+    const [total, failed, ...parts] = line(w).match(/\d+/g).map(Number);
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(failed);
+    expect(failed).toBeLessThanOrEqual(total);
+  });
+
+  it('never counts rate limiting or an unknown cause as the system failing', async () => {
+    expect(line(await mountWith({ refused: 1, failure_counts: { rate_limited: 1 } }))).toBe('共記錄 3 次讀取，其中 1 次未成功：查太頻繁被擋 1 次。');
+    expect(line(await mountWith({ refused: 1, failure_counts: { unknown: 1 } }))).toBe('共記錄 3 次讀取，其中 1 次未成功：原因不明 1 次。');
+  });
+
+  it('leaves out the parts that are zero', async () => {
+    expect(line(await mountWith({ total: 16411, refused: 282, failure_counts: { invalid_request: 141, not_found: 119, credential: 22 } })))
+      .toBe('共記錄 16411 次讀取，其中 282 次未成功：AI 自己問錯 260 次、權限或憑證擋下 22 次。');
+    expect(line(await mountWith({ refused: 0, failure_counts: {} }))).toBe('共記錄 3 次讀取，其中 0 次未成功。');
+  });
+
+  it('prints no impossible numbers when the data does not add up', async () => {
+    for (const failure_counts of [{ service_error: 1, unrecognized: 99 }, { service_error: 3, unknown: -2 }, { service_error: '1' }, {}]) {
+      const w = await mountWith({ refused: 1, failure_counts });
+      expect(line(w)).toBe('共記錄 3 次讀取，其中 1 次未成功。');
+      expect(w.find('details').exists()).toBe(false);
+    }
+    // More failures than reads: not even the failed total is printed.
+    expect(line(await mountWith({ refused: 100, failure_counts: { service_error: 100 } }))).toBe('共記錄 3 次讀取。');
   });
 
   it('says there were none, and shows a failed request', async () => {

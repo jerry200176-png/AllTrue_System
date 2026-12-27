@@ -7,6 +7,7 @@
     <p v-if="loading" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="status">載入中…</p>
     <p v-else-if="error" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="alert" data-testid="bdq-error">{{ error }}</p>
     <div v-else-if="report" class="tw:mt-3 tw:overflow-x-auto">
+      <p v-if="report.unknown_campus_count > 0" class="tw:mt-0 tw:mb-3 tw:text-tpl-body" data-testid="bdq-unknown">另有 {{ report.unknown_campus_count }} 項問題找不到所屬分校，需要確認，沒有算進下表。</p>
       <Table>
         <TableCaption class="tw:sr-only">各分校帳務資料品質筆數</TableCaption>
         <TableHeader>

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\Campus;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Payment;
@@ -95,6 +96,38 @@ final class BillingDataQualityTest extends TestCase
         $body = (string) json_encode($data, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('品質學生', $body);
         $this->assertStringNotContainsString('8800', $body);
+    }
+
+    /** Only a campus that exists, is on and is not a test campus is in use; an id with no Campus row is counted apart. */
+    public function test_a_campus_id_with_no_campus_row_is_out_of_the_totals_and_counted_apart(): void
+    {
+        $inUse = Campus::factory()->create(['active' => 1])->id;
+        $off = Campus::factory()->create(['active' => 0])->id;
+        $test = Campus::factory()->create(['active' => 1, 'is_test' => true])->id;
+        $missing = 9999;
+        $this->assertFalse(DB::table('Campus')->where('id', $missing)->exists());
+        $zero = ['TotalAmount' => 0, 'Status' => 'paid', 'IssueDate' => '2026-11-01'];
+        foreach ([$inUse, $off, $test, $missing] as $campusId) {
+            $this->bill($this->course($campusId), $zero);
+        }
+        $token = $this->token('S');
+        $read = fn (): array => $this->withToken($token)->getJson('/api/v1/admin/billing-data-quality')->assertOk()->json('data');
+
+        $data = $read();
+        $ids = array_column($data['campuses'], 'campus_id');
+        $this->assertContains($inUse, $ids);
+        $this->assertSame([], array_values(array_intersect([$off, $test, $missing], $ids)));
+        $this->assertSame(1, $data['totals']['zero_paid_bill']);
+        $this->assertSame(1, $data['unknown_campus_count']);
+
+        // A second problem shape adds to the same number; the totals stay as they were.
+        $this->bill($this->course($missing), ['TotalAmount' => 6000, 'Status' => 'unpaid', 'IssueDate' => '2026-08-01']);
+        $again = $read();
+        $this->assertSame(2, $again['unknown_campus_count']);
+        $this->assertSame($data['totals'], $again['totals']);
+
+        DB::table('Student')->where('CampusID', $missing)->update(['CampusID' => $off]);
+        $this->assertSame(0, $read()['unknown_campus_count']);
     }
 
     /** 2026-11-17 census rules: broken links and to-dos nobody picked up; the healthy twin of each is left out. */

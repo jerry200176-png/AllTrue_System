@@ -65,19 +65,27 @@ const reasons = [
   ['service_error', '服務讀取失敗', '若持續發生，請回報發生時間。'],
   ['unknown', '其他或原因未記錄', '現有紀錄無法判定原因。'],
 ];
-// Founder 2026-12-27 (「AI 讀取那麼多失敗」): most were the AI asking for something that is not there, not the system
-// failing. The first line says which is which; anything without a known reason counts as the system's.
-const GROUP = { invalid_request: 'asked_wrong', not_found: 'asked_wrong', access_denied: 'blocked', credential: 'blocked' };
-const failed = computed(() => {
-  const sums = { system: 0, asked_wrong: 0, blocked: 0 };
-  for (const [key, count] of Object.entries(report.value?.reads?.failure_counts || {})) sums[GROUP[key] || 'system'] += Number(count) || 0;
-  return sums;
+// Founder 2026-12-27 (「AI 讀取那麼多失敗」): the first line says whose problem each failure was. Only service_error (5xx)
+// is the system's; a category this page does not know is 原因不明, never guessed to be the system or the AI.
+const PARTS = ['系統失敗', '查太頻繁被擋', '原因不明', 'AI 自己問錯', '權限或憑證擋下'];
+const PART_OF = { service_error: 0, rate_limited: 1, invalid_request: 3, not_found: 3, access_denied: 4, credential: 4 };
+// The counts are shown only when they add up to the failed total and that total fits in the reads.
+const counts = computed(() => {
+  const { total, refused, failure_counts: byReason } = report.value?.reads || {};
+  const values = Object.values(byReason || {});
+  const sound = refused <= total && values.every(n => Number.isInteger(n) && n >= 0) && values.reduce((a, b) => a + b, 0) === refused;
+  return sound ? byReason || {} : {};
 });
-const readsLine = computed(() => `共記錄 ${report.value.reads.total} 次讀取，` + (report.value.reads.failure_counts
-  ? `系統失敗 ${failed.value.system} 次；AI 自己問錯 ${failed.value.asked_wrong} 次；權限或憑證擋下 ${failed.value.blocked} 次。`
-  : `其中 ${report.value.reads.refused} 次未成功。`));
+const readsLine = computed(() => {
+  const { total, refused } = report.value.reads;
+  if (!(refused <= total)) return `共記錄 ${total} 次讀取。`;
+  const sums = PARTS.map(() => 0);
+  for (const [key, count] of Object.entries(counts.value)) sums[PART_OF[key] ?? 2] += count;
+  const parts = PARTS.map((label, i) => `${label} ${sums[i]} 次`).filter((_, i) => sums[i] > 0);
+  return `共記錄 ${total} 次讀取，其中 ${refused} 次未成功${parts.length ? `：${parts.join('、')}` : ''}。`;
+});
 const failureReasons = computed(() => reasons
-  .map(([key, label, action]) => ({ key, label, action, count: report.value?.reads?.failure_counts?.[key] || 0 }))
+  .map(([key, label, action]) => ({ key, label, action, count: counts.value[key] || 0 }))
   .filter(({ count }) => count > 0));
 
 onMounted(async () => {
