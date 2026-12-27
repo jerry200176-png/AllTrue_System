@@ -173,4 +173,25 @@ describe('assistantModel (#6468)', () => {
     const change = asked.includes('陳大文');
     expect(propose(asked, { intent: change ? 'substitute' : 'leave', student: 0, teacher: change ? 0 : null, date: '2026-12-30' })).toBe('');
   });
+
+  // The button asks about what the director asked for, whatever the model says (12/28 review of 5a065ee4d).
+  const WRONG = ['leave', 'leave-list', 'reschedule', 'substitute', 'add-lesson', 'attendance', 'calendar', 'tuition-collect'];
+  it.each([
+    ['王小明下週三要休息', ['leave'], '王小明 12/30 請假'],
+    ['王小明下週三要補課', ['add-lesson'], '王小明 12/30 找時段'],
+    ['王小明下週三要加課', ['add-lesson'], '王小明 12/30 找時段'],
+    ['王小明下週三生病要補課', ['add-lesson'], '王小明 12/30 找時段'],
+    ['王小明下週三找人頂一下', ['substitute'], '王小明 12/30 換老師'],
+    ['王小明下週三感冒', ['leave'], '王小明 12/30 請假'],
+  ])('offers only what was asked for: %s', (asked, right, sentence) => {
+    for (const intent of WRONG) {
+      expect(propose(asked, { intent, student: 0, date: '2026-12-30' })).toBe(right.includes(intent) ? sentence : '');
+    }
+  });
+
+  it.each(['王小明下週三休息改補課', '王小明下週三要休息，找人頂一下', '王小明下週三有事', '王小明下週三麻煩陳大文'])(
+    'offers nothing when the words ask for two things or none: %s', (asked) => {
+      const teacher = asked.includes('陳大文') ? 0 : null;
+      for (const intent of WRONG) expect(propose(asked, { intent, student: 0, teacher, date: '2026-12-30' })).toBe('');
+    });
 });

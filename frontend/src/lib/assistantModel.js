@@ -1,6 +1,6 @@
 import { addDays } from './calendarDateUtils.js';
 import { SUBJECTS, getSubjectLabel } from './constants.js';
-import { TOKEN, hm, letters, mentionsLesson, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
+import { TOKEN, hm, letters, mondayOf, parseScheduleSentence, plain, readDay, readTime, takeNames } from './scheduleSentence.js';
 
 /**
  * #6468: the second reading. When the rules cannot read a sentence, the server may ask a model (docs/REF_ASSISTANT_MODEL.md),
@@ -60,9 +60,22 @@ const SPARE = new RegExp([
 const PUNCTUATION = /[\s,。、.!?;:|\u0001]/g;
 const allSpare = (text) => !text.replace(WHEN, '|').replace(SPARE, '|').replace(PUNCTUATION, '');
 
+// What the words ask for. The button may only ask about that: 「要補課」 never becomes 「請假」.
+const NEW_HAND = /代課|頂|換\s*老師|(?:[換改][成給由為]?|交給)\s*\u0001/g;
+const REQUESTS = { move: /挪|移|搬|延|提前|調課|改|換/, leave: /請假|休息/, add: /補|加課|找時段/ };
+const REASON = /不舒服|身體欠佳|來不了|生病|感冒|發燒/; // why someone stays away: a leave only when nothing else is asked
+const ASKS = { leave: 'leave', 'leave-list': 'leave', reschedule: 'move', substitute: 'substitute', 'add-lesson': 'add' };
+
+function requests(text) {
+  const rest = text.replace(NEW_HAND, GAP);
+  const found = Object.keys(REQUESTS).filter((name) => REQUESTS[name].test(rest));
+  if (rest !== text) found.push('substitute');
+  return !found.length && REASON.test(text) ? ['leave'] : found;
+}
+
 /**
  * What the director's own words say, read by the rules alone: { student, teacher, subject, date, time, newDate, newTime },
- * '' for what was not said. null when any of it has no single meaning. The model's answer is not looked at here.
+ * '' for what was not said, and what they ask for. null when any of it has no single meaning. The model's answer is not looked at here.
  */
 function readWords(asked, names, lessons, today) {
   const list = (words) => words.map((studentName) => ({ studentName }));
@@ -101,6 +114,7 @@ function readWords(asked, names, lessons, today) {
   return {
     student: students.found[0]?.name ?? '', teacher: teachers.found[0]?.name ?? '', subject: subjects.found[0]?.name ?? '',
     date, time, newDate, newTime, newTeacher: NEW_TEACHER.test(text) && text.split(TEACHER).length === 2,
+    requests: requests(text),
   };
 }
 
@@ -119,8 +133,9 @@ function rolesAreClear(intent, said, sentence, lessons, today) {
 }
 
 /**
- * The answer as one sentence for the rules, or ''. The model only chooses what kind of request it is, which the button asks
- * about; every name, day and time on the button is read from the director's words, and the answer has to say exactly the same.
+ * The answer as one sentence for the rules, or ''. The kind of request, every name, day and time on the button are read from
+ * the director's words, and the answer has to say exactly the same. Words that ask for two things, or for none, give no button
+ * that would touch a lesson.
  */
 export function proposedSentence(asked, result, names, lessons, today) {
   const { intent } = result;
@@ -132,8 +147,7 @@ export function proposedSentence(asked, result, names, lessons, today) {
   };
   const holds = HOLDS[intent] ?? [];
   if (Object.entries(answer).some(([part, value]) => letters(value) !== letters(said[part]) || (said[part] && !holds.includes(part)))) return '';
-  const { leave, move } = mentionsLesson(asked);
-  if ((leave && !['leave', 'leave-list'].includes(intent)) || (move && !['reschedule', 'substitute'].includes(intent))) return '';
+  if (said.requests.length ? said.requests.length > 1 || said.requests[0] !== ASKS[intent] : HOLDS[intent]) return '';
 
   const { student, teacher, subject, date, time, newDate, newTime } = said;
   const lesson = join(student, day(date), time);
