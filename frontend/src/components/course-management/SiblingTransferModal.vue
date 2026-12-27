@@ -29,7 +29,7 @@
       <label class="form-label" for="sib-reason">原因（必填）</label>
       <textarea id="sib-reason" v-model.trim="form.reason" class="form-input" rows="2" maxlength="100" :disabled="busy" />
 
-      <div v-if="plan" class="preview" role="status" data-testid="sibling-preview">
+      <div v-if="plan" ref="previewRef" class="preview" role="status" tabindex="-1" data-testid="sibling-preview">
         <div>剩餘 {{ plan.remaining_sessions }} 堂，這次轉 <strong>{{ plan.moved_sessions }}</strong> 堂</div>
         <div>這份合約已繳 ${{ plan.paid_amount }}，轉給手足 <strong>${{ plan.amount }}</strong>，這份合約保留 ${{ plan.source_keeps_amount }}</div>
         <div v-if="plan.subject_name || plan.teacher_name" data-testid="sibling-preview-lesson">手足的新合約：<strong>{{ [plan.subject_name, plan.teacher_name].filter(Boolean).join('／') }}</strong></div>
@@ -80,6 +80,7 @@ const busy = ref(false);
 const students = ref([]);
 const loadingStudents = ref(false);
 const panelRef = ref(null);
+const previewRef = ref(null);
 let opener = null;
 // One key per opening of the dialog: a double click or a retry after a lost response replays the same transfer.
 let idempotencyKey = '';
@@ -117,8 +118,8 @@ async function loadStudents() {
 watch(() => props.show, async (v) => {
   dropPreview();
   if (!v) {
-    // Give focus back to whatever opened the dialog (the ⋯ menu or the drawer), unless it is gone.
-    if (opener?.isConnected) opener.focus();
+    const active = document.activeElement;
+    if (opener?.isConnected && (active === document.body || panelRef.value?.contains(active))) opener.focus();
     opener = null;
     return;
   }
@@ -128,7 +129,9 @@ watch(() => props.show, async (v) => {
   error.value = '';
   idempotencyKey = newKey();
   await nextTick();
-  panelRef.value?.querySelector('#sib-target')?.focus();
+  if (busy.value) {
+    if (document.activeElement === opener || document.activeElement === document.body) panelRef.value?.focus();
+  } else panelRef.value?.querySelector('#sib-target')?.focus();
   loadStudents();
 });
 const onKeydown = (e) => {
@@ -158,6 +161,11 @@ async function run(previewOnly) {
   busy.value = true;
   error.value = '';
   const seq = previewSeq;
+  const panel = panelRef.value;
+  const active = document.activeElement;
+  const parkFocus = active === document.body || panel?.contains(active);
+  // Park focus inside the dialog before Vue renders the disabled controls.
+  if (parkFocus) panel?.focus({ preventScroll: true });
   try {
     const res = await authedFetch(`/api/v1/student-classes/${props.courseId}/sibling-transfer`, {
       method: 'POST',
@@ -197,6 +205,9 @@ async function run(previewOnly) {
     error.value = '連線失敗，請稍後再試。';
   } finally {
     busy.value = false;
+    await nextTick();
+    // Move from the parked focus only while this preview still owns it.
+    if (parkFocus && previewOnly && seq === previewSeq && document.activeElement === panel) previewRef.value?.focus();
   }
 }
 </script>
