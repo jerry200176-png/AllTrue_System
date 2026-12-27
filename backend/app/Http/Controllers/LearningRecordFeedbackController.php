@@ -608,8 +608,8 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => 'Only approved records can receive feedback'], 409);
         }
 
-        // Authorize the caller before reporting any ownership conflict. Read the
-        // same row that we checked, including on an idempotent parent retry.
+        // Authorize first, then verify the same ownership in one locking read.
+        // Shared locks during authorization can deadlock when upgraded.
         $current = LearningRecordFeedbackScope::eligible()
             ->where('lr.id', $record->getKey())
             ->where('sc.StudentID', $ctx['student_id'])
@@ -633,12 +633,12 @@ class LearningRecordFeedbackController extends Controller
 
     private function recordContext(LearningRecord $record): ?array
     {
-        $class = StudentClass::query()->whereKey($record->StudentClassID)->sharedLock()->first();
+        $class = StudentClass::query()->find($record->StudentClassID);
         if (!$class) return null;
         $studentId = (int) $class->StudentID;
         $snapshot = (int) $record->StudentID;
         if ($studentId <= 0 || ($snapshot !== 0 && $snapshot !== $studentId)) return null;
-        $student = Student::query()->whereKey($studentId)->sharedLock()->first();
+        $student = Student::query()->find($studentId);
         if (!$student) return null;
 
         return [

@@ -68,6 +68,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $b = $this->record(['campus' => $campusB]);
         $this->submit($a, '同分校');
         $this->submit($b, '跨分校');
+        $this->assertSame(1, \App\Services\LearningRecordFeedbackScope::unreadForDirector($campusA->id));
 
         $teacherRes = $this->getJson('/api/v1/learning-record-feedbacks', $this->bearer($this->staffToken($a['teacher'], [$campusA->id])));
         $teacherRes->assertOk();
@@ -244,30 +245,55 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    private function moveFixture(): array
+    {
+        Http::fake();
+        $this->freezeTime();
+        $s = $this->record();
+        $parent = $this->bearer($this->parentToken($s['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
+        return [$s, $this->parentUrl($s), $parent, $director];
+    }
+
+    private function assertThreadAccessible(array $s, int $id, array $parent, array $director): void
+    {
+        $url = $this->parentUrl($s);
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
+        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '追問']);
+        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
+        $teacher = $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']]));
+        $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '回覆'], $teacher)->assertOk();
+    }
+
+    private function assertRejectedChanges(\Illuminate\Database\Query\Builder $row, array $changes, callable $denied): void
+    {
+        foreach ($changes as $column => $wrong) {
+            $original = $row->value($column);
+            $row->update([$column => $wrong]);
+            $denied();
+            $row->update([$column => $original]);
+        }
+    }
+
     public function test_feedback_follows_successive_audited_contract_reassignments(): void
     {
-        $record = $this->record();
-        $parent = $this->bearer($this->parentToken($record['student_id']));
-        $director = $this->bearer($this->staffToken($this->user('A'), [$record['campus_id']]));
-        $url = $this->parentUrl($record);
+        [$record, $url, $parent, $director] = $this->moveFixture();
         $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
         $this->postJson($url.'/reply', ['content' => '原追問'], $parent)->assertOk();
 
         for ($moves = 0; $moves <= 2; $moves++) {
             $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
                 ->assertJsonPath('feedback.content', '原留言')->assertJsonPath('feedback.replies.0.content', '原追問');
-            $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
-            $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
-                ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
-
+            $this->assertThreadAccessible($record, $id, $parent, $director);
             if ($moves < 2) {
                 $target = $this->course($record['student_id'], $record['teacher_id']);
                 $this->postJson("/api/v1/class-sessions/{$record['session_id']}/reassign-contract",
                     ['new_student_class_id' => $target, 'reason' => '同生同科續約'], $director)->assertOk();
             }
         }
-        $this->postJson($url.'/reply', ['content' => '改掛後追問'], $parent)->assertOk();
-        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '改掛後追問']);
 
         // A campus transfer after a legitimate move still closes the thread to both campuses.
         $newCampus = CampusFactory::new()->create();
@@ -282,12 +308,9 @@ class ParentLearningRecordFeedbackTest extends TestCase
 
     public function test_substitutes_feedback_follows_the_lesson_only_to_the_assessment_authors_contract(): void
     {
-        $record = $this->record();
+        [$record, $url, $parent, $director] = $this->moveFixture();
         $contractTeacher = $this->user('T');
         DB::table('StudentClass')->where('ID', $record['course_id'])->update(['TeacherID' => $contractTeacher->id]);
-        $parent = $this->bearer($this->parentToken($record['student_id']));
-        $director = $this->bearer($this->staffToken($this->user('A'), [$record['campus_id']]));
-        $url = $this->parentUrl($record);
         $id = $this->putJson($url, ['content' => '請代課老師指導'], $parent)->assertOk()->json('feedback.id');
         $move = "/api/v1/class-sessions/{$record['session_id']}/reassign-contract";
 
@@ -311,29 +334,19 @@ class ParentLearningRecordFeedbackTest extends TestCase
 
     public static function lessonMoves(): array
     {
-        return [['transfer'], ['split'], ['cutover'], ['entitlement'], ['change-default-teacher'], ['shared-subject']];
+        return [['split'], ['cutover'], ['entitlement'], ['change-default-teacher'], ['shared-subject']];
     }
 
     // #6707: each of these moves keeps the same approved assessment and teacher.
     #[\PHPUnit\Framework\Attributes\DataProvider('lessonMoves')]
     public function test_feedback_stays_with_the_taught_lesson(string $move): void
     {
-        Http::fake();
-        $s = $this->record();
-        $parent = $this->bearer($this->parentToken($s['student_id']));
-        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
-        $teacher = $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']]));
-        $url = $this->parentUrl($s);
+        [$s, $url, $parent, $director] = $this->moveFixture();
         $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
         $target = $this->course($s['student_id'], $s['teacher_id']);
         DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
             ->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
-        if ($move === 'transfer') {
-            $this->postJson("/api/v1/student-classes/{$s['course_id']}/transfer-sessions", [
-                'session_ids' => [$s['session_id']], 'target_student_class_id' => $target,
-            ], $director)->assertOk();
-            $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $s['session_id']]);
-        } elseif ($move === 'entitlement') {
+        if ($move === 'entitlement') {
             app(\App\Services\SessionEntitlementTransferService::class)->transfer(
                 $s['course_id'], $target, $s['session_id'], '續約轉移', 'feedback-test');
         } elseif (in_array($move, ['split', 'cutover'], true)) {
@@ -366,12 +379,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
             }
         }
 
-        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
-        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
-        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
-            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
-        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
-        $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '回覆'], $teacher)->assertOk();
+        $this->assertThreadAccessible($s, $id, $parent, $director);
         $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
         if ($move === 'shared-subject') {
             DB::table('course_packages')->where('id', $package)->update(['campus_id' => CampusFactory::new()->create()->id]);
@@ -381,44 +389,31 @@ class ParentLearningRecordFeedbackTest extends TestCase
 
     public static function mixedMoves(): array
     {
-        return [['FRT'], ['FTR'], ['FRTR'], ['FTRTR'], ['FRC'], ['FCR'], ['FRCR'],
-            ['RTFT'], ['RCFT'], ['RCFTT'], ['RTCFT'], ['RCTFT'], ['RTFCT'], ['RTFC'], ['RTFTC']];
+        return [['FT'], ['FRT'], ['FTR'], ['FRTR'], ['FTRTR'], ['FRC'], ['FCR'], ['FRCR'],
+            ['RTFT'], ['RCFT'], ['RCFTT'], ['RTCFT'], ['RCTFT'], ['RTFCT'], ['RTFC'], ['RTFTC'],
+            ['FCT'], ['FTC'], ['RSFS'], ['RCFC'], ['WTFT'], ['RCCFCCT'], ['FCCC'], ['FTCCCT']];
     }
 
-    // #6707: F = feedback, R = reassignment, T = session transfer, C = subject cutover.
+    // #6707: F = feedback, R = reassignment, T = session transfer, C/S = different/same subject cutover, W = HQ move.
     #[\PHPUnit\Framework\Attributes\DataProvider('mixedMoves')]
     public function test_feedback_follows_mixed_moves_of_the_same_lesson(string $sequence): void
     {
-        Http::fake();
-        $this->freezeTime();
-        $s = $this->record();
-        $parent = $this->bearer($this->parentToken($s['student_id']));
-        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
-        $url = $this->parentUrl($s);
-        [$id, $replacement] = $this->submitAcrossMoves($s, $sequence, $parent, $director);
+        [$s, $url, $parent, $director] = $this->moveFixture();
+        [$id, $replacements] = $this->submitAcrossMoves($s, $sequence, $parent, $director);
+        $this->assertThreadAccessible($s, $id, $parent, $director);
 
-        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
-        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
-        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
-        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
-            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
-        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '追問']);
-
-        if ($replacement !== null) {
+        if ($sequence === 'FT') {
+            $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $s['session_id']]);
+            $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
+        }
+        foreach ($replacements as $replacement) {
             $member = DB::table('course_contract_group_members')->where('student_class_id', $replacement);
-            $invalid = ['effective_from' => now()->addDay(), 'unlinked_at' => now()];
-            if ($sequence[0] === 'R') $invalid += ['created_at' => now()->addDay(), 'sequence' => 0];
-            foreach ($invalid as $column => $wrong) {
-                $original = $member->value($column);
-                $member->update([$column => $wrong]);
-                $this->getJson($url, $parent)->assertStatus(409);
-                $member->update([$column => $original]);
-            }
-        } elseif (substr_count($sequence, 'R') === 2) {
-            $count = $this->assertQueryCountAtMost(1, function () use ($s) {
-                $this->assertSame(1, \App\Services\LearningRecordFeedbackScope::unreadForDirector($s['campus_id']));
-            });
-            $this->assertSame(1, $count);
+            $invalid = ['effective_from' => now()->addDay(), 'unlinked_at' => now(), 'created_at' => now()->addDay(), 'sequence' => 0];
+            $this->assertRejectedChanges($member, $invalid, fn () => $this->getJson($url, $parent)->assertStatus(409));
+        }
+        if (substr_count($sequence, 'R') === 2) {
+            $count = fn () => \App\Services\LearningRecordFeedbackScope::unreadForDirector($s['campus_id']);
+            $this->assertSame(1, $this->assertQueryCountAtMost(1, fn () => $this->assertSame(1, $count())));
             $first = DB::table('class_session_reassignments')->where('class_session_id', $s['session_id'])->orderBy('id')->first();
             if ($sequence === 'FTRTR') {
                 // Timestamps can arrive out of order. A later timestamp cannot hide a conflicting step.
@@ -435,7 +430,6 @@ class ParentLearningRecordFeedbackTest extends TestCase
     private function submitAcrossMoves(array $s, string $sequence, array $parent, array $director): array
     {
         $path = [$s['course_id']];
-        $replacement = null;
         foreach (str_split($sequence) as $move) {
             if ($sequence !== 'FRTR') $this->travel(2)->seconds();
             if ($move === 'F') {
@@ -445,20 +439,29 @@ class ParentLearningRecordFeedbackTest extends TestCase
             $source = end($path);
             $course = DB::table('StudentClass')->where('ID', $source);
             $course->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
-            if ($move === 'C') {
+            if ($move === 'C' || $move === 'S') {
+                $math = \App\Services\FrontendSubjectIdResolver::resolve('Math');
+                $subject = $move === 'S' ? null : ($course->value('SubjectID') === $math ? 'English' : 'Math');
                 $source = $this->postJson("/api/v1/student-classes/{$source}/split-contract", [
-                    'subject' => 'Math', 'teacher_id' => $s['teacher_id'], 'reason' => '跨科轉課',
+                    'subject' => $subject, 'teacher_id' => $s['teacher_id'], 'reason' => '拆約轉課',
                     'start_date' => now()->subDay()->toDateString(),
                 ], $director)->assertCreated()->json('new_course.id');
-                $replacement = $source;
+                $replacements[] = $source;
                 $path[] = $source;
-                $this->assertNotEquals($course->value('SubjectID'), DB::table('StudentClass')->where('ID', $source)->value('SubjectID'));
+                $this->assertSame($move === 'S', $course->value('SubjectID') === DB::table('StudentClass')->where('ID', $source)->value('SubjectID'));
                 continue;
             }
             $target = $this->course($s['student_id'], $s['teacher_id']);
             DB::table('StudentClass')->where('ID', $target)
                 ->update(['ScheduleMode' => 'count', 'SubjectID' => $course->value('SubjectID')]);
-            if ($move === 'R') {
+            if ($move === 'W') {
+                $course->update(['Stop' => 1, 'closed_reason' => 'waived']);
+                $hq = $this->bearer($this->staffToken($this->user('S'), []));
+                $url = "/api/v1/admin/lessons/{$s['session_id']}/move-from-waived";
+                $data = ['basis' => 'founder_ruling', 'basis_note' => '總部確認搬課', 'new_student_class_id' => $target];
+                $token = $this->postJson($url, $data, $hq)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
+                $this->postJson($url, $data + ['dry_run' => false, 'preview_token' => $token], $hq)->assertOk();
+            } elseif ($move === 'R') {
                 $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
                     ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
             } else {
@@ -467,19 +470,13 @@ class ParentLearningRecordFeedbackTest extends TestCase
             }
             $path[] = $target;
         }
-        return [$id, $replacement, $path];
+        return [$id, $replacements ?? [], $path];
     }
 
     // #6707: A → B (reassignment), B → C (transfer), feedback at C, C → D → E (transfers).
     public function test_feedback_created_between_transfers_after_reassignment_requires_the_actual_lesson_moves(): void
     {
-        Http::fake();
-        $this->freezeTime();
-        $s = $this->record();
-        $parent = $this->bearer($this->parentToken($s['student_id']));
-        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
-        $teacher = $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']]));
-        $url = $this->parentUrl($s);
+        [$s, $url, $parent, $director] = $this->moveFixture();
         [$id, , [, $b, $c, $d, $e]] = $this->submitAcrossMoves($s, 'RTFTT', $parent, $director);
         $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $c]);
         $this->assertDatabaseHas('ClassSession', ['id' => $s['session_id'], 'StudentClassID' => $e]);
@@ -491,12 +488,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
             json_decode($row->old_data)->StudentClassID, json_decode($row->new_data)->StudentClassID,
         ])->all());
 
-        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
-        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
-        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
-        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
-            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
-        $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '回覆'], $teacher)->assertOk();
+        $this->assertThreadAccessible($s, $id, $parent, $director);
 
         // Neither another same-student/same-subject contract nor a move for another lesson proves this path.
         $unrelated = $this->course($s['student_id'], $s['teacher_id']);
@@ -511,22 +503,16 @@ class ParentLearningRecordFeedbackTest extends TestCase
         foreach ($moves as $move) {
             $row = DB::table('schedule_audit_logs')->where('id', $move->id);
             $wrongCourse = json_encode(['StudentClassID' => $unrelated]);
-            foreach (['session_id' => $other['session_id'], 'branch_id' => $other['campus_id'],
+            $this->assertRejectedChanges($row, [
+                'session_id' => $other['session_id'], 'branch_id' => $other['campus_id'],
                 'old_data' => $wrongCourse, 'new_data' => $wrongCourse,
-                'created_at' => $move === $moves->first() ? now() : now()->subMinute()] as $column => $wrong) {
-                $row->update([$column => $wrong]);
-                $this->getJson($url, $parent)->assertStatus(409);
-                $row->update([$column => $move->$column]);
-            }
+                'created_at' => $move === $moves->first() ? now() : now()->subMinute(),
+            ], fn () => $this->getJson($url, $parent)->assertStatus(409));
         }
         foreach ([$b, $d] as $intermediate) {
-            $prior = DB::table('StudentClass')->where('ID', $intermediate);
-            foreach (['StudentID' => $other['student_id'], 'teaching_campus_id' => $other['campus_id'], 'SubjectID' => 2] as $column => $wrong) {
-                $original = $prior->value($column);
-                $prior->update([$column => $wrong]);
-                $this->getJson($url, $parent)->assertStatus(409);
-                $prior->update([$column => $original]);
-            }
+            $this->assertRejectedChanges(DB::table('StudentClass')->where('ID', $intermediate), [
+                'StudentID' => $other['student_id'], 'teaching_campus_id' => $other['campus_id'], 'SubjectID' => 2,
+            ], fn () => $this->getJson($url, $parent)->assertStatus(409));
         }
         // Within a single timestamp the two ordered snapshots still bracket the feedback contract.
         DB::table('schedule_audit_logs')->where('session_id', $s['session_id'])->update(['created_at' => $feedback->value('created_at')]);
@@ -572,16 +558,8 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $denied();
         $feedback->update(['class_session_id' => $record['session_id']]);
         $source = DB::table('StudentClass')->where('ID', $record['course_id']);
-        $conflicts = function () use ($source, $other, $denied) {
-            foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2,
-                'teaching_campus_id' => $other['campus_id']] as $column => $different) {
-                $original = $source->value($column);
-                $source->update([$column => $different]);
-                $denied();
-                $source->update([$column => $original]);
-            }
-        };
-        $conflicts();
+        $conflicts = ['StudentID' => $other['student_id'], 'SubjectID' => 2, 'teaching_campus_id' => $other['campus_id']];
+        $this->assertRejectedChanges($source, $conflicts, $denied);
 
         $move = DB::table('class_session_reassignments')->where('id', $audit);
         $move->update(['class_session_id' => $record['session_id'], 'created_at' => now()->subDay()]);
@@ -591,7 +569,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $this->getJson($url, $parent)->assertOk();
         $move->update(['old_student_class_id' => $record['course_id'], 'new_student_class_id' => $target, 'created_at' => now()]);
         $this->getJson($url, $parent)->assertOk();
-        $conflicts();
+        $this->assertRejectedChanges($source, $conflicts, $denied);
         $assessment->update(['TeacherID' => $other['teacher_id']]);
         $denied();
         $assessment->update(['TeacherID' => $record['teacher_id']]);
@@ -606,13 +584,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         ]);
         $this->getJson($url, $parent)->assertOk();
         foreach ([$intermediate, $gap] as $courseId) {
-            $course = DB::table('StudentClass')->where('ID', $courseId);
-            foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2, 'teaching_campus_id' => $other['campus_id']] as $key => $wrong) {
-                $original = $course->value($key);
-                $course->update([$key => $wrong]);
-                $denied();
-                $course->update([$key => $original]);
-            }
+            $this->assertRejectedChanges(DB::table('StudentClass')->where('ID', $courseId), $conflicts, $denied);
         }
         DB::table('class_session_reassignments')->where('id', $nextMove)->update(['old_student_class_id' => $intermediate]);
         $this->getJson($url, $parent)->assertOk();
