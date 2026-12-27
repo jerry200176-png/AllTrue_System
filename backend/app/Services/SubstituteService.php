@@ -815,6 +815,8 @@ class SubstituteService
                 'substitution_revision' => (string) \Illuminate\Support\Str::uuid(),
                 'substituted_at' => now()->toISOString(),
                 'substitution_context' => $payload['substitution_context'] ?? null,
+                // The notification API serializes Payload. Use opaque values of the same length even for empty slots.
+                'original_slot_context' => $payload['original_slot_context'] ?? bin2hex(random_bytes(32)),
             ];
 
             // FR-010 / 冪等：同一堂次若已有未撤銷的 substitute 通知，更新 Title/Body/Payload 以反映最新狀態。
@@ -880,6 +882,10 @@ class SubstituteService
         // The row belongs to the lesson, but a void and its deadline belong to only one assignment.
         $payload = $notification->getAttribute('Payload');
         $merged = is_array($payload) ? $payload : [];
+        // A second substitution must not adopt a trial booked while the original teacher was free.
+        if (!$notification->ResolvedAt && ($merged['original_slot_context'] ?? null) !== $payloadData['original_slot_context']) {
+            $payloadData['original_slot_context'] = bin2hex(random_bytes(32));
+        }
         unset($merged['voided'], $merged['voided_by'], $merged['voided_at_ms']);
         foreach ($payloadData as $k => $v) {
             $merged[$k] = $v;

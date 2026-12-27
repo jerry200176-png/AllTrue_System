@@ -5,11 +5,13 @@ updates:
       - director
     importance: digest
     title: 復原代課前先核對課表
-    summary: 按「復原」時，系統會重新確認老師和時段。若已有其他安排，會保留目前課表。
+    summary: 按「復原」時，系統會重新確認老師和時段。若有新增的衝突，會保留目前課表。
     items:
       - category: fixed
         text: 同日先調時間再代課，復原代課會保留調整後的時段。原先沒指定老師時，復原後仍為未指派。
       - category: fixed
-        text: 同一門課一天有兩堂，復原只會處理當次代課。若原時段已有人使用，請重新整理課表再選擇時段。
+        text: 同一門課一天有兩堂，復原只會處理當次代課。若原時段已被其他課程占用，請重新整理課表再選擇時段。
+      - category: fixed
+        text: 一對一課原本就有一位試聽生時，只換老師再按「復原」，試聽生仍可跟原老師上課。
     source_refs:
       - "changelog:2026-12-27:substitute-undo-guard"

@@ -88,8 +88,31 @@ final class SubstituteUndoGuard
         return true;
     }
 
+    /** A trial can join an existing one-on-one, but a new one-on-one cannot join a trial. */
+    public function originalTrial(StudentClass $course, ClassSession $lesson): ?string
+    {
+        if ($course->ClassType !== 'one_on_one' || (int) $course->TeacherID <= 0) return null;
+        $teacher = (int) $course->TeacherID;
+        $date = Carbon::parse($lesson->SessionDate)->toDateString();
+        $start = substr((string) $lesson->StartTime, 0, 5);
+        $end = substr((string) $lesson->EndTime, 0, 5);
+        if (Carbon::parse($date.' '.$end)->lte(now())) return null;
+        $site = $course->teachingCampusId();
+        $entries = $this->guard->buildTeacherDateOccupancyEntries($teacher, $site, $date,
+            excludeStudentId: (int) $course->StudentID, lock: true);
+        $overlaps = array_values(array_filter($entries, static fn ($row) => $row['start_time'] < $end && $row['end_time'] > $start));
+        if (count($overlaps) !== 1 || $overlaps[0]['class_type'] !== 'trial' || (int) $overlaps[0]['student_id'] <= 0) {
+            return null;
+        }
+
+        // Bind the exact occupants and slot without putting another student's details in the notification.
+        $slot = json_encode([(int) $lesson->id, $teacher, $site, $date, $start, $end, $overlaps[0]], JSON_THROW_ON_ERROR);
+
+        return hash_hmac('sha256', $slot, (string) config('app.key'));
+    }
+
     /** @param array{date:string,start:string,end:string}|null $restore */
-    public function available(StudentClass $course, ClassSession $lesson, ?array $restore): bool
+    public function available(StudentClass $course, ClassSession $lesson, ?array $restore, ?string $originalTrial): bool
     {
         $student = (int) $course->StudentID;
         $teacher = (int) $course->TeacherID;
@@ -105,11 +128,17 @@ final class SubstituteUndoGuard
         $site = $course->teachingCampusId();
         if ($site <= 0) return false;
 
-        return !$this->guard->validateScheduleOccurrence([
+        $conflicts = $this->guard->validateScheduleOccurrence([
             'teacher_id' => $teacher, 'class_type' => (string) ($course->ClassType ?: 'one_on_one'),
             'trial_target_class_type' => $course->trial_target_class_type, 'room_id' => $course->room_id ?: null,
             'branch_id' => $site, 'schedule_date' => $slot['date'],
             'start_time' => $slot['start'], 'end_time' => $slot['end'], 'exclude_student_id' => $student,
         ], true, allowUnassignedRoom: $restore !== null);
+        if (!$conflicts) return true;
+
+        // Only an unchanged trial can explain this one conflict. Room and cross-campus checks still apply.
+        return $restore === null && $originalTrial !== null && count($conflicts) === 1
+            && $conflicts[0]['type'] === 'teacher_capacity'
+            && $originalTrial === $this->originalTrial($course, $lesson);
     }
 }

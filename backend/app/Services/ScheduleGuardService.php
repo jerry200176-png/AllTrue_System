@@ -2499,7 +2499,9 @@ class ScheduleGuardService
                 'room_id' => $row->room_id ? (int) $row->room_id : null,
                 'start_time' => $start,
                 'end_time' => $end,
-            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + (($row->ClassType ?? '') === 'trial' ? ['trial_target_class_type' => $row->trial_target_class_type ?? null] : []);
+            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + (($row->ClassType ?? '') === 'trial' ? [
+                'session_id' => (int) $row->session_id, 'trial_target_class_type' => $row->trial_target_class_type ?? null,
+            ] : []);
             $existingKeys[$courseId . '|' . $start . '|' . $end] = true;
             if ($courseId > 0) {
                 $classSessionCourseIds[$courseId] = true;
@@ -2603,7 +2605,7 @@ class ScheduleGuardService
                 ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
                 ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
                 ->select([$lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
-                    'cs.StartTime', 'cs.EndTime', 'sc.StudentID', 'sc.ClassType', 'sc.room_id', 'sc.trial_target_class_type'])
+                    'cs.id as session_id', 'cs.StartTime', 'cs.EndTime', 'sc.StudentID', 'sc.ClassType', 'sc.room_id', 'sc.trial_target_class_type'])
                 ->when($lock, fn ($q) => $q->lockForUpdate())->get());
         }
         return $sessions;

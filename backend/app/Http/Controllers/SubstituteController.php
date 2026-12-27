@@ -376,7 +376,7 @@ class SubstituteController extends Controller
                     || !$guard->matches($course, $locked, $payload, $campusId, $expected !== null)) {
                     throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
                 }
-                if (!$guard->available($course, $locked, $restore)) {
+                if (!$guard->available($course, $locked, $restore, $payload['original_slot_context'] ?? null)) {
                     throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
                         'code' => 'schedule_conflict', 'message' => '原時段已有其他安排，未復原。請重新整理課表再選擇可用時段。',
                     ], 409));
