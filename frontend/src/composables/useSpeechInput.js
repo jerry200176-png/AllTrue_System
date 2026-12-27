@@ -1,11 +1,15 @@
 import { getCurrentInstance, onBeforeUnmount, onDeactivated, ref } from 'vue';
+import { createOnDeviceRecognition, findOnDeviceRecognition } from '../lib/onDeviceSpeech.js';
 
 /**
  * Speech to text by the browser itself (#6726, #6468). `onText` hears each finished piece of what was said.
- * Our code neither keeps nor sends any sound. `cancel` stops and drops words that are not finished yet.
+ * Our code neither keeps nor sends any sound, and `supported` turns true only once the browser confirms that it can
+ * listen on this device (see onDeviceSpeech). `cancel` stops and drops words that are not finished yet.
  */
 export function useSpeechInput(onText) {
-  const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  let Recognition = null;
+  const supported = ref(false);
+  findOnDeviceRecognition().then((found) => { Recognition = found; supported.value = Boolean(found); });
   const listening = ref(false);
   let current = null; // a stopped one may still answer or end after the next one has started
 
@@ -24,10 +28,7 @@ export function useSpeechInput(onText) {
       return;
     }
     cancel();
-    const mine = new Recognition();
-    mine.lang = 'zh-TW';
-    mine.continuous = true;
-    mine.interimResults = false;
+    const mine = createOnDeviceRecognition(Recognition);
     mine.onresult = (event) => {
       if (mine !== current) return;
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -51,5 +52,5 @@ export function useSpeechInput(onText) {
     onDeactivated(cancel); // a kept-alive page is left without being unmounted
   }
 
-  return { supported: Boolean(Recognition), listening, toggle, cancel };
+  return { supported, listening, toggle, cancel };
 }

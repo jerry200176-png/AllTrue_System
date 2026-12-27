@@ -78,12 +78,15 @@ describe('DirectorAssistant (#6468)', () => {
 
   it('puts spoken words in the box, and only the director sends them', async () => {
     const made = [];
-    vi.stubGlobal('SpeechRecognition', class {
+    const OnDevice = class {
+      static available = async () => 'available';
       constructor() { made.push(this); }
       start() {}
       stop() {}
       abort() { this.aborted = true; }
-    });
+    };
+    OnDevice.prototype.processLocally = false;
+    vi.stubGlobal('SpeechRecognition', OnDevice);
     const say = (words) => made.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: words }], { isFinal: true })] });
     await open();
     const speak = view.get('[data-testid="director-assistant-speak"]');

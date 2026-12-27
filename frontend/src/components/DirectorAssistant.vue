@@ -5,7 +5,7 @@
       <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem] tw:shadow-tpl-tile"><MessageCircle :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
       主任助理
     </h2>
-    <form class="tw:flex tw:min-w-0 tw:gap-2" :class="{ 'tw:flex-wrap tw:sm:flex-nowrap': speech.supported }" @submit.prevent="send(text)">
+    <form class="tw:flex tw:min-w-0 tw:gap-2" :class="{ 'tw:flex-wrap tw:sm:flex-nowrap': supported }" @submit.prevent="send(text)">
       <Input
         v-model="text"
         type="text"
@@ -15,10 +15,10 @@
         autocomplete="off"
         enterkeyhint="send"
       />
-      <Button v-if="speech.supported" type="button" :variant="listening ? 'default' : 'outline'" class="tw:h-14 tw:flex-1 tw:rounded-2xl tw:px-5 tw:text-tpl-body tw:font-bold tw:sm:flex-none" :aria-pressed="listening" :disabled="busy" data-testid="director-assistant-speak" @click="speech.toggle">
+      <Button v-if="supported" type="button" :variant="listening ? 'default' : 'outline'" class="tw:h-14 tw:flex-1 tw:rounded-2xl tw:px-5 tw:text-tpl-body tw:font-bold tw:sm:flex-none" :aria-pressed="listening" :disabled="busy" data-testid="director-assistant-speak" @click="speech.toggle">
         <component :is="listening ? Square : Mic" :size="20" :stroke-width="1.5" aria-hidden="true" />{{ listening ? '正在聽' : '用講的' }}
       </Button>
-      <Button type="submit" :class="{ 'tw:flex-1 tw:sm:flex-none': speech.supported }" class="tw:h-14 tw:rounded-2xl tw:px-5 tw:text-tpl-body tw:font-bold" :disabled="busy">送出</Button>
+      <Button type="submit" :class="{ 'tw:flex-1 tw:sm:flex-none': supported }" class="tw:h-14 tw:rounded-2xl tw:px-5 tw:text-tpl-body tw:font-bold" :disabled="busy">送出</Button>
     </form>
     <div v-if="!answers.length" class="tw:flex tw:flex-wrap tw:gap-2">
       <Button v-for="example in ASSISTANT_EXAMPLES" :key="example" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal tw:text-tpl-body" @click="send(example)">{{ example }}</Button>
@@ -67,7 +67,7 @@ const busy = ref(false);
 const answers = ref([]); // newest first, right under the box
 // Spoken words go into the box like typed ones; only the director sends them.
 const speech = useSpeechInput((words) => { text.value = `${text.value} ${words}`.trim(); });
-const { listening } = speech;
+const { listening, supported } = speech;
 
 // Names and answers belong to one campus and one account.
 let visit = 0;
