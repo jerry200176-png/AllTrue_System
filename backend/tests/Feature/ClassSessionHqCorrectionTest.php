@@ -19,6 +19,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -320,9 +321,21 @@ final class ClassSessionHqCorrectionTest extends TestCase
         }
     }
 
-    public function test_only_group_debit_can_be_reversed_against_the_signed_standalone_duplicate_and_restored(): void
+    public static function matchingGroupSubjects(): iterable
+    {
+        yield 'both inherit' => [null, null];
+        yield 'both override' => [2, 2];
+        yield 'keep inherits' => [null, 1];
+        yield 'drop inherits' => [1, null];
+    }
+
+    #[DataProvider('matchingGroupSubjects')]
+    public function test_only_group_debit_can_be_reversed_against_the_signed_standalone_duplicate_and_restored(?int $keepSubject, ?int $dropSubject): void
     {
         $body = $this->groupPair();
+        DB::table('ClassSession')->where('id', $this->duplicate->id)->update(['SubjectID' => $keepSubject]);
+        DB::table('ClassSession')->where('id', $this->kept->id)->update(['SubjectID' => $dropSubject]);
+        DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['SubjectID' => $keepSubject ?? 1]);
         $original = $this->database();
         $money = $this->money();
         $preview = $this->keepOne($body)->assertOk()->assertJsonPath('eligible', true)
@@ -344,6 +357,31 @@ final class ClassSessionHqCorrectionTest extends TestCase
         $this->assertSame(1, $this->planUsed());
         $this->assertSame($money, $this->money());
         $this->assertSame(3, DB::table('package_session_ledger')->where('package_id', $this->plan->id)->count());
+    }
+
+    public static function differingGroupSubjects(): iterable
+    {
+        yield 'both override' => [1, 2];
+        yield 'keep inherits' => [null, 2];
+        yield 'drop inherits' => [2, null];
+    }
+
+    #[DataProvider('differingGroupSubjects')]
+    public function test_group_pair_rechecks_lesson_subject_overrides_before_confirming(?int $keepSubject, ?int $dropSubject): void
+    {
+        $pair = $this->groupPair();
+        $token = $this->keepOne($pair)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
+        DB::table('ClassSession')->where('id', $this->duplicate->id)->update(['SubjectID' => $keepSubject]);
+        DB::table('ClassSession')->where('id', $this->kept->id)->update(['SubjectID' => $dropSubject]);
+        DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['SubjectID' => $keepSubject ?? 1]);
+        $before = $this->database();
+
+        $preview = $this->keepOne($pair)->assertOk()->assertJsonPath('eligible', false);
+        $this->assertSame('unsupported_group_package_debit', $this->refusal($preview));
+        $this->keepOne($pair + ['dry_run' => false, 'preview_token' => $token])->assertStatus(422)
+            ->assertJsonPath('eligible', false)->assertJsonPath('refusals.0.code', 'unsupported_group_package_debit');
+        $this->assertSame($before, $this->database());
+        $this->assertSame(1, DB::table('package_session_ledger')->where('package_id', $this->plan->id)->count());
     }
 
     public function test_group_debit_must_not_move_to_another_member_during_keep_or_undo(): void

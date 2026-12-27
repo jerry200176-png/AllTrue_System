@@ -166,6 +166,12 @@ final class ClassSessionHqGroupPair
         $contracts = DB::table('StudentClass')->whereIn('ID', [$a->StudentClassID, $b->StudentClassID])
             ->orderBy('ID')->sharedLock()->get(['ID', 'StudentID', 'SubjectID', 'TeacherID', 'ClassType', 'Paid', 'PackageID',
                 'SessionDuration', 'teaching_campus_id', 'Stop', 'closed_reason', 'ScheduleMode']);
+        $keepSubject = (int) ($a->SubjectID ?? $contracts->firstWhere('ID', $a->StudentClassID)?->SubjectID);
+        $dropSubject = (int) ($b->SubjectID ?? $contracts->firstWhere('ID', $b->StudentClassID)?->SubjectID);
+        if ($keepSubject < 1 || $keepSubject !== $dropSubject) {
+            return null;
+        }
+
         $version = hash('sha256', json_encode([$members, $contracts, $nets, $plan->total_sessions, $pair], JSON_THROW_ON_ERROR));
 
         return compact('used', 'remaining', 'version');
