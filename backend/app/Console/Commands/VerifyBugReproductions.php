@@ -14,6 +14,7 @@ use App\Services\LessonBalanceMemberCensus;
 use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
+use App\Services\Scheduling\TeacherCapacityCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SharedPackagePlanningService;
@@ -579,6 +580,12 @@ class VerifyBugReproductions extends Command
                             GROUP BY si.ClassSessionID
                             HAVING COUNT(*) > 1
                           ) d",
+            ],
+            [
+                'key' => 'teacher_tomorrow_capacity_conflict',
+                'label' => 'Teachers with a cross-site clash or an impossible simultaneous load tomorrow (Taipei)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => TeacherCapacityCensus::class,
             ],
             [
                 // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.

@@ -59,6 +59,7 @@ final class SchedulerEvidence
         'plan_member_balance_vs_plan',
         'count_bill_total_vs_contract_charge',
         'session_signed_in_twice',
+        'teacher_tomorrow_capacity_conflict',
         'student_two_held_lessons_same_slot',
         'student_two_scheduled_lessons_overlap',
         'scheduled_lesson_off_fixed_slot',

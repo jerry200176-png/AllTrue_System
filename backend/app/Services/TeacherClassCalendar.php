@@ -4,8 +4,11 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\Schedule;
+use App\Models\StudentClass;
+use App\Models\TrialHold;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -318,6 +321,63 @@ class TeacherClassCalendar
         return [$slots, $dated];
     }
 
+    /** @param array<int,string> $dates */
+    private static function makeupInstructors(array $dates): \Illuminate\Database\Query\Builder
+    {
+        // A V2 makeup can retain the original teacher on the schedule, while the
+        // evaluation assigns another teacher. The guard uses the schedule interval.
+        // Keep both spans as candidates. Only the guard resolves effective occupancy.
+        return DB::table('schedules as m')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'm.student_course_id')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
+            ->join('LearningRecord as lr', 'lr.ClassSessionID', '=', 'cs.id')
+            ->whereIn('m.schedule_date', $dates)->where('m.status', 'scheduled')->where('m.type', 'extra')
+            ->whereColumn('cs.SessionDate', 'm.schedule_date')
+            ->whereRaw('SUBSTRING(cs.StartTime, 1, 5) = SUBSTRING(m.start_time, 1, 5)')
+            ->whereNull('lr.VoidedAt')->where('lr.TeacherID', '>', 0)
+            ->where(fn ($q) => $q->whereNull('m.teacher_id')->orWhereColumn('lr.TeacherID', '<>', 'm.teacher_id'));
+    }
+
+    /**
+     * Candidate seats only. The scheduling guard resolves substitutions, releases, stale rows
+     * and anonymous holds before they can be counted. Read one extra row to detect overflow.
+     *
+     * @return \Generator<int,object>
+     */
+    public static function possibleTeacherBookings(string $date, int $maxRows): \Generator
+    {
+        if ($maxRows < 1) throw new \InvalidArgumentException('Positive row limit required');
+        $campus = StudentClass::teachingCampusSql();
+        $lessons = DB::table('ClassSession as cs')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where('cs.SessionDate', '>=', $date)
+            ->where('cs.SessionDate', '<', CarbonImmutable::parse($date)->addDay()->toDateString())
+            ->where('sc.Stop', 0)->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
+        $queries = [
+            (clone $lessons)->selectRaw("sc.TeacherID teacher, $campus campus, cs.StartTime begins, cs.EndTime ends"),
+            (clone $lessons)->join('LearningRecord as lr', 'lr.ClassSessionID', '=', 'cs.id')
+                ->whereNull('lr.VoidedAt')->where('lr.TeacherID', '>', 0)
+                ->whereColumn('lr.TeacherID', '<>', 'sc.TeacherID')
+                ->selectRaw("lr.TeacherID teacher, $campus campus, cs.StartTime begins, cs.EndTime ends")
+                ->unionAll(self::makeupInstructors([$date])
+                    ->selectRaw("lr.TeacherID teacher, $campus campus, m.start_time begins, m.end_time ends")),
+            DB::table('schedules as s')->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+                ->where('s.schedule_date', $date)->where('s.status', 'scheduled')
+                ->selectRaw('s.teacher_id teacher, COALESCE(sc.teaching_campus_id, s.branch_id) campus, s.start_time begins, s.end_time ends'),
+            DB::table('trial_holds')->where('hold_date', $date)->where('status', TrialHold::HELD)
+                ->selectRaw('teacher_id teacher, campus_id campus, start_time begins, end_time ends'),
+        ];
+        $limit = $maxRows + 1;
+        foreach ($queries as $query) {
+            $rows = $query->limit($limit)->get();
+            yield from $rows;
+            $limit -= count($rows);
+            if ($limit <= 0) return;
+        }
+    }
+
     /**
      * Coarse filter for the read-only dashboard. A hit still goes through the ordinary
      * guard, including campus, room, trial, makeup and substitute exceptions.
@@ -344,7 +404,9 @@ class TeacherClassCalendar
             ->where('status', \App\Models\TrialHold::HELD)->selectRaw('teacher_id, NULL, hold_date, start_time, end_time');
         $assigned = DB::table('LearningRecord as lr')->join('ClassSession as cs', 'cs.id', '=', 'lr.ClassSessionID')
             ->whereIn('lr.TeacherID', $teachers)->whereIn('cs.SessionDate', $dates)->whereNull('lr.VoidedAt')
-            ->selectRaw('lr.TeacherID, NULL, cs.SessionDate, cs.StartTime, cs.EndTime');
+            ->selectRaw('lr.TeacherID, NULL, cs.SessionDate, cs.StartTime, cs.EndTime')
+            ->unionAll(self::makeupInstructors($dates)->whereIn('lr.TeacherID', $teachers)
+                ->selectRaw('lr.TeacherID, NULL, m.schedule_date, m.start_time, m.end_time'));
         $index = [];
         foreach ($sessions->unionAll($dated)->unionAll($holds)->unionAll($assigned)->get() as $row) {
             $interval = [substr((string) $row->start_at, 0, 5), substr((string) $row->end_at, 0, 5)];
