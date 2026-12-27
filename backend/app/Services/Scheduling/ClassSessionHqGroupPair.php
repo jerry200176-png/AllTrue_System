@@ -142,7 +142,9 @@ final class ClassSessionHqGroupPair
         if ($another || PackageDeductionService::slotNet($package, [$b->SessionDate, $b->StartTimeHM], $drop, true) !== 0) {
             return null;
         }
-        $ledger = DB::table('package_session_ledger')->where('package_id', $package)->orderBy('id')->sharedLock()
+        // Let MySQL use the package index. Sorting this locking read can scan
+        // another plan's rows. The derived balances are keyed and sorted below.
+        $ledger = DB::table('package_session_ledger')->where('package_id', $package)->sharedLock()
             ->get(['id', 'class_session_id', 'student_class_id', 'delta']);
         $stored = LessonBalance::stored([], [$package])['course_packages'][$package] ?? [];
         $used = (int) ($stored['used_sessions'] ?? -1);

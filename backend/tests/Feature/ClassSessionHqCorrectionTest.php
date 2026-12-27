@@ -301,6 +301,25 @@ final class ClassSessionHqCorrectionTest extends TestCase
         return ['keep_class_session_id' => (int) $this->duplicate->id, 'drop_class_session_id' => (int) $this->kept->id];
     }
 
+    public function test_group_preview_reads_only_the_target_plan_without_sorting_the_locked_ledger(): void
+    {
+        $body = $this->groupPair();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $this->keepOne($body)->assertOk()->assertJsonPath('eligible', true);
+            $reads = array_filter(array_column(DB::getQueryLog(), 'query'), static fn ($sql) =>
+                preg_match('/^select .*from .package_session_ledger. where .package_id. = \?.*lock in share mode/i', $sql));
+            $this->assertNotEmpty($reads);
+            foreach ($reads as $sql) {
+                $this->assertStringNotContainsStringIgnoringCase('order by', $sql);
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
     public function test_only_group_debit_can_be_reversed_against_the_signed_standalone_duplicate_and_restored(): void
     {
         $body = $this->groupPair();
