@@ -11,5 +11,7 @@ updates:
         text: 若還缺重試說明或回覆選項，按「補上驗收說明」加入草稿。核對內容後再按「送出」。
       - category: fixed
         text: 留言送出期間會暫停同一則回報的送出按鈕，避免連按重複留言。
+      - category: fixed
+        text: 回覆若仍寫著尚未上線或請勿重試，會提示先改好草稿。
     source_refs:
       - "changelog:2026-12-27:inapp-retest-preview"

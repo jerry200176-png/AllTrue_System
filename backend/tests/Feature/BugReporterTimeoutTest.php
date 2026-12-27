@@ -433,6 +433,26 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_withdrawn_retest_cannot_close_and_a_new_invitation_restarts_the_wait(): void
+    {
+        $now = Carbon::parse('2026-07-18 12:00:00');
+        Carbon::setTestNow($now);
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, $now->copy()->subDays(20), true);
+        $this->comment($bug, $admin->id, $now->copy()->subDays(15), false, '修正尚未上線，請勿重試。');
+
+        $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
+        $this->assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 7)['code']);
+        $this->assertSame('resolved', $bug->fresh()->status);
+
+        $newRequestAt = $now->copy()->subDays(3)->addSecond();
+        $this->comment($bug, $admin->id, $newRequestAt, false, '已經修好了，請到課表頁面再試一次。');
+        $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3, $now), 'bug_id'));
+        $eligible = collect(BugReportService::listEligibleForReporterTimeout(3, $now->copy()->addSecond()))->keyBy('bug_id');
+        $this->assertSame($newRequestAt->toIso8601String(), $eligible->get($bug->id)['retest_requested_at']);
+        $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(7, $now->copy()->addSecond()), 'bug_id'));
+    }
+
     public function test_timeout_age_keeps_whole_day_contract_and_exact_threshold(): void
     {
         $now = Carbon::parse('2026-07-18 12:00:00');

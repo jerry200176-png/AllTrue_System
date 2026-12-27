@@ -8,6 +8,7 @@ import {
   RESOLVE_REPLY_PLACEHOLDER,
   buildResolveReplyTemplate,
   hasResolveReplyPlaceholder,
+  hasResolveReplyRetestBlocker,
   missingResolveReplyPhrases,
   resolveOutcomeLabels,
   shouldPrefillResolveReply,
@@ -52,8 +53,11 @@ describe('resolve reply template (GitHub #3750)', () => {
   });
 
   it('keeps the retest rule aligned with the server and appends missing instructions just once', () => {
-    const service = readFileSync(resolve(__dirname, '../../../backend/app/Services/BugReportService.php'), 'utf8');
-    expect(service).toContain(`RETEST_REQUEST_PATTERN = '${RESOLVE_RETEST}'`);
+    const retestSource = readFileSync(resolve(__dirname, '../../../backend/app/Operations/Inapp/InappRetestReply.php'), 'utf8');
+    expect(serviceSource).toContain('RETEST_REQUEST_PATTERN = InappRetestReply::RETEST_REQUEST_PATTERN;');
+    const serverPattern = retestSource.match(/RETEST_REQUEST_PATTERN = '([^']+)'/)?.[1];
+    const clientPattern = String(RESOLVE_RETEST).replaceAll('Script=Han', 'Han');
+    expect(serverPattern).toBe(clientPattern);
     for (const draft of ['已完成。', '麻煩您再試。', '請重試一次。' + SERVER.reopen, SERVER.confirm + SERVER.reopen]) {
       const extra = resolveReplyAddition(draft, SERVER);
       expect(extra).not.toBe('');
@@ -68,9 +72,10 @@ describe('resolve reply template (GitHub #3750)', () => {
     expect(resolveReplyAddition(buildResolveReplyTemplate(SERVER).replace(RESOLVE_REPLY_PLACEHOLDER, '已更新'), SERVER)).toBe('');
   });
 
-  it.each(retestCases)('previews the missing retest instruction for %s', (_name, body, asksForRetest) => {
+  it.each(retestCases)('previews the missing retest instruction for %s', (_name, body, asksForRetest, blocked = false) => {
+    expect(hasResolveReplyRetestBlocker(body, RESOLVE_REPLY_OUTCOMES)).toBe(blocked);
     const addition = resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES);
-    expect(addition).toBe(asksForRetest ? '' : '請再試一次。');
+    expect(addition).toBe(asksForRetest || blocked ? '' : '請再試一次。');
     expect(resolveReplyAddition(body + addition, RESOLVE_REPLY_OUTCOMES)).toBe('');
   });
 

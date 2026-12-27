@@ -42,17 +42,49 @@ export function missingResolveReplyPhrases(text, serverOutcomes) {
 }
 
 // Match BugReportService::asksForRetest, using the server's outcome labels.
-export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$)))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
+export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|有空時|重新登入後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:一次\p{Script=Han}{1,24}是否(?:正確|正常|已修好|(?:已)?恢復正常)|(?:一次)?(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$))))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
+const RETEST_DELIVERY_STATUS = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|我們|這個問題|問題|課表|(?:本次)?(?:更新|修正|修復|功能))[ \t　]*)*(?:(?<unfixed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:完成)?修(?:好|復|正|完)?(?![好復正完的]))|(?<undeployed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:上線|部署)(?!的)|(?:等(?:待|到)?|待)(?:修正|更新|修復|新?版本|新版)?(?:上線|部署)後)|(?<logged>(?<onlyLogged>僅|只(?:是)?)?已(?:經|先)?記錄)|(?<fixed>已(?:經)?(?:修好|修復|修正))(?<alsoShipped>了?(?:並(?:已)?|且(?:已)?)?(?:上線|部署))?|(?<shipped>已(?:經)?(?:上線|部署)))/gu;
+const RETEST_PROHIBITION = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|暫時|請[您你]?|麻煩[您你]|先|有空時|重新登入後|重新整理(?:頁面)?後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?)[ \t　]*)*(?:勿|不要|不用|不必|無須|無需|禁止|不能|不可|不可以|不需要)[^，,。！？!?；;：:\r\n]{0,24}(?:重試|再試|試一次|重測|實測|重新操作一次|再確認|確認一次)/u;
 const RETEST_OUTCOME_REFERENCE = /(?:[「『“"'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*/u;
+
+function withoutOutcomeReferences(text, outcomes) {
+  const labels = [outcomes.confirm, outcomes.reopen]
+    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  return text.replace(new RegExp(RETEST_OUTCOME_REFERENCE.source + '(?:' + labels + ')', 'gu'), ' ');
+}
+
+function hasRetestBlocker(instructions) {
+  if (RETEST_PROHIBITION.test(instructions)) return true;
+
+  // Follow the latest statement about each stage. A repair can be complete before it ships.
+  let fixPending = false;
+  let deployPending = false;
+  let loggedOnly = false;
+  let deliveryMentioned = false;
+  for (const { groups } of instructions.matchAll(RETEST_DELIVERY_STATUS)) {
+    const fixed = groups.fixed !== undefined;
+    const shipped = groups.shipped !== undefined || groups.alsoShipped !== undefined;
+    fixPending = groups.unfixed !== undefined || (fixPending && !fixed);
+    deployPending = groups.undeployed !== undefined || (deployPending && !shipped);
+    deliveryMentioned = deliveryMentioned || fixed || shipped;
+    loggedOnly = groups.onlyLogged !== undefined
+      || (groups.logged !== undefined && !deliveryMentioned)
+      || (loggedOnly && !fixed && !shipped);
+  }
+  return fixPending || deployPending || loggedOnly;
+}
+
+export function hasResolveReplyRetestBlocker(text, outcomes) {
+  return hasRetestBlocker(withoutOutcomeReferences(String(text ?? ''), resolveOutcomeLabels(outcomes)));
+}
 
 // Return only the missing text. The editor appends it on request, never sends it.
 export function resolveReplyAddition(text, outcomes) {
   if (!validOutcomes(outcomes) || !text?.trim() || hasResolveReplyPlaceholder(text)) return '';
+  const instructions = withoutOutcomeReferences(text, outcomes);
+  if (hasRetestBlocker(instructions)) return '';
   const missing = missingResolveReplyPhrases(text, outcomes);
-  const labels = [outcomes.confirm, outcomes.reopen]
-    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('|');
-  const instructions = text.replace(new RegExp(RETEST_OUTCOME_REFERENCE.source + '(?:' + labels + ')', 'gu'), ' ');
   const parts = [];
   if (!RESOLVE_RETEST.test(instructions)) parts.push('請再試一次。');
   if (missing.includes(outcomes.confirm)) parts.push(`正常請按「${outcomes.confirm}」。`);

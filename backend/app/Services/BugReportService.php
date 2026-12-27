@@ -9,6 +9,7 @@ use App\Models\BugReportEvidence;
 use App\Models\BugReportStatusLog;
 use App\Models\BugReportUserRead;
 use App\Models\User;
+use App\Operations\Inapp\InappRetestReply;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
 use App\Operations\Inapp\NativeInappCommentOrigin;
@@ -71,18 +72,12 @@ class BugReportService
     ];
 
     public const AWAITING_REPORTER_TIMEOUT_DAYS = 14;
-    // A direct invitation followed by a test action, or a refresh-and-retry recipe at a clause boundary.
-    public const RETEST_REQUEST_PATTERN = '/(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$)))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u';
-    private const RETEST_OUTCOME_REFERENCE = '(?:[「『“"\'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*';
+    public const RETEST_REQUEST_PATTERN = InappRetestReply::RETEST_REQUEST_PATTERN;
     public const AWAITING_REPORTER_QUESTION_PATTERN = '/(?<![申邀聲])(?:請(?![求款假])|麻煩).{0,60}?(?:回覆|回答|確認|提供|告訴|告知|說明|補|上傳)|[？?]/u';
 
     public static function asksForRetest(string $reply): bool
     {
-        // Keep ordinary requests like 「請確認已修好」 and ignore mentions of the outcome buttons.
-        $labels = implode('|', array_map(static fn (string $label): string => preg_quote($label, '/'), self::RESOLVE_REPLY_OUTCOMES));
-        $instructions = preg_replace('/' . self::RETEST_OUTCOME_REFERENCE . '(?:' . $labels . ')/u', ' ', $reply);
-
-        return $instructions !== null && preg_match(self::RETEST_REQUEST_PATTERN, $instructions) === 1;
+        return InappRetestReply::state($reply, self::RESOLVE_REPLY_OUTCOMES) === true;
     }
 
     private const VALID_TRANSITIONS = [
@@ -1159,8 +1154,18 @@ class BugReportService
             }
 
             $support = InappSupportCommentOrigin::ids($bug, $public);
-            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
-                    && self::asksForRetest((string) $comment->getAttribute('body')));
+            $retestRequest = null;
+            foreach ($public as $comment) {
+                if ((int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
+                    continue;
+                }
+                $replyState = InappRetestReply::state((string) $comment->getAttribute('body'), self::RESOLVE_REPLY_OUTCOMES);
+                if ($replyState !== null) {
+                    // A newer withdrawal invalidates the preceding invitation.
+                    $retestRequest = $replyState ? $comment : null;
+                    break;
+                }
+            }
             if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
                 continue;
             }

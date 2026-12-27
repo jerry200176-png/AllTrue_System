@@ -544,7 +544,7 @@
                 placeholder="輸入留言..."
                 rows="3"
                 class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
-                :aria-describedby="replyHasPlaceholder || replyAddition ? 'report-comment-draft-hint' : undefined"
+                :aria-describedby="replyHasPlaceholder || replyRetestBlocked || replyAddition ? 'report-comment-draft-hint' : undefined"
               />
               <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                 <label v-if="isSuperAdmin" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption">
@@ -553,8 +553,9 @@
                 <Button v-if="replyAddition" id="report-comment-complete" type="button" variant="ghost" :class="control.row" :disabled="commentPending" @click="completeReply">補上驗收說明</Button>
                 <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!canPostComment" :aria-busy="commentPending" @click="doAddComment">{{ commentPending ? '送出中…' : '送出' }}</Button>
               </div>
-              <div v-if="replyHasPlaceholder || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+              <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
                 <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，再改寫回覆，讓回報者知道怎麼重試。</template>
                 <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
               </div>
             </div>
@@ -677,7 +678,7 @@ import {
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
   getToken,
 } from '../lib/bugReportsApi';
-import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
+import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, hasResolveReplyRetestBlocker, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
 import { bugListDisplay, parseBugReportClientInfo, PRODUCT_DISPOSITION_OPTIONS, dispositionLabel, productLoopPhaseLabel, statusLogDisplayNote } from '../lib/bugReportContext';
 import { reportCourseFocusUrl } from '../lib/appNavigationHistory.js';
 import { getNavigationGroups, getTodoPages, getToolbarItems } from '../lib/navigationRegistry';
@@ -732,11 +733,14 @@ const commentIsInternal = ref(false);
 const replyHasPlaceholder = computed(() => !commentIsInternal.value && hasResolveReplyPlaceholder(newComment.value));
 const commentRequests = ref(new Set());
 const commentPending = computed(() => commentRequests.value.has(activeBug.value?.id));
-const replyAddition = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value
+const isPublicResolveDraft = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value);
+const replyRetestBlocked = computed(() => isPublicResolveDraft.value
+  && hasResolveReplyRetestBlocker(newComment.value, detail.value?.resolve_reply_outcomes));
+const replyAddition = computed(() => isPublicResolveDraft.value && !replyRetestBlocked.value
   ? resolveReplyAddition(newComment.value, detail.value?.resolve_reply_outcomes)
   : '');
 const canPostComment = computed(() => Boolean(newComment.value.trim())
-  && !replyHasPlaceholder.value && !replyAddition.value && !commentPending.value);
+  && !replyHasPlaceholder.value && !replyRetestBlocked.value && !replyAddition.value && !commentPending.value);
 function completeReply() {
   if (!replyAddition.value || commentPending.value) return;
   newComment.value += '\n' + replyAddition.value;

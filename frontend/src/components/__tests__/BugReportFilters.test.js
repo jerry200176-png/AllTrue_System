@@ -218,6 +218,25 @@ describe('staff resolution drafts', () => {
     expect(addBugComment.mock.calls).toEqual([[2, result, false]]);
   });
 
+  it('asks staff to revise a contradictory resolve reply before sending', async () => {
+    await openForStaff();
+    await page.get('#report-status-next').setValue('resolved');
+    const outcomes = '正常請按「確認已修好」，仍有問題請按「問題仍存在」。';
+    await draft().setValue(`已修好但尚未上線。請再試一次。${outcomes}`);
+    expect(page.get('#report-comment-draft-hint').text()).toContain('請確認修正已上線');
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(true);
+    expect(addBugComment).not.toHaveBeenCalled();
+
+    const corrected = `已修好並上線。請到課表頁面再試一次。${outcomes}`;
+    await draft().setValue(corrected);
+    expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    await submit().trigger('click');
+    await flushPromises();
+    expect(addBugComment.mock.calls).toEqual([[2, corrected, false]]);
+  });
+
   it('keeps internal and progress replies separate and refuses an untouched public template', async () => {
     await openForStaff();
     await page.get('#report-status-next').setValue('resolved');
