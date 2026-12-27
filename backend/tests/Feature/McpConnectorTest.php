@@ -618,6 +618,13 @@ class McpConnectorTest extends TestCase
             $this->assertSame([], $ask($director, '鑰匙不見了'));
             $this->assertSame([], $ask($teacher, '怎麼取消請假？'));
 
+            $lookup = '如何查共用方案剩堂';
+            $where = '要去哪裡看共用方案還有剩堂嗎';
+            file_put_contents($root.'/docs/director-qa/balance.md', $answer($lookup, $where, 'ready', '開啟方案的堂數明細。'));
+            foreach ([$lookup, $where] as $query) {
+                $this->assertSame($lookup, $ask($director, $query)[0]['title'] ?? null, $query);
+            }
+
             foreach ([
                 'no front matter' => '可以。',
                 'unknown status' => str_replace('status: ready', 'status: raedy', $ready),
@@ -975,6 +982,11 @@ class McpConnectorTest extends TestCase
             ['家長端會不會顯示還剩幾堂', ['家長端看得到孩子上了幾堂、哪幾天嗎？']],
             ['小明的剩餘堂數多少', [null]],
             ['共用方案剩餘堂數是多少', [null]],
+            ['共用方案還有剩堂嗎', [null]],
+            ['小明的多科共用方案還有剩堂嗎', [null]],
+            ['合約還有沒有剩餘堂數？', [null]],
+            ['共用方案還有可用的堂數嗎？', [null]],
+            ['共用方案還剩堂數嗎', [null]],
             ['英文還有8堂，可是數學不能再排', ['一科買的堂數可以給另一科用嗎？']],
             ['國文剩3堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
             ['另一科剩7堂，轉分校不能轉', [null, '學生跨分校調課、補課被擋，怎麼辦？']],

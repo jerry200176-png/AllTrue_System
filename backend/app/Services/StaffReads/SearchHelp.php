@@ -53,7 +53,10 @@ final class SearchHelp implements ReadOperation
     {
         // A quantity can be the requested answer or context for a documented procedure.
         $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:的?堂數(?:是|有|為)?(?:多少|幾)|(?:是|有)?(?:多少|幾)堂)/u', $query);
-        if ($balance && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $query)) {
+        // A yes/no question about remaining lessons needs the same live data as a count.
+        $lessons = '(?:(?:剩(?:餘|下)?|可用)的?)?堂(?:數)?(?:可用)?';
+        $availability = preg_match('/(?:(?:有|還剩(?:下)?)'.$lessons.'[嗎呢？?]|(?:有沒有|是否還?有)'.$lessons.'[嗎呢]?)[？?。]*$/u', $query);
+        if (($balance || $availability) && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $query)) {
             return true;
         }
 
