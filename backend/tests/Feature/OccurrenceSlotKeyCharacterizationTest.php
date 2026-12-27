@@ -373,6 +373,61 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
     }
 
+    public static function incompleteTransferHistory(): array
+    {
+        return [
+            'missing all updates' => ['missing'],
+            'entry does not reach the current minute' => ['discontinuous'],
+            'older update missing' => ['partial'],
+            'invalid calendar day' => ['invalid'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('incompleteTransferHistory')]
+    public function test_ct5_unproven_transfer_cannot_borrow_the_receivers_week(string $defect): void
+    {
+        $ctx = $this->seedSeries();
+        $original = $ctx['course'];
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $lesson = $ctx['tue'];
+        DB::table('ClassSession')->where('id', $lesson->id)->update([
+            'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract", [
+            'new_student_class_id' => $other, 'reason' => 'ct5 old incomplete transfer',
+        ])->assertOk();
+        $this->reschedule($ctx['token'], $other, self::TUE, '2026-07-21')->assertOk();
+        $audit = DB::table('schedule_audit_logs')->where('session_id', $lesson->id)->where('action_type', 'update');
+        $this->assertGreaterThan(0, (clone $audit)->count());
+        if ($defect === 'discontinuous') {
+            $audit->update(['new_data->SessionDate' => '2026-07-23']);
+        } elseif ($defect === 'invalid') {
+            $audit->update(['old_data->SessionDate' => '2026-02-30']);
+        } else {
+            $audit->delete();
+        }
+        $live = '2026-07-21';
+        if ($defect === 'partial') {
+            $this->reschedule($ctx['token'], $other, $live, '2026-07-28')->assertOk();
+            $live = '2026-07-28';
+        }
+
+        $today = Carbon::parse('2026-07-13', 'Asia/Taipei');
+        $count = DB::table('ClassSession')->count();
+        $p = app(PreviewSessionHorizonService::class)->preview($original, null, $today)['preview'];
+        $this->assertFalse($p['auto_ensure_eligible']);
+        $this->assertSame(CommitmentReasonCodes::BLOCK_COMMITMENT_CONFLICT, $p['primary_reason']);
+        $this->assertSame('transfer_slot_unverified', $p['detail']);
+        $this->assertSame([], $p['occurrences']);
+        $this->assertSame('exists', $this->previewStates($other)[$live.'|16:30']);
+        $result = app(EnsureSessionHorizonService::class)->ensure($original, null, $today);
+        $this->assertTrue($result['ensure']['blocked']);
+        $this->assertSame($count, DB::table('ClassSession')->count());
+        // Old ambiguous lessons outside the horizon do not block future work.
+        $later = app(PreviewSessionHorizonService::class)->preview($original, null, $today->copy()->addWeeks(4))['preview'];
+        $this->assertNotSame('transfer_slot_unverified', $later['detail'] ?? null);
+    }
+
     public function test_ct5_receiver_move_to_next_week_does_not_rebook_the_source_series(): void
     {
         $ctx = $this->seedSeries();

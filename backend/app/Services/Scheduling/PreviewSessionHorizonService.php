@@ -107,6 +107,19 @@ final class PreviewSessionHorizonService
         $planned = $this->expander->expand($classified['contract_slots'], $today, $through, $cStart, $cEnd);
         $weekdays = array_map('intval', array_column($classified['contract_slots'], 'iso_weekday'));
         $existingKeys = $this->loadExistingKeys($studentClassId, $today, $through, $weekdays);
+        if ($existingKeys === null) {
+            // An uncertain transfer can change which week consumes the last credit.
+            // Use the existing conflict path before making either a plan or a projection.
+            return $this->wrap($today, $through, array_replace($base, [
+                'classification' => CommitmentReasonCodes::CLASS_CONFLICT,
+                'bucket' => 'commitment_conflict',
+                'primary_reason' => CommitmentReasonCodes::BLOCK_COMMITMENT_CONFLICT,
+                'detail' => 'transfer_slot_unverified',
+                'auto_ensure_eligible' => false,
+                'guess_required' => true,
+            ]));
+        }
+
 
         $pkgId = (int) ($course->PackageID ?? 0);
         $poolRemaining = $pkgId > 0 ? $this->loadPackageRemaining($pkgId) : null;
@@ -265,9 +278,9 @@ final class PreviewSessionHorizonService
 
     /**
      * @param list<int> $weekdays
-     * @return array<string,true>
+     * @return array<string,true>|null Null means the transfer minute needs review.
      */
-    private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through, array $weekdays): array
+    private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through, array $weekdays): ?array
     {
         $range = [$today->toDateString(), $through->toDateString()];
         // A move can finish beyond the horizon. Check both dates, but do not count a weekly edit twice.
@@ -276,7 +289,7 @@ final class PreviewSessionHorizonService
             ->where(self::liveLesson(...))
             ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
             ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
-        [$incoming, $outgoing] = $this->transfers($studentClassId);
+        [$incoming, $outgoing, $unknown] = $this->transfers($studentClassId, $weekdays);
         [$keys, $linked] = $this->linkedOrigins($studentClassId, $range, $outgoing);
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
@@ -287,7 +300,14 @@ final class PreviewSessionHorizonService
         }
         foreach ($outgoing as $id => $row) {
             if ((int) $row->old_student_class_id !== $studentClassId) continue;
-            if (isset($linked[$id]) || (bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
+            if (isset($linked[$id])) continue;
+            if (isset($unknown[$id])) {
+                foreach ($unknown[$id] as $date) {
+                    if ($date >= $range[0] && $date <= $range[1]) return null;
+                }
+                continue;
+            }
+            if ((bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
             $key = self::frozenOrigin($row, $weekdays) ?? self::minute($row->SessionDate, $row->StartTime);
             $keys[$key] = true;
         }
@@ -406,9 +426,10 @@ final class PreviewSessionHorizonService
      * original owner. Only the first contract can inherit the frozen booking.
      * A course in the middle needs its own linked scheduling decision.
      *
-     * @return array{array<int,true>,array<int,object>}
+     * @param list<int> $weekdays
+     * @return array{array<int,true>,array<int,object>,array<int,list<string>>}
      */
-    private function transfers(int $course): array
+    private function transfers(int $course, array $weekdays): array
     {
         $rows = DB::table('class_session_reassignments as a')
             ->join('ClassSession as cs', 'cs.id', '=', 'a.class_session_id')
@@ -451,9 +472,8 @@ final class PreviewSessionHorizonService
             $trails[$id] = $chain->reverse()->values()->all();
         }
 
-        $this->recoverHandoffs($course, $trails, $outgoing);
-
-        return [$incoming, $outgoing];
+        $unknown = $this->recoverHandoffs($course, $trails, $outgoing, $weekdays);
+        return [$incoming, $outgoing, $unknown];
     }
 
     /**
@@ -463,10 +483,13 @@ final class PreviewSessionHorizonService
      *
      * @param  array<int,list<object>>  $trails  newest owner first
      * @param  array<int,object>  $outgoing
+     * @param  list<int>  $weekdays
+     * @return array<int,list<string>> Unverified transfers with dates that may affect the source.
      */
-    private function recoverHandoffs(int $course, array $trails, array $outgoing): void
+    private function recoverHandoffs(int $course, array $trails, array $outgoing, array $weekdays): array
     {
-        if (!$trails) return;
+        if (!$trails) return [];
+        $unknown = [];
         $events = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($trails))
             ->where('action_type', 'update')->orderByDesc('id')
             ->get(['session_id', 'created_at',
@@ -476,15 +499,24 @@ final class PreviewSessionHorizonService
             ->groupBy('session_id');
         foreach ($trails as $id => $steps) {
             $exit = $outgoing[$id];
+            $dates = [(string) $exit->SessionDate, (string) $exit->OriginalSessionDate];
+            $broken = false;
             $index = 0;
             foreach ($events->get($id, []) as $event) {
-                if (!$event->new_date || !$event->new_time || (int) $event->old_course !== (int) $event->new_course
-                    || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) $event->old_date)
-                    || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D', (string) $event->old_time)) continue;
+                if ((int) $event->old_course !== (int) $event->new_course) continue;
+                if ($event->old_date === $event->new_date && $event->old_time === $event->new_time) continue;
+                if ($exit->handed_at && $event->created_at && $event->created_at < $exit->handed_at) break;
+                if (!self::validSlot($event->old_date, $event->old_time) || !self::validSlot($event->new_date, $event->new_time)) {
+                    $broken = true;
+                    break;
+                }
                 $before = self::minute($event->old_date, $event->old_time);
                 $after = self::minute($event->new_date, $event->new_time);
                 if ($before === $after) continue;
-                if ($after !== self::minute($exit->SessionDate, $exit->StartTime)) break;
+                if ($after !== self::minute($exit->SessionDate, $exit->StartTime)) {
+                    $broken = true;
+                    break;
+                }
                 // Some owners never changed the date. Skip only those legs. Never
                 // walk back across the source's own move (resolved by linkedOrigins).
                 while (isset($steps[$index]) && (int) $steps[$index]->new_student_class_id !== (int) $event->new_course) {
@@ -495,8 +527,29 @@ final class PreviewSessionHorizonService
                 if (!$leg || ($leg->handed_at && $event->created_at < $leg->handed_at)) break;
                 $exit->SessionDate = $event->old_date;
                 $exit->StartTime = $event->old_time;
+                $dates[] = (string) $event->old_date;
             }
+
+            // A weekly rebuild can change weekdays independently of a transfer.
+            // When two weeks compete for the same weekday, the receiver's live
+            // week (or a partial rewind) cannot prove which week was handed off.
+            $birth = $exit->OriginalSessionDate;
+            $clock = $exit->OriginalStartTimeHM;
+            $competing = $birth && $clock
+                && self::minute($birth, $clock) !== self::minute($exit->SessionDate, $exit->StartTime)
+                && Carbon::parse($birth)->dayOfWeekIso === Carbon::parse($exit->SessionDate)->dayOfWeekIso
+                && in_array(Carbon::parse($birth)->dayOfWeekIso, $weekdays, true);
+            if ($broken || $competing) $unknown[$id] = $dates;
         }
+
+        return $unknown;
+    }
+
+    private static function validSlot(mixed $date, mixed $time): bool
+    {
+        return is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m) === 1
+            && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            && is_string($time) && preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D', $time) === 1;
     }
 
     private function loadPackageRemaining(int $packageId): int
