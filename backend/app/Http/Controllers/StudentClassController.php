@@ -35,6 +35,7 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\ContractScheduleMatcher;
 use App\Services\Scheduling\BillingContractLockGuard;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
@@ -4815,10 +4816,20 @@ class StudentClassController extends Controller
                 }
             }
 
+            // A projected date fills a vacancy first. Moving an existing lesson instead would
+            // leave the course one short and project the date we just moved away from (#6790, #6791).
+            $standaloneFull = false;
+            if ($isSessionMode && $packageId <= 0 && $sessionCount > 0) {
+                // Approved leave does not hold a slot. A deducted sign-in without a lesson does.
+                $rows = ClassSession::where('StudentClassID', $classId)->get();
+                $standaloneFull = !$studentClass
+                    || (ContractScheduleQuota::roomForNewLessons([$studentClass], $rows)[$classId] ?? 0) <= 0;
+                if (!$standaloneFull) {
+                    $movableSession = null;
+                }
+            }
+
             if ($isSessionMode && !$movableSession) {
-                $activeSessionCount = (int) ClassSession::where('StudentClassID', $classId)
-                    ->where('Status', '!=', 'cancelled')
-                    ->count();
                 // Only set false above when the course belongs to a package.
                 if (!$packageHasCapacity) {
                     return [
@@ -4830,10 +4841,7 @@ class StudentClassController extends Controller
                         '_movable_session' => null,
                     ];
                 }
-                if ($sessionCount > 0
-                    && $activeSessionCount >= $sessionCount
-                    && !($studentClass && $packageId > 0)
-                ) {
+                if ($standaloneFull) {
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',

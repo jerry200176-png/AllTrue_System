@@ -2015,6 +2015,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
 - **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`），且備註沒有 add-session 的標記「系統加課／系統調整堂次」。add-session 新增或挪動一堂時，主任填的備註放前面、標記一定附在後面（超過 255 留尾端）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
+- **補排前先查空位**（#6790、#6791，F3，2026-12-28）。非方案堂數制一律用 `ContractScheduleQuota::roomForNewLessons` 核對已排與扣堂，有空位就新增。不要先數所有未取消的列，否則其他日期已核准的請假也佔位。沒有可挪堂次仍須核對扣堂，避免已扣堂但沒有對應堂次的簽到被當成空位。只檢查「剛補好的日期還在」會漏掉另一堂被移走的狀況。`AddSessionConflictTest::test_confirming_the_sixth_projected_lesson_preserves_the_other_five` 送出後重讀預排，核對每個舊日期的堂次編號，再重送一次確認沒有多排。
 - **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
 - **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
 - **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。
