@@ -914,7 +914,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => 'Attendance already recorded'], 409);
                 }
 
-                $status = $this->resolveSwipeStatus($matchedSession, $swipeAt);
+                $status = AttendanceEffectsService::resolveSwipeStatus($matchedSession, $swipeAt);
                 AttendanceEffectsService::assertCanRecordAttendance($matchedSession, $status);
 
                 $signIn = StudentSignIn::create([
@@ -1023,26 +1023,11 @@ class AttendanceController extends Controller
             ->exists();
     }
 
-    private function resolveSwipeStatus(ClassSession $classSession, Carbon $swipeAt): string
-    {
-        $startTime = Carbon::parse($classSession->SessionDate . ' ' . $classSession->StartTime);
-        $graceMinutes = 15;
-
-        return $swipeAt->greaterThan($startTime->copy()->addMinutes($graceMinutes)) ? 'late' : 'present';
-    }
-
     private function resolveSwipeWindowMinutes(?int $campusId): int
     {
-        if (!$campusId) {
-            return 30;
-        }
+        $campus = $campusId ? Campus::find($campusId) : null;
 
-        $campus = Campus::find($campusId);
-        if (!$campus || !$campus->SwipeWindowMinutes) {
-            return 30;
-        }
-
-        return (int) $campus->SwipeWindowMinutes;
+        return (int) ($campus?->SwipeWindowMinutes ?: 30);
     }
 
     private function matchClosestSession($sessions, Carbon $swipeAt, int $windowMinutes): array

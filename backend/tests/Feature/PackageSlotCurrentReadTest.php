@@ -361,9 +361,12 @@ class PackageSlotCurrentReadTest extends TestCase
     {
         [$pkg, , $lesson, $student, $peer] = $this->holdSiblingSlot();
         $times = [];
-        DB::connection()->beforeExecuting(static function ($sql) use (&$times) {
-            if (str_ends_with($sql, 'nowait')) $times[] = hrtime(true);
-        });
+        // Count completed top-level rollbacks, independent of how the driver renders the lock clause.
+        $writer = DB::connection();
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionRolledBack::class,
+            static function ($event) use ($writer, &$times): void {
+                if ($event->connection === $writer && $writer->transactionLevel() === 0) $times[] = hrtime(true);
+            });
         $response = $this->swipeStudent($student);
         $peer->rollBack();
         $this->assertSame(409, $response->getStatusCode());

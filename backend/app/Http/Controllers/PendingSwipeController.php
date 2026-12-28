@@ -147,7 +147,7 @@ class PendingSwipeController extends Controller
                 return response()->json(['message' => 'Attendance already recorded'], 409);
             }
 
-            $status = $this->resolveSwipeStatus($session, $swipeAt);
+            $status = AttendanceEffectsService::resolveSwipeStatus($session, $swipeAt);
 
             $signIn = StudentSignIn::create([
                 'StudentClassID' => $studentClass->ID,
@@ -295,11 +295,4 @@ class PendingSwipeController extends Controller
         ])['session'];
     }
 
-    private function resolveSwipeStatus(ClassSession $classSession, Carbon $swipeAt): string
-    {
-        $startTime = Carbon::parse($classSession->SessionDate . ' ' . $classSession->StartTime);
-        $graceMinutes = 15;
-
-        return $swipeAt->greaterThan($startTime->copy()->addMinutes($graceMinutes)) ? 'late' : 'present';
-    }
 }
