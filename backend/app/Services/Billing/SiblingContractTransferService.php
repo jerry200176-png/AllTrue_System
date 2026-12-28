@@ -250,8 +250,8 @@ final class SiblingContractTransferService
         if ((string) ($c->deduction_basis ?? DeductionBasis::FIXED_SESSION) !== DeductionBasis::FIXED_SESSION) {
             $this->refuse('sibling_transfer_actual_duration', '依實際時數扣堂的合約可能剩下零碎堂數，暫不支援轉讓。');
         }
-        if ((int) ($c->Stop ?? 0) === 1 || (string) ($c->closed_reason ?? '') !== '') {
-            $this->refuse('sibling_transfer_source_closed', '這份合約已停課或已結案，不能轉讓。');
+        if ((string) ($c->closed_reason ?? '') !== '') {
+            $this->refuse('sibling_transfer_source_closed', '這份合約已結案，不能轉讓。');
         }
         if (PaymentReport::query()->where('StudentClassID', $id)->where('status', 'pending')->exists()) {
             $this->refuse('sibling_transfer_paid_locked', '這份合約有待處理的繳費回報，請先完成或作廢該筆回報。', 409);

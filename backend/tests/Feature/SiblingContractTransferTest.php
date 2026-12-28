@@ -122,6 +122,13 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
     }
 
+    public function test_paused_source_can_be_transferred(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $src->forceFill(['Stop' => 1])->save();
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
     public function test_refuses_cross_campus_stopped_and_over_remaining_without_writing(): void
     {
         [$token, $src, , , $stranger] = $this->setUpFamily(withStranger: true);
@@ -130,8 +137,6 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling] = $this->setUpFamily();
         $this->transfer($token, $src, $sibling, ['sessions' => 5])->assertStatus(422)
             ->assertJsonPath('code', 'sibling_transfer_over_remaining')->assertJsonPath('remaining_sessions', 4);
-        $src->forceFill(['Stop' => 1])->save();
-        $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
         $src->forceFill(['Stop' => 0, 'closed_reason' => 'usage_settled'])->save();
         $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
 

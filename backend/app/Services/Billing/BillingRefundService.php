@@ -149,8 +149,9 @@ final class BillingRefundService
         if ((string) $course->getAttribute('closed_reason') === self::CLOSED_REASON) {
             abort(409, '這門課已經退過費。');
         }
-        if ((int) ($course->Stop ?? 0) === 1) {
-            throw ValidationException::withMessages(['course' => '這門課已結束或暫停，不能退費。']);
+        // 暫停中的課可以退費（退費本來就會取消未來的課並結束課程）；已結案的才擋。
+        if ((string) ($course->getAttribute('closed_reason') ?? '') !== '') {
+            throw ValidationException::withMessages(['course' => '這門課已結案，不能退費。']);
         }
     }
 

@@ -154,6 +154,21 @@ class BillingRefundTest extends TestCase
         $this->assertSame(0, (int) $c->fresh()->Stop);
     }
 
+    public function test_paused_contract_can_be_refunded_but_a_closed_one_cannot(): void
+    {
+        $token = $this->token();
+        $c = $this->course();
+        $c->forceFill(['Stop' => 1])->save();
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()->assertJsonPath('refundable', 3000);
+        $this->send($token, $c, $this->body(3000))->assertOk();
+        $this->assertSame('refunded', $c->fresh()->closed_reason);
+
+        $d = $this->course();
+        $d->forceFill(['Stop' => 1, 'closed_reason' => 'completed'])->save();
+        $this->send($token, $d, $this->body(3000))->assertStatus(422);
+        $this->assertSame(1, Payment::where('Amount', '<', 0)->count());
+    }
+
     public function test_absence_without_deduction_is_not_used(): void
     {
         $c = $this->course();
