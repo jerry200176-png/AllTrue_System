@@ -28,6 +28,8 @@ final class ClassSessionCancelledDebit
     private const RETURNED = 'cancelled_debit.returned';
     private const UNDONE = 'cancelled_debit.return_undone';
     private const SOURCE = 'status_adjust';
+    private const PLAN_DIFFERS = ['plan_count_differs', '方案記的已用、剩餘堂數與方案的扣堂紀錄不同，請先核對'];
+    private const COURSE_DIFFERS = ['course_count_differs', '這門課記的已用、剩餘堂數或分鐘與依點名和扣堂重算的不同，請先核對'];
     private const SETTLED = ['course' => 0, 'minutes' => 0, 'plan' => 0];
 
     /**
@@ -57,7 +59,7 @@ final class ClassSessionCancelledDebit
                 !$this->isOneLesson($debit, $course) => ['debit_not_one_lesson', '這堂課還沒退回的扣堂不是剛好一堂，請先核對扣堂紀錄'],
                 PackageDeductionService::slotDebitHeir($planId, $lessonId) !== null
                     => ['slot_debit_shared', '方案在這個時段只扣一堂，而同時段還有別堂上過的課；這筆扣堂屬於那一堂，不能退回'],
-                !$planOld['matches_ledger'] => ['plan_count_differs', '方案記的已用、剩餘堂數與方案的扣堂紀錄不同，請先核對'],
+                !$planOld['matches_ledger'] => self::PLAN_DIFFERS,
                 default => null,
             };
             if ($refusal !== null) {
@@ -72,13 +74,8 @@ final class ClassSessionCancelledDebit
             if ($this->debit($lessonId, $course, $plan) !== self::SETTLED) {
                 throw new RollbackWithResult($this->refused($lessonId, $dryRun, ['debit_not_one_lesson', '這堂課的扣堂不能剛好退回一堂，請先核對扣堂紀錄']));
             }
-            // Recounting must not also correct some other difference: the stored count was right, or already left this debit out.
-            $new = LessonBalance::lockedContractCounts($courseId);
-            $drop = ($old['used'] ?? 0) - ($new['used'] ?? 0);
-            $buysLessons = $course->getAttribute('ScheduleMode') === 'count' && (int) $course->getAttribute('SessionCount') > 0; // else 0 stays left
-            if ($old === null || $new === null || !in_array($old['used'], [$recounted, $new['used']], true) || !in_array($drop, [0, 1], true)
-                || $new['remaining'] - $old['remaining'] !== ($buysLessons ? $drop : 0)) {
-                throw new RollbackWithResult($this->refused($lessonId, $dryRun, ['course_count_differs', '這門課記的已用、剩餘堂數與依點名和扣堂重算的不同，請先核對']));
+            if (!$this->courseMovedByThisLessonOnly($course, 1, $recounted, $before, $after)) {
+                throw new RollbackWithResult($this->refused($lessonId, $dryRun, self::COURSE_DIFFERS));
             }
 
             $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);
@@ -129,11 +126,13 @@ final class ClassSessionCancelledDebit
                 // An overdrawn plan had none left before the return either; then only an unchanged plan goes back.
                 $this->planLedger($plan) !== $done['plan_ledger'] && $plan->computeRemainingFromLedger(true) < 1
                     => ['plan_has_no_lesson_left', '退回的那一堂已經用掉，方案沒有剩餘堂數可以扣回'],
+                !$planOld['matches_ledger'] => self::PLAN_DIFFERS,
                 default => null,
             };
             if ($refusal !== null) {
                 return $this->refused($lessonId, $dryRun, $refusal);
             }
+            $recounted = SessionDeductionService::batchExpectedUsedSessions([$courseId])[$courseId] ?? -1;
             $version = $this->version("undo:{$correlationId}", $lessonId, $course, $plan, $basis);
 
             $note = $this->note('總部撤回：已取消堂次的扣堂恢復', $basis);
@@ -144,6 +143,11 @@ final class ClassSessionCancelledDebit
                 PackageDeductionService::recomputeCounters($planId);
             }
             $this->recountCourse($course);
+            // Counts nobody touched since go back to the very numbers they were; others may only move by this lesson.
+            if ($before['StudentClass'] != $done['counters']['after']['StudentClass']
+                && !$this->courseMovedByThisLessonOnly($course, -1, $recounted, $before, $this->counters($course, $plan))) {
+                throw new RollbackWithResult($this->refused($lessonId, $dryRun, self::COURSE_DIFFERS));
+            }
             ClassSessionHqCorrection::putBackCounters($done['counters']['before'], $done['counters']['after'], $before);
             if ($this->debit($lessonId, $course, $plan) !== $done['debit']) {
                 throw new \RuntimeException("Lesson {$lessonId}: the restored debit differs from the returned one; rolling back.");
@@ -241,6 +245,32 @@ final class ClassSessionCancelledDebit
     {
         return $debit['plan'] === -1 && in_array($debit['course'], [0, 1], true)
             && $debit['minutes'] === $debit['course'] * SessionDeductionService::billingStandardMinutes($course);
+    }
+
+    /**
+     * A recount rewrites all of the course's counts, so it could also correct a difference that is not this lesson's, unseen.
+     * True when the stored count was right (or already as it is afterwards) and lessons and minutes moved by this lesson or not
+     * at all. A minutes column that was never filled has no number to differ from.
+     * @param int $gives 1: the lesson comes back; -1: it is debited again
+     * @param int $recounted what the count should have been before the write
+     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $before
+     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $after
+     */
+    private function courseMovedByThisLessonOnly(StudentClass $course, int $gives, int $recounted, array $before, array $after): bool
+    {
+        $id = (int) $course->getKey();
+        [$old, $new] = [LessonBalance::contractCounts($before, $id), LessonBalance::contractCounts($after, $id)];
+        if ($old === null || $new === null || !in_array($old['used'], [$recounted, $new['used']], true)) {
+            return false;
+        }
+        $back = $old['used'] - $new['used'];
+        $buysLessons = $course->getAttribute('ScheduleMode') === 'count' && (int) $course->getAttribute('SessionCount') > 0; // else 0 stays left
+        $gain = $buysLessons ? $back : 0;
+        $moved = static fn (string $column, int $by): bool => $before['StudentClass'][$id][$column] === null
+            || ($after['StudentClass'][$id][$column] !== null && (int) $after['StudentClass'][$id][$column] - (int) $before['StudentClass'][$id][$column] === $by);
+
+        return in_array($back, [0, $gives], true) && $new['remaining'] - $old['remaining'] === $gain
+            && $moved('RemainingMinutes', $gain * SessionDeductionService::billingStandardMinutes($course)) && $moved('PurchasedMinutes', 0);
     }
 
     /** A recount reopens a stopped contract that bought no lessons; returning a debit must not. */

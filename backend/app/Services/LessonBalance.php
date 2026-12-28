@@ -143,7 +143,17 @@ final class LessonBalance
      */
     public static function lockedContractCounts(int $courseId): ?array
     {
-        $row = self::stored([$courseId], [])['StudentClass'][$courseId] ?? null;
+        return self::contractCounts(self::stored([$courseId], []), $courseId);
+    }
+
+    /**
+     * The same counts out of a stored() snapshot.
+     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $stored
+     * @return array{used:int,remaining:int}|null
+     */
+    public static function contractCounts(array $stored, int $courseId): ?array
+    {
+        $row = $stored['StudentClass'][$courseId] ?? null;
         if (!isset($row['UsedSessions'], $row['RemainingSessions'])) {
             return null;
         }

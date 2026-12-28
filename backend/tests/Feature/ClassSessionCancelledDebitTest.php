@@ -129,7 +129,7 @@ final class ClassSessionCancelledDebitTest extends TestCase
     {
         $this->absentButCharged();
         $this->recount();
-        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 1, 'RemainingSessions' => 7]);
+        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 1, 'RemainingSessions' => 7, 'RemainingMinutes' => 840]);
         $original = $this->state();
         $refused = $this->keepOne()->assertOk()->json('refusals.0');
         $this->assertSame(['course_count_differs', (int) $this->cancelled->id], [$refused['reason'], $refused['conflict_session_id']]);
@@ -172,6 +172,64 @@ final class ClassSessionCancelledDebitTest extends TestCase
         $before = $this->state();
         $this->assertSame('plan_has_no_lesson_left', $this->refusal($this->undo($returned, false)));
         $this->assertSame($before, $this->state());
+    }
+
+    /** The recount writes minutes too. Minutes that already differ are another matter and must be refused, not corrected unseen. */
+    public function test_minutes_that_already_differ_are_refused_and_left_as_they_were(): void
+    {
+        $this->absentButCharged();
+        $this->recount();
+        foreach ([['RemainingMinutes' => 700], ['PurchasedMinutes' => 900]] as $drift) {
+            DB::beginTransaction();
+            DB::table('StudentClass')->where('ID', $this->member->ID)->update($drift);
+            $before = $this->state();
+            $this->assertSame('course_count_differs', $this->refusal($this->giveBack()));
+            $this->giveBack(['dry_run' => false])->assertStatus(422);
+            $this->assertSame($before, $this->state());
+            DB::rollBack();
+        }
+        $this->confirm();
+        $this->assertSame([1, 7, 840, 960], $this->courseCounts(), 'one lesson and its 120 minutes');
+    }
+
+    /** Minutes were never stored on an old contract: a return may fill them, and the undo empties them again. */
+    public function test_minutes_never_stored_come_back_empty(): void
+    {
+        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['RemainingMinutes' => null, 'PurchasedMinutes' => null]);
+        $original = $this->state();
+        $this->undo($this->confirm())->assertOk();
+        $this->assertSame($original, $this->state());
+    }
+
+    /** The undo takes back this one lesson only, also when the plan and the course were used meanwhile. */
+    public function test_the_undo_moves_one_lesson_and_refuses_counts_that_drifted_since(): void
+    {
+        $this->absentButCharged();
+        $this->recount();
+        $returned = $this->confirm();
+        $this->lessonsCharged(2);
+        [$planUsed] = $this->used();
+        [$used, $left, $minutes] = $this->courseCounts();
+        $course = fn (array $change) => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update($change);
+        $plan = fn (array $change) => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update($change);
+        foreach ([
+            ['plan_count_differs', $plan(['used_sessions' => $planUsed - 1])],
+            ['plan_count_differs', $plan(['remaining_sessions' => 7])],
+            ['course_count_differs', $course(['UsedSessions' => $used + 2, 'RemainingSessions' => $left - 2])],
+            ['course_count_differs', $course(['RemainingSessions' => $left - 1])],
+            ['course_count_differs', $course(['RemainingMinutes' => $minutes - 20])],
+        ] as $i => [$code, $change]) {
+            DB::beginTransaction();
+            $change();
+            $before = $this->state();
+            $this->assertSame($code, $this->refusal($this->undo($returned, false)), "case {$i}");
+            $this->undo($returned)->assertStatus(422);
+            $this->assertSame($before, $this->state(), "case {$i}");
+            DB::rollBack();
+        }
+        $this->undo($returned)->assertOk();
+        $this->assertSame([$planUsed + 1, $used + 1], $this->used());
+        $this->assertSame([$used + 1, $left - 1, $minutes - 120, 960], $this->courseCounts());
     }
 
     /** A course that buys no lessons of its own has none left to raise, and a recount would reopen it. */
@@ -394,6 +452,14 @@ final class ClassSessionCancelledDebitTest extends TestCase
     private function used(): array
     {
         return [(int) $this->plan->fresh()->used_sessions, (int) $this->member->fresh()->UsedSessions];
+    }
+
+    /** @return list<int> lessons used and left, minutes left and bought, as stored on the course */
+    private function courseCounts(): array
+    {
+        $row = DB::table('StudentClass')->where('ID', $this->member->ID)->first();
+
+        return [(int) $row->UsedSessions, (int) $row->RemainingSessions, (int) $row->RemainingMinutes, (int) $row->PurchasedMinutes];
     }
 
     /** @return array<string, mixed> every table this can touch; the append-only ledgers as their net per lesson */
