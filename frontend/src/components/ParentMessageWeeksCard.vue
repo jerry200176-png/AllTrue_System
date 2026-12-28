@@ -21,11 +21,11 @@
       </tbody>
     </table>
     <template v-if="unclear.length">
-      <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">最常看不懂的句子</h4>
-      <ol class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0 tw:text-tpl-body" data-testid="unclear-sentences">
-        <li v-for="(item, index) in unclear" :key="index" class="tw:flex tw:items-start tw:justify-between tw:gap-4">
-          <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ item.text }}</span>
-          <span class="tw:shrink-0 tw:font-bold tw:tabular-nums">{{ item.count }} 次</span>
+      <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">看不懂的在說什麼</h4>
+      <ol class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0 tw:text-tpl-body" data-testid="unclear-topics">
+        <li v-for="item in unclear" :key="item.topic" class="tw:flex tw:items-start tw:justify-between tw:gap-4">
+          <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ item.topic }}</span>
+          <span class="tw:shrink-0 tw:font-bold tw:tabular-nums">{{ item.count }} 句</span>
         </li>
       </ol>
     </template>
@@ -58,7 +58,7 @@ async function load() {
   try {
     const response = await fetch('/api/v1/admin/parent-message-weeks', { headers: { Accept: 'application/json', Authorization: `Bearer ${props.token}` } });
     if (mine !== latest) return;
-    // Signed out or no longer allowed: families' words go at once, whatever the answer holds.
+    // Signed out or no longer allowed: the numbers go at once, whatever the answer holds.
     if (response.status === 401 || response.status === 403) { weeks.value = []; unclear.value = []; }
     if (!response.ok) return;
     const body = await response.json();

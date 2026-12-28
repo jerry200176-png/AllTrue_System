@@ -94,59 +94,40 @@ class ParentMessageWeeksTest extends TestCase
         $this->assertSame(['schedule' => 2, 'attendance' => 0, 'balance' => 1, 'unpaid' => 0, 'leave' => 1, 'makeup' => 1, 'handoff' => 1, 'unclear' => 1], $now['asked']);
         $this->assertSame(['sent' => 2, 'edited' => 1, 'typed' => 1, 'closed' => 1, 'waiting' => 2], $now['answered']);
         $this->assertSame(['2026-12-28', 1, 1], [$before['week_start'], $before['total'], $before['asked']['schedule']]);
-        $this->assertSame([['text' => '謝謝', 'count' => 1]], $body['unclear']);
+        $this->assertSame([['topic' => '打招呼、道謝', 'count' => 1]], $body['unclear']);
     }
 
-    public function test_lists_the_most_repeated_unclear_sentences_and_never_a_serious_one(): void
+    public function test_says_what_unclear_sentences_were_about_most_frequent_first(): void
     {
         $this->switchOn($this->campus, $this->other);
-        foreach (['冷氣會開嗎', '冷氣會開嗎？', ' 冷氣 會開嗎!! '] as $i => $text) {
-            $this->message($text, null, ['campus_id' => $i === 0 ? $this->other : $this->campus]);
-        }
-        $this->message(str_repeat('停車場在哪裡', 30));
-        foreach (range('a', 'k') as $letter) {
-            $this->message("{$letter}{$letter} 停車");
-        }
-        $this->message('孩子在教室受傷了');
-        $this->message('我要投訴');
-
-        $unclear = $this->summary()['unclear'];
-        $this->assertCount(10, $unclear);
-        $this->assertSame(3, $unclear[0]['count']);
-        $this->assertStringStartsWith('冷氣', $unclear[0]['text']);
-        $this->assertLessThanOrEqual(60, max(array_map(fn (array $row): int => mb_strlen($row['text']), $unclear)));
-        $this->assertDoesNotMatchRegularExpression('/受傷|投訴/u', (string) json_encode($unclear, JSON_UNESCAPED_UNICODE));
-    }
-
-    public function test_a_long_sentence_is_cut_to_sixty_characters_in_any_script(): void
-    {
-        $exact = str_repeat('x', 60);
-        foreach ([str_repeat('a', 75), str_repeat('停車ab', 20), $exact, str_repeat('停', 60) . '一', str_repeat('停', 60) . '二'] as $text) {
+        $this->message('可以停車嗎', null, ['campus_id' => $this->other]);
+        foreach (['附近好停車嗎', '可以試聽嗎', '今天天氣真好', '門口能停車嗎', '外面在下雨', '孩子在教室受傷了'] as $text) {
             $this->message($text);
         }
-        $cut = str_repeat('停', 59) . '…'; // two different sentences stay two rows
-        $this->assertSame([str_repeat('a', 59) . '…', mb_substr(str_repeat('停車ab', 20), 0, 59) . '…', $exact, $cut, $cut], array_column($this->summary()['unclear'], 'text'));
+        $this->assertSame([
+            ['topic' => '接送、停車', 'count' => 3], ['topic' => '其他', 'count' => 2], ['topic' => '試聽、報名', 'count' => 1],
+        ], $this->summary()['unclear']);
     }
 
-    public function test_no_name_and_no_id_leaves_with_a_sentence(): void
+    /** Health, address, a name of another campus, a nickname, one message only: no rule can know them all, so no text leaves at all. */
+    public function test_no_part_of_a_sentence_and_no_id_leaves(): void
     {
         StudentFactory::new()->create(['CampusID' => $this->campus, 'enable' => 1, 'name' => '王小明']);
-        StudentFactory::new()->create(['CampusID' => $this->campus, 'enable' => 0, 'name' => 'Zoe Wu']);
-        $this->staff('T', '林阿測');
+        StudentFactory::new()->create(['CampusID' => $this->other, 'enable' => 1, 'name' => '陳大同']);
         $parent = 'Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-        foreach (['王小明冷氣會冷嗎', '小明冷氣會冷嗎', 'zoe 冷氣會冷嗎', '阿測冷氣會冷嗎', '林老師冷氣會冷嗎', '你好我是陳大同的媽媽'] as $text) {
+        $private = ['孩子有躁鬱症', '孩子在吃抗癌藥', '孩子有思覺失調症', '我家住測試路三段九號', '陳大同也在你們那邊', '小安安今天很乖', '王小明考試前躁鬱症發作'];
+        foreach ($private as $text) {
             $this->message($text, null, ['line_user_id' => $parent, 'student_ids' => [987654]]);
         }
 
         $body = $this->summary();
-        $this->assertSame([
-            ['text' => '〔姓名〕冷氣會冷嗎', 'count' => 4],
-            ['text' => '〔姓名〕老師冷氣會冷嗎', 'count' => 1],
-            ['text' => '你好我是〔姓名〕的媽媽', 'count' => 1],
-        ], $body['unclear']);
-        $this->assertStringNotContainsString($parent, (string) json_encode($body));
-        $this->assertStringNotContainsString('987654', (string) json_encode($body));
+        $this->assertSame(7, $body['weeks'][0]['asked']['unclear']);
+        $json = (string) json_encode($body, JSON_UNESCAPED_UNICODE);
+        foreach ([...$private, '躁鬱', '抗癌', '思覺', '測試路', '大同', '小明', '安安', $parent, '987654'] as $secret) {
+            $this->assertStringNotContainsString($secret, $json);
+        }
         $this->assertSame(['enabled', 'weeks', 'unclear'], array_keys($body));
+        $this->assertSame([['topic' => '其他', 'count' => 6], ['topic' => '考試、成績', 'count' => 1]], $body['unclear']);
     }
 
     public function test_only_headquarters_and_nothing_while_every_campus_is_off_or_the_table_is_not_ready(): void

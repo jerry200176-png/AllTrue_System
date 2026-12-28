@@ -8,7 +8,7 @@ const week = (total, asked = {}, answered = {}) => ({
   asked: { schedule: 0, attendance: 0, balance: 0, unpaid: 0, leave: 0, makeup: 0, handoff: 0, unclear: 0, ...asked },
   answered: { sent: 0, edited: 0, typed: 0, closed: 0, waiting: 0, ...answered },
 });
-const answer = { enabled: true, weeks: [week(5, { schedule: 3, unclear: 2 }, { sent: 4, waiting: 1 }), week(9, { leave: 9 }, { edited: 9 })], unclear: [{ text: '冷氣會開嗎', count: 2 }] };
+const answer = { enabled: true, weeks: [week(5, { schedule: 3, unclear: 2 }, { sent: 4, waiting: 1 }), week(9, { leave: 9 }, { edited: 9 })], unclear: [{ topic: '接送、停車', count: 2 }] };
 const respond = (body, ok = true, status = ok ? 200 : 500) => vi.fn(async () => ({ ok, status, json: async () => body }));
 const show = async (fetchMock) => {
   vi.stubGlobal('fetch', fetchMock);
@@ -21,7 +21,7 @@ const row = (view, label) => view.findAll('tr').find((tr) => tr.find('th').text(
 afterEach(() => vi.unstubAllGlobals());
 
 describe('ParentMessageWeeksCard (#6440)', () => {
-  it('shows this week and last week side by side, and the sentences nobody could read', async () => {
+  it('shows this week and last week side by side, and what the unclear ones were about', async () => {
     const fetchMock = respond(answer);
     const view = await show(fetchMock);
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/parent-message-weeks', { headers: { Accept: 'application/json', Authorization: 'Bearer tok' } });
@@ -33,7 +33,7 @@ describe('ParentMessageWeeksCard (#6440)', () => {
     expect(row(view, '原樣送出')).toEqual(['4', '0']);
     expect(row(view, '改過再送')).toEqual(['0', '9']);
     expect(row(view, '還沒處理')).toEqual(['1', '0']);
-    expect(view.get('[data-testid="unclear-sentences"]').findAll('span').map((x) => x.text())).toEqual(['冷氣會開嗎', '2 次']);
+    expect(view.get('[data-testid="unclear-topics"]').findAll('span').map((x) => x.text())).toEqual(['接送、停車', '2 句']);
   });
 
   it('is not there while every campus is off, no message came in, or it could not be read', async () => {
@@ -56,17 +56,6 @@ describe('ParentMessageWeeksCard (#6440)', () => {
       await flushPromises();
       expect(view.find('[data-testid="parent-message-weeks"]').exists()).toBe(false);
     }
-  });
-
-  it('lists two long sentences that look the same once shortened', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const view = await show(respond(answer));
-    vi.stubGlobal('fetch', respond({ ...answer, unclear: [{ text: '同一段…', count: 2 }, { text: '同一段…', count: 1 }] }));
-    await view.setProps({ refreshing: true });
-    await flushPromises();
-    expect(view.findAll('[data-testid="unclear-sentences"] li')).toHaveLength(2);
-    expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
   });
 
   it('reads again with the page, keeps what it shows when that fails, and drops it for another account', async () => {
