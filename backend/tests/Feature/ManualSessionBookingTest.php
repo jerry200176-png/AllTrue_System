@@ -253,10 +253,11 @@ class ManualSessionBookingTest extends TestCase
         $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
         $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
 
-        $this->withHeaders($this->headers())->postJson($url.'/check', $payload)->assertOk()->assertJsonPath('can_add', true)
+        $preview = $this->withHeaders($this->headers())->postJson($url.'/check', $payload)->assertOk()->assertJsonPath('can_add', true)
             ->assertJsonPath('gives_up_session_ids', [$far->id]);
         $this->assertNotNull($far->fresh(), 'a check changes nothing');
-        $this->postJson($url, $payload)->assertSuccessful()->assertJsonPath('created', true);
+        $this->postJson($url, $payload + ['expected_gives_up' => $preview->json('gives_up_slots')])
+            ->assertSuccessful()->assertJsonPath('created', true);
 
         $this->assertNull($far->fresh());
         $this->assertNotNull($near->fresh());
@@ -266,6 +267,78 @@ class ManualSessionBookingTest extends TestCase
         // Nothing later than the new lesson is left to give up: back to "renew first".
         $this->postJson($url.'/check', ['session_date' => today()->addDays(30)->toDateString(), 'start_time' => '10:00'])
             ->assertUnprocessable()->assertJsonPath('conflict_type', 'package_limit');
+    }
+
+    public function test_manual_booking_on_weekly_member_is_never_given_up(): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '週課含手動堂', 'billing_mode' => 'count',
+            'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0, 'rate' => 500,
+            'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $weekly = $this->course->replicate();
+        $weekly->ID = null;
+        $weekly->forceFill(['PackageID' => $package->id, 'scheduling_policy' => 'auto_recurrence', 'week' => 1, 'time' => '18:00'])->save();
+        $this->course->update(['PackageID' => $package->id]);
+        [$near, $mid] = array_map(fn (int $d) => $this->plannedSession($weekly, $d), [7, 14]);
+        $manualOnWeekly = ClassSession::create([
+            'StudentClassID' => $weekly->ID,
+            'SessionDate' => today()->addDays(28)->toDateString(),
+            'StartTime' => '11:00:00',
+            'EndTime' => '12:00:00',
+            'Status' => 'scheduled',
+            'Note' => '逐堂手動排課',
+            'IsContractException' => 0,
+        ]);
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+        $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
+
+        $preview = $this->withHeaders($this->headers())->postJson($url.'/check', $payload)->assertOk()
+            ->assertJsonPath('can_add', true)
+            ->assertJsonPath('gives_up_session_ids', [$mid->id]);
+        $this->postJson($url, $payload + ['expected_gives_up' => $preview->json('gives_up_slots')])->assertCreated();
+
+        $this->assertNotNull($manualOnWeekly->fresh(), 'a manually booked row on a weekly subject must never be deleted');
+        $this->assertNotNull($near->fresh());
+        $this->assertNull($mid->fresh());
+    }
+
+    public function test_create_refuses_when_gives_up_target_changes_or_was_not_previewed(): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '換課目標核對', 'billing_mode' => 'count',
+            'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0, 'rate' => 500,
+            'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $weekly = $this->course->replicate();
+        $weekly->ID = null;
+        $weekly->forceFill(['PackageID' => $package->id, 'scheduling_policy' => 'auto_recurrence', 'week' => 1, 'time' => '18:00'])->save();
+        $this->course->update(['PackageID' => $package->id]);
+        [$near, $mid, $far] = array_map(fn (int $d) => $this->plannedSession($weekly, $d), [7, 14, 21]);
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+        $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
+
+        // Case 1: Old client omits expected_gives_up -> refused with zero writes.
+        $this->withHeaders($this->headers())->postJson($url, $payload)
+            ->assertStatus(409)->assertJsonPath('conflict_type', 'gives_up_changed');
+        $this->assertNotNull($far->fresh());
+        $this->assertSame(0, ClassSession::where('StudentClassID', $this->course->ID)->count());
+
+        // Case 2: Preview showed no swap ([]), but pool is full at submit time -> refused with zero writes.
+        $this->postJson($url, $payload + ['expected_gives_up' => []])
+            ->assertStatus(409)->assertJsonPath('conflict_type', 'gives_up_changed');
+        $this->assertNotNull($far->fresh());
+        $this->assertSame(0, ClassSession::where('StudentClassID', $this->course->ID)->count());
+
+        // Case 3: Preview showed +21, then +21 changed to rescheduled before submit -> refused (does not silently delete +14).
+        $preview = $this->postJson($url.'/check', $payload)->assertOk();
+        $far->update(['Status' => 'rescheduled']);
+        $this->postJson($url, $payload + ['expected_gives_up' => $preview->json('gives_up_slots')])
+            ->assertStatus(409)->assertJsonPath('conflict_type', 'gives_up_changed');
+        $this->assertNotNull($near->fresh());
+        $this->assertNotNull($mid->fresh());
+        $this->assertNotNull($far->fresh());
+        $this->assertSame(0, ClassSession::where('StudentClassID', $this->course->ID)->count());
     }
 
     public function test_shared_plan_holds_unmarked_and_completed_dates_until_the_ledger_catches_up(): void

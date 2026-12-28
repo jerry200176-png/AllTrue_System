@@ -4063,7 +4063,13 @@ async function submitManualSession() {
     const res = await authedFetch(`/api/v1/student-classes/${courseId}/manual-sessions`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+      body: JSON.stringify({
+        session_date: form.session_date,
+        start_time: form.start_time,
+        expected_gives_up: Array.isArray(manualSessionCheck.value?.gives_up_slots)
+          ? manualSessionCheck.value.gives_up_slots
+          : [],
+      }),
     }, token);
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {

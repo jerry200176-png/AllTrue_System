@@ -173,11 +173,42 @@ class SharedPackagePlanningService
                 && ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
         if ($weekly->isEmpty()) return null;
 
-        return $this->plannedSlots($package, $lock)[0]->reverse()->first(static fn (Collection $slot): bool
+        $free = $this->plannedSlots($package, $lock)[0];
+        $manualIds = $this->manualOccurrenceSessionIds($free->flatten(1)->pluck('id')->all());
+
+        return $free->reverse()->first(static fn (Collection $slot): bool
             => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
             && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
+                && !isset($manualIds[(int) $s->id])
+                && !str_contains(trim((string) ($s->Note ?? '')), '手動排課')
                 // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
                 && ClassSession::where('StudentClassID', $s->StudentClassID)->whereNotIn('id', $slot->pluck('id'))->exists()));
+    }
+
+    /**
+     * @param  array<int, int|string>  $sessionIds
+     * @return array<int, true>
+     */
+    private function manualOccurrenceSessionIds(array $sessionIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $sessionIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === [] || !\Illuminate\Support\Facades\Schema::hasTable('schedule_audit_logs')) {
+            return [];
+        }
+
+        $manual = [];
+        $logs = DB::table('schedule_audit_logs')
+            ->whereIn('session_id', $ids)
+            ->where('action_type', 'create')
+            ->get(['session_id', 'new_data']);
+        foreach ($logs as $log) {
+            $data = is_string($log->new_data) ? json_decode($log->new_data, true) : (is_array($log->new_data) ? $log->new_data : null);
+            if (is_array($data) && ($data['source'] ?? null) === 'manual_occurrence') {
+                $manual[(int) $log->session_id] = true;
+            }
+        }
+
+        return $manual;
     }
 
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */

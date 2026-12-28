@@ -205,8 +205,15 @@ class ManualSessionBookingService
                         : '共用方案已排滿，請先核對已排和未點名的課堂。');
                 }
                 $far = $givesUp->first();
-                $base['gives_up_session_ids'] = $givesUp->pluck('id')->map(static fn ($id): int => (int) $id)->all();
-                $base['gives_up'] = trim(($far->studentClass?->displaySubjectName() ?? '') . ' ' . substr((string) $far->SessionDate, 0, 10)
+                $farCourse = StudentClass::query()->find((int) $far->StudentClassID);
+                $slots = $givesUp->sortBy('id')->values()->map(static fn (ClassSession $s): array => [
+                    'id' => (int) $s->id,
+                    'session_date' => substr((string) $s->SessionDate, 0, 10),
+                    'start_time' => substr((string) $s->StartTime, 0, 5),
+                ])->all();
+                $base['gives_up_slots'] = $slots;
+                $base['gives_up_session_ids'] = array_column($slots, 'id');
+                $base['gives_up'] = trim(($farCourse?->displaySubjectName() ?? '') . ' ' . substr((string) $far->SessionDate, 0, 10)
                     . ' ' . substr((string) $far->StartTime, 0, 5));
             }
             $base['overage_sessions'] = 0;
@@ -261,10 +268,13 @@ class ManualSessionBookingService
         string $startTime,
         ?int $branchId = null,
         ?int $operatorId = null,
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        ?array $expectedGivesUp = null
     ): array
     {
-        return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey) {
+        $expected = $expectedGivesUp === null ? null : $this->normalizeGivesUpSlots($expectedGivesUp);
+
+        return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey, $expected) {
             $lockedCourse = StudentClass::query()->where('ID', (int) $course->ID)->lockForUpdate()->firstOrFail();
             $packageId = (int) $lockedCourse->getAttribute('PackageID');
             if ($packageId > 0) {
@@ -289,6 +299,11 @@ class ManualSessionBookingService
                     'created' => false,
                     'session' => $existing,
                 ]);
+            }
+
+            $actualSlots = $check['gives_up_slots'] ?? [];
+            if ($actualSlots !== [] && ($expected === null || $expected !== $actualSlots)) {
+                return $this->blocked($check, 'gives_up_changed', '共用方案排課已變動，請重新檢查換課對象後再預約');
             }
 
             $session = app(ClassSessionMaterializationService::class)->upsertSlot([
@@ -331,7 +346,23 @@ class ManualSessionBookingService
                 'created' => true,
                 'session' => $session,
             ]);
-        });
+        }, 3);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $slots
+     * @return list<array{id: int, session_date: string, start_time: string}>
+     */
+    private function normalizeGivesUpSlots(array $slots): array
+    {
+        $normalized = array_map(static fn (array $slot): array => [
+            'id' => (int) ($slot['id'] ?? 0),
+            'session_date' => substr((string) ($slot['session_date'] ?? ''), 0, 10),
+            'start_time' => substr((string) ($slot['start_time'] ?? ''), 0, 5),
+        ], $slots);
+        usort($normalized, static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
+
+        return array_values($normalized);
     }
 
     /**
