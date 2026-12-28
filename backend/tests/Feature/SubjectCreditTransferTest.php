@@ -651,13 +651,70 @@ class SubjectCreditTransferTest extends TestCase
             ['target_course_id' => $template->ID, 'sessions' => 5])->assertStatus(422)->assertJsonPath('code', 'subject_credit_projection_pending');
     }
 
-    private function pauseWithFutureLessons(string $token, StudentClass $source, int $n): void
+    /** #6778 review: whether a lesson that ended before the pause was taught is unknown; pausing must not turn it into unused credit. */
+    public function test_a_pause_does_not_hide_a_lesson_that_had_ended_without_attendance(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        $this->appendClassSession($source, '2026-09-30', 'scheduled'); // 08:00–09:00; clock is 10:00
+        $preview = fn (int $n) => $this->withToken($this->freshToken($source))->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview",
+            ['target_course_id' => $template->ID, 'sessions' => $n]);
+        $preview(1)->assertStatus(422)->assertJsonPath('code', 'subject_credit_unmarked');
+        $this->pauseWithFutureLessons($token, $source, 4, 5);
+        $message = '這門課暫停時，有 1 堂（2026-09-30）已經下課但還沒點名，不能確定有沒有上。請先按「恢復課程」，把這些堂次點名或取消，再按「暫停課程」，然後轉用。';
+        foreach (['2026-09-30 10:00:00', '2026-10-01 07:00:00'] as $now) { // the next day it is still unknown
+            Carbon::setTestNow(Carbon::parse($now, 'Asia/Taipei'));
+            $token = $this->freshToken($source);
+            foreach ([1, 5] as $n) $preview($n)->assertStatus(422)->assertJsonPath('code', 'subject_credit_unmarked')->assertJsonPath('message', $message);
+        }
+        $this->assertDatabaseCount('contract_subject_credit_transfers', 0);
+
+        // The way out named by the message: resume, settle that lesson, pause again.
+        $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 5);
+        DB::table('ClassSession')->where('StudentClassID', $source->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'cancelled']);
+        $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', 4);
+        $this->send($token, $source, $this->payload($token, $source, $template, 5))->assertCreated();
+    }
+
+    /** #6778 review: a lesson cancelled by the pause before it started stays free credit, also after its hour has passed. */
+    public function test_a_lesson_paused_before_it_ended_is_free_credit_on_later_days_too(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        DB::table('ClassSession')->insert(['StudentClassID' => $source->ID, 'SessionDate' => '2026-09-30', 'StartTime' => '18:00', 'EndTime' => '19:00', 'Status' => 'scheduled']);
+        $this->pauseWithFutureLessons($token, $source, 4, 5);
+        Carbon::setTestNow(Carbon::parse('2026-10-03 10:00:00', 'Asia/Taipei'));
+        $token = $this->freshToken($source);
+        $this->send($token, $source, $this->payload($token, $source, $template, 5))->assertCreated();
+    }
+
+    /** #6778 review: the cap must not hold back the lesson that still needs its attendance settled. */
+    public function test_a_capped_resume_brings_back_the_unsettled_lesson_first(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        $this->pauseWithFutureLessons($token, $source, 5);
+        $this->send($token, $source, $this->payload($token, $source, $template, 3))->assertCreated();
+        $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 2);
+        Carbon::setTestNow(Carbon::parse('2026-10-01 10:00:00', 'Asia/Taipei')); // the 10-01 lesson (08:00–09:00) ended, nobody marked it
+        $token = $this->freshToken($source);
+        $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', 2);
+        Carbon::setTestNow(Carbon::parse('2026-10-02 07:00:00', 'Asia/Taipei'));
+        $token = $this->freshToken($source);
+        $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 2)->assertJsonPath('withheld_count', 3);
+        $this->assertSame(['2026-10-01', '2026-10-02'], $this->scheduledDates($source));
+    }
+
+    private function pauseWithFutureLessons(string $token, StudentClass $source, int $n, ?int $cancelled = null): void
     {
         for ($i = 1; $i <= $n; $i++) {
             $this->appendClassSession($source, Carbon::parse('2026-09-30')->addDays($i)->toDateString(), 'scheduled');
         }
-        $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', $n);
+        $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', $cancelled ?? $n);
         $this->assertSame([1, null], [(int) $source->fresh()->Stop, $source->fresh()->closed_reason]);
+    }
+
+    /** A director's sign-in made at the current test clock. */
+    private function freshToken(StudentClass $source): string
+    {
+        return $this->token((int) \App\Models\Student::find($source->StudentID)->CampusID);
     }
 
     private function toggle(string $token, StudentClass $source, array $body)

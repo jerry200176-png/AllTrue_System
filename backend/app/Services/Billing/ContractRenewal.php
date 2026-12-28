@@ -883,7 +883,7 @@ final class ContractRenewal
      * itself cancelled, so they silently stayed invisible on the calendar).
      *
      * #6778: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject it may restore only
-     * as many as the source still has, nearest upcoming first. The rest keep their tag: undoing the transfer lifts the cap.
+     * as many as the source still has: lessons whose attendance is still unknown, then the nearest upcoming. The rest keep their tag: undoing the transfer lifts the cap.
      * Caller holds the course row lock. Reads here are current (locking) reads.
      *
      * @return array{restored: int, withheld: int}
@@ -893,11 +893,7 @@ final class ContractRenewal
         $id = (int) $studentClass->getKey();
         $cancelled = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
-            ->where(function ($q) {
-                $q->where('Note', 'like', '%[暫停取消]%')
-                    ->orWhere('Note', 'like', '%[結案取消]%')
-                    ->orWhere('Note', 'like', '%[孤兒停用取消]%');
-            });
+            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
         $withheld = 0;
         if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
             $today = Carbon::today()->toDateString();
@@ -906,8 +902,8 @@ final class ContractRenewal
                     // A lesson already taught is counted as used, not as remaining.
                     && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
                 ->count();
-            $ids = (clone $cancelled)->orderByRaw('CASE WHEN SessionDate >= ? THEN 0 ELSE 1 END', [$today])
-                ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->pluck('id');
+            $ids = (clone $cancelled)->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
+                ->sortBy(fn (ClassSession $s) => $s->pausedAfterItEnded() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
             // An unknown count restores nothing.
             $keep = $ids->take(max(0, (LessonBalance::lockedContractCounts($id)['remaining'] ?? 0) - $holding));
             $withheld = $ids->count() - $keep->count();

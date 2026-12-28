@@ -49,6 +49,9 @@ class ClassSession extends Model
     /** A lesson that happened: it uses an entitlement and is billable. The one list (#6216 follow-up); do not retype it. */
     public const HELD_STATUSES = ['attended', 'completed', 'late'];
 
+    /** Note tags of lessons cancelled in bulk by a pause, a close or the orphan sweep; a resume restores exactly these. */
+    public const PAUSE_CANCEL_TAGS = ['[暫停取消]', '[結案取消]', '[孤兒停用取消]'];
+
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
     /** #6627, transient, set by LessonNotHeld::flag(): cancelled as "not held, no make-up lesson". Null = not looked up. */
@@ -193,6 +196,20 @@ class ClassSession extends Model
         }
 
         return self::$lockedCourseIdSet = $set;
+    }
+
+    /**
+     * #6778: the pause cancelled this lesson after its end time, so nobody ever said whether it was taught. The bulk cancel stamps
+     * updated_at. A later edit of the row moves that stamp and can only make this answer "unknown", never "unused".
+     */
+    public function pausedAfterItEnded(): bool
+    {
+        if (strtolower((string) $this->Status) !== 'cancelled' || !\Illuminate\Support\Str::contains((string) $this->Note, self::PAUSE_CANCEL_TAGS)) {
+            return false;
+        }
+
+        return !$this->SessionDate || !$this->EndTime || \App\Services\Scheduling\ContractSessionSchedule::sessionEndedByEndTime(
+            substr((string) $this->SessionDate, 0, 10), (string) $this->EndTime, \Carbon\Carbon::parse($this->updated_at ?? now()));
     }
 
     private function assertCourseIsMutable(): void
