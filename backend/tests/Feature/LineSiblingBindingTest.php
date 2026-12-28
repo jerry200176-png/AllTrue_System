@@ -21,12 +21,14 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\WithRepairSwitch;
 use Tests\TestCase;
 
 /** #6695: a contact phone proven for one child binds the campus's other enabled children with that phone. */
 class LineSiblingBindingTest extends TestCase
 {
     use RefreshDatabase;
+    use WithRepairSwitch;
 
     private const PHONE = '0912345678';
 
@@ -462,9 +464,13 @@ class LineSiblingBindingTest extends TestCase
         $this->student('手足乙');
         config(['app.env' => 'production']);
 
-        $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true]));
-        $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true, '--force' => true]));
-        $this->assertSame(1, StudentLineBinding::count());
+        $this->withRepairSwitch(false, function (): void {
+            $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true]));
+            $this->assertStringContainsString('--force required', Artisan::output());
+            $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true, '--force' => true]));
+            $this->assertStringContainsString('ALLOW_PROD_REPAIR=1 required', Artisan::output());
+            $this->assertSame(1, StudentLineBinding::count());
+        });
     }
 
     public function test_same_campus_cannot_use_a_suspended_source_link(): void
