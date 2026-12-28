@@ -1,4 +1,4 @@
-<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; only the kind of sentence and how it ended is kept, never the words. -->
+<!-- #6468: 主任助理. One sentence in, one answer out, by rules; what they cannot read may come back from a model as one button. It opens screens and changes no lesson; only the kind of sentence and how it ended is kept, never the words. -->
 <template>
   <Card v-if="enabled" class="tpl-card tw:gap-3 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" data-testid="director-assistant">
     <h2 class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
@@ -44,6 +44,7 @@ import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { useSpeechInput } from '../composables/useSpeechInput.js';
 import { recordSentence } from '../lib/assistantLog.js';
+import { askModel, mayAskModel, modelNames, proposedSentence } from '../lib/assistantModel.js';
 import { parseSlotSearch, parseTeacherChange, requestShape, suggestSlots } from '../lib/assistantRequests.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
@@ -74,6 +75,7 @@ let visit = 0;
 let sameAccount = () => false;
 let answerId = 0;
 let lookups = 0; // leaving the home page drops the lookup in flight
+let modelOff = false; // no key, or this month's use is up: not asked again until the next visit
 
 async function start() {
   const campus = Number(props.branchId) || 0;
@@ -81,6 +83,7 @@ async function start() {
   sameAccount = captureRequestScope();
   enabled.value = false;
   busy.value = false;
+  modelOff = false;
   speech.cancel();
   text.value = '';
   answers.value = [];
@@ -144,8 +147,27 @@ async function readBusy(days, teachers) {
   return busy;
 }
 
-/** Every sentence the rules did not understand ends here. A later step (#6468) may ask the model fallback here first. */
-const answerNotUnderstood = (message) => offer(message);
+/** One sentence the rules do know, from the model's reading, or ''. Whatever goes wrong, the usual answer stands. */
+async function secondReading(asked, { lessons, teachers, branchId, token, today, current }) {
+  if (modelOff || !mayAskModel(asked)) return '';
+  let late = false;
+  try {
+    const [guess] = await inTime([(async () => {
+      const names = modelNames(lessons, teachers.length ? teachers : await readTeachers(branchId, token));
+      if (late || !current()) return ''; // the wait is over, or the page or account moved on while the names were read: send nothing
+      const body = await askModel({ token, branchId, sentence: asked, names });
+      if (body?.available === false && current()) modelOff = true; // another campus may have it
+      return body?.available ? proposedSentence(asked, body.result, names, lessons, today) : '';
+    })()]);
+    return guess;
+  } catch {
+    late = true;
+    return '';
+  }
+}
+
+/** Every sentence the rules did not understand ends here. A guess is one button: tapping it sends that sentence through the rules. */
+const answerNotUnderstood = (message, guess = '') => (guess ? ['是這個意思嗎？', { choices: [{ name: guess, sentence: guess }] }] : offer(message));
 
 async function send(sentence, courseId = null) {
   const asked = sentence.trim();
@@ -187,17 +209,21 @@ async function send(sentence, courseId = null) {
     if (moved()) return;
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
+      const guess = name ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
+      if (moved()) return;
       record(Boolean(name), null, lessons);
-      return say(...(name ? askWhatFor(name) : answerNotUnderstood(request.answer)));
+      return say(...(name ? askWhatFor(name) : answerNotUnderstood(request.answer, guess)));
     }
     ctx = { sessions: lessons, teachers, today, courseId };
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' }).format(new Date());
     const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
       : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
     if (!result.ok) {
+      const guess = result.understood || result.choices?.length ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
+      if (moved()) return;
       record(result.understood === true, null, lessons);
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
-      return say(...(choices?.length ? [result.message, { choices }] : answerNotUnderstood(result.message)));
+      return say(...(choices?.length ? [result.message, { choices }] : answerNotUnderstood(result.message, guess)));
     }
     const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes, subject }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
       action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, subject, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });
