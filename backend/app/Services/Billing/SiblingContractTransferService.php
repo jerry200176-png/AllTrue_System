@@ -329,6 +329,10 @@ final class SiblingContractTransferService
         $source->save();
         $this->schedule->cancelExcessScheduledSessions($srcId, $remainingAfter);
         SessionDeductionService::recomputeCounters($srcId);
+        if ((int) ($source->Stop ?? 0) === 1) {
+            // A paused source stays paused: a recount of a zero-lesson count contract would otherwise reopen it.
+            StudentClass::query()->where('ID', $srcId)->update(['Stop' => 1]);
+        }
         SessionDeductionService::recomputeCounters($newId);
 
         return SiblingContractTransfer::create([

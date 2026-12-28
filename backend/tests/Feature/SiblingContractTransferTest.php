@@ -127,6 +127,7 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling] = $this->setUpFamily();
         $src->forceFill(['Stop' => 1])->save();
         $this->transfer($token, $src, $sibling)->assertCreated();
+        $this->assertSame(1, (int) $src->fresh()->Stop);
     }
 
     public function test_refuses_cross_campus_stopped_and_over_remaining_without_writing(): void
