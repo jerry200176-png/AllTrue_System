@@ -11,16 +11,20 @@ const active = row => positive(row?.id) && !row._noncanonical && row.is_active_c
   && (row.Stop == null || row.Stop === false || row.Stop === 0 || row.Stop === '0')
   && row.status !== 'inactive' && !row.closed_reason;
 
-// These are just shortcuts into the current course list. Only the server knows how
-// many slots count against a shared pool (a group lesson can have several rows).
-export function bookingReviewLinks({ source, courses, rows, branchId, today }) {
+export function sharedCourses({ source, courses, branchId }) {
   const branch = numberId(branchId);
   if (!branch || !active(source) || !inBranch(source, branch) || !student(source) || !pool(source)
     || !Array.isArray(courses)) return [];
   const matching = courses.filter(c => active(c) && inBranch(c, branch)
     && student(c) === student(source) && pool(c) === pool(source));
   if (!matching.some(c => Number(c.id) === Number(source.id))) return [];
-  return matching.map(c => {
+  return matching;
+}
+
+// Only the server knows how many slots count against a shared pool.
+export function bookingReviewLinks({ source, courses, rows, branchId, today }) {
+  const branch = numberId(branchId);
+  return sharedCourses({ source, courses, branchId }).map(c => {
     const sessions = rows?.[c.id];
     const next = (Array.isArray(sessions) ? sessions : [])
       .filter(s => s && !s.isProjected && s.kind !== 'projected' && held.has(s.status)

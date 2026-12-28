@@ -52,7 +52,7 @@ describe('#6781 shared package manual booking', () => {
   it('handles incomplete planning and unrelated refusals without implying every lesson was booked', async () => {
     const w = render({ ...full, future_planned_sessions: 2, renewal_warning: false }, { sharedLessons: [] });
     expect(w.text()).toContain('未點名');
-    expect(w.text()).toContain('回課程管理查這位學生');
+    expect(w.text()).toContain('請重新整理');
     expect(w.text()).not.toContain('已排滿');
     expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(false);
     await w.setProps({ result: { ...full, error_code: 'STUDENT_CONFLICT', message: '學生衝堂' } });

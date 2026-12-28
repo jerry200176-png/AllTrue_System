@@ -1,0 +1,97 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { defineComponent, h, ref } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useSharedBookingReview } from '../useSharedBookingReview.js';
+
+const source = { id: 7, student_id: 37, PackageID: 26, branch_id: 2, is_active_course: true, subject: '歷史' };
+const sister = { ...source, id: 9, subject: '數學' };
+const good = { ok: true, json: async () => ({ data: [source, sister], last_page: 1 }) };
+const current = () => ({ source, courses: [source], branchId: 2 });
+const mounted = [];
+function render(reply = async () => good) {
+  const context = ref(current());
+  const request = vi.fn(reply);
+  const getToken = vi.fn(async () => 'test');
+  let review;
+  const wrapper = mount(defineComponent({
+    setup() {
+      review = useSharedBookingReview({
+        scope: () => context.value, sessionRows: () => ({}), today: () => '2026-12-28', request, getToken,
+      });
+      return () => h('div');
+    },
+  }));
+  mounted.push(wrapper);
+  return { context, ...review, request, getToken };
+}
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount();
+  vi.useRealTimers();
+});
+describe('#6781 single-course links', () => {
+  it('queries one student with the campus filter, leaves the original list intact and drops other pools', async () => {
+    const bad = [
+      { student_id: 63 }, { PackageID: 27 }, { branch_id: 4 }, { id: [27] }, { Stop: 1 }, { status: 'inactive' },
+    ].map((patch, n) => ({ ...sister, id: 20 + n, ...patch }));
+    const r = render(async () => ({ ok: true, json: async () => ({ data: [source, ...bad, sister], last_page: 1 }) }));
+    await flushPromises();
+    expect(r.request).toHaveBeenCalledTimes(1);
+    const [url, options, token] = r.request.mock.calls[0];
+    expect(url).toBe('/api/v1/student-classes?campus_id=2&student_id=37&page_by=student&per_page=1');
+    expect(options.body).toBeUndefined();
+    expect(token).toBe('test');
+    expect(r.context.value.courses).toHaveLength(1);
+    expect(r.links.value.map(x => x.courseId)).toEqual([7, 9]);
+    expect(r.find(9)).toMatchObject({ id: 9, subject: '數學', data_source: 'laravel' });
+    expect(r.find(20)).toBeUndefined();
+    r.context.value = { ...current(), courses: [source, sister] };
+    await flushPromises();
+    expect(r.request).toHaveBeenCalledTimes(1);
+    r.context.value = null;
+    expect(r.find(9)).toBeUndefined();
+    expect(r.links.value).toEqual([]);
+  });
+  it('ignores late responses after closing and reopening even if transport ignores abort', async () => {
+    let resolve;
+    const r = render(() => new Promise(done => { resolve = done; }));
+    await flushPromises();
+    const first = resolve;
+    const controller = r.request.mock.calls[0][1].signal;
+    expect(r.state.value).toBe('loading');
+    r.context.value = null;
+    await flushPromises();
+    expect(controller.aborted).toBe(true);
+    r.context.value = current();
+    await flushPromises();
+    first(good);
+    await flushPromises();
+    expect(r.find(9)).toBeUndefined();
+    expect(r.state.value).toBe('loading');
+    resolve(good);
+    await flushPromises();
+    expect(r.find(9)?.id).toBe(9);
+  });
+  it('never selects siblings of an unverified source or an ambiguous response', async () => {
+    for (const page of [{ data: [sister], last_page: 1 }, { data: [source, sister], last_page: 2 },
+      { data: [source, sister, sister], last_page: 1 }, null]) {
+      const r = render(async () => ({ ok: true, json: async () => page }));
+      await flushPromises();
+      expect(r.state.value).toBe('failed');
+      expect(r.find(9)).toBeUndefined();
+      expect(r.find(7)?.id).toBe(7);
+    }
+  });
+  it('aborts a timed out query and only keeps previously verified lessons', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let resolve;
+    const r = render(() => new Promise(done => { resolve = done; }));
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(7100);
+    expect(r.request.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(r.state.value).toBe('failed');
+    resolve(good);
+    await flushPromises();
+    expect(r.find(9)).toBeUndefined();
+    expect(r.find(7)?.id).toBe(7);
+  });
+});

@@ -36,7 +36,9 @@
         <span>預計時段 {{ result.start_time }}–{{ result.end_time }}（{{ result.duration_minutes }} 分鐘）；{{ isMonthly ? '月結會依實際上課計費' : `可預約額度 ${result.available_sessions ?? 0} 堂` }}</span>
         <span v-if="advice">{{ advice.next }}</span>
         <div v-if="advice?.review && sharedLessons.length" class="shared-lessons">
-          <span>{{ sharedLessons.length === 1 ? '目前只顯示一科。要找其他科，請回課程管理查這位學生。' : '查看共用這個方案的課程' }}</span>
+          <span v-if="lookupState === 'loading'">正在查詢共用科目…</span>
+          <span v-else-if="lookupState === 'failed'">其他科目暫時無法載入，請按「重新檢查」。</span>
+          <span v-else-if="sharedLessons.length > 1">查看共用這個方案的課程</span>
           <button v-for="lesson in sharedLessons" :key="lesson.courseId"
             type="button" class="ghost" data-testid="review-shared-lesson" :disabled="submitting"
             @click="$emit('review-shared', lesson.courseId)">
@@ -44,7 +46,7 @@
             <span v-if="lesson.date">{{ lesson.date }} {{ lesson.time }}</span>
           </button>
         </div>
-        <span v-else-if="advice?.review">請回課程管理查這位學生，核對共用方案各科的堂次。</span>
+        <span v-else-if="advice?.review">目前查不到可查看的課程，請重新整理。</span>
         <span v-if="!advice && result.renewal_warning" class="manual-session-warning">⚠️ {{ result.renewal_message }}</span>
         <template v-if="result.conflict_detail">
           <span v-if="!blockers.length">衝堂詳情：{{ result.conflict_detail.message || result.conflict_detail.type || '已有其他排課' }}</span>
@@ -103,6 +105,7 @@ const props = defineProps({
   submitting: Boolean,
   isMonthly: Boolean,
   sharedLessons: { type: Array, default: () => [] },
+  lookupState: { type: String, default: '' },
   canBackfill: { type: Boolean, default: true }, // off for a paused or closed course
   today: { type: String, required: true },
 });

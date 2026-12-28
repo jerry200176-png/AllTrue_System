@@ -532,10 +532,12 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   expect(submissions[0].auto_approve).toBe(false);
 });
 
-for (const [width, deepLink] of [[360, false], [1280, false], [360, true]]) {
-  test('#6781 shared booking reads only available subjects @' + width + (deepLink ? ' pinned' : ' list'), async ({ page, context, baseURL }) => {
+for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [360, 'unavailable']]) {
+  test('#6781 shared booking reads only available subjects @' + width + ' ' + entry, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;
     expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const deepLink = entry !== 'list';
+    const lookups = [];
     const first = { ...course, PackageID: 7020, status: 'active', Stop: 0, closed_reason: null,
       is_active_course: true, package_remaining_sessions: 2, package_future_planned_sessions: 2 };
     const sibling = { ...first, id: course.id + 1, subject: '歷史', subject_name: '歷史' };
@@ -559,7 +561,12 @@ for (const [width, deepLink] of [[360, false], [1280, false], [360, true]]) {
       }
       if (path === '/api/v1/me') return route.fulfill({ json: { id: 9001, role: 'director', name: 'Synthetic Director', campuses: [1] } });
       if (path === '/api/v1/campuses' || path === '/api/v1/branches') return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
-      const pinned = new URL(req.url()).searchParams.get('course_id');
+      const params = new URL(req.url()).searchParams;
+      const pinned = params.get('course_id');
+      if (path === '/api/v1/student-classes' && !pinned && params.has('student_id')) {
+        lookups.push([params.get('campus_id'), params.get('student_id')]);
+        if (entry === 'unavailable') return route.fulfill({ status: 503, json: {} });
+      }
       const data = path === '/api/v1/student-classes' ? (pinned ? [first] : [first, sibling, unrelated]) : [];
       return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
     });
@@ -593,9 +600,11 @@ for (const [width, deepLink] of [[360, false], [1280, false], [360, true]]) {
     await expect(modal).not.toContainText('地理');
     await expect(modal.getByRole('button', { name: '建立這一堂' })).toBeDisabled();
     expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await expect(modal.getByTestId('review-shared-lesson')).toHaveCount(deepLink ? 1 : 2);
-    if (deepLink) await expect(modal).toContainText('目前只顯示一科');
-    const subject = deepLink ? '數學' : '歷史';
+    if (entry === 'unavailable') await expect(modal).toContainText('其他科目暫時無法載入', { timeout: 5000 });
+    await expect(modal.getByTestId('review-shared-lesson')).toHaveCount(entry === 'unavailable' ? 1 : 2, { timeout: 5000 });
+    expect(lookups).toEqual(deepLink ? [['1', String(first.student_id)]] : []);
+    await expect(modal).not.toContainText('地理');
+    const subject = entry === 'unavailable' ? '數學' : '歷史';
     await modal.getByRole('button', { name: new RegExp('查看' + subject + '堂次') }).click();
     await expect(modal).toHaveCount(0);
     if (deepLink || await manager.isVisible()) {

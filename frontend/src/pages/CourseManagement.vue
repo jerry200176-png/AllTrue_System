@@ -1240,6 +1240,7 @@
       :form="manualSessionForm"
       :result="manualSessionCheck"
       :shared-lessons="manualPackageLinks"
+      :lookup-state="packageLookup"
       @review-shared="reviewSharedCourse"
       :checking="manualSessionChecking"
       :submitting="manualSessionSubmitting"
@@ -1568,7 +1569,8 @@ import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
 import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
-import { bookingReviewLinks } from '../lib/sharedBookingReview.js';
+import { packageBookingAdvice } from '../lib/sharedBookingReview.js';
+import { useSharedBookingReview } from '../composables/course-management/useSharedBookingReview.js';
 import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
@@ -2986,26 +2988,24 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
-// #6781: use only rows already visible to this director. A shared-package total
-// belongs to the whole package, never infer it from the courses on this page.
-function currentPackageLinks() {
-  if (!showManualSessionModal.value || manualSessionCheck.value?.error_code !== 'PACKAGE_LIMIT'
-    || manualSessionCheck.value?.can_add !== false || manualSessionChecking.value || manualSessionSubmitting.value
-    || coursesLoading.value || listRefreshFailed.value || !props.branchId
-    || courseListSource !== 'primary' || courseListBranchId !== props.branchId) return [];
-  return bookingReviewLinks({
-    source: manualSessionCourse.value, courses: courses.value, branchId: props.branchId, today: todayYmd.value,
-    rows: sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
-  });
-}
-const manualPackageLinks = computed(currentPackageLinks);
+const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+  scope() {
+    if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
+      || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
+      || manualSessionChecking.value || manualSessionSubmitting.value || coursesLoading.value
+      || listRefreshFailed.value || !props.branchId || courseListSource !== 'primary'
+      || courseListBranchId !== props.branchId) return null;
+    return { source: manualSessionCourse.value, courses: courses.value, branchId: props.branchId };
+  },
+  sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
+  today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+});
 
 function reviewSharedCourse(id) {
-  if (!currentPackageLinks().some(link => link.courseId === id)) return;
-  const course = courses.value.find(row => row.id === id);
+  const course = findPackageCourse(id);
   if (!course) return;
-  // A handoff restores its old filters on close. Its inline row may then be gone.
-  const useDialog = courseManagerOpen.value || handoffNarrowedList.value;
+  // A handoff restores its old filters on close. A sibling can also be outside those filters.
+  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
   closeManualSessionModal();
   if (useDialog) return openCourseManager(course, 'sessions');
   return openUsageReviewSessions(course);
