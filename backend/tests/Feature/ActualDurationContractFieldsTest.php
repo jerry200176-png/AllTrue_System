@@ -254,6 +254,25 @@ class ActualDurationContractFieldsTest extends TestCase
             ->assertJsonPath('code', 'billing_contract_locked');
     }
 
+    /** #6779 row 13: closing the course throws the unused lessons away, so the refusal names the action that keeps them. */
+    public function test_a_locked_lesson_count_edit_points_to_the_contract_adjustment_not_to_closing(): void
+    {
+        $sc = $this->course(['SessionCount' => 8]);
+        $this->ledger($sc->ID);
+
+        foreach ([6, 10] as $count) {
+            $response = $this->patchCourse($sc, ['sessions_purchased' => $count])
+                ->assertStatus(422)
+                ->assertJsonPath('locked_fields', ['SessionCount']);
+            $this->assertStringContainsString('合約／堂次調整', (string) $response->json('message'));
+            $this->assertStringNotContainsString('結案', (string) $response->json('message'));
+        }
+        // 標準堂長 is not something 合約／堂次調整 can change, so a refusal that includes it does not send the director there.
+        $mixed = $this->patchCourse($sc, ['sessions_purchased' => 6, 'standard_lesson_minutes' => 90])->assertStatus(422);
+        $this->assertStringNotContainsString('合約／堂次調整', (string) $mixed->json('message'));
+        $this->assertSame(8, (int) $sc->fresh()->SessionCount);
+    }
+
     // ── helpers ───────────────────────────────────────────────────────
 
     private function patchCourse(StudentClass $sc, array $payload)
