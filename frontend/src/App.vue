@@ -283,6 +283,7 @@
       :reporter-id="getSessionUserId(session)"
       :teacher-campus-ids="teacherCampusIds"
       :teacher-scope-loading="teacherScopeLoading"
+      :teacher-scope-failed="teacherScopeFailed"
       :branch-name="currentBranchName"
       :current-page-label="activeReportPageLabel"
       :branch-id="currentBranch"
@@ -550,6 +551,10 @@
       >
         <p class="pin-gate-placeholder-title">此頁需要 PIN 才能查看</p>
         <p class="pin-gate-placeholder-body">薪資與老師管理會先解鎖。請在中央視窗輸入 PIN，或按「暫不啟用，直接進入」。帳務中心可直接進入，不必先解 PIN。</p>
+      </div>
+      <div v-if="!isPasswordChangeLocked && teacherScopeFailed" class="card" role="alert">
+        <p>無法確認任教分校，請檢查網路後重試。</p>
+        <button type="button" data-test="retry-teacher-scope" @click="retryTeacherScope">重新確認任教分校</button>
       </div>
       <div v-if="!isPasswordChangeLocked && isDirector && !directorBranchReady && directorBranchScopedPages.has(active)" class="card" role="status">
         <p>{{ directorBranchStatus === 'failed' ? '無法載入授權分校，請重試或聯繫管理員。' : '正在確認您的分校權限…' }}</p>
@@ -2630,6 +2635,13 @@ function getMoreSheetItemBadgeCount(item) {
 
 // Only the current /me can authorize the teacher. The public directory supplies names, never membership.
 const teacherScopeLoading = computed(() => isTeacher.value && !Array.isArray(userProfile.value?.branch_ids));
+const teacherProfileError = ref(false);
+const teacherScopeFailed = computed(() => teacherScopeLoading.value && teacherProfileError.value);
+function retryTeacherScope() {
+  if (!teacherScopeFailed.value || !sessionCurrent()) return;
+  void fetchProfile(getSessionUserId(session.value));
+}
+
 const teacherCampusIds = computed(() => {
   if (!isTeacher.value) return null;
   const ids = userProfile.value?.branch_ids;
@@ -2837,11 +2849,19 @@ onMounted(async () => {
     scheduleBrandIdleOverlay();
 });
 
+let teacherScopeRequest = 0;
 const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
     if (!token) return;
     const preferred = currentBranch.value;
-    if (teacherScopeLoading.value) currentBranch.value = null;
+    // A lost /me must leave a way back without letting a previous campus authorize a report.
+    const scopeRequest = teacherScopeLoading.value ? ++teacherScopeRequest : null;
+    const controller = scopeRequest ? new AbortController() : null;
+    const timeout = controller && setTimeout(() => controller.abort(), 15000);
+    if (scopeRequest) {
+      teacherProfileError.value = false;
+      currentBranch.value = null;
+    }
     // A same-user credential rotation keeps edits, but the discarded /me may
     // have been the only source of the user's role, capabilities and campuses.
     const reloadIfRotated = () => {
@@ -2853,6 +2873,7 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
 
     try {
         const res = await fetch('/api/v1/me', {
+            ...(controller && { signal: controller.signal }),
             headers: {
                 Authorization: `Bearer ${token}`,
                 Accept: 'application/json',
@@ -2930,6 +2951,13 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
             resetTrueFitBackendFlag();
         }
     } catch { return reloadIfRotated(); }
+    finally {
+        if (controller) clearTimeout(timeout);
+        if (scopeRequest && scopeRequest === teacherScopeRequest && isCurrentAuth(revision)
+            && teacherScopeLoading.value && sessionCurrent() && getSessionUserId(session.value) === _uid) {
+            teacherProfileError.value = true;
+        }
+    }
 };
 
 const handleLoginSuccess = async ({ user, profile }) => {

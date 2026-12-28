@@ -13,7 +13,7 @@ vi.mock('../../lib/bugReportsApi', async (importOriginal) => ({
   fetchOpenReportsOnPage: vi.fn(async () => []),
 }));
 
-let dialog, waitForTeacher;
+let dialog, waitForTeacher, teacherFetch;
 const directory = [
   { id: 9, name: '合成甲校' },
   { id: 15, name: '合成乙校' },
@@ -43,7 +43,11 @@ beforeEach(() => {
     if (path.endsWith('/campuses')) return Response.json(directory.filter(b => directorIds.includes(b.id)));
     if (path.endsWith('/me')) {
       const mode = new Headers(init.headers).get('X-Acting-As');
-      if (mode === 'teacher') await waitForTeacher;
+      if (mode === 'teacher') {
+        const failure = await teacherFetch?.(init);
+        if (failure) return failure;
+        await waitForTeacher;
+      }
       return Response.json({
         ...user, role: mode, acting_as: mode, campuses: mode === 'teacher' ? teacherIds : directorIds,
       });
@@ -62,6 +66,7 @@ afterEach(async () => {
   dialog?.unmount();
   dialog = null;
   waitForTeacher = null;
+  teacherFetch = null;
   vi.clearAllMocks();
   app?.unmount();
   app = null;
@@ -181,6 +186,88 @@ it('does not reuse the director scope while the teacher profile is pending', asy
     await switching;
   }
   expect(launcher().branchId).toBe(9);
+});
+
+it.each(['network', 'unavailable', 'timeout'])('lets a teacher recover from a %s error without guessing a campus', async failure => {
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await flushPromises();
+  teacherFetch = vi.fn().mockImplementationOnce(async init => {
+    if (failure === 'network') throw new TypeError('offline');
+    if (failure === 'timeout') {
+      if (!init.signal) throw new Error('missing timeout');
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+    }
+    return new Response(null, { status: 503 });
+  });
+  if (failure === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const switching = state().switchStaffMode('teacher');
+    if (failure === 'timeout') await vi.advanceTimersByTimeAsync(15001);
+    await switching;
+  } finally {
+    vi.useRealTimers();
+  }
+  await flushPromises();
+  expect(launcher().branchId).toBeNull();
+  expect(localStorage.getItem('app_branch')).toBeNull();
+  expect(await openReport()).toBeNull();
+  expect(fetchOpenReportsOnPage).not.toHaveBeenCalled();
+  if (failure === 'timeout') expect(teacherFetch.mock.calls[0][0].signal?.aborted).toBe(true);
+  expect(launcher().teacherScopeFailed).toBe(true);
+  expect(app.text()).toContain('無法確認任教分校');
+  const retry = app.get('[data-test="retry-teacher-scope"]');
+  let resume;
+  waitForTeacher = new Promise(resolve => { resume = resolve; });
+  try {
+    await Promise.all([retry.trigger('click'), retry.trigger('click')]);
+    await flushPromises();
+    expect(teacherFetch).toHaveBeenCalledTimes(2);
+    expect(app.find('[data-test="retry-teacher-scope"]').exists()).toBe(false);
+    expect(launcher().branchId).toBeNull();
+  } finally {
+    resume();
+  }
+  await vi.waitFor(() => expect(launcher().branchId).toBe(9));
+  expect(app.text()).not.toContain('無法確認任教分校');
+  expect(localStorage.getItem('app_branch')).toBe('9');
+  expect(submitBugReport).not.toHaveBeenCalled();
+});
+
+it('keeps retry available through repeated failures and removes it for a confirmed empty scope', async () => {
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  teacherFetch = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  teacherIds = [];
+  await state().switchStaffMode('teacher');
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await flushPromises();
+    expect(teacherFetch).toHaveBeenCalledTimes(attempt);
+    expect(launcher().branchId).toBeNull();
+    await app.get('[data-test="retry-teacher-scope"]').trigger('click');
+  }
+  await vi.waitFor(() => expect(state().userProfile.branch_ids).toEqual([]));
+  expect(launcher().branchId).toBeNull();
+  expect(launcher().teacherScopeFailed).toBe(false);
+  expect(app.find('[data-test="retry-teacher-scope"]').exists()).toBe(false);
+  expect(await openReport()).toBeNull();
+});
+
+it('does not display a late teacher profile error over the restored director scope', async () => {
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  let reject;
+  waitForTeacher = new Promise((_, fail) => { reject = fail; });
+  const switching = state().switchStaffMode('teacher');
+  await flushPromises();
+  await state().switchStaffMode('director');
+  reject(new TypeError('offline'));
+  await switching;
+  await flushPromises();
+  expect(state().role).toBe('director');
+  expect(launcher().branchId).toBe(15);
+  expect(app.find('[data-test="retry-teacher-scope"]').exists()).toBe(false);
 });
 
 it.each([[[9], 9], [['999'], 999]])('routes the real draft and submission only within %j', async (ids, expected) => {

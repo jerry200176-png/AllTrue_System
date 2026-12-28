@@ -227,6 +227,7 @@ const props = defineProps({
   // null is a non-teacher. An empty teacher list must never fall through to a cached or default campus.
   teacherCampusIds: { type: Array, default: null },
   teacherScopeLoading: { type: Boolean, default: false },
+  teacherScopeFailed: { type: Boolean, default: false },
   branchId: { type: [Number, String], default: null },
   branchName: { type: String, default: '' },
   currentPageKey: { type: String, default: '' },
@@ -304,6 +305,10 @@ function beginDraft(prefilled) {
   const sourceBranch = Number(props.branchId);
   const branchId = reportBranch(session?.user, sourceBranch);
   if (!branchId) {
+    if (props.teacherScopeFailed) {
+      toast.warning('無法確認任教分校，請在頁面上方重新確認後再回報。');
+      return false;
+    }
     toast.warning(props.teacherScopeLoading
       ? '正在確認任教分校，請稍後再開啟回報。'
       : '目前沒有可回報的任教分校，請聯絡主任確認。');
