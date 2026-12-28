@@ -263,7 +263,9 @@ def test_cli(tmp):
     older = os.path.join(private, "older.json")
     with open(older, "w", encoding="utf-8") as fh:
         json.dump({"findings": keep}, fh)
+    os.chmod(details, 0o644)
     code, text = run_cli(osv_stub, "--repo", public, "--baseline", older, "--details-out", details)
+    check("cli: overwriting an open file makes it private", os.stat(details).st_mode & 0o077 == 0)
     check("cli: a new finding exits 1 and new, known and gone are counted", code == 1 and re.search(r"疑似寫死的金鑰.*新的 1、上次就有 0、消失 1", text))
     with open(details, encoding="utf-8") as fh:
         check("cli: an earlier verdict is carried over", any(f.get("verdict") for f in json.load(fh)["findings"]))

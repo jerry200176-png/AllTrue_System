@@ -732,6 +732,7 @@ def main(argv=None, post=osv_post):
             body = {"commit": sha, "complete": {n: not r.reasons for n, r in results.items()},
                     "stats": {n: r.stats for n, r in results.items()}}
             handle = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.fchmod(handle, 0o600)  # the mode above only applies to a new file
             with os.fdopen(handle, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(body, ensure_ascii=False)[:-1] + ', "findings": [\n')
                 fh.write(",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]}\n")
