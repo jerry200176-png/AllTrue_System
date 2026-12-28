@@ -166,7 +166,7 @@ final class ContractAmendmentService
             if ($newRemaining === 0) {
                 $locked->setAttribute('Stop', 1);
                 $locked->setAttribute('closed_reason', self::CLOSED_REASON);
-                $locked->setAttribute('EndDate', Carbon::today()->toDateString());
+                $locked->setAttribute('EndDate', Carbon::today()->toDateTimeString());
             } else {
                 $locked->setAttribute('Stop', 0);
                 $locked->setAttribute('closed_reason', null);
@@ -520,7 +520,7 @@ final class ContractAmendmentService
             'paid' => (int) ($course->Paid ?? 0),
             'stop' => (int) ($course->Stop ?? 0),
             'closed_reason' => $course->getAttribute('closed_reason'),
-            'end_date' => $course->getAttribute('EndDate') ? substr((string) $course->getAttribute('EndDate'), 0, 10) : null,
+            'end_date' => $course->getAttribute('EndDate'),
         ];
     }
 

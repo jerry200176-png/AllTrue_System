@@ -755,6 +755,48 @@ class ContractAmendmentTest extends TestCase
         ]));
     }
 
+    public static function selectedFinalLessonEndDateChanges(): array
+    {
+        return ['unchanged' => [false], 'same day with different time' => [true]];
+    }
+
+    #[DataProvider('selectedFinalLessonEndDateChanges')]
+    public function test_selected_final_lesson_revert_checks_the_full_end_datetime(bool $changeEndDate): void
+    {
+        [$token] = $this->director();
+        $originalEnd = now()->addMonth()->setTime(18, 30)->toDateTimeString();
+        $course = $this->course($this->student()->id, ['SessionCount' => 2, 'UsedSessions' => 1,
+            'RemainingSessions' => 1, 'Charge' => 2200, 'EndDate' => $originalEnd]);
+        $this->createClassSession($course->ID, now()->subDay()->toDateString(), 'attended');
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $this->applySelectedLesson($token, $url, $target);
+        $closed = $course->fresh();
+        $this->assertSame(1, (int) $closed->Stop);
+        $this->assertSame(0, (int) $closed->RemainingSessions);
+        $this->assertSame('cancelled', $target->fresh()->Status);
+        if ($changeEndDate) {
+            $closed->update(['EndDate' => Carbon::parse($closed->EndDate)->addSecond()->toDateTimeString()]);
+        }
+
+        $preview = $this->withToken($token)->postJson("$url/revert/preview");
+        $execution = $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂']);
+        if ($changeEndDate) {
+            $preview->assertConflict();
+            $execution->assertConflict();
+            $this->assertSame('cancelled', $target->fresh()->Status);
+            $this->assertSame(1, (int) $course->fresh()->Stop);
+            return;
+        }
+
+        $this->assertSame([200, 200], [$preview->status(), $execution->status()]);
+        $restored = $course->fresh();
+        $this->assertSame(0, (int) $restored->Stop);
+        $this->assertSame(1, (int) $restored->RemainingSessions);
+        $this->assertSame($originalEnd, $restored->EndDate);
+        $this->assertSame('scheduled', $target->fresh()->Status);
+    }
+
     public static function prematurelyHeldStatuses(): array
     {
         return [['attended'], ['completed'], ['late']];
