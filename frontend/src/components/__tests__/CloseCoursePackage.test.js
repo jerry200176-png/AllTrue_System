@@ -1,0 +1,86 @@
+// #6779 row 5: ending a shared plan uses the existing whole-plan endpoint; every refusal stays the server's.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const authedFetch = vi.fn();
+vi.mock('../../lib/authedFetch', () => ({ authedFetch: (...a) => authedFetch(...a), getAccessToken: async () => 'tok' }));
+import { closeCourseNoRenew } from '../../lib/closeCourseNoRenew.js';
+
+const URL_CLOSE = '/api/v1/course-packages/81/close';
+const token = (c) => c.repeat(64);
+const preview = (after = 'completed') => ({
+  eligible: true, refusals: [], preview_token: token('a'), package: { before: { purchased_sessions: 6 } },
+  members: [{ will_change: true, after: { closed_reason: after } }, { will_change: false, after: { closed_reason: 'completed' } }],
+});
+const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+
+function run(replies, answers) {
+  const seen = { requests: [], confirms: [], alerts: [], reloads: 0 };
+  authedFetch.mockImplementation(async (url, options) => {
+    seen.requests.push([url, JSON.parse(options.body)]);
+    return replies.shift();
+  });
+  const done = closeCourseNoRenew({
+    course: { id: 42, subject: '英文', PackageID: 81 }, studentName: '學生',
+    getRemainingSessions: () => 0, getSubjectLabel: (s) => s, isCourseSettled: () => true,
+    reloadCourses: async () => { seen.reloads += 1; },
+    confirmImpl: (message) => { seen.confirms.push(message); return answers.shift(); },
+    alertImpl: (message) => seen.alerts.push(message),
+  });
+  return done.then((result) => ({ result, ...seen }));
+}
+
+beforeEach(() => { authedFetch.mockReset(); });
+
+describe('ending a shared plan from one of its subjects', () => {
+  it('previews, asks once, then ends the whole plan with the preview token; never the single-subject endpoint', async () => {
+    const r = await run([reply(preview()), reply({ eligible: true, refusals: [], correlation_id: 'c1' })], [true, false]);
+    expect(r.result).toBe(true);
+    expect(r.requests).toEqual([[URL_CLOSE, { dry_run: true }], [URL_CLOSE, { dry_run: false, preview_token: token('a') }]]);
+    expect(r.confirms[0]).toContain('2 門課');
+    expect(r.confirms[0]).not.toContain('尚未完成繳費');
+    expect(r.reloads).toBe(1);
+  });
+
+  it('says so when a subject is still unpaid, and writes nothing when the director cancels', async () => {
+    const r = await run([reply(preview('settled_pending'))], [false]);
+    expect(r.result).toBe(false);
+    expect(r.confirms[0]).toContain('尚未完成繳費');
+    expect(r.requests).toHaveLength(1);
+    expect(r.reloads).toBe(0);
+  });
+
+  it('shows every server reason and offers HQ, without a write', async () => {
+    const report = vi.fn();
+    window.addEventListener('alltrue-open-bug-report', report);
+    const refusals = [{ code: 'remaining_sessions_nonzero', message: '方案尚餘 2 堂' }, { code: 'has_future_sessions', message: '仍有 3 堂未來排課' }];
+    const r = await run([reply({ eligible: false, refusals })], [true]);
+    window.removeEventListener('alltrue-open-bug-report', report);
+    expect(r.result).toBe(false);
+    expect(r.confirms[0]).toContain('方案尚餘 2 堂');
+    expect(r.confirms[0]).toContain('仍有 3 堂未來排課');
+    expect(r.requests).toHaveLength(1);
+    expect(report.mock.calls[0][0].detail.relatedReference).toContain('共用方案編號 81');
+  });
+
+  it.each([
+    [reply({ eligible: false, code: 'stale_preview', message: '方案狀態已於預覽後變動' }, 409), 'alerts', '方案狀態已於預覽後變動'],
+    [reply({ eligible: false, refusals: [{ code: 'has_future_sessions', message: '仍有 1 堂未來排課' }] }, 422), 'confirms', '仍有 1 堂未來排課'],
+    [reply({ message: 'Forbidden' }, 403), 'alerts', '只有這個分校的主任'],
+  ])('a refusal at the write itself is never reported as ended', async (second, where, text) => {
+    const r = await run([reply(preview()), second], [true, false]);
+    expect(r.result).toBe(false);
+    expect(r[where].join()).toContain(text);
+    expect(r.confirms.join()).not.toContain('已結束');
+  });
+
+  it('a mistaken end can be undone at once through the audited undo of that same close', async () => {
+    const undo = { eligible: true, refusals: [], preview_token: token('b') };
+    const r = await run([reply(preview()), reply({ eligible: true, refusals: [], correlation_id: 'c1' }), reply(undo), reply({ eligible: true, refusals: [] })], [true, true]);
+    expect(r.result).toBe(false);
+    expect(r.requests.slice(2).map(([url, b]) => [url, b.correlation_id, b.dry_run, b.preview_token])).toEqual([
+      [`${URL_CLOSE}/undo`, 'c1', true, undefined], [`${URL_CLOSE}/undo`, 'c1', false, token('b')],
+    ]);
+    expect(r.alerts.join()).toContain('已復原');
+    expect(r.reloads).toBe(1);
+  });
+});

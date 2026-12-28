@@ -610,7 +610,7 @@
       @step="stepLedger"
       @changed="onLedgerChanged"
       @row-action="onLedgerRowAction"
-      @report-package-close="openPackageCloseReport"
+      @report-package-close="endCoursePackage"
     />
 
     <PaymentSlipModal :show="slipOpen" :student-class-id="slipClassId" :invoice-id="slipInvoiceId" :return-focus-to="pageEl" @close="slipOpen = false" />
@@ -771,6 +771,8 @@ import RefundDialog from '../components/tuition/RefundDialog.vue';
 import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
+import { closeCoursePackage } from '../lib/closeCoursePackage.js';
+import { PACKAGE_CLOSE_REPORT } from '../lib/closeCourseNoRenew.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import ActionMenu from '../components/ActionMenu.vue';
 import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
@@ -1205,10 +1207,22 @@ function openBillReport(bill) {
   });
 }
 
-function openPackageCloseReport(course) {
-  openCourseReport({
-    ...course,
-    description: '想處理共用方案中的課程結案，請總部一併核對方案其他課程、已排堂次及剩餘堂數。',
+// #6779: a count plan ends here through the existing whole-plan close; what the server refuses (and a monthly member, which
+// has no plan id in the ledger) can still go to HQ.
+function endCoursePackage(course) {
+  if (!canVoid.value) return;
+  const report = () => openCourseReport({ ...course, description: PACKAGE_CLOSE_REPORT });
+  if (!course.packageId) { report(); return; }
+  // A slow reply must not ask about this plan after the director moved to another student or campus.
+  const [branch, student] = [props.branchId, ledgerNavStudentId.value];
+  const here = () => ledgerOpen.value && props.branchId === branch && ledgerNavStudentId.value === student;
+  return closeCoursePackage({
+    packageId: course.packageId,
+    studentName: rows.value.find((r) => Number(r.student_id) === Number(course.studentId))?.student_name,
+    reloadCourses: () => Promise.all([ledgerModal.value?.reload?.(), onLedgerChanged()]),
+    onReport: report,
+    confirmImpl: async (message, opts) => here() && askConfirm({ message, ...opts }),
+    alertImpl: (message) => showToast(message, 'warning'),
   });
 }
 

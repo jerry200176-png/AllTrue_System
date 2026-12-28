@@ -1,0 +1,72 @@
+import { ENDED_PENDING_LABEL } from './courseMoneyState.js';
+import { authedFetch, getAccessToken } from './authedFetch';
+
+/**
+ * #6779 row 5: one subject of a shared plan cannot be ended alone, so the end action ends the whole plan through the
+ * existing POST /course-packages/{id}/close. The server decides everything: this previews, shows its reasons or asks once,
+ * then sends the preview token back. A mistaken end is offered the existing audited undo right away.
+ * Resolves true only when the plan was ended and not undone. Messages carry their own question, so window.confirm works too.
+ */
+export async function closeCoursePackage({
+  packageId,
+  studentName,
+  reloadCourses,
+  onReport,
+  confirmImpl = globalThis.confirm,
+  alertImpl = globalThis.alert,
+}) {
+  const base = `/api/v1/course-packages/${Number(packageId)}/close`;
+  const post = async (url, body) => {
+    const token = await getAccessToken();
+    if (!token) throw new Error('請重新登入');
+    const res = await authedFetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+    }, token);
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 403) throw new Error('只有這個分校的主任可以結束共用方案。');
+    if (!res.ok && !json.refusals?.length) throw new Error(json.message || `操作失敗（${res.status}）`);
+    return json;
+  };
+  const refused = async (refusals) => {
+    const reasons = refusals.map((r) => `・${r.message}`).join('\n');
+    if (refusals.some((r) => r.code === 'already_closed')) { alertImpl(reasons); return; }
+    if (await confirmImpl(`這個共用方案還不能結束：\n${reasons}\n\n沒有變更任何資料。處理不了的話，要回報給總部嗎？`,
+      { title: '還不能結束整個方案', confirmLabel: '回報給總部', cancelLabel: '先不用' })) onReport();
+  };
+
+  let closed;
+  try {
+    const preview = await post(base, { dry_run: true });
+    if (!preview.eligible) { await refused(preview.refusals); return false; }
+    const ending = preview.members.filter((m) => m.will_change);
+    const unpaid = ending.some((m) => m.after.closed_reason === 'settled_pending')
+      ? `\n\n目前尚未完成繳費；結束後會標記「${ENDED_PENDING_LABEL}」，不會視為已收。` : '';
+    if (!await confirmImpl(
+      `確定要結束「${studentName || '學生'}」的整個共用方案嗎？方案共 ${preview.members.length} 門課會一起結束，買的 ${preview.package.before.purchased_sessions} 堂都已用完。${unpaid}\n\n上課紀錄與帳款都不變。`,
+      { title: '結束整個方案？', confirmLabel: '結束整個方案', danger: true },
+    )) return false;
+    closed = await post(base, { dry_run: false, preview_token: preview.preview_token });
+    if (!closed.eligible) { await refused(closed.refusals); return false; }
+  } catch (error) {
+    alertImpl(`沒有結束方案：${error?.message || '請稍後再試'}`);
+    return false;
+  }
+
+  let ended = true;
+  if (await confirmImpl('整個共用方案已結束。按錯了嗎？現在可以復原。', { title: '方案已結束', confirmLabel: '復原', cancelLabel: '完成' })) {
+    try {
+      const body = { correlation_id: closed.correlation_id, reason: '按錯，立即復原' };
+      const preview = await post(`${base}/undo`, { ...body, dry_run: true });
+      const undone = preview.eligible
+        ? await post(`${base}/undo`, { ...body, dry_run: false, preview_token: preview.preview_token }) : preview;
+      if (undone.eligible) ended = false;
+      alertImpl(undone.eligible ? '已復原，方案和課程回到結束前的狀態。' : `無法復原：\n${undone.refusals.map((r) => `・${r.message}`).join('\n')}`);
+    } catch (error) {
+      alertImpl(`無法復原：${error?.message || '請稍後再試'}`);
+    }
+  }
+  // Committed either way; a failed refresh must not read as a failed end.
+  const reloaded = await Promise.resolve().then(reloadCourses).then((r) => r?.ok !== false, () => false);
+  if (!reloaded) alertImpl('資料已更新，但列表重新整理失敗，請重新整理頁面');
+  return ended;
+}

@@ -1,4 +1,5 @@
-import { ENDED_PENDING_LABEL, TUITION_STATUS_CONFIG } from './courseMoneyState.js';
+import { closeCoursePackage } from './closeCoursePackage.js';
+import { ENDED_PENDING_LABEL, TUITION_STATUS_CONFIG, isPackageMember } from './courseMoneyState.js';
 import { authedFetch, getAccessToken } from './authedFetch';
 
 /**
@@ -7,6 +8,7 @@ import { authedFetch, getAccessToken } from './authedFetch';
  * still resolves true (with its own notice and `onReloadFailed`), so an already-closed course is
  * never retried.
  */
+export const PACKAGE_CLOSE_REPORT = '想結束整個共用方案，但系統不讓我結束。請總部核對方案其他課程、已排堂次及剩餘堂數。';
 export const RELOAD_AFTER_CLOSE_FAILED_MESSAGE = '已結束課程，但列表重新整理失敗，請重新整理頁面';
 
 export async function closeCourseNoRenew({
@@ -23,6 +25,16 @@ export async function closeCourseNoRenew({
 }) {
   const courseId = Number(course?.id ?? course?.ID ?? 0);
   if (!courseId) { alertImpl('課程資料缺少識別碼，請重新整理後再試'); return false; }
+  // #6779: the server refuses to end one subject of a shared plan, so go straight to ending the plan.
+  if (isPackageMember(course)) {
+    const packageId = Number(course.PackageID ?? course.package_id);
+    return closeCoursePackage({
+      packageId, studentName, reloadCourses, confirmImpl, alertImpl,
+      onReport: () => globalThis.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: {
+        relatedReference: `課程ID ${courseId} 共用方案編號 ${packageId}`, description: PACKAGE_CLOSE_REPORT,
+      } })),
+    });
+  }
   const subject = getSubjectLabel(course?.subject);
   const remaining = Math.max(0, Number(getRemainingSessions(course) ?? 0));
   const settled = isCourseSettled(course);

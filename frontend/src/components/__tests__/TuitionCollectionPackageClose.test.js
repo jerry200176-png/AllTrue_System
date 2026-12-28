@@ -1,8 +1,10 @@
 // #5494: the paid package row is a pool; its representative member must not receive a fake whole-pool close.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, shallowMount } from '@vue/test-utils';
+import { confirmState, settleConfirm } from '../../composables/useConfirmDialog';
 import TuitionCollectionPage from '../../pages/TuitionCollectionPage.vue';
 
+vi.mock('../../lib/authedFetch.js', async (original) => ({ ...await original(), getAccessToken: async () => 'synthetic-token' }));
 const json = body => ({ ok: true, status: 200, json: async () => body });
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 async function pageWith(rows, role = 'director') {
@@ -37,20 +39,37 @@ describe('Package close boundary from actual alert rows', () => {
       expect(page.find('[data-testid="tc-settle-dialog"]').text()).toContain('結案');
     } finally { page.unmount(); }
   });
-  it.each([['director', true], ['teacher', false]])('opens package review only for a permitted %s role', async (role, allowed) => {
+  it.each([['director', true], ['teacher', false]])('ends the whole plan only for a permitted %s role; a monthly member still goes to HQ', async (role, allowed) => {
     const { page, fetch, ledger } = await pageWith([row(31, { package_id: 81 }), row(41)], role);
     const report = vi.fn();
     window.addEventListener('alltrue-open-bug-report', report);
+    const writes = () => fetch.mock.calls.filter(([, options]) => options?.method === 'POST').map(([url, options]) => [String(url), JSON.parse(options.body)]);
     try {
       expect(ledger.props('canReportPackageClose')).toBe(allowed);
-      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: null });
-      expect(report).not.toHaveBeenCalled();
-      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 31, packageId: 81 });
+      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 32, packageId: null });
+      await flushPromises();
       expect(report).toHaveBeenCalledTimes(allowed ? 1 : 0);
-      if (allowed) {
-        expect(report.mock.calls[0][0].detail.relatedReference).toMatch(/app_page=course-mgmt&branch_id=1&student_id=131&course_id=31 共用方案編號 81$/);
-      }
-      expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+      expect(writes()).toEqual([]);
+
+      page.vm.$.setupState.ledgerOpen = true;
+      fetch.mockImplementation(async input => json(String(input).includes('/course-packages/81/close')
+        ? { eligible: false, refusals: [{ code: 'remaining_sessions_nonzero', message: '方案尚餘 2 堂，須為 0 才能整包結束' }] } : []));
+      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 31, packageId: 81 });
+      await flushPromises();
+      expect(writes()).toEqual(allowed ? [['/api/v1/course-packages/81/close', { dry_run: true }]] : []);
+      if (!allowed) return;
+      expect(confirmState.value.message).toContain('方案尚餘 2 堂');
+      settleConfirm(true);
+      await flushPromises();
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(report.mock.calls[1][0].detail.relatedReference).toMatch(/app_page=course-mgmt&branch_id=1&student_id=131&course_id=31 共用方案編號 81$/);
+
+      // The preview answers after the ledger was closed: nothing is asked, nothing is written.
+      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 31, packageId: 81 });
+      page.vm.$.setupState.ledgerOpen = false;
+      await flushPromises();
+      expect(confirmState.value).toBeNull();
+      expect(report).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener('alltrue-open-bug-report', report);
       page.unmount();
