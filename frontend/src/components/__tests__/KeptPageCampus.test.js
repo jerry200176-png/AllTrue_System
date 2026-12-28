@@ -44,6 +44,9 @@ afterEach(() => {
   settleConfirm(false);
   app?.unmount();
   app = null;
+  // /campuses replaces a module-level list that survives unmount. The next
+  // independent app starts with the public fixture, never the last director's subset.
+  branches.value = campuses.map(campus => ({ ...campus }));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
