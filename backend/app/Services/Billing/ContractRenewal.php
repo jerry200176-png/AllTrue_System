@@ -876,20 +876,6 @@ final class ContractRenewal
             ]);
     }
 
-    /** A lesson whose actual end time has passed (same rule as the overdue-attendance check), or any earlier day when it has no end time. */
-    private function pauseCancelledLessonEnded(ClassSession $s, string $today): bool
-    {
-        $date = substr((string) $s->SessionDate, 0, 10);
-        if ($date < $today) {
-            return true;
-        }
-        if ($date > $today || empty($s->EndTime)) {
-            return false;
-        }
-
-        return ContractSessionSchedule::sessionEndedByEndTime($date, (string) $s->EndTime);
-    }
-
     /**
      * Undo exactly what cancelFutureScheduledSessions() (or the FixOrphanScheduledSessions companion job, tag [孤兒停用取消])
      * did on pause: restore the sessions it cancelled back to scheduled, scoped to our own note tags so a director's unrelated
@@ -906,14 +892,14 @@ final class ContractRenewal
     {
         $id = (int) $studentClass->getKey();
         $today = Carbon::today()->toDateString();
-        // Resume only brings back what can still be taught: lessons that have not ended yet, plus lessons the pause cancelled after they had
-        // started (attendance unknown, #6778). A lesson whose time passed during the pause is not put back as "scheduled": it
-        // would show up as an overdue unmarked lesson and block refund / transfer with "mark attendance first" (#6779 item 6).
+        // #6779: resume only brings back lessons that can still be taught (not yet ended) or that the pause cancelled after they started (#6778);
+        // a lesson that ended unstarted would become an overdue unmarked lesson and block refund / transfer.
         $candidates = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
             ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")))
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
-            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted() || !$this->pauseCancelledLessonEnded($s, $today));
+            ->reject(fn (ClassSession $s) => !$s->pausedAfterItStarted() && ($d = substr((string) $s->SessionDate, 0, 10)) <= $today
+                && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));
         $withheld = 0;
         $ids = $candidates->pluck('id');
         if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
