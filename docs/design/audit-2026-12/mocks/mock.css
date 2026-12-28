@@ -53,4 +53,6 @@ svg{display:block;flex:none}
 .fld{height:52px;border-radius:14px;background:var(--ds-canvas);box-shadow:inset 0 0 0 1px var(--ds-hairline-input);display:flex;align-items:center;padding:0 14px;color:var(--ds-ink-mute)}
 .lb{font-weight:600;font-size:var(--caption);margin-bottom:6px}
 .tile{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;color:#fff;flex:none}
+.ph.tall{height:auto}.long{padding:16px;display:flex;flex-direction:column;gap:14px}
+.when{font-size:13px;font-weight:600;color:var(--ds-ink-secondary);border-top:1px dashed var(--ds-hairline-input);padding-top:10px}.when:first-child{border:0;padding-top:0}
 @media print{body{padding:0}}

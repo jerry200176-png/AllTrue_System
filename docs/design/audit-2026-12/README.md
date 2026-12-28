@@ -40,6 +40,22 @@
 
 畫圖時退回自己的三個做法：拿掉首頁彩色圖示（那是已核准的樣子，放回）、行事曆漏了換日期（補回）、一列放兩個狀態標籤（規則是一個，改成一個標籤加一行字）。
 
+## 原有功能放到哪裡
+
+標「第一屏」的圖只畫打開後不捲動看到的部分。除了上面「拿掉了什麼」列的，其他功能全部保留。沒畫出來的，位置和做法照舊：
+
+| 畫面 | 沒畫在第一屏、但保留的 |
+|---|---|
+| 教學工作台 | 待確認的請假（有才出現，接在「今天要完成」下面）、上班／下班打卡按鈕與確認、本週已上幾小時、連續使用天數、本週其他天和每堂的評量與回報、載入中與失敗提示 |
+| 出缺勤 | 科目待核對、今日已標記的堂次、出缺勤紀錄與查詢、待補點名，都在往下捲的地方；請假、缺席送出前的確認照舊。主任的老師更正申請、點名摘要、手動登記、老師打卡、未識別刷卡不在這次建議範圍，不變 |
+| 學習評量清單 | 本週檢視、未填與新留言篩選、進階篩選、近 90 天提示、完整評量，都在「填過的評量」；主任的審核與批次操作不變 |
+| 學習評量填寫 | 上次約定驗收、卡在哪裡、這次怎麼補強、下次要驗收什麼、教材單元、本次作業、下次週考、上課狀況、家長溝通、家長回覆、主任評語、草稿、需修改說明。[圖的第三排](mocks/3-learning.webp)畫了往下捲的部分。授課老師寫在標題第二行 |
+| 今日工作台 | 家長訊息、連接自己的 AI、摘要數字、課表正確度、完整營運分頁、助理的「用講的」、載入中與失敗提示 |
+| 班級行事曆 | 教室、老師、學生篩選、老師請假、試聽暫留、排課備註、教室管理，都在篩選與更多；點空格排課、拖曳調課仍在格子裡 |
+| 行事曆單堂視窗 | 取消確認、安全復原與原因、改到其他合約的欄位、取消補課、刪除此調課、衝堂警告、評量紀錄、家長留言；還沒開新版換老師的分校，「調課」和「換代課老師」分成兩項。[圖的第三排](mocks/5-calendar.webp)畫了這些情況。老師看到的「學習評量」按鈕照舊 |
+
+實作時每一項都要逐一點過，條件式的動作用測試鎖住。
+
 ## 稽核結果
 
 「違規」＝違反我們自己的規範，算錯誤。「改進」＝工具或實際操作發現，規範沒有寫到。每個畫面內，越上面的，拿手機的老師或主任越有感。路徑省略 `frontend/src/`。
@@ -57,7 +73,7 @@
 | # | 問題 | 類別 | 規則或工具 | 位置 |
 |---|---|---|---|---|
 | 4 | 沒選狀態按「確認」會記成到班 | 改進（最優先） | impeccable critique：Error Prevention | `pages/AttendancePage.vue:2183` |
-| 5 | 每位學生一顆黑色「確認」，再加「開始點名」「補建並點名」，四堂課有六顆主按鈕 | 違規 | PAGE_TEMPLATE §2 至多一顆 | `pages/AttendancePage.vue:196`、`:432`、`:481` |
+| 5 | 每位學生一顆黑色「確認」，再加「開始點名」「補建並點名」，四堂課有六顆實心主按鈕；其中「今日待點名」一個區塊就有五顆 | 違規 | RULE §2 第 2 條：一個區塊只放一顆實心主按鈕（PAGE_TEMPLATE §2 管的是頁首、§5 第 7 條是每列一顆看得到的按鈕，都沒有要求每列用實心） | `pages/AttendancePage.vue:196`、`:432`、`:481` |
 | 6 | 「先完成今日點名」整張卡，按鈕只是捲到下面 | 改進 | impeccable distill | `pages/AttendancePage.vue:187` |
 | 7 | 用說明小字解釋哪些會扣堂 | 違規 | RULE §7 不用說明文字修看不懂 | `pages/AttendancePage.vue:259` |
 | 8 | 卡片裡再放有框的卡片 | 違規 | PAGE_TEMPLATE §4 | `pages/AttendancePage.vue:385` |
@@ -72,7 +88,7 @@
 | 12 | 「已完成」「良好」預先選好，家長看得到 | 改進（優先） | impeccable critique：Error Prevention | `pages/LearningRecordsPage.vue:2668`、`:2673`；`components/parent/ParentLearningRecordsCard.vue:48` |
 | 13 | 填寫視窗前六格都不能改，第一個能寫的在 804px 深 | 改進 | frontend-design：Restraint | `pages/LearningRecordsPage.vue:1073` |
 | 14 | 清單上面疊了兩列按鈕、兩列篩選，第一屏只剩一堂課 | 違規 | PAGE_TEMPLATE §8 清單頁先給清單，篩選一列 | `pages/LearningRecordsPage.vue:8`、`:58`、`:217` |
-| 15 | 「從課表填寫」和每一堂的「填評量」都是黑色主按鈕 | 違規 | PAGE_TEMPLATE §2 | `pages/LearningRecordsPage.vue:25`、`components/learning-records/LearningScheduleLesson.vue:37` |
+| 15 | 「從課表填寫」和每一堂的「填評量」都是黑色主按鈕，課表一個區塊就有四顆 | 違規 | RULE §2 第 2 條 | `pages/LearningRecordsPage.vue:25`、`components/learning-records/LearningScheduleLesson.vue:37` |
 | 16 | 頁面左邊只留 10px，其他頁是 16px | 違規 | PAGE_TEMPLATE §1 | `pages/LearningRecordsPage.vue:2` |
 | 17 | 填寫視窗寫死 12、13、15px，並用舊圖示字型 | 違規 | PAGE_TEMPLATE §6；RULE §6.1 第 5 條 | `pages/LearningRecordsPage.vue:1116`、`:1141` |
 | 18 | 不能改的欄位還標紅色必填星號 | 改進 | web-design-guidelines：Forms | `pages/LearningRecordsPage.vue:1076` |
