@@ -157,6 +157,27 @@ class SharedPackagePlanningService
         return [$free->values(), $fixed->count()];
     }
 
+    /**
+     * Founder 2026-12-28 (in-app #693): weekly subjects plan a shared pool to its last lesson, so a hand-booked lesson of
+     * another subject had no room and no way to make any (a cancelled weekly lesson is planned again). A full pool gives
+     * up the farthest lesson the system planned itself: a slot that can still move (plannedSlots) whose rows all belong
+     * to weekly members (what a rebalance may re-plan, SharedPoolFill::plan), later than the new lesson. A hand-booked
+     * lesson is never given up, so a pool full of those still waits for the renewal (Founder 2026-12-04).
+     *
+     * @return Collection<int, ClassSession>|null
+     */
+    public function slotToGiveUp(CoursePackage $package, string $date, bool $lock = false): ?Collection
+    {
+        $weekly = StudentClass::whereIn('ID', $this->activeCourseIds((int) $package->getKey()))->get()
+            ->filter(static fn (StudentClass $m): bool => (string) ($m->scheduling_policy ?? '') !== ManualSessionBookingService::POLICY
+                && ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
+        if ($weekly->isEmpty()) return null;
+
+        return $this->plannedSlots($package, $lock)[0]->reverse()->first(static fn (Collection $slot): bool
+            => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
+            && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)));
+    }
+
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */
     public function manualAvailable(CoursePackage $package, array $usage): int
     {

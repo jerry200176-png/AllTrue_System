@@ -237,6 +237,37 @@ class ManualSessionBookingTest extends TestCase
         $this->assertSame(3, (int) $package->fresh()->remaining_sessions);
     }
 
+    /** in-app #693: a weekly subject planned to the pool's last lesson; a hand-booked lesson swaps out the farthest one. */
+    public function test_full_shared_pool_gives_up_its_farthest_weekly_lesson_for_a_hand_booked_one(): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '週課排滿', 'billing_mode' => 'count',
+            'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0, 'rate' => 500,
+            'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $weekly = $this->course->replicate();
+        $weekly->ID = null;
+        $weekly->forceFill(['PackageID' => $package->id, 'scheduling_policy' => 'auto_recurrence', 'week' => 1, 'time' => '18:00'])->save();
+        $this->course->update(['PackageID' => $package->id]);
+        [$near, $mid, $far] = array_map(fn (int $d) => $this->plannedSession($weekly, $d), [7, 14, 21]);
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+        $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
+
+        $this->withHeaders($this->headers())->postJson($url.'/check', $payload)->assertOk()->assertJsonPath('can_add', true)
+            ->assertJsonPath('gives_up_session_ids', [$far->id]);
+        $this->assertNotNull($far->fresh(), 'a check changes nothing');
+        $this->postJson($url, $payload)->assertSuccessful()->assertJsonPath('created', true);
+
+        $this->assertNull($far->fresh());
+        $this->assertNotNull($near->fresh());
+        $this->assertNotNull($mid->fresh());
+        $this->assertSame(1, ClassSession::where('StudentClassID', $this->course->ID)->where('Status', 'scheduled')->count());
+        $this->assertSame(3, (int) $package->fresh()->remaining_sessions);
+        // Nothing later than the new lesson is left to give up: back to "renew first".
+        $this->postJson($url.'/check', ['session_date' => today()->addDays(30)->toDateString(), 'start_time' => '10:00'])
+            ->assertUnprocessable()->assertJsonPath('conflict_type', 'package_limit');
+    }
+
     public function test_shared_plan_holds_unmarked_and_completed_dates_until_the_ledger_catches_up(): void
     {
         $package = CoursePackage::create([

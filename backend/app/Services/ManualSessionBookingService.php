@@ -198,8 +198,16 @@ class ManualSessionBookingService
             $base = array_merge($base, $planning->summarize($package, 1));
             $base['available_sessions'] = $planning->manualAvailable($package, $base);
             if ($planning->overPlanIfAdded($package, $sessionDate, $startTime, $base['available_sessions'])) {
-                return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
-                    : '共用方案已排滿，請先核對已排和未點名的課堂。');
+                // in-app #693: a full pool swaps out its farthest system-planned weekly lesson instead of refusing.
+                $givesUp = (int) $base['remaining_sessions'] > 0 ? $planning->slotToGiveUp($package, $date) : null;
+                if ($givesUp === null) {
+                    return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
+                        : '共用方案已排滿，請先核對已排和未點名的課堂。');
+                }
+                $far = $givesUp->first();
+                $base['gives_up_session_ids'] = $givesUp->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+                $base['gives_up'] = trim(($far->studentClass?->displaySubjectName() ?? '') . ' ' . substr((string) $far->SessionDate, 0, 10)
+                    . ' ' . substr((string) $far->StartTime, 0, 5));
             }
             $base['overage_sessions'] = 0;
             $base['renewal_warning'] = false;
@@ -295,6 +303,11 @@ class ManualSessionBookingService
                 '_extra_occurrence' => true,
                 '_student_class' => $lockedCourse,
             ])['session'];
+
+            // The lesson given up never happened: deleted, not cancelled (a cancelled weekly date is planned again), as a
+            // rebalance does. ClassSessionObserver::deleted audits each row.
+            ClassSession::query()->whereIn('id', $check['gives_up_session_ids'] ?? [])->where('Status', 'scheduled')
+                ->lockForUpdate()->get()->each->delete();
 
             if (Schema::hasTable('schedule_audit_logs')) {
                 ScheduleAuditLog::create([
