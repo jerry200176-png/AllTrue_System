@@ -44,6 +44,16 @@ final class CancelledSessionDebitCensus
         WHERE b.whole_net > 0 OR b.minute_net > 0
         SQL;
 
+    // The billing engine can fall back to a house default. A default is not
+    // evidence for reconciling a whole lesson against a minute reversal.
+    private function hasRecordedUnit(StudentClass $course): bool
+    {
+        return (int) $course->SessionDuration >= 1
+            || (config('perfflags.actual_duration_deduction_enabled', false)
+                && $course->isActualDurationBasis()
+                && $course->resolvedStandardLessonMinutes() !== null);
+    }
+
     /** @return array{mismatch_count:int, unevaluated:int, truncated:bool} */
     public function run(): array
     {
@@ -59,11 +69,11 @@ final class CancelledSessionDebitCensus
             // Only opposing signs need the unit. Missing metadata must not hide a
             // known package debit, a pure minute balance or a pure whole debit.
             if ($whole < 0 || $minutes < 0) {
-                if ($row->course_id === null) {
+                $course = (new StudentClass())->setRawAttributes((array) $row);
+                if ($row->course_id === null || !$this->hasRecordedUnit($course)) {
                     $unknown[$lesson] = true;
                     continue;
                 }
-                $course = (new StudentClass())->setRawAttributes((array) $row);
                 if ($whole * SessionDeductionService::billingStandardMinutes($course) + $minutes <= 0) {
                     continue;
                 }

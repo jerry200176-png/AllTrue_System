@@ -589,6 +589,48 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(['census_error', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
     }
 
+    public function test_cancelled_mixed_units_without_recorded_duration_stay_unknown_in_both_directions(): void
+    {
+        $package = $this->package();
+        $fixed = $this->course(['SessionDuration' => null, 'PackageID' => $package]);
+        $a = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $a, 'deduct');
+        $this->courseEvent($fixed, $a, 'reverse', 60);
+        $other = $this->course(['SessionDuration' => 0]);
+        $b = $this->classSession($other, 'cancelled');
+        $this->courseEvent($other, $b, 'deduct', 90);
+        $this->courseEvent($other, $b, 'reverse');
+
+        $row = $this->condition('cancelled_session_with_net_debit');
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        // The same missing units do not stop a positive balance that needs no conversion.
+        $this->courseEvent($fixed, $this->classSession($fixed, 'cancelled', '2020-01-02'), 'deduct');
+        $this->courseEvent($other, $this->classSession($other, 'cancelled', '2020-01-02'), 'deduct', 45);
+        $this->packageDebit($package, $fixed, $a, 'attendance');
+        $this->assertSame(['mismatch_count' => 3, 'unevaluated' => 1, 'truncated' => false],
+            (new CancelledSessionDebitCensus())->run());
+    }
+
+    public function test_cancelled_mixed_units_can_use_an_active_standard_even_without_session_duration(): void
+    {
+        $course = $this->course([
+            'SessionDuration' => null, 'standard_lesson_minutes' => 90,
+            'deduction_basis' => DeductionBasis::ACTUAL_DURATION,
+        ]);
+        $lesson = $this->classSession($course, 'cancelled');
+        $this->courseEvent($course, $lesson, 'deduct');
+        $this->courseEvent($course, $lesson, 'reverse', 60);
+        $census = new CancelledSessionDebitCensus();
+
+        config(['perfflags.actual_duration_deduction_enabled' => false]);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 1, 'truncated' => false], $census->run());
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+        $this->assertSame(['mismatch_count' => 1, 'unevaluated' => 0, 'truncated' => false], $census->run());
+        $this->courseEvent($course, $lesson, 'reverse', 30);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 0, 'truncated' => false], $census->run());
+    }
+
     public function test_cancelled_debit_reads_mixed_courses_in_one_query_and_emits_totals_only(): void
     {
         foreach ([45, 60, 90] as $duration) {
