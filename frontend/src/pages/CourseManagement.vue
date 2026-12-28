@@ -4055,28 +4055,35 @@ async function submitManualSession() {
   const course = manualSessionCourse.value;
   const form = manualSessionForm.value;
   const courseId = courseIdForAction(course);
-  if (!courseId || !manualSessionCheck.value?.can_add) return;
+  const check = manualSessionCheck.value;
+  if (!courseId || !check?.can_add || manualSessionChecking.value || manualSessionSubmitting.value) return;
+  // Send only what was on screen at the click: a later preview must not replace the lesson the director agreed to give up.
+  const body = JSON.stringify({
+    session_date: form.session_date,
+    start_time: form.start_time,
+    expected_gives_up: Array.isArray(check.gives_up_slots) ? check.gives_up_slots : [],
+  });
+  const version = manualSessionCheckVersion;
+  const branchId = props.branchId;
+  const sameVisit = () => showManualSessionModal.value && version === manualSessionCheckVersion
+    && manualSessionCourse.value === course && props.branchId === branchId;
   manualSessionSubmitting.value = true;
   try {
     const token = await getAccessToken();
     if (!token) throw new Error('請先登入');
+    if (!sameVisit()) throw new Error('排課視窗已關閉或換了內容，這一堂沒有建立');
     const res = await authedFetch(`/api/v1/student-classes/${courseId}/manual-sessions`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        session_date: form.session_date,
-        start_time: form.start_time,
-        expected_gives_up: Array.isArray(manualSessionCheck.value?.gives_up_slots)
-          ? manualSessionCheck.value.gives_up_slots
-          : [],
-      }),
+      body,
     }, token);
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (!sameVisit()) throw new Error(json?.message || '這一堂沒有建立');
       manualSessionCheck.value = json;
       return;
     }
-    closeManualSessionModal();
+    if (sameVisit()) closeManualSessionModal();
     alert(json.created === false ? '這一堂已存在，未重複建立。' : '下一堂已建立，已加入課表。');
     await loadCourses();
   } catch (e) {
