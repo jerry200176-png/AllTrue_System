@@ -270,9 +270,19 @@ class StudentClassBillingCorrectionTest extends TestCase
             ->assertJsonPath('status', 'ready')
             ->assertJsonPath('locked_fields.0', 'sessions_purchased')
             ->assertJsonFragment(['code' => 'billing_contract_locked'])
-            ->assertJsonPath('reasons.0.next_step', 'contract_adjustment')
+            ->assertJsonPath('reasons.0.next_step', 'billing_correction')
             ->assertJsonPath('available_actions.1', 'billing_correction')
             ->assertJsonPath('available_actions.2', 'transfer_sessions');
+
+        // #6779: with money reported, 更正未付款堂數 would only refuse again, so the next step is the adjustment dialog.
+        $report = PaymentReport::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'reported_by_name' => $student->name,
+            'payment_date' => now()->toDateString(), 'reported_amount' => 3300, 'status' => 'pending',
+            'report_token_hash' => hash('sha256', 'editability-' . uniqid()), 'token_expires_at' => now()->addDay(),
+        ]);
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$course->ID}/editability")
+            ->assertOk()->assertJsonPath('reasons.0.next_step', 'contract_adjustment');
+        $report->delete();
 
         $this->withToken($token)->putJson(
             "/api/v1/student-classes/{$course->ID}",
