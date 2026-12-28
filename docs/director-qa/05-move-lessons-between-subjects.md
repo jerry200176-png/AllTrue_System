@@ -9,6 +9,7 @@ asks:
   - "共用方案的科目為什麼不能轉科"
   - "英文課想改成數學課，用共用堂數還要轉嗎"
   - "一科還有剩堂，另一科不能再排，轉移科目也無法使用"
+  - "已結案還能跨科轉用嗎"
 audiences: [director]
 screen: course-mgmt
 evidence:

@@ -7,6 +7,7 @@ asks:
   - "學生停課了還在催繳"
   - "學生暫停後還顯示欠費"
   - "結案後的欠款能改成不收嗎"
+  - "欠費怎麼改成不收"
 audiences: [director]
 screen: tuition-collect
 evidence:

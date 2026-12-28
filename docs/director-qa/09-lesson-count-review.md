@@ -8,6 +8,7 @@ asks:
   - "取消後堂數沒補回來，要怎麼核對剩餘堂數"
   - "取消了，堂數還沒有加回去，該不該重新排課"
   - "同一堂課會不會被扣兩次，怎麼核對有沒有重複扣堂"
+  - "取消的課還在扣堂"
 audiences: [director]
 screen: course-mgmt
 evidence:

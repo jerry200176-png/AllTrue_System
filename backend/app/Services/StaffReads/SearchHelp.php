@@ -2,7 +2,6 @@
 
 namespace App\Services\StaffReads;
 
-use App\Services\TeacherScopeService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -13,27 +12,20 @@ final class SearchHelp implements ReadOperation
     private const CATALOG_CACHE = 'mcp.staff-updates.parsed-v1';
     private const DEFAULT_LIMIT = 5;
     private const MAX_LIMIT = 10;
-    private const RENEWAL_THRESHOLD_TITLE = '怎麼找出快上完的學生，提前通知繳費？';
 
     public function read(Request $actor, array $input): array
     {
         $terms = preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $input['query']), 0, 100)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $limit = min(max((int) ($input['limit'] ?? self::DEFAULT_LIMIT), 1), self::MAX_LIMIT);
-        $query = implode('', $terms);
-        $renewalThreshold = self::isRenewalThresholdQuestion($query);
-        if ($terms === [] || (!$renewalThreshold && self::requiresLiveAccess($query))) {
+        if ($terms === []) {
             return ['results' => []];
-        }
-        if ($renewalThreshold) {
-            $terms = [self::RENEWAL_THRESHOLD_TITLE];
         }
         $hits = [];
         $visible = [];
         $allMatched = false;
         $role = (string) $actor->attributes->get('auth_role');
         foreach ($this->notes() as $note) {
-            if (!self::visibleTo($note['audiences'], $role)
-                || ($renewalThreshold && $note['title'] !== self::RENEWAL_THRESHOLD_TITLE)) {
+            if (!self::visibleTo($note['audiences'], $role)) {
                 continue;
             }
             $visible[] = $note;
@@ -54,47 +46,6 @@ final class SearchHelp implements ReadOperation
         usort($hits, fn ($a, $b) => [$b[0], $b[1]['date']] <=> [$a[0], $a[1]['date']]);
 
         return ['results' => array_map(fn ($h) => ['title' => $h[1]['title'], 'date' => $h[1]['date'], 'text' => mb_substr($h[1]['text'], 0, 300)], array_slice($hits, 0, $limit))];
-    }
-
-    private static function isRenewalThresholdQuestion(string $query): bool
-    {
-        // Match a complete rule question with only a generic subject and a documented trigger.
-        return preg_match('/\A(?:請問)?(?:學生|課程)?(?:還剩|剩餘|剩下|剩)(?:幾|多少)堂(?:時|的?時候)?'
-            .'(?:(?:才|就)?算快上完|(?:要|該|需要)(?:(?:通知|提醒)(?:家長)?(?:續課|繳費)|續課)'
-            .'|(?:才|就)?會(?:提醒(?:家長)?(?:續課|繳費)|(?:跳出|顯示|出現)續課提醒))[嗎呢]?[？?。！!]*\z/u', $query) === 1;
-    }
-
-    private static function requiresLiveAccess(string $query): bool
-    {
-        // The requested number can appear before or after 堂／堂數.
-        $remaining = '(?:還有|還?剩(?:下|餘)?|可用)';
-        $quantity = '(?:多少|幾)';
-        $count = $remaining.'(?:的?堂數?(?:是|有|為)?'.$quantity.'|(?:是|有)?'.$quantity.'堂)'
-            .'|堂數?(?:可用)?'.$remaining.$quantity;
-        // Separate independent questions while keeping a trailing 為什麼 with its context.
-        $questionEnding = '[嗎呢]|'.$quantity.'堂|堂數多少|'.$count;
-        $sentences = preg_split('/(?<=[？?。！!；;])|(?:'.$questionEnding.')\K[，,](?!為什麼|為何)/u', $query, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        foreach ($sentences as $sentence) {
-            if (self::asksForLiveLessonBalance($sentence, $count)) {
-                return true;
-            }
-        }
-
-        return preg_match('/幫我|替我|請你|直接|麻煩|^請?(?:先|把|將|更改|修改|變更|設定)/u', $query)
-            && preg_match('/(?:改|開|調整|設定|升級|移除).{0,16}(?:權限|管理員|主任帳號)|(?:權限|帳號).{0,8}(?:改成|改為|調高|開放|提升)/u', $query);
-    }
-
-    private static function asksForLiveLessonBalance(string $sentence, string $count): bool
-    {
-        // A quantity can be the requested answer or context for a documented procedure.
-        $balance = preg_match('/'.$count.'/u', $sentence);
-        // A yes/no question about remaining lessons needs the same live data as a count.
-        $lessons = '(?:(?:剩(?:餘|下)?|可用)的?)?堂(?:數)?(?:可用)?';
-        $availability = preg_match('/(?:(?:有|還剩(?:下)?)'.$lessons.'[嗎呢？?]|(?:有沒有|是否還?有)'.$lessons.'[嗎呢]?'
-            .'|'.$lessons.'(?:(?:還有|還剩(?:下)?)[嗎呢？?]|(?:還)?有沒有[嗎呢]?))[？?。！!；;]*$/u', $sentence);
-
-        return ($balance || $availability)
-            && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $sentence);
     }
 
     /**
@@ -138,86 +89,24 @@ final class SearchHelp implements ReadOperation
         }
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
-        // Keep a stated balance with its unit, so e.g. a class size cannot match a lesson count.
-        preg_match_all('/(?:還有|剩下|還剩|剩餘|剩)\h*[1-9][0-9]{0,2}\h*堂|[a-z0-9_]+/u', $question, $literal);
-        $required = $literal[0];
-        if ($required && self::isSubjectSchedulingProblem($question)) {
-            // The transfer procedure applies regardless of the remaining balance.
-            $required = array_filter($required, static fn (string $term): bool => !str_ends_with($term, '堂'));
-        }
+        // A code must match exactly. How many lessons are left describes the case, and no card lists it.
+        $stated = '/(?:還有|剩下|還剩|剩餘|剩)\h*[0-9]{1,3}\h*堂/u';
+        preg_match_all('/[a-z0-9_]+/', (string) preg_replace($stated, ' ', $question), $literal);
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
-        // A condition in an answer (e.g. 已結案不能轉) is not the procedure the reader is asking about.
-        // Prefer a reviewed question on that procedure, only among already eligible answers.
-        $topic = self::courseProcedure($question);
         $hits = [];
         foreach ($cards as $card) {
             $text = self::searchText($card, 300);
             $has = static fn (string $s): bool => str_contains($text, $s);
             $matches = count(array_filter($terms, $has));
-            if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($required, $has)) !== count($required)) {
+            if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($literal[0], $has)) !== count($literal[0])) {
                 continue;
             }
-            $priority = $topic !== null && isset($card['asks'])
-                && preg_match($topic, $card['title'].' '.implode(' ', $card['asks']));
-            $score = $matches + count(array_filter($long, $has));
-            $hits[] = [$score + ($priority ? count($terms) + count($long) : 0), $card];
+            $hits[] = [$matches + count(array_filter($long, $has)), $card];
         }
 
         return $hits;
-    }
-
-    private static function courseProcedure(string $question): ?string
-    {
-        $transfer = '跨科(?:轉用)?|轉科|換科|轉移科目|(?:轉|換|給).{0,4}(?:另一|其他|別的)科';
-        $procedures = [
-            '改成不收|確認不收' => '/改成不收|確認不收/u',
-            $transfer => '/跨科|轉科|換科|另一科/u',
-        ];
-        // 不續課 alone may explain a billing question. Only an explicit closure can take priority.
-        if (preg_match('/堂|課程|暫停|續報|合約|'.$transfer.'/u', $question)) {
-            $procedures['結案|結束課程'] = '/結案(?!後)|結束課程/u';
-        }
-
-        $topic = null;
-        foreach ($procedures as $action => $answer) {
-            // Ignore negated or completed steps for priority only. Keep the full question for scoring.
-            $step = '(?:'.$action.')';
-            $context = '(?:已經?|還?沒|無法|不(?:需要|打算|能|用|想|要|必)?)(?:再)?'.$step.'|'.$step.'(?:以|之)?後';
-            $request = (string) preg_replace('/'.$context.'/u', ' ', $question);
-            if (!preg_match('/'.$step.'/u', $request)) {
-                continue;
-            }
-            if ($topic !== null) {
-                return null; // Competing procedures keep their ordinary relevance scores.
-            }
-            $topic = $answer;
-        }
-
-        return $topic;
-    }
-
-    private static function isSubjectSchedulingProblem(string $question): bool
-    {
-        $blocked = '(?:排|轉)不(?:進|了|過)|(?:不能|無法)(?:再|繼續)?(?:排|轉)';
-        if (!preg_match('/(?:'.$blocked.')/u', $question)
-            || preg_match('/轉(?:到|去)?(?:分校|校區)|跨校/u', $question)) {
-            return false;
-        }
-        if (preg_match('/跨科|轉科|換科|(?:另一(?:個|門)?|別的?|其他)科|轉移科目/u', $question)) {
-            return true;
-        }
-
-        // A pair of course names can express the same request without the word "transfer".
-        // Guess neither the meaning of unfamiliar labels nor whether a balance is available.
-        if (!preg_match('/(\p{sc=Han}{2})課?(?:還有|剩下|還剩|剩餘|剩)\h*[1-9][0-9]{0,2}\h*堂.{0,10}?(\p{sc=Han}{2})課?(?:怎麼|卻)?(?:'.$blocked.')/u', $question, $names)) {
-            return false;
-        }
-
-        return TeacherScopeService::subjectNameAliases($names[1]) !== []
-            && TeacherScopeService::subjectNameAliases($names[2]) !== []
-            && TeacherScopeService::normalizeSubjectName($names[1]) !== TeacherScopeService::normalizeSubjectName($names[2]);
     }
 
     /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */

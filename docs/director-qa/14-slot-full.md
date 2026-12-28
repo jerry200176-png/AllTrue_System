@@ -5,6 +5,7 @@ asks:
   - "顯示已達上限不能排"
   - "時段明明沒人卻說衝堂"
   - "為什麼不能加學生到這個時段"
+  - "同一科還有堂數，怎麼不能再排"
 audiences: [director]
 screen: calendar
 evidence:
