@@ -170,19 +170,32 @@ final class SearchHelp implements ReadOperation
 
     private static function courseProcedure(string $question): ?string
     {
-        if (preg_match('/改成不收|確認不收/u', $question)) {
-            return '/改成不收|確認不收/u';
-        }
-        if (preg_match('/跨科|轉科|換科|轉移科目|(?:轉|換|給).{0,4}(?:另一|其他|別的)科/u', $question)) {
-            return '/跨科|轉科|換科|另一科/u';
-        }
-        // "已結案" and "結案後" describe state, not intent (e.g. how to resume).
-        if (preg_match('/(?<!已)(?:結案|結束課程)(?!(?:以|之)?後)|不(?:再)?續課/u', $question)
-            && preg_match('/堂|課程|暫停|續報|合約/u', $question)) {
-            return '/結案(?!後)|結束課程/u';
+        $transfer = '跨科(?:轉用)?|轉科|換科|轉移科目|(?:轉|換|給).{0,4}(?:另一|其他|別的)科';
+        $procedures = [
+            '改成不收|確認不收' => '/改成不收|確認不收/u',
+            $transfer => '/跨科|轉科|換科|另一科/u',
+        ];
+        // 不續課 alone may explain a billing question. Only an explicit closure can take priority.
+        if (preg_match('/堂|課程|暫停|續報|合約|'.$transfer.'/u', $question)) {
+            $procedures['結案|結束課程'] = '/結案(?!後)|結束課程/u';
         }
 
-        return null;
+        $topic = null;
+        foreach ($procedures as $action => $answer) {
+            // Ignore negated or completed steps for priority only. Keep the full question for scoring.
+            $step = '(?:'.$action.')';
+            $context = '(?:已經?|還?沒|無法|不(?:需要|打算|能|用|想|要|必)?)(?:再)?'.$step.'|'.$step.'(?:以|之)?後';
+            $request = (string) preg_replace('/'.$context.'/u', ' ', $question);
+            if (!preg_match('/'.$step.'/u', $request)) {
+                continue;
+            }
+            if ($topic !== null) {
+                return null; // Competing procedures keep their ordinary relevance scores.
+            }
+            $topic = $answer;
+        }
+
+        return $topic;
     }
 
     private static function isSubjectSchedulingProblem(string $question): bool
