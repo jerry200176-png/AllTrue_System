@@ -25,7 +25,7 @@
         :aria-describedby="packageCloseNoticeId || `contract-package-close-${course.id}`"
         data-testid="contract-package-close-review"
         @click="emit('row-action', 'packageCloseReview')"
-      >回報給總部</Button>
+      >{{ course.package_id ? '結束整個方案' : '回報給總部' }}</Button>
     </div>
     <p v-for="w in (open ? [] : warnings)" :key="w.testid" :class="warnClass" :data-testid="w.testid">{{ w.text }}</p>
     <p v-if="actionError" :class="errorClass" role="alert">{{ actionError }}</p>

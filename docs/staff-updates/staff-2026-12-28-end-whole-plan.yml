@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-28-end-whole-plan
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案可以自己結束了
+    summary: 堂數用完的共用方案，主任可以一次結束全部科目。
+    items:
+      - category: added
+        text: 在學生管理按「結案」，或在學生帳務按「結束整個方案」，方案裡的課會一起結束。
+      - category: improved
+        text: 還不能結束時，會列出原因，例如還剩幾堂、還有幾堂未來的課。
+      - category: improved
+        text: 按錯了，結束後可以馬上按「復原」。
+    source_refs:
+      - "changelog:2026-12-28:end-whole-plan"

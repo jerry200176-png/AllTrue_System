@@ -14,6 +14,7 @@ use App\Services\Billing\BillingPeriodInvoiceExists;
 use App\Services\Billing\CollectionTarget;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\Billing\InvoiceIssuer;
+use App\Services\Billing\MonthlyBillFreeze;
 use App\Services\BillingPayableResolver;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
@@ -314,6 +315,9 @@ class BillingController extends Controller
                     'charge' => (int) $before['total_amount'],
                     'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
                 ];
+                if ($repriced) {
+                    MonthlyBillFreeze::syncRepricedLine($invoice, $course, $before);
+                }
             }
             $payment = Payment::create([
                 'InvoiceID' => $invoice->id,

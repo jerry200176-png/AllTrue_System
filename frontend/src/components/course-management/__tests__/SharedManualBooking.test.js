@@ -24,6 +24,7 @@ describe('#6781 shared package manual booking', () => {
     expect(w.text()).toContain('還有 4 堂，已排 4 堂');
     expect(w.text()).not.toContain('先續課');
     expect(w.text()).not.toContain('預排 5');
+    expect(w.text()).not.toContain('請先找到原本那堂課');
     const btn = w.get('[data-testid="review-shared-lesson"]');
     expect(btn.text()).toContain('地理');
     expect(btn.text()).toContain('2026-09-06');
@@ -35,6 +36,41 @@ describe('#6781 shared package manual booking', () => {
     expect(btn.attributes('disabled')).toBeDefined();
     await w.setProps({ checking: true });
     expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(false);
+    w.unmount();
+  });
+  it('#6782 replaces the review links with the exact weekly swap preview only when booking is allowed', async () => {
+    const w = render();
+    const submit = w.get('.actions button:last-child');
+    expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(true);
+    await submit.trigger('click');
+    expect(w.emitted('submit')).toBeUndefined();
+
+    const swap = { ...full, can_add: true, error_code: null, renewal_warning: false,
+      gives_up: '歷史、地理 2026-09-26 17:00', projected_future_planned_sessions: 4 };
+    await w.setProps({ result: swap });
+    expect(w.text()).toContain('可以預約');
+    expect(w.text()).toContain('這堂會換掉最遠的一堂：歷史、地理 2026-09-26 17:00');
+    expect(w.text()).not.toContain('可預約額度 0 堂');
+    expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(false);
+    expect(w.emitted('submit')).toBeUndefined();
+    await submit.trigger('click');
+    expect(w.emitted('submit')).toHaveLength(1);
+
+    // A 409 can include the new candidate but cannot be treated as a successful preview.
+    await w.setProps({ result: { ...swap, can_add: false, error_code: 'GIVES_UP_CHANGED', message: '請重新檢查換課對象後再預約' } });
+    expect(w.text()).toContain('請重新檢查換課對象後再預約');
+    expect(w.text()).not.toContain('這堂會換掉');
+    expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(false);
+    await submit.trigger('click');
+    expect(w.emitted('submit')).toHaveLength(1);
+
+    await w.setProps({ result: { ...full, future_planned_sessions: 5 } });
+    expect(w.text()).toContain('還有 4 堂，已排 5 堂');
+    expect(w.text()).not.toContain('這堂會換掉');
+    await w.get('[data-testid="review-shared-lesson"]').trigger('click');
+    expect(w.emitted('review-shared')).toEqual([[62]]);
+    await submit.trigger('click');
+    expect(w.emitted('submit')).toHaveLength(1);
     w.unmount();
   });
   it('never recommends releasing a slot from an exhausted or unconfirmed package', async () => {
@@ -52,6 +88,7 @@ describe('#6781 shared package manual booking', () => {
   it('handles incomplete planning and unrelated refusals without implying every lesson was booked', async () => {
     const w = render({ ...full, future_planned_sessions: 2, renewal_warning: false }, { sharedLessons: [] });
     expect(w.text()).toContain('未點名');
+    expect(w.text()).not.toContain('請先核對');
     expect(w.text()).toContain('請重新整理');
     expect(w.text()).not.toContain('已排滿');
     expect(w.find('[data-testid="review-shared-lesson"]').exists()).toBe(false);

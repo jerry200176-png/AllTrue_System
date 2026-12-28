@@ -41,7 +41,7 @@ final class ClassSessionContractReassigner
     public const BACK_TO_WAIVED = 'back';
 
     /**
-     * @return array{error: string, conflict?: array<string, mixed>}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
+     * @return array{error: string, conflict?: array<string, mixed>, existing_lesson?: array{course_id: int, session_id: int|null}}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
      */
     public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun, ?int $assignedTeacherId = null, bool $onlyIfTeaching = false, ?string $waived = null): array
     {
@@ -84,12 +84,24 @@ final class ClassSessionContractReassigner
                 return ['locked' => true]; // #3824
             } elseif (!in_array(strtolower((string) $session->Status), self::STATUSES, true)) {
                 $error = '此堂次狀態（' . $session->Status . '）不支援改派合約。';
-            } elseif (strtolower((string) $session->Status) !== 'cancelled' && ClassSession::query()->where('StudentClassID', $newId)
+            } elseif (strtolower((string) $session->Status) !== 'cancelled' && ($sameSlot = ClassSession::query()->where('StudentClassID', $newId)
                 ->whereDate('SessionDate', $session->SessionDate)
                 ->where('StartTime', $session->StartTime)
                 ->where('id', '!=', $session->id)
                 ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'cancelled'))
-                ->exists()) {
+                ->limit(2)->pluck('id'))->isNotEmpty()) {
+                // #6783. Only after the teacher, student, subject and home-campus checks above. Never choose
+                // between duplicate rows. The director can open the course to compare them without a write.
+                if ($assignedTeacherId !== null && !$onlyIfTeaching && isset($pair)) {
+                    $subject = $new->displaySubjectName();
+                    $when = substr((string) $session->SessionDate, 0, 10) . ' ' . substr((string) $session->StartTime, 0, 5);
+                    DB::rollBack();
+
+                    return [
+                        'error' => "同方案的{$subject}在 {$when} 已有堂次。這次沒有換老師，請先核對原課。",
+                        'existing_lesson' => ['course_id' => $newId, 'session_id' => $sameSlot->count() === 1 ? (int) $sameSlot->first() : null],
+                    ];
+                }
                 $error = '目標合約同一日期／時段已有其他有效堂次，拒絕改派。';
             } elseif ($conflict = app(HeldClassSessionOverlap::class)->moveConflict($session, $oldId, $newId)) {
                 DB::rollBack(); // #6665: the update below goes past the model's guard

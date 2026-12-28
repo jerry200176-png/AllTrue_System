@@ -53,8 +53,7 @@ export function packageBookingAdvice(result) {
   if (!left) return { headline: '共用方案的堂數已用完', next: '要再加一堂，請先確認續課。', review: false };
   return {
     headline: `共用方案還有 ${left} 堂，已排 ${booked} 堂`,
-    next: booked >= left ? '要調課或換老師，請先找到原本那堂課。要多上一堂，再確認是否續課。'
-      : '請先核對已排和未點名的課堂。確認堂數後再排課。',
+    next: booked < left ? '未點名或尚未扣堂的課也會占用額度。' : null,
     review: true,
   };
 }

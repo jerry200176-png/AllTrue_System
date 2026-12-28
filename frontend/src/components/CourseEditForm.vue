@@ -194,7 +194,8 @@
             placeholder="8"
             :disabled="lockedFields.has('sessions_purchased')"
           />
-          <span v-if="!packageInfo && lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正或加堂請用「合約／堂次調整」裡的「更正未付款堂數」（還沒收款、還沒開帳單）；已開帳單後要加課請用「續課」。</span>
+          <button v-if="adjustLessons && !packageInfo && lockedFields.has('sessions_purchased')" type="button" class="ghost small tw:min-h-11" data-testid="adjust-lessons" @click="adjustLessons()">加減堂數</button>
+          <span v-else-if="!packageInfo && lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">堂數請到「合約／堂次調整」加減。</span>
         </div>
 
         <template v-if="form.payment_type === 'monthly'">
@@ -382,7 +383,7 @@
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
+import { computed, inject, nextTick, reactive, ref, useId, watch } from 'vue';
 import { checkTeacherScope, STUDENT_CLASS_MEMO_MAX_LENGTH } from '../lib/constants';
 import { fetchTeacherAvailability } from '../lib/substituteApi.js';
 import TeacherAvailabilityPlanner from './TeacherAvailabilityPlanner.vue';
@@ -420,6 +421,8 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:modelValue', 'open-billing']);
+// #6779: the course drawer provides the way to 合約／堂次調整, the one place a used contract's lesson count changes.
+const adjustLessons = inject('adjustLessons', ref(null));
 
 const defaultForm = {
   subject: 'Math',

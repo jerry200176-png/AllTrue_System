@@ -157,8 +157,72 @@ class SharedPackagePlanningService
         return [$free->values(), $fixed->count()];
     }
 
+    /**
+     * Founder 2026-12-28 (in-app #693): weekly subjects plan a shared pool to its last lesson, so a hand-booked lesson of
+     * another subject had no room and no way to make any (a cancelled weekly lesson is planned again). A full pool gives
+     * up the farthest lesson the system planned itself: a slot that can still move (plannedSlots) whose rows all belong
+     * to weekly members (what a rebalance may re-plan, SharedPoolFill::plan), later than the new lesson. A hand-booked
+     * lesson is never given up, so a pool full of those still waits for the renewal (Founder 2026-12-04).
+     *
+     * @return Collection<int, ClassSession>|null
+     */
+    public function slotToGiveUp(CoursePackage $package, string $date, bool $lock = false): ?Collection
+    {
+        $weekly = StudentClass::whereIn('ID', $this->activeCourseIds((int) $package->getKey()))->get()
+            ->filter(static fn (StudentClass $m): bool => (string) ($m->scheduling_policy ?? '') !== ManualSessionBookingService::POLICY
+                && ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
+        if ($weekly->isEmpty()) return null;
+
+        $free = $this->plannedSlots($package, $lock)[0];
+        $manualIds = $this->explicitlyBookedSessionIds($free->flatten(1)->pluck('id')->all());
+
+        return $free->reverse()->first(static fn (Collection $slot): bool
+            => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
+            && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
+                && !isset($manualIds[(int) $s->id])
+                && !str_contains(trim((string) ($s->Note ?? '')), '手動排課')
+                // Placed by a person through calendar 補排 (StudentClassController::systemMayMoveSession's markers, #6442).
+                && !str_contains((string) $s->Note, '系統加課') && !str_contains((string) $s->Note, '系統調整堂次')
+                // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
+                && ClassSession::where('StudentClassID', $s->StudentClassID)->whereNotIn('id', $slot->pluck('id'))->exists()));
+    }
+
+    /**
+     * @param  array<int, int|string>  $sessionIds
+     * @return array<int, true>
+     */
+    private function explicitlyBookedSessionIds(array $sessionIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $sessionIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === [] || !\Illuminate\Support\Facades\Schema::hasTable('schedule_audit_logs')) {
+            return [];
+        }
+
+        // A director can replace the entire note on an existing calendar lesson.
+        // Read the original placement from the audit trail and leave the note untouched.
+        $protected = DB::table('schedule_audit_logs')
+            ->whereIn('session_id', $ids)
+            ->whereIn('action_type', ['create', 'update'])
+            ->where(function ($query) {
+                $query->where('new_data->source', ManualSessionBookingService::POLICY);
+                foreach (['old_data->Note', 'new_data->Note'] as $note) {
+                    $query->orWhere($note, 'like', '%系統加課%')
+                        ->orWhere($note, 'like', '%系統調整堂次%');
+                }
+            })
+            ->distinct()->pluck('session_id');
+
+        return array_fill_keys($protected->map(static fn ($id): int => (int) $id)->all(), true);
+    }
+
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */
     public function manualAvailable(CoursePackage $package, array $usage): int
+    {
+        return max(0, $this->manualBalance($package, $usage));
+    }
+
+    /** manualAvailable() before it stops at 0: negative = more lessons are already held than the pool has left. */
+    public function manualBalance(CoursePackage $package, array $usage): int
     {
         $available = max(0, (int) $usage['remaining_sessions']);
         if (!$available) return 0;
@@ -177,7 +241,7 @@ class SharedPackagePlanningService
             ->where('l.package_id', $package->id)->get([...$fields, 'l.delta'])->groupBy($key);
         $unposted = $held->reject(fn ($s, $k) => ($net->get($k)?->sum('delta') ?? 0) < 0);
 
-        return max(0, $available - $unposted->count());
+        return $available - $unposted->count();
     }
 
     /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */

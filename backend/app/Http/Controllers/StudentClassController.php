@@ -35,6 +35,7 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\ContractScheduleMatcher;
 use App\Services\Scheduling\BillingContractLockGuard;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
@@ -4588,21 +4589,27 @@ class StudentClassController extends Controller
         $data = $request->validate([
             'session_date' => 'required|date',
             'start_time' => 'required|date_format:H:i',
+            'expected_gives_up' => 'nullable|array',
+            'expected_gives_up.*.id' => 'required|integer|min:1',
+            'expected_gives_up.*.session_date' => 'required|date_format:Y-m-d',
+            'expected_gives_up.*.start_time' => 'required|date_format:H:i',
         ]);
 
         $authUser = $request->attributes->get('auth_user');
         $operatorId = is_object($authUser) ? (int) ($authUser->id ?? 0) : null;
+        $expectedGivesUp = $request->has('expected_gives_up') ? ($data['expected_gives_up'] ?? []) : null;
         $result = app(ManualSessionBookingService::class)->create(
             $studentClass,
             Carbon::parse($data['session_date'])->toDateString(),
             $data['start_time'],
             null,
             $operatorId ?: null,
-            $request->header('Idempotency-Key')
+            $request->header('Idempotency-Key'),
+            $expectedGivesUp
         );
 
         if (!$result['can_add']) {
-            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict'], true)
+            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict', 'gives_up_changed'], true)
                 ? 409
                 : 422;
             return response()->json($result, $status);
@@ -4815,10 +4822,20 @@ class StudentClassController extends Controller
                 }
             }
 
+            // A projected date fills a vacancy first. Moving an existing lesson instead would
+            // leave the course one short and project the date we just moved away from (#6790, #6791).
+            $standaloneFull = false;
+            if ($isSessionMode && $packageId <= 0 && $sessionCount > 0) {
+                // Approved leave does not hold a slot. A deducted sign-in without a lesson does.
+                $rows = ClassSession::where('StudentClassID', $classId)->get();
+                $standaloneFull = !$studentClass
+                    || (ContractScheduleQuota::roomForNewLessons([$studentClass], $rows)[$classId] ?? 0) <= 0;
+                if (!$standaloneFull) {
+                    $movableSession = null;
+                }
+            }
+
             if ($isSessionMode && !$movableSession) {
-                $activeSessionCount = (int) ClassSession::where('StudentClassID', $classId)
-                    ->where('Status', '!=', 'cancelled')
-                    ->count();
                 // Only set false above when the course belongs to a package.
                 if (!$packageHasCapacity) {
                     return [
@@ -4830,10 +4847,7 @@ class StudentClassController extends Controller
                         '_movable_session' => null,
                     ];
                 }
-                if ($sessionCount > 0
-                    && $activeSessionCount >= $sessionCount
-                    && !($studentClass && $packageId > 0)
-                ) {
+                if ($standaloneFull) {
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',

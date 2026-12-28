@@ -204,12 +204,19 @@ test('correct an ended substitute when the teacher lookup is offline @375', asyn
   await editOneHourLesson(page, context, baseURL, true);
 });
 
-async function editOneHourLesson(page, context, baseURL, correction) {
+test('#6783: a shared lesson conflict opens the exact other subject at 375px without resubmitting', async ({ page, context, baseURL }, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await editOneHourLesson(page, context, baseURL, false, info);
+});
+
+async function editOneHourLesson(page, context, baseURL, correction, conflict = null) {
   page.setDefaultTimeout(10_000);
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe('127.0.0.1');
   const activeCourse = { ...course, status: 'active', Stop: 0, closed_reason: null, is_active_course: true };
   const lesson = { ...sessions[0], start_time: '17:15', end_time: '18:15', status: 'scheduled' };
+  const sibling = { ...activeCourse, id: 9010, subject: '物理', subject_name: '物理', teacher_id: 9004, teacher_name: '合成代課' };
+  const occupied = { ...lesson, id: 9200, student_class_id: sibling.id, teacher_id: 9004 };
   if (correction) {
     await page.setViewportSize({ width: 375, height: 812 });
     Object.assign(lesson, { teacher_id: 9004, teacher_name: '合成代課', substitute_notice: true });
@@ -228,8 +235,8 @@ async function editOneHourLesson(page, context, baseURL, correction) {
     if (pathname === '/api/v1/campuses' || pathname === '/api/v1/branches') {
       return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
     }
-    const data = pathname === '/api/v1/student-classes' ? [activeCourse]
-      : pathname === '/api/v1/class-sessions' ? [lesson] : [];
+    const data = pathname === '/api/v1/student-classes' ? (conflict ? [activeCourse, sibling] : [activeCourse])
+      : pathname === '/api/v1/class-sessions' ? (conflict ? [lesson, occupied] : [lesson]) : [];
     return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
   });
   await installCoursePlanningRead(page, origin, {
@@ -246,10 +253,10 @@ async function editOneHourLesson(page, context, baseURL, correction) {
   await page.route('**/api/v1/teachers/availability?**', route => {
     if (correction) return route.abort('failed');
     const q = new URL(route.request().url()).searchParams;
-    expect(q.get('date')).toBe('2026-08-06');
+    expect(q.get('date')).toBe(conflict ? '2026-08-05' : '2026-08-06');
     expect(q.get('exclude_student_id')).toBe(String(course.student_id));
     expect(q.getAll('teacher_ids[]')).toEqual(['9004']);
-    expect([q.get('start_time'), q.get('end_time')]).toEqual(['19:00', '20:00']);
+    expect([q.get('start_time'), q.get('end_time')]).toEqual(conflict ? ['17:15', '18:15'] : ['19:00', '20:00']);
     return route.fulfill({ json: { date: q.get('date'), teachers: [{ teacher_id: 9004, busy_slots: [] }] } });
   });
   await page.route('**/api/v1/class-sessions/*/substitute', route => route.fulfill({ json: correction ? { class_session_id: lesson.id, restored_teacher_id: 9003 } : {
@@ -278,6 +285,35 @@ async function editOneHourLesson(page, context, baseURL, correction) {
   await expect(editor.getByLabel('新日期')).toHaveValue('2026-08-05');
   await expect(editor.getByLabel(/不換老師/)).toBeChecked();
   await expect(editor.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+  if (conflict) {
+    await page.route('**/api/v1/class-sessions/9100/substitute', route => route.fulfill({ status: 422, json: {
+      code: 'lesson_subject_conflict', message: '同方案的物理在 2026-08-05 17:15 已有堂次。這次沒有換老師，請先核對原課。',
+      existing_lesson: { course_id: sibling.id, session_id: occupied.id },
+    } }));
+    await editor.getByLabel(/不換老師/).uncheck();
+    await editor.getByTestId('lesson-teacher').selectOption('9004');
+    await editor.getByRole('button', { name: '確認換老師' }).click();
+    const prompt = page.getByRole('alertdialog');
+    await expect(prompt).toContainText('物理在 2026-08-05 17:15');
+    await expect(prompt.getByRole('button', { name: '留在這裡' })).toBeFocused();
+    await expect(prompt).toHaveCSS('opacity', '1');
+    await page.screenshot({ path: conflict.outputPath('existing.png'), animations: 'disabled' });
+    await installCoursePlanningRead(page, origin, {
+      branchId: 1, courseId: sibling.id,
+      readWindow: () => ({ materialized: [occupied, { ...occupied, id: 9201, session_date: '2026-08-12' }], projected: [] }),
+    });
+    await prompt.getByRole('button', { name: '查看已排的課' }).click();
+    await expect(editor).toBeHidden();
+    await expect(manager).toContainText('物理');
+    await expect(manager.getByRole('button', { name: '查看全部堂次' })).toBeVisible();
+    await expect(manager.getByRole('button', { name: /調課或換老師 08\/05.*17:15–18:15/ })).toBeVisible();
+    await expect(manager.getByRole('button', { name: /調課或換老師 08\/12/ })).toHaveCount(0);
+    await page.screenshot({ path: conflict.outputPath('focused.png'), animations: 'disabled' });
+    await manager.getByRole('button', { name: '查看全部堂次' }).click();
+    await expect(manager.getByRole('button', { name: /調課或換老師 08\/12/ })).toBeVisible();
+    expect(writes).toEqual([['POST', '/api/v1/class-sessions/9100/substitute', { substitute_teacher_id: 9004, reason: null }]]);
+    return;
+  }
   if (correction) {
     await editor.getByLabel(/不換老師/).uncheck();
     await expect(editor.getByText('查不到老師的空堂')).toBeVisible();

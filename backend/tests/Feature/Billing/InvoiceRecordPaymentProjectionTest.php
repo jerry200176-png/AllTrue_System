@@ -108,6 +108,145 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
      * Unpaid monthly bill priced from its held lessons (3 x 1,500 = 4,500, stored 6,000): the cap uses the held-lesson
      * amount, and that amount is written to the bill before the payment, as payment-report confirm already does.
      */
+    /**
+     * One invoice and one service line before payment. The lesson-derived charge is 3 × 1,500.
+     * @param array<string, mixed> $lineChanges
+     * @return array{StudentClass, Invoice, InvoiceItem}
+     */
+    private function monthWithLine(int $header = 6000, array $lineChanges = []): array
+    {
+        $course = $this->course(
+            [['2026-07', $header, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => $header],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $line = $invoice->items()->create($lineChanges + [
+            'StudentClassID' => $course->ID, 'Description' => '七月月結', 'Amount' => $header,
+            'PeriodStart' => '2026-07-01', 'PeriodEnd' => '2026-07-31',
+        ]);
+
+        return [$course, $invoice, $line];
+    }
+
+    public function test_monthly_line_follows_the_charge_not_the_first_partial_payment(): void
+    {
+        [$course, $invoice, $line] = $this->monthWithLine();
+        $original = $line->fresh()->only(['id', 'InvoiceID', 'StudentClassID', 'Description', 'PeriodStart', 'PeriodEnd']);
+
+        $this->pay($invoice, 6000)->assertStatus(422)->assertJsonPath('expected_amount', 4500);
+        $this->assertSame(6000, (int) $line->fresh()->Amount);
+        $this->assertSame(0, $invoice->payments()->count());
+        $first = $this->pay($invoice, 1000)->assertOk();
+        $invoice->refresh();
+        $line->refresh();
+        $this->assertSame([4500, 4500, 1000, 'partial'], [(int) $invoice->TotalAmount, (int) $line->Amount, (int) $invoice->PaidAmount, $invoice->Status]);
+        $this->assertSame(4500, (int) $first->json('invoice.items.0.Amount'));
+        $this->assertSame($original, $line->only(array_keys($original)));
+        $this->assertSame(1, $invoice->items()->count());
+
+        // The second payment must not price later changes to attendance.
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']);
+        $this->pay($invoice, 3500)->assertOk();
+        $this->assertSame([4500, 4500, 4500], [(int) $invoice->fresh()->TotalAmount, (int) $line->fresh()->Amount, (int) $invoice->payments()->sum('Amount')]);
+    }
+
+    public function test_confirming_a_monthly_report_updates_its_only_service_line_even_when_the_charge_increases(): void
+    {
+        [$course, $invoice, $line] = $this->monthWithLine(3000);
+        $report = \App\Models\PaymentReport::create([
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'InvoiceID' => $invoice->id,
+            'reported_by_name' => 'fixture', 'payment_date' => '2026-08-10', 'payment_method' => 'cash',
+            'reported_amount' => 4500, 'status' => 'pending', 'report_token_hash' => hash('sha256', 'monthly-line-4991'),
+            'token_expires_at' => now()->addDay(),
+        ]);
+        $this->putJson("/api/v1/payment-reports/{$report->id}/confirm", [], $this->headers)->assertOk();
+        $this->assertSame('confirmed', $report->fresh()->status);
+        $this->assertSame([4500, 4500, 4500], [(int) $invoice->fresh()->TotalAmount, (int) $line->fresh()->Amount, (int) $invoice->payments()->sum('Amount')]);
+        $this->assertSame(1, $invoice->payments()->count());
+    }
+
+    public function test_repayment_after_a_reversal_moves_the_same_line_with_the_new_lesson_snapshot(): void
+    {
+        [$course, $invoice, $line] = $this->monthWithLine();
+        $this->pay($invoice, 4500)->assertOk();
+        $this->assertSame(4500, (int) $line->fresh()->Amount);
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]);
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']);
+
+        $this->pay($invoice, 3000)->assertOk();
+        $this->assertSame([3000, 3000, 3000], [(int) $invoice->fresh()->billing_snapshot['charge'], (int) $line->fresh()->Amount, (int) $invoice->payments()->sum('Amount')]);
+        $this->assertSame(1, $invoice->items()->count());
+    }
+
+    public function test_repricing_does_not_rewrite_unexplained_old_amounts_or_split_service_lines(): void
+    {
+        [, $invoice, $line] = $this->monthWithLine(6000, ['Amount' => 5700]);
+        $this->pay($invoice, 4500)->assertOk();
+        $this->assertSame(4500, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame(5700, (int) $line->fresh()->Amount);
+
+        [$course, $split, $one] = $this->monthWithLine();
+        $other = $split->items()->create(['StudentClassID' => $course->ID, 'Description' => '備註', 'Amount' => 0]);
+        $this->pay($split, 4500)->assertOk();
+        $this->assertSame([6000, 0], [(int) $one->fresh()->Amount, (int) $other->fresh()->Amount]);
+    }
+
+    public function test_repricing_leaves_a_line_that_does_not_cover_the_billed_lessons_alone(): void
+    {
+        [, $invoice, $line] = $this->monthWithLine(6000, ['PeriodEnd' => '2026-07-19']);
+        $this->pay($invoice, 4500)->assertOk();
+        $this->assertSame(4500, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame(6000, (int) $line->fresh()->Amount);
+    }
+
+    public function test_a_stale_loaded_line_cannot_override_the_locked_amount_or_its_course(): void
+    {
+        foreach (['amount', 'course', 'extra'] as $change) {
+            [$course, $invoice, $line] = $this->monthWithLine();
+            $invoice->load('items');
+            $before = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice, $course);
+            if ($change === 'amount') {
+                $line->update(['Amount' => 5700]);
+            } elseif ($change === 'course') {
+                $other = $course->replicate();
+                $other->save();
+                $line->update(['StudentClassID' => $other->ID]);
+            } else {
+                $invoice->items()->create(['StudentClassID' => $course->ID, 'Description' => '另一項', 'Amount' => 0]);
+            }
+            $rows = fn () => $invoice->items()->orderBy('id')->get()->toArray();
+            $current = $rows();
+            app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $course, $before, now());
+            $this->assertSame(4500, (int) $invoice->fresh()->TotalAmount);
+            $this->assertSame($current, $rows(), $change);
+        }
+    }
+
+    public function test_monthly_line_and_lesson_evidence_roll_back_with_the_bill(): void
+    {
+        [$course, $invoice, $line] = $this->monthWithLine();
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($course, $invoice, $line) {
+                $bill = Invoice::whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+                $bill->load('items');
+                $before = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($bill, $course);
+                app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($bill, $course, $before, now());
+                $this->assertSame(4500, (int) $line->fresh()->Amount);
+                $this->assertSame(4500, (int) $bill->items->first()->Amount);
+                throw new \RuntimeException('synthetic payment failure');
+            });
+            $this->fail('Expected the synthetic failure');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('synthetic payment failure', $e->getMessage());
+        }
+        $this->assertSame(6000, (int) $line->fresh()->Amount);
+        $this->assertSame(6000, (int) $invoice->fresh()->TotalAmount);
+        $this->assertNull($invoice->fresh()->billing_snapshot);
+        $this->assertSame(0, $invoice->payments()->count());
+    }
+
     public function test_unpaid_monthly_bill_is_capped_and_settled_at_its_held_lesson_amount(): void
     {
         $course = $this->course(
@@ -129,6 +268,7 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
         $this->assertSame(4500, (int) $invoice->TotalAmount);
         $this->assertSame(4500, (int) $invoice->PaidAmount);
         $this->assertSame('paid', (string) $invoice->Status);
+        $this->assertSame(0, $invoice->items()->count(), 'a header-only bill stays header-only');
     }
 
     /** The repriced amount is backed by the same billing snapshot confirm stores, and it survives later session edits. */

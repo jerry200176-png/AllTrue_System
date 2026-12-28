@@ -4,12 +4,12 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 共用方案排滿時，先查原本的課
-    summary: 排課畫面會分開顯示剩餘堂數和已排堂數。要調課或換老師，可以先找到原本那堂課。
+    title: 共用方案加不了課時可查看各科堂次
+    summary: 排課畫面會分開顯示剩餘堂數和已排堂數。可從各科按鈕打開原本的課。
     items:
       - category: improved
         text: 從單科連結進入時，系統會一起找出共用方案的其他科目。點選科目就能查看堂次。
       - category: improved
-        text: 查看堂次不會更動排課。若要多上一堂，再確認是否需要續課。
+        text: 有可讓出的週課時，排課畫面會顯示要換掉的日期、時間和科目。
     source_refs:
       - "changelog:2026-12-28:shared-booking-review"
