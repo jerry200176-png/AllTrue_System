@@ -36,7 +36,7 @@ final class ClassSessionHqGroupPair
         'dropped_assessment_written' => '要退回的那堂已有老師寫的、已核准或已作廢的評量',
         'plan_debit_not_single' => '要退回的那堂，方案的扣堂紀錄不是剛好一筆',
         'course_count_differs' => '方案裡那門課記的已用堂數，與依點名和扣堂重算的不同，請先核對',
-        'course_count_would_not_drop' => '取消這堂後，方案裡那門課的已用堂數不會少一堂，因為另有扣堂沒有對應到上過的課，請先核對',
+        'course_count_would_not_drop' => '依堂次、已扣點名、評量和扣堂紀錄重算，取消這堂後方案裡那門課的已用堂數不會剛好少一堂，請先核對',
         'plan_not_eligible' => '方案不屬於這位學生的分校、未繳清、已停用，或不是一對二堂數制',
         'plan_member_differs' => '方案裡有別的學生、別的班型、非堂數制或別的分校的課',
         'time_or_status_differs' => '兩堂課的日期或起訖時間不同，或其中一堂不是已上課',
@@ -114,14 +114,13 @@ final class ClassSessionHqGroupPair
         $counts = LessonBalance::lockedContractCounts($memberId);
         $memberUsed = $counts['used'] ?? -1;
         $memberLeft = $counts['remaining'] ?? -1;
-        $recount = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$memberId])[$memberId] ?? null;
-        if ($recount === null || $memberUsed < 1 || $memberLeft < 0 || $memberUsed + $memberLeft !== (int) $course->SessionCount
-            || $recount['expected_used'] !== $memberUsed) {
+        if ($memberUsed < 1 || $memberLeft < 0 || $memberUsed + $memberLeft !== (int) $course->SessionCount
+            || $counts !== SessionDeductionService::previewCounters($memberId)) {
             return self::refuse('course_count_differs', $course);
         }
-        // The dropped lesson has no debit in the course ledger. When that ledger alone already gives the count, cancelling
-        // the lesson cannot lower it, and memberMatches() would fail after the write: say so in the preview (in-app #687).
-        if ($recount['has_partial'] || $recount['ledger_used'] >= $memberUsed) {
+        // The dropped lesson has no course debit, sign-in or approved record. Only its held status disappears.
+        $after = SessionDeductionService::previewCounters($memberId, $drop);
+        if ($after !== ['used' => $memberUsed - 1, 'remaining' => $memberLeft + 1]) {
             return self::refuse('course_count_would_not_drop', $course);
         }
         $state = self::state($package, $student, $campus, $keep, $drop, false);

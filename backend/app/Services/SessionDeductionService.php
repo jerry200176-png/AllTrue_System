@@ -559,10 +559,25 @@ class SessionDeductionService
      */
     public static function recomputeCounters(int $studentClassId): void
     {
-        DB::transaction(function () use ($studentClassId) {
+        self::calculateCounters($studentClassId, true);
+    }
+
+    /**
+     * Project the canonical counters without saving. A plan-only cancellation removes just this held lesson as a usage source.
+     * @return array{used:int,remaining:int}|null
+     */
+    public static function previewCounters(int $studentClassId, ?int $excludeHeldLessonId = null): ?array
+    {
+        return self::calculateCounters($studentClassId, false, $excludeHeldLessonId);
+    }
+
+    /** @return array{used:int,remaining:int}|null */
+    private static function calculateCounters(int $studentClassId, bool $save, ?int $excludeHeldLessonId = null): ?array
+    {
+        return DB::transaction(function () use ($studentClassId, $save, $excludeHeldLessonId): ?array {
             $sc = StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first();
             if (!$sc) {
-                return;
+                return null;
             }
             $today = Carbon::today()->toDateString();
             $attendanceUsed = StudentSignIn::query()
@@ -580,6 +595,7 @@ class SessionDeductionService
 
             $classSessionUsed = ClassSession::query()
                 ->where('StudentClassID', $studentClassId)
+                ->when($excludeHeldLessonId !== null, fn ($q) => $q->where('id', '!=', $excludeHeldLessonId))
                 ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->whereDate('SessionDate', '<=', $today)
                 ->count();
@@ -688,7 +704,10 @@ class SessionDeductionService
                 $sc->PurchasedMinutes  = null;
             }
 
-            $sc->save();
+            if ($save) {
+                $sc->save();
+            }
+            return ['used' => (int) $sc->UsedSessions, 'remaining' => (int) $sc->RemainingSessions];
         });
     }
 

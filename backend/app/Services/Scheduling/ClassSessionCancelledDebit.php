@@ -129,6 +129,9 @@ final class ClassSessionCancelledDebit
                 // An overdrawn plan had none left before the return either; then only an unchanged plan goes back.
                 $this->planLedger($plan) !== $done['plan_ledger'] && $plan->computeRemainingFromLedger(true) < 1
                     => ['plan_has_no_lesson_left', '退回的那一堂已經用掉，方案沒有剩餘堂數可以扣回'],
+                !$planOld['matches_ledger'] => ['plan_count_differs', '方案記的已用、剩餘堂數與方案的扣堂紀錄不同，請先核對'],
+                $old === null || $old !== SessionDeductionService::previewCounters($courseId)
+                    => ['course_count_differs', '這門課記的已用、剩餘堂數與依點名和扣堂重算的不同，請先核對'],
                 default => null,
             };
             if ($refusal !== null) {
@@ -147,6 +150,14 @@ final class ClassSessionCancelledDebit
             ClassSessionHqCorrection::putBackCounters($done['counters']['before'], $done['counters']['after'], $before);
             if ($this->debit($lessonId, $course, $plan) !== $done['debit']) {
                 throw new \RuntimeException("Lesson {$lessonId}: the restored debit differs from the returned one; rolling back.");
+            }
+
+            $new = LessonBalance::lockedContractCounts($courseId);
+            $added = ($new['used'] ?? 0) - $old['used'];
+            $buysLessons = $course->ScheduleMode === 'count' && (int) $course->SessionCount > 0;
+            if ($new === null || !in_array($added, [0, 1], true)
+                || $old['remaining'] - $new['remaining'] !== ($buysLessons ? $added : 0)) {
+                throw new RollbackWithResult($this->refused($lessonId, $dryRun, ['course_count_differs', '撤回這堂會連帶改動其他堂次的已用或剩餘堂數，請先核對']));
             }
 
             $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);

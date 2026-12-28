@@ -145,6 +145,93 @@ final class ClassSessionCancelledDebitTest extends TestCase
         $this->assertSame($before, $this->state());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['plan'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['course'])]
+    public function test_undo_refuses_unrelated_counter_drift_without_touching_either_ledger(string $owner): void
+    {
+        $returned = $this->confirm();
+        $valid = $this->undo($returned, false)->assertOk()->assertJsonPath('eligible', true);
+        if ($owner === 'plan') {
+            DB::table('course_packages')->where('id', $this->plan->id)->update(['used_sessions' => 5, 'remaining_sessions' => 3]);
+        } else {
+            DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 5, 'RemainingSessions' => 3]);
+        }
+        $before = $this->counterAndLedgerState();
+        $code = $owner . '_count_differs';
+        $this->assertSame($code, $this->refusal($this->undo($returned, false)));
+        $this->assertSame($before, $this->counterAndLedgerState());
+        $this->postJson("/api/v1/admin/lessons/{$this->cancelled->id}/return-cancelled-debit/undo", [
+            'correlation_id' => $returned->json('correlation_id'), 'dry_run' => false, 'preview_token' => $valid->json('preview_token'),
+        ] + $this->basis())->assertStatus(422)->assertJsonPath('refusals.0.code', $code);
+        $this->assertSame($before, $this->counterAndLedgerState());
+    }
+
+    public function test_undo_keeps_another_legitimately_charged_lesson_and_restores_only_the_returned_one(): void
+    {
+        $returned = $this->confirm();
+        $this->lessonsCharged(1);
+        $before = $this->used();
+        $other = $this->otherLessonRows((int) $this->cancelled->id);
+        $this->undo($returned)->assertOk();
+        $this->assertSame($other, $this->otherLessonRows((int) $this->cancelled->id));
+        $this->assertSame($before[0] + 1, $this->used()[0]);
+        $this->assertSame($before[1], $this->used()[1]);
+    }
+
+    public function test_keep_one_refuses_an_independent_sign_in_floor_in_both_preview_and_confirmation(): void
+    {
+        $this->confirm();
+        $valid = $this->keepOne()->assertOk()->assertJsonPath('eligible', true);
+        $other = $this->lesson($this->member, '2026-12-01', '10:00:00', 'scheduled');
+        $this->signIn($other);
+        $this->recount();
+        $before = $this->counterAndLedgerState();
+        foreach ([[], ['dry_run' => false, 'preview_token' => $valid->json('preview_token')]] as $request) {
+            $this->keepOne($request)->assertStatus($request === [] ? 200 : 422)->assertJsonPath('eligible', false)
+                ->assertJsonPath('refusals.0.reason', 'course_count_would_not_drop');
+            $this->assertSame($before, $this->counterAndLedgerState());
+        }
+    }
+
+    public function test_keep_one_with_an_independent_sign_in_below_the_held_count_can_drop_exactly_one(): void
+    {
+        $this->confirm();
+        $held = $this->lesson($this->member, '2026-12-01', '10:00:00');
+        $this->signIn($held);
+        $this->recount();
+        $before = $this->counterAndLedgerState();
+        $used = $this->used();
+        $other = $this->otherLessonRows((int) $this->duplicate->id);
+        $preview = $this->keepOne()->assertOk()->assertJsonPath('eligible', true);
+        $this->assertSame($before, $this->counterAndLedgerState());
+        $this->keepOne(['dry_run' => false, 'preview_token' => $preview->json('preview_token')])->assertOk()->assertJsonPath('eligible', true);
+        $this->assertSame([$used[0] - 1, $used[1] - 1], $this->used());
+        $this->assertSame('attended', $held->fresh()->Status);
+        $this->assertSame($other, $this->otherLessonRows((int) $this->duplicate->id));
+    }
+
+    /** Every persisted field of the other lessons, their attendance, assessments and both ledgers. */
+    private function otherLessonRows(int $targetId): array
+    {
+        $rows = [];
+        foreach (['ClassSession' => 'id', 'StudentSingIn' => 'ClassSessionID', 'LearningRecord' => 'ClassSessionID',
+            'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'] as $table => $column) {
+            $rows[$table] = DB::table($table)->where(fn ($q) => $q->whereNull($column)->orWhere($column, '!=', $targetId))
+                ->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        }
+        $rows['kept_course'] = $this->standalone->fresh()->getRawOriginal();
+        return $rows;
+    }
+
+    private function counterAndLedgerState(): array
+    {
+        $state = $this->state();
+        foreach (['session_deduction_ledger', 'package_session_ledger', 'security_audit_events'] as $table) {
+            $state[$table] = DB::table($table)->orderBy('id')->get()->toJson();
+        }
+        return $state;
+    }
+
     /** The counts also follow the course's other lessons: when one of those changes the outcome, the preview no longer holds. */
     public function test_a_change_to_another_lesson_that_changes_the_outcome_makes_the_preview_stale(): void
     {
