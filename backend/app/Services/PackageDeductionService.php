@@ -659,7 +659,7 @@ class PackageDeductionService
      *
      * Deletes every existing ledger row for the package, then inserts exactly one -1
      * delta per unique (SessionDate, StartTime) slot across all member StudentClasses
-     * whose status is 'attended'. Group-class duplicates are collapsed at this step
+     * marked attended or late. Group-class duplicates are collapsed at this step
      * so the rebuilt total equals the physical number of lessons taught.
      *
      * Idempotent: running rebuild twice produces identical ledger state.
@@ -696,7 +696,7 @@ class PackageDeductionService
                 // Group attended sessions by (SessionDate, HH:MM), the slot deductions use (#4470); pick the earliest id as
                 // the representative class_session_id for the ledger row.
                 $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
-                    ->where('Status', 'attended')
+                    ->whereIn('Status', ['attended', 'late'])
                     ->orderBy('id')
                     ->get(['id', 'StudentClassID', 'SessionDate', 'StartTimeHM']);
 
