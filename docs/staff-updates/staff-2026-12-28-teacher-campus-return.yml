@@ -12,5 +12,7 @@ updates:
         text: 若原校也是任教分校，切換後會保留。若兩個身分的分校不同，則選擇可用的任教分校。
       - category: fixed
         text: 從舊連結開啟頁面時，會保留目前老師可用的校區。
+      - category: fixed
+        text: 尚未確認任教分校時，回報會提示你稍後再試。若填寫時分校權限改變，會保留草稿並停止重送。
     source_refs:
       - "changelog:2026-12-28:teacher-campus-return"

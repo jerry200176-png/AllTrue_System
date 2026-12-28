@@ -281,6 +281,8 @@
     <BugReportLauncher
       v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
       :reporter-id="getSessionUserId(session)"
+      :teacher-campus-ids="teacherCampusIds"
+      :teacher-scope-loading="teacherScopeLoading"
       :branch-name="currentBranchName"
       :current-page-label="activeReportPageLabel"
       :branch-id="currentBranch"
@@ -2007,6 +2009,7 @@ let skipNavSfxOnce = false;
 
 function onNavigateLearningFromTeacherHome(payload = {}) {
   const targetBranchId = Number(payload?.branchId || 0);
+  if (isTeacher.value && targetBranchId > 0 && !teacherBranches.value.some(b => b.id === targetBranchId)) return;
   if (targetBranchId > 0) {
     currentBranch.value = targetBranchId;
   }
@@ -2049,6 +2052,7 @@ function clearBugNavigationContext() {
 function onNavigateExamFromTeacherHome(payload = {}) {
   const roundId = payload?.examRoundId ?? payload?.exam_round_id ?? null;
   const campusId = Number(payload?.campusId ?? payload?.campus_id ?? 0);
+  if (isTeacher.value && campusId > 0 && !teacherBranches.value.some(b => b.id === campusId)) return;
   examFocusRoundId.value = roundId || null;
   if (campusId > 0 && Number(currentBranch.value) !== campusId) {
     try { localStorage.setItem('app_branch', String(campusId)); } catch { /* ignore */ }
@@ -2214,10 +2218,11 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
   resetTrueFitBackendFlag();
   if (session.value?.user) {
     session.value.user.role = normalized;
+    if (normalized === 'teacher') session.value.user.campuses = [];
     localStorage.setItem('alltrue_session', JSON.stringify(session.value));
   }
   if (userProfile.value) {
-    userProfile.value = { ...userProfile.value, role: normalized };
+    userProfile.value = { ...userProfile.value, role: normalized, branch_ids: null };
   }
   const home = normalized === 'teacher' ? 'teacher-home' : 'director';
   active.value = page && authorizedNavigationPages().has(page) ? page : home;
@@ -2623,33 +2628,29 @@ function getMoreSheetItemBadgeCount(item) {
   return getItemBadgeCount(item);
 }
 
-const teacherBranches = computed(() => {
+// Only the current /me can authorize the teacher. The public directory supplies names, never membership.
+const teacherScopeLoading = computed(() => isTeacher.value && !Array.isArray(userProfile.value?.branch_ids));
+const teacherCampusIds = computed(() => {
+  if (!isTeacher.value) return null;
   const ids = userProfile.value?.branch_ids;
-  if (!ids || ids.length === 0) return [];
-  const idSet = new Set(ids.map(Number));
-  return branches.value.filter(b => idSet.has(b.id));
+  if (teacherScopeLoading.value) return [];
+  return ids.filter(id => typeof id === 'number' || (typeof id === 'string' && /^[1-9]\d*$/.test(id)))
+    .map(Number).filter(id => Number.isSafeInteger(id) && id > 0);
 });
 
-function ensureTeacherBranch() {
+const teacherBranches = computed(() => {
+  const allowed = new Set(teacherCampusIds.value);
+  return branches.value.filter(b => allowed.has(b.id));
+});
+
+function ensureTeacherBranch(preferred = currentBranch.value) {
   if (!isTeacher.value) return;
   restorePublicBranchDirectory();
   const allowed = teacherBranches.value;
-  if (allowed.length > 0) {
-    const allowedIds = new Set(allowed.map(b => b.id));
-    if (currentBranch.value != null && allowedIds.has(currentBranch.value)) return;
-    const preferred = allowed[0].id;
-    currentBranch.value = preferred;
-    localStorage.setItem('app_branch', String(preferred));
-  } else if (userProfile.value?.branch_ids?.length) {
-    // No active directory row matches this teacher. Never fall back to the
-    // old director campus or the first unrelated public campus.
-    currentBranch.value = null;
-    localStorage.removeItem('app_branch');
-  } else if (branches.value.length > 0) {
-    if (currentBranch.value != null && branches.value.some(b => b.id === currentBranch.value)) return;
-    currentBranch.value = branches.value[0].id;
-    localStorage.setItem('app_branch', String(branches.value[0].id));
-  }
+  const next = allowed.find(b => b.id === preferred) ?? allowed[0];
+  currentBranch.value = next?.id ?? null;
+  if (next) localStorage.setItem('app_branch', String(next.id));
+  else localStorage.removeItem('app_branch');
 }
 
 // When director/super_admin: load branches from authenticated /api/v1/campuses and set currentBranch
@@ -2839,6 +2840,8 @@ onMounted(async () => {
 const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
     if (!token) return;
+    const preferred = currentBranch.value;
+    if (teacherScopeLoading.value) currentBranch.value = null;
     // A same-user credential rotation keeps edits, but the discarded /me may
     // have been the only source of the user's role, capabilities and campuses.
     const reloadIfRotated = () => {
@@ -2897,7 +2900,8 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
         if (session.value?.user) {
           session.value.user.must_change_password = mustChangePassword;
           session.value.user.role = me.role;
-          if (Array.isArray(me.campuses)) session.value.user.campuses = me.campuses;
+          if (me.role === 'teacher') session.value.user.campuses = teacherCampusIds.value;
+          else if (Array.isArray(me.campuses)) session.value.user.campuses = me.campuses;
           localStorage.setItem('alltrue_session', JSON.stringify(session.value));
         }
 
@@ -2910,12 +2914,12 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
           currentActive: active.value,
         });
         if (nextActive !== active.value) active.value = nextActive;
+        if (me.role === 'teacher') ensureTeacherBranch(preferred);
         if (mustChangePassword) {
             resetTrueFitBackendFlag();
             return;
         }
         if (me.role === 'teacher') {
-            ensureTeacherBranch();
             await loadTrueFitBackendFlag(token);
             if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             applyDeepLinkFromUrl();

@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
 import App from '../../App.vue';
 import BugReportLauncher from '../BugReportLauncher.vue';
 import { supabase } from '../../supabase';
 import { writeActingAs } from '../../lib/staffActingContext';
 import { branches, restorePublicBranchDirectory } from '../../lib/useBranches';
+import { submitBugReport, fetchOpenReportsOnPage } from '../../lib/bugReportsApi';
 
+vi.mock('../../lib/bugReportsApi', async (importOriginal) => ({
+  ...(await importOriginal()),
+  submitBugReport: vi.fn(async () => ({ id: 17 })),
+  fetchOpenReportsOnPage: vi.fn(async () => []),
+}));
+
+let dialog, waitForTeacher;
 const directory = [
   { id: 9, name: '合成甲校' },
   { id: 15, name: '合成乙校' },
@@ -35,6 +43,7 @@ beforeEach(() => {
     if (path.endsWith('/campuses')) return Response.json(directory.filter(b => directorIds.includes(b.id)));
     if (path.endsWith('/me')) {
       const mode = new Headers(init.headers).get('X-Acting-As');
+      if (mode === 'teacher') await waitForTeacher;
       return Response.json({
         ...user, role: mode, acting_as: mode, campuses: mode === 'teacher' ? teacherIds : directorIds,
       });
@@ -50,6 +59,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  dialog?.unmount();
+  dialog = null;
+  waitForTeacher = null;
+  vi.clearAllMocks();
   app?.unmount();
   app = null;
   // A shallow-mounted async route can still be importing TeacherHomePage at unmount.
@@ -110,6 +123,112 @@ it('does not keep a director selection if no teacher campus has a directory entr
   expect(launcher().branchId).toBeNull();
   expect(launcher().branchName).toBe('');
   expect(localStorage.getItem('app_branch')).toBeNull();
+});
+
+async function openReport() {
+  // Exercise the real dialog with the props App actually passed and a fake HTTP boundary.
+  dialog = mount(BugReportLauncher, { props: launcher() });
+  await dialog.get('.fab').trigger('click');
+  await flushPromises();
+  return document.querySelector('#bug-report-description');
+}
+
+async function sendReport(input) {
+  input.value = '合成測試';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await flushPromises();
+  document.querySelector('.btn-submit')?.click();
+  await flushPromises();
+}
+
+it.each([[[]], [[null, false, true, -1, 0, 9.5, '9.0', '9e0', [9], {}, 'NaN']]])(
+  'never guesses a campus or opens a draft for confirmed invalid memberships %j', async ids => {
+    teacherIds = ids;
+    await openTeacherProfile();
+    expect(state().currentBranch).toBeNull();
+    expect(state().teacherBranches).toEqual([]);
+    expect(localStorage.getItem('app_branch')).toBeNull();
+    localStorage.setItem('app_branch', '15');
+    expect(await openReport()).toBeNull();
+    expect(fetchOpenReportsOnPage).not.toHaveBeenCalled();
+    expect(submitBugReport).not.toHaveBeenCalled();
+  },
+);
+
+it('ignores old director notification targets in teacher mode', async () => {
+  await openTeacherProfile();
+  state().onNavigateLearningFromTeacherHome({ branchId: 15, classSessionId: 14 });
+  state().onNavigateExamFromTeacherHome({ campusId: 15, examRoundId: 24 });
+  await flushPromises();
+  expect(state().currentBranch).toBe(9);
+  expect(launcher().currentPageKey).toBe('teacher-home');
+  expect(localStorage.getItem('app_branch')).toBe('9');
+});
+
+it('does not reuse the director scope while the teacher profile is pending', async () => {
+  let release;
+  waitForTeacher = new Promise(resolve => { release = resolve; });
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  const switching = state().switchStaffMode('teacher');
+  try {
+    await flushPromises();
+    expect(launcher().branchId).toBeNull();
+    expect(await openReport()).toBeNull();
+    expect(fetchOpenReportsOnPage).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await switching;
+  }
+  expect(launcher().branchId).toBe(9);
+});
+
+it.each([[[9], 9], [['999'], 999]])('routes the real draft and submission only within %j', async (ids, expected) => {
+  teacherIds = ids;
+  await openTeacherProfile();
+  localStorage.setItem('app_branch', '15');
+  await sendReport(await openReport());
+  expect(fetchOpenReportsOnPage).toHaveBeenCalledWith(expected, 'teacher-home', '419');
+  expect(submitBugReport).toHaveBeenCalledTimes(1);
+  const [payload, reporter] = submitBugReport.mock.calls[0];
+  expect(reporter).toBe('419');
+  expect(payload.branch_id).toBe(expected);
+  if (expected === 999) {
+    expect(JSON.parse(payload.client_info).pageSnapshot).toBeNull();
+    expect(payload.url).toBe(window.location.origin + '/');
+  }
+});
+
+it('keeps draft text and stops the write when the teacher loses the campus', async () => {
+  await openTeacherProfile();
+  const input = await openReport();
+  await dialog.setProps({ teacherCampusIds: [] });
+  await sendReport(input);
+  expect(submitBugReport).not.toHaveBeenCalled();
+  expect(input.value).toBe('合成測試');
+});
+
+it('ignores a late suggestion when teacher membership changes before a retry', async () => {
+  await openTeacherProfile();
+  let reject;
+  submitBugReport.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const input = await openReport();
+  await sendReport(input);
+  await dialog.setProps({ teacherCampusIds: [] });
+  reject(Object.assign(new Error('拒絕'), { code: 'campus_not_authorized', allowed_campus_ids: [9] }));
+  await flushPromises();
+  expect(submitBugReport).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe('合成測試');
+});
+
+it('does not retry on a former director campus suggested by an old response', async () => {
+  await openTeacherProfile();
+  submitBugReport.mockRejectedValueOnce(Object.assign(new Error('拒絕'), {
+    code: 'campus_not_authorized', allowed_campus_ids: [15],
+  }));
+  await sendReport(await openReport());
+  expect(submitBugReport).toHaveBeenCalledTimes(1);
+  expect(submitBugReport.mock.calls[0][0].branch_id).toBe(9);
 });
 
 it('restores only the director subset on return and uses the next teacher profile on another switch', async () => {

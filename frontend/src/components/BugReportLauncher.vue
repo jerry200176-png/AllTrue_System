@@ -224,6 +224,9 @@ import { fitClientInfo, getBuildSha, getRecentApiFailures, getRecentClicks, getR
 
 const props = defineProps({
   reporterId: { type: String, default: null },
+  // null is a non-teacher. An empty teacher list must never fall through to a cached or default campus.
+  teacherCampusIds: { type: Array, default: null },
+  teacherScopeLoading: { type: Boolean, default: false },
   branchId: { type: [Number, String], default: null },
   branchName: { type: String, default: '' },
   currentPageKey: { type: String, default: '' },
@@ -281,6 +284,10 @@ const draft = shallowRef(null);
 const toast = useToast();
 
 function reportBranch(user, source) {
+  if (props.teacherCampusIds !== null) {
+    if (props.teacherScopeLoading) return null;
+    return props.teacherCampusIds.includes(source) ? source : props.teacherCampusIds[0] ?? null;
+  }
   const campuses = user?.campuses || user?.campus_ids || user?.branch_ids || [];
   const authorized = Array.isArray(campuses) ? campuses.map(Number).filter(Boolean) : [];
   if (authorized.length && !authorized.includes(source)) return authorized[0];
@@ -295,11 +302,18 @@ function beginDraft(prefilled) {
     return false;
   }
   const sourceBranch = Number(props.branchId);
+  const branchId = reportBranch(session?.user, sourceBranch);
+  if (!branchId) {
+    toast.warning(props.teacherScopeLoading
+      ? '正在確認任教分校，請稍後再開啟回報。'
+      : '目前沒有可回報的任教分校，請聯絡主任確認。');
+    return false;
+  }
   const page = props.currentPageKey;
   draft.value = {
     reporter, sourceBranch, page, prefilled,
     screenLabel: [props.branchName, props.currentPageLabel || page].filter(Boolean).join(' · '),
-    branchId: reportBranch(session?.user, sourceBranch),
+    branchId, teacher: props.teacherCampusIds !== null,
     pageUrl: new URL(buildAppPageUrl({ page }), window.location.origin),
     campusContext: {
       pageSnapshot: getPageSnapshot(page),
@@ -329,6 +343,18 @@ function onSessionChange(event) {
 }
 
 watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
+
+function campusStillAllowed(context, branchId) {
+  return context.teacher === (props.teacherCampusIds !== null)
+    && (!context.teacher || (!props.teacherScopeLoading && props.teacherCampusIds.includes(branchId)));
+}
+
+watch([() => props.teacherCampusIds, () => props.teacherScopeLoading], () => {
+  const context = draft.value;
+  if (context && !receipt.value && !campusStillAllowed(context, pendingReceipt.value?.branchId || context.branchId)) {
+    blockDeniedRole();
+  }
+}, { flush: 'sync' });
 
 const canSubmit = computed(() => Boolean(!roleDenied.value && description.value.trim() && draft.value?.branchId));
 
@@ -577,7 +603,7 @@ async function loadOpenOnPage(check = false) {
   const requestId = ++openOnPageRequest;
   const { branchId, page } = check ? pendingReceipt.value : context;
   openOnPage.value = [];
-  if (!branchId || !page) return;
+  if (!branchId || !page || !campusStillAllowed(context, branchId)) return;
   const activeDraft = () => showForm.value && !receipt.value && currentDraft(context);
   const current = () => requestId === openOnPageRequest && activeDraft();
   checkingReceipt.value = check;
@@ -786,6 +812,10 @@ async function doSubmit() {
     if (!currentDraft(context) || roleDenied.value) return;
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => {
+      if (!campusStillAllowed(context, branchId)) {
+        blockDeniedRole();
+        throw new Error('分校權限已變更，請重新確認。');
+      }
       if (sourceBranch !== branchId && (context.prefilled || basePayload.files.length || clientInfo.relatedReference)) {
         throw new Error('這份回報含有原分校資料，未改送其他分校。已保留草稿，請確認原分校權限。');
       }
