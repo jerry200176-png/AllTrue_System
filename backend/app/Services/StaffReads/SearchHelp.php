@@ -148,6 +148,9 @@ final class SearchHelp implements ReadOperation
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
+        // A condition in an answer (e.g. 已結案不能轉) is not the procedure the reader is asking about.
+        // Prefer a reviewed question on that procedure, only among already eligible answers.
+        $topic = self::courseProcedure($question);
         $hits = [];
         foreach ($cards as $card) {
             $text = self::searchText($card, 300);
@@ -156,10 +159,30 @@ final class SearchHelp implements ReadOperation
             if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($required, $has)) !== count($required)) {
                 continue;
             }
-            $hits[] = [$matches + count(array_filter($long, $has)), $card];
+            $priority = $topic !== null && isset($card['asks'])
+                && preg_match($topic, $card['title'].' '.implode(' ', $card['asks']));
+            $score = $matches + count(array_filter($long, $has));
+            $hits[] = [$score + ($priority ? count($terms) + count($long) : 0), $card];
         }
 
         return $hits;
+    }
+
+    private static function courseProcedure(string $question): ?string
+    {
+        if (preg_match('/改成不收|確認不收/u', $question)) {
+            return '/改成不收|確認不收/u';
+        }
+        if (preg_match('/跨科|轉科|換科|轉移科目|(?:轉|換|給).{0,4}(?:另一|其他|別的)科/u', $question)) {
+            return '/跨科|轉科|換科|另一科/u';
+        }
+        // "已結案" and "結案後" describe state, not intent (e.g. how to resume).
+        if (preg_match('/(?<!已)(?:結案|結束課程)(?!(?:以|之)?後)|不(?:再)?續課/u', $question)
+            && preg_match('/堂|課程|暫停|續報|合約/u', $question)) {
+            return '/結案(?!後)|結束課程/u';
+        }
+
+        return null;
     }
 
     private static function isSubjectSchedulingProblem(string $question): bool
