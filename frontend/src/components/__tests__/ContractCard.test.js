@@ -225,7 +225,7 @@ describe('AccountingLedgerModal contract cards', () => {
       courses: [{ id: 1, subject: '英文' }, { id: 2, subject: '數學' }],
       invoices: [{ id: 5, student_class_id: 2, outstanding_amount: 3000, status: 'unpaid', payments: [] }],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     expect(w.findAll('[data-testid^="contract-card-"]').map((c) => c.attributes('data-testid'))).toEqual(['contract-card-2', 'contract-card-1']);
     vi.unstubAllGlobals();
@@ -240,7 +240,7 @@ describe('AccountingLedgerModal receipt after 確認入帳 (#398/#405)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => respond({
       summary: {}, scope: {}, receipts: [], anomalies: [], invoices: [], courses: [{ id: 2, subject: '數學' }],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false, ReceiptModal: true } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, ReceiptModal: true } } });
     await flushPromises();
     return w;
   }
@@ -384,7 +384,7 @@ describe('AccountingLedgerModal 登記收款', () => {
         { id: 5, student_class_id: 2, outstanding_amount: 3000, due_date: '2026-09-01', status: 'unpaid', payments: [] },
       ],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await w.find('[data-testid="contract-record"]').trigger('click');
     const entry = w.findComponent({ name: 'PaymentEntryModal' });
@@ -497,7 +497,7 @@ describe('AccountingLedgerModal invoice pick (#3731 review)', () => {
         { id: 7, student_class_id: 2, outstanding_amount: 3000, status: 'unpaid', payments: [] },
       ],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await w.find('[data-testid="contract-record"]').trigger('click');
     expect(w.findComponent({ name: 'PaymentEntryModal' }).props('row')).toMatchObject({ invoice_id: 7 });
@@ -514,22 +514,16 @@ describe('AccountingLedgerModal keyboard / focus (a11y)', () => {
     const opener = document.createElement('button');
     document.body.appendChild(opener);
     opener.focus();
-    const w = mount(AccountingLedgerModal, { props: { show: false, studentClassId: 1 }, global: { stubs: { Transition: false } }, attachTo: document.body });
+    const w = mount(AccountingLedgerModal, { props: { show: false, studentClassId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
     await w.setProps({ show: true });
     await flushPromises();
     const dialog = w.find('[role="dialog"]');
     expect(dialog.attributes('aria-labelledby')).toBe('ledger-modal-title');
-    expect(document.activeElement).toBe(dialog.element);
+    expect(document.activeElement).toBe(dialog.find('.ledger-modal').element); // focus moves into the panel (Reka traps Tab inside the sheet)
     expect(w.find('.ledger-close').attributes('aria-label')).toBe('關閉學生帳務');
 
-    // Shift+Tab from the dialog wraps to the last control; Tab from the last wraps to the first.
-    const items = [...dialog.element.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')];
-    await dialog.trigger('keydown', { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(items[items.length - 1]);
-    await dialog.trigger('keydown', { key: 'Tab' });
-    expect(document.activeElement).toBe(items[0]);
-
-    await dialog.trigger('keydown', { key: 'Escape' });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flushPromises();
     expect(w.emitted('close')).toHaveLength(1);
     await w.setProps({ show: false });
     expect(document.activeElement).toBe(opener);
@@ -544,7 +538,7 @@ describe('AccountingLedgerModal mobile (PRD v2 D5)', () => {
     authedFetch.mockResolvedValue(respond({ sessions: [], unscheduled_count: 0 }));
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't' }));
     vi.stubGlobal('fetch', vi.fn(async () => respond(ledger)));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await unfold(w, 'invoices');
     return w;
@@ -620,7 +614,7 @@ describe('AccountingLedgerModal copy + hierarchy (spec B-PR1)', () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     const f = vi.fn(async (url) => (extraFetch?.(String(url)) || respond(String(url).includes('monthly-drafts') ? { data: [] } : ledger)));
     vi.stubGlobal('fetch', f);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } }, attachTo: document.body });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
     await flushPromises();
     await expandAll(w); await unfold(w, 'invoices'); await unfold(w, 'receipts');
     return { w, f };
@@ -739,7 +733,7 @@ describe('AccountingLedgerModal Excel-card sources (spec B-PR3)', () => {
         { report_id: 2, student_class_id: 2, status: 'rejected', amount: 9999, payment_date: '2026-10-01' },
       ],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await expandAll(w);
     const text = (id) => w.find(`[data-testid="contract-card-${id}"]`).text();
@@ -763,14 +757,14 @@ describe('AccountingLedgerModal drawer (spec B-PR6)', () => {
       student: { id: 1, name: '王小明' }, summary: {}, scope: {}, anomalies: [], receipts: [], invoices: [],
       courses: [{ id: 2, subject: '數學', paid: false }],
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2, ...props }, global: { stubs: { Transition: false } }, attachTo: document.body });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2, ...props }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
     await flushPromises();
     return w;
   };
 
   it('↑/↓ and the 上一位／下一位 buttons ask for the adjacent student, only when stepping is on', async () => {
     const w = await mountDrawer({ canStep: true });
-    const dialog = w.find('[role="dialog"]');
+    const dialog = w.find('.ledger-modal');
     await dialog.trigger('keydown', { key: 'ArrowDown' });
     await dialog.trigger('keydown', { key: 'ArrowUp' });
     await w.find('[data-testid="ledger-step-next"]').trigger('click');
@@ -785,7 +779,7 @@ describe('AccountingLedgerModal drawer (spec B-PR6)', () => {
 
     const w2 = await mountDrawer({});
     expect(w2.find('[data-testid="ledger-step-next"]').exists()).toBe(false);
-    await w2.find('[role="dialog"]').trigger('keydown', { key: 'ArrowDown' });
+    await w2.find('.ledger-modal').trigger('keydown', { key: 'ArrowDown' });
     expect(w2.emitted('step')).toBeUndefined();
     w2.unmount(); vi.unstubAllGlobals();
   });
@@ -817,7 +811,7 @@ describe('AccountingLedgerModal allocation step (PRD D18/D19)', () => {
         ],
       });
     }));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     expect(w.find('[data-testid="ledger-sticky-pay"]').text()).toContain('2 份合約');
     await w.find('[data-testid="ledger-sticky-pay-btn"]').trigger('click');
@@ -848,7 +842,7 @@ describe('AccountingLedgerModal legacy payment display (#4150)', () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => respond(String(url).includes('monthly-drafts') ? { data: [] } : {
       student: { id: 1, name: '測試生' }, summary: {}, scope: {}, anomalies: [], receipts: [], invoices: [], ...body,
     })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await expandAll(w);
     return w;

@@ -1806,6 +1806,64 @@ const PAGES = [
     },
   },
   {
+    // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 5: the shell is the shared right-hand Sheet (one dialog, one close control,
+    // 720px max on desktop, full width on phone, the body scrolls inside it and the 登記收款 footer stays reachable).
+    key: 'tuition-ledger-sheet-shell',
+    url: '/ledger-issue-pilot-mount.html?plain=1',
+    names: ['歐陽子安的帳務'],
+    rows: [],
+    touch: ['[data-testid="ledger-step-prev"]', '[data-testid="ledger-step-next"]', '[data-testid="ledger-sticky-pay-btn"]'],
+    mock: async (page) => {
+      const course = (id, subject) => ({ id, subject, schedule_mode: 'count', charge: 12345678, paid: false, stop: false, package_id: null });
+      await page.route('**/api/v1/accounting/ledger*', (r) => json(r, {
+        student: { id: 5, name: '歐陽子安', campus_id: 1 }, summary: {}, scope: { student_class_id: 11 }, anomalies: [],
+        courses: [course(11, '國中理化與生物綜合複習衝刺班'), course(12, '高一英文閱讀'), course(13, '國二數學'), course(14, '國三自然')],
+        invoices: [{ id: 1, student_class_id: 12, status: 'unpaid', outstanding_amount: 12345678, total_amount: 12345678, due_date: '2026-10-01', payments: [] }],
+        receipts: [],
+      }));
+      await page.route('**/api/v1/accounting/monthly-drafts*', (r) => json(r, { data: [] }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('ledger-owed-now')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialogs = [...document.querySelectorAll('[role="dialog"]')];
+        const dialog = dialogs[0];
+        const box = dialog.getBoundingClientRect();
+        const scroller = dialog.querySelector('.ledger-modal');
+        const pay = dialog.querySelector('[data-testid="ledger-sticky-pay-btn"]')?.getBoundingClientRect();
+        const close = dialog.querySelector('button[aria-label="關閉學生帳務"]')?.getBoundingClientRect();
+        return {
+          dialogCount: dialogs.length,
+          right: Math.round(box.right),
+          viewport: window.innerWidth,
+          width: Math.round(box.width),
+          bottomGap: Math.round(window.innerHeight - box.bottom),
+          scrollerOverflowX: scroller.scrollWidth - scroller.clientWidth,
+          scrollsInside: scroller.scrollHeight >= scroller.clientHeight,
+          payInView: !!pay && pay.bottom <= window.innerHeight && pay.height >= 43.5,
+          closeSize: close ? Math.round(Math.min(close.width, close.height)) : 0,
+          builtInClose: [...dialog.querySelectorAll('button')].filter((b) => b.textContent.trim() === '關閉' && b.getBoundingClientRect().width > 0).length,
+          oldShell: !!document.querySelector('.ledger-overlay'),
+        };
+      },
+      assert: (r) => {
+        expect(r.dialogCount, 'exactly one dialog is open').toBe(1);
+        expect(r.right, 'the panel is flush with the right edge').toBe(r.viewport);
+        expect(r.width, 'desktop caps at 720, phone is full width').toBeLessThanOrEqual(Math.min(720, r.viewport));
+        if (r.viewport < 640) expect(r.width, 'phone: full width').toBe(r.viewport);
+        expect(r.scrollerOverflowX, 'the body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.scrollsInside, 'the content scrolls inside the panel').toBe(true);
+        expect(r.payInView, 'the 登記收款 footer is visible without scrolling and 44px tall').toBe(true);
+        expect(r.closeSize, 'the one close control is a 44px target').toBeGreaterThanOrEqual(43.5);
+        expect(r.builtInClose, 'no second built-in close control').toBe(0);
+        expect(r.oldShell, 'the old overlay shell is gone').toBe(false);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 4: the 「為什麼？」 explanation is a plain inline disclosure (no floating ⓘ panel, no AtHelpDisclosure).
     key: 'tuition-ledger-why',
     url: '/ledger-issue-pilot-mount.html?plain=1',

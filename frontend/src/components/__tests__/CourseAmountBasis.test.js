@@ -15,7 +15,7 @@ async function ledger({ invoices = [], course = {} }) {
     if (String(url).includes('monthly-drafts')) return respond({ data: [] });
     return respond({ student_class_id: 7, sessions: [], unscheduled_count: 0, schedule_mode: row.schedule_mode });
   }));
-  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 7 }, global: { stubs: { Transition: false } } });
+  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 7 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   await flushPromises();
   return { w, card: w.find('[data-testid="contract-card-7"]'), course: row };
 }
