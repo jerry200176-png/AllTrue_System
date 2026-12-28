@@ -151,7 +151,10 @@ export function billWarningActions(b) {
  */
 export function billMenuGroups(b, { rowActions = {}, canDocs = false } = {}) {
   const a = (b.class_id != null && rowActions[b.class_id]) || {};
-  const slip = slipAvailability({ ...b.src, id: b.class_id }, canDocs);
+  // Only a finished package month has the 開整包帳單 action on this row (BillList.primaryOf).
+  const slip = slipAvailability({ ...b.src, id: b.class_id }, canDocs, {
+    opensPackageMonth: b.kind === 'issue' && Boolean(b.package_id && b.src.package_month_period),
+  });
   const canRefund = b.class_id != null && b.src.schedule_mode !== 'date' && Number(b.src.paid_amount) > 0 && !b.src.closed_reason && !b.src.stop;
   const safe = [
     ...(b.kind === 'confirm' ? [{ id: 'reject', label: '退回' }] : []),
