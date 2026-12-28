@@ -2,7 +2,11 @@
 
 namespace App\Services;
 
+use App\Exceptions\FeedbackBusy;
 use App\Models\LearningRecordFeedback;
+use App\Support\DeadlockRetry;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -26,15 +30,21 @@ final class LearningRecordFeedbackScope
             ->where('lr.Status', 'approved');
     }
 
+    /** Recheck the same assessment and lesson even when no conversation exists yet. */
+    public static function approvedLesson(): Builder
+    {
+        return self::approved()
+            ->leftJoin('ClassSession as lesson', 'lesson.id', '=', 'lr.ClassSessionID')
+            ->where(fn ($session) => $session->whereNull('lr.ClassSessionID')->orWhere('lr.ClassSessionID', 0)
+                ->orWhereColumn('lesson.StudentClassID', 'sc.ID'));
+    }
+
     /** A conflicting row must count as neither replied nor waiting for a reply. */
     public static function eligible(): Builder
     {
-        return self::approved()
+        return self::approvedLesson()
             ->leftJoin('learning_record_feedbacks as lf', 'lf.learning_record_id', '=', 'lr.id')
-            ->leftJoin('ClassSession as lesson', 'lesson.id', '=', 'lr.ClassSessionID')
             ->leftJoin('StudentClass as original', 'original.ID', '=', 'lf.student_class_id')
-            ->where(fn ($session) => $session->whereNull('lr.ClassSessionID')->orWhere('lr.ClassSessionID', 0)
-                ->orWhereColumn('lesson.StudentClassID', 'sc.ID'))
             ->where(function ($q) {
                 $q->whereNull('lf.id')->orWhere(function ($aligned) {
                     $aligned->whereColumn('lf.student_id', 'sc.StudentID')
@@ -141,6 +151,49 @@ final class LearningRecordFeedbackScope
     {
         return DB::table('Student')->where('id', $studentId)->where('CampusID', $campusId)
             ->lock($forUpdate)->first(['id']) !== null;
+    }
+
+    /**
+     * Never wait for a lesson or a contract while holding its student. A reassignment
+     * can already own those rows and need the student for its final overlap check.
+     *
+     * @param list<string> $columns
+     */
+    public static function lockedRow(Builder $query, array $columns, bool $forUpdate = true): ?object
+    {
+        $db = $query->getConnection();
+        if (!$db instanceof MySqlConnection) {
+            return $query->lock($forUpdate)->first($columns);
+        }
+        $lock = $forUpdate ? 'for update nowait' : ($db->isMaria() ? 'lock in share mode nowait' : 'for share nowait');
+        try {
+            return $query->lock($lock)->first($columns);
+        } catch (QueryException $e) {
+            if (in_array((int) ($e->errorInfo[1] ?? 0), [3572, 1205], true)) {
+                throw new FeedbackBusy('Lesson being updated', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /** Retry only this DB unit, after rollback. Never repeat a delivered notification. */
+    public static function transaction(\Closure $work): mixed
+    {
+        $remaining = DeadlockRetry::ATTEMPTS;
+        while (true) {
+            try {
+                return DB::transaction(static function () use ($work, &$remaining) {
+                    --$remaining;
+
+                    return $work();
+                }, $remaining);
+            } catch (FeedbackBusy $e) {
+                if (!$remaining || DB::transactionLevel() !== 0) {
+                    throw $e;
+                }
+                usleep(random_int(15000, 45000));
+            }
+        }
     }
 
     public static function current(LearningRecordFeedback $feedback): Builder

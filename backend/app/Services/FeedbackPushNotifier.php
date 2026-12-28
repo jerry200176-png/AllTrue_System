@@ -176,13 +176,14 @@ class FeedbackPushNotifier
             if (!$this->enabledFor($campusId)) {
                 break;
             }
-            $current = DB::transaction(static function () use ($feedback, $campusId, $recipient, $binding) {
+            $current = LearningRecordFeedbackScope::transaction(static function () use ($feedback, $campusId, $recipient, $binding) {
                 if (!LearningRecordFeedbackScope::lockStudent((int) $feedback->student_id, $campusId, false)) return null;
-                return (clone $recipient)
+                $query = (clone $recipient)
                     ->where('recipient.id', $binding->getKey())
                     ->where('recipient.bound_at', $binding->bound_at)
-                    ->where('recipient.verified_at', $binding->verified_at)
-                    ->sharedLock()->first(['recipient.line_user_id', 'campus.messaging_channel_token']);
+                    ->where('recipient.verified_at', $binding->verified_at);
+
+                return LearningRecordFeedbackScope::lockedRow($query, ['recipient.line_user_id', 'campus.messaging_channel_token'], false);
             });
             if (!$current || $current->line_user_id !== $binding->line_user_id || empty($current->messaging_channel_token)) {
                 continue;

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\FeedbackBusy;
 use App\Models\AuthToken;
 use App\Models\LearningRecordFeedback;
 use App\Models\LearningRecordFeedbackReply;
@@ -9,6 +10,8 @@ use App\Models\StudentLineBinding;
 use App\Models\ParentSession;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\LearningRecordFeedbackScope;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
@@ -278,6 +281,97 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public function test_first_post_locks_the_approved_lesson_but_not_a_missing_thread(): void
+    {
+        $s = $this->record();
+        $headers = $this->bearer($this->parentToken($s['student_id']));
+        $locks = [];
+        $inserted = false;
+        DB::listen(static function ($event) use (&$locks, &$inserted) {
+            if (str_starts_with($event->sql, 'insert into `learning_record_feedbacks`')) {
+                $inserted = true;
+            }
+            if (!$inserted && str_contains($event->sql, 'for update')) {
+                $locks[] = $event->sql;
+            }
+        });
+        $this->putJson($this->parentUrl($s), ['content' => '第一次提問'], $headers)->assertOk();
+        $this->assertTrue($inserted);
+        $sql = implode("\n", $locks);
+        $this->assertStringContainsString('from `LearningRecord`', $sql);
+        $this->assertStringContainsString('join `ClassSession`', $sql);
+        $this->assertStringContainsString('for update nowait', $sql);
+        $this->assertStringNotContainsString('learning_record_feedbacks', $sql);
+        $this->assertDatabaseCount('learning_record_feedbacks', 1);
+    }
+
+    public function test_first_post_rechecks_the_lesson_before_creating_a_thread(): void
+    {
+        $s = $this->record();
+        $headers = $this->bearer($this->parentToken($s['student_id']));
+        $other = $this->course($s['student_id'], $s['teacher_id']);
+        DB::table('ClassSession')->where('id', $s['session_id'])->update(['StudentClassID' => $other]);
+        $this->putJson($this->parentUrl($s), ['content' => '首次提問'], $headers)->assertStatus(409);
+        $this->assertDatabaseCount('learning_record_feedbacks', 0);
+    }
+
+    public function test_a_racing_first_insert_never_overwrites_a_conversation_without_rechecking(): void
+    {
+        $s = $this->record();
+        $headers = $this->bearer($this->parentToken($s['student_id']));
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
+            $mock->shouldNotReceive('notifyParentSubmitted');
+        });
+        // Inject the competing insert after the existence probe. Both writes here
+        // use the test savepoint, so the nested request must decline, never retry.
+        $entered = 0;
+        LearningRecordFeedback::creating(static function ($thread) use (&$entered) {
+            ++$entered;
+            $row = $thread->getAttributes();
+            $row['content'] = '另一個登入先送出';
+            DB::table('learning_record_feedbacks')->insert($row);
+        });
+        $this->putJson($this->parentUrl($s), ['content' => '第一次提問'], $headers)->assertStatus(409);
+        $this->assertSame(1, $entered);
+        $this->assertDatabaseCount('learning_record_feedbacks', 0);
+        $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
+    public function test_feedback_releases_the_transaction_when_the_lesson_is_busy(): void
+    {
+        // RefreshDatabase still owns the newly inserted lesson. A second connection
+        // cannot lock it, just as when a director holds it for contract reassignment.
+        $s = $this->record();
+        $original = DB::getDefaultConnection();
+        config(['database.connections.feedback_reader' => config('database.connections.'.$original)]);
+        $attempted = [];
+        try {
+            DB::setDefaultConnection('feedback_reader');
+            DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+            foreach ([true, false] as $write) {
+                $attempts = 0;
+                try {
+                    LearningRecordFeedbackScope::transaction(function () use ($s, $write, &$attempts, &$attempted) {
+                        ++$attempts;
+                        $attempted[] = DB::transactionLevel();
+                        $query = DB::table('ClassSession')->where('id', $s['session_id']);
+
+                        return LearningRecordFeedbackScope::lockedRow($query, ['id'], $write);
+                    });
+                    $this->fail('Must not proceed past a busy lesson');
+                } catch (FeedbackBusy $e) {
+                    $this->assertContains((int) $e->getPrevious()->errorInfo[1], [3572, 1205]);
+                    $this->assertSame(DeadlockRetry::ATTEMPTS, $attempts);
+                    $this->assertSame(0, DB::transactionLevel());
+                }
+            }
+            $this->assertSame([1], array_unique($attempted));
+        } finally {
+            DB::setDefaultConnection($original);
+            DB::purge('feedback_reader');
+        }
+    }
+
     public function test_different_logins_lock_the_student_before_either_course_on_moved_feedback(): void
     {
         [$s, $url, $parent, $director] = $this->moveFixture();
@@ -290,7 +384,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         // contract the optimizer starts with, every locking join needs the same owner first.
         $locks = [];
         DB::listen(static function ($event) use (&$locks) {
-            if (preg_match('/(for update|lock in share mode)$/i', $event->sql)
+            if (preg_match('/(for update|lock in share mode|for share)( nowait)?$/i', $event->sql)
                 && preg_match('/from `(?:Student|LearningRecord)`/i', $event->sql)) {
                 $locks[] = [$event->sql, $event->bindings];
             }
@@ -309,7 +403,8 @@ class ParentLearningRecordFeedbackTest extends TestCase
                     $this->assertSame([$s['student_id'], $s['campus_id']], array_map('intval', $bindings));
                 } else {
                     $this->assertStringContainsString('join `StudentClass`', $sql);
-                    $this->assertSame(str_ends_with($locks[$i - 1][0], 'for update'), str_ends_with($sql, 'for update'));
+                    $this->assertStringEndsWith(' nowait', $sql);
+                    $this->assertSame(str_ends_with($locks[$i - 1][0], 'for update'), str_ends_with($sql, 'for update nowait'));
                 }
             }
             $this->assertSame(0, count($locks) % 2);

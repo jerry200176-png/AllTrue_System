@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\FeedbackBusy;
 use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\LearningRecordFeedbackReply;
@@ -13,8 +14,8 @@ use App\Services\FeedbackPushNotifier;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Services\ParentFeedbackAwaitingService;
 use App\Services\StudentIdentityService;
-use App\Support\DeadlockRetry;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +23,7 @@ class LearningRecordFeedbackController extends Controller
 {
     public function parentShow(Request $request, LearningRecord $learningRecord)
     {
-        return DB::transaction(fn () => $this->parentShowLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->parentShowLocked($request, $learningRecord));
     }
 
     private function parentShowLocked(Request $request, LearningRecord $learningRecord)
@@ -47,7 +48,7 @@ class LearningRecordFeedbackController extends Controller
      */
     public function parentReply(Request $request, LearningRecord $learningRecord)
     {
-        return DB::transaction(fn () => $this->parentReplyLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->parentReplyLocked($request, $learningRecord));
     }
 
     private function parentReplyLocked(Request $request, LearningRecord $learningRecord)
@@ -99,7 +100,7 @@ class LearningRecordFeedbackController extends Controller
      */
     public function staffReply(Request $request, LearningRecordFeedback $feedback)
     {
-        return DB::transaction(fn () => $this->staffReplyLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->staffReplyLocked($request, $feedback));
     }
 
     private function staffReplyLocked(Request $request, LearningRecordFeedback $feedback)
@@ -141,7 +142,7 @@ class LearningRecordFeedbackController extends Controller
      */
     public function dismissAwaiting(Request $request, LearningRecordFeedback $feedback)
     {
-        return DB::transaction(fn () => $this->dismissAwaitingLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->dismissAwaitingLocked($request, $feedback));
     }
 
     private function dismissAwaitingLocked(Request $request, LearningRecordFeedback $feedback)
@@ -176,7 +177,7 @@ class LearningRecordFeedbackController extends Controller
      */
     public function replies(Request $request, LearningRecordFeedback $feedback)
     {
-        return DB::transaction(fn () => $this->repliesLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->repliesLocked($request, $feedback));
     }
 
     private function repliesLocked(Request $request, LearningRecordFeedback $feedback)
@@ -189,7 +190,7 @@ class LearningRecordFeedbackController extends Controller
 
     public function parentUpsert(Request $request, LearningRecord $learningRecord)
     {
-        return DB::transaction(fn () => $this->parentUpsertLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->parentUpsertLocked($request, $learningRecord));
     }
 
     private function parentUpsertLocked(Request $request, LearningRecord $learningRecord)
@@ -221,18 +222,24 @@ class LearningRecordFeedbackController extends Controller
         $isContentChange = $existing && !$isCreate;
 
         if ($isCreate) {
-            $feedback = LearningRecordFeedback::create([
-                'learning_record_id' => $learningRecord->id,
-                'student_id' => $ctx['student_id'],
-                'student_class_id' => $ctx['student_class_id'],
-                'class_session_id' => $ctx['class_session_id'],
-                'teacher_id' => $ctx['teacher_id'],
-                'campus_id' => $ctx['campus_id'],
-                'content' => $content,
-                'parent_session_id' => $session->id,
-                'last_read_by_teacher_at' => null,
-                'last_read_by_director_at' => null,
-            ]);
+            try {
+                $feedback = LearningRecordFeedback::create([
+                    'learning_record_id' => $learningRecord->id,
+                    'student_id' => $ctx['student_id'],
+                    'student_class_id' => $ctx['student_class_id'],
+                    'class_session_id' => $ctx['class_session_id'],
+                    'teacher_id' => $ctx['teacher_id'],
+                    'campus_id' => $ctx['campus_id'],
+                    'content' => $content,
+                    'parent_session_id' => $session->id,
+                    'last_read_by_teacher_at' => null,
+                    'last_read_by_director_at' => null,
+                ]);
+            } catch (UniqueConstraintViolationException $e) {
+                // Another login may have created this thread after our first snapshot.
+                // Start over and validate the winner's owners before reading or editing it.
+                throw new FeedbackBusy('Concurrent first feedback', previous: $e);
+            }
         } else {
             // E2: real content change — update body, clear staff unread, append parent reply for stable ordering.
             DB::table($existing->getTable())->where('id', $existing->id)->update([
@@ -314,7 +321,7 @@ class LearningRecordFeedbackController extends Controller
 
     public function markRead(Request $request, LearningRecordFeedback $feedback)
     {
-        return DB::transaction(fn () => $this->markReadLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+        return $this->withFeedbackLocks(fn () => $this->markReadLocked($request, $feedback));
     }
 
     private function markReadLocked(Request $request, LearningRecordFeedback $feedback)
@@ -611,20 +618,33 @@ class LearningRecordFeedbackController extends Controller
         if (!LearningRecordFeedbackScope::lockStudent($ctx['student_id'], $ctx['campus_id'])) {
             return $this->feedbackConflict();
         }
-        $current = LearningRecordFeedbackScope::eligible()
-            ->where('lr.id', $record->getKey())
+        // An empty FOR UPDATE lookup would gap-lock unrelated students' first posts.
+        // This snapshot only chooses a query. Never authorize an existing thread from it.
+        $exists = LearningRecordFeedback::where('learning_record_id', $record->getKey())->exists();
+        $query = $exists ? LearningRecordFeedbackScope::eligible()->whereNotNull('lf.id')
+            : LearningRecordFeedbackScope::approvedLesson();
+        $query->where('lr.id', $record->getKey())
             ->where('sc.StudentID', $ctx['student_id'])
             ->where('sc.ID', $ctx['student_class_id'])
             ->where('st.CampusID', $ctx['campus_id'])
             ->where('lr.TeacherID', $ctx['teacher_id'])
-            ->where('lr.ClassSessionID', $record->ClassSessionID)
-            ->lockForUpdate()->first(['lf.*']);
+            ->where('lr.ClassSessionID', $record->ClassSessionID);
+        $current = LearningRecordFeedbackScope::lockedRow($query, $exists ? ['lf.*'] : ['lr.id']);
         if (!$current) {
             return $this->feedbackConflict();
         }
-        $ctx['feedback'] = $current->id === null ? null : (new LearningRecordFeedback())->newFromBuilder((array) $current);
+        $ctx['feedback'] = $exists ? (new LearningRecordFeedback())->newFromBuilder((array) $current) : null;
 
         return $ctx;
+    }
+
+    private function withFeedbackLocks(\Closure $work)
+    {
+        try {
+            return LearningRecordFeedbackScope::transaction($work);
+        } catch (FeedbackBusy) {
+            return response()->json(['message' => '這堂課正在更新，請稍後再試。'], 409);
+        }
     }
 
     private function feedbackConflict()
@@ -661,9 +681,9 @@ class LearningRecordFeedbackController extends Controller
         DB::afterCommit(static function () use ($current, $notify, $studentId, $campusId) {
             try {
                 // Only database work under this lock. The notifier defers LINE until this transaction commits.
-                DB::transaction(static function () use ($current, $notify, $studentId, $campusId) {
+                LearningRecordFeedbackScope::transaction(static function () use ($current, $notify, $studentId, $campusId) {
                     if (!LearningRecordFeedbackScope::lockStudent($studentId, $campusId, false)) return;
-                    $row = $current->sharedLock()->first(['lf.*']);
+                    $row = LearningRecordFeedbackScope::lockedRow($current, ['lf.*'], false);
                     if ($row) {
                         $notify((new LearningRecordFeedback())->newFromBuilder((array) $row));
                     }
@@ -699,7 +719,7 @@ class LearningRecordFeedbackController extends Controller
         if (!LearningRecordFeedbackScope::lockStudent((int) $feedback->student_id, (int) $feedback->campus_id)) {
             return $this->feedbackConflict();
         }
-        $row = $current->lockForUpdate()->first(['lf.*']);
+        $row = LearningRecordFeedbackScope::lockedRow($current, ['lf.*']);
 
         return $row ? (new LearningRecordFeedback())->newFromBuilder((array) $row) : $this->feedbackConflict();
     }
