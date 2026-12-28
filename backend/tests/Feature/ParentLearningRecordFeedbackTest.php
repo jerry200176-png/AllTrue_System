@@ -115,6 +115,174 @@ class ParentLearningRecordFeedbackTest extends TestCase
             ->assertJsonPath('count', 1);
     }
 
+    public function test_first_posts_for_different_students_can_insert_in_the_same_index_gap(): void
+    {
+        $a = $this->record();
+        $b = $this->record();
+        $this->assertDatabaseCount('learning_record_feedbacks', 0);
+        $headers = $this->bearer($this->parentToken($a['student_id']));
+        $record = DB::table('LearningRecord')->find($b['record_id']);
+        // Pause A just before its INSERT. B must be able to insert into the same
+        // empty index range while A still owns any locks taken by the request.
+        config(['database.connections.feedback_peer' => config('database.connections.'.DB::getDefaultConnection())]);
+        $peer = DB::connection('feedback_peer');
+        $inserted = false;
+        try {
+            $peer->statement('SET SESSION innodb_lock_wait_timeout = 1');
+            $peer->beginTransaction();
+            DB::connection()->beforeExecuting(function ($sql) use ($peer, $b, $record, &$inserted) {
+                if ($inserted || !str_starts_with($sql, 'insert into `learning_record_feedbacks`')) {
+                    return;
+                }
+                $inserted = $peer->table('learning_record_feedbacks')->insert([
+                    'learning_record_id' => $b['record_id'], 'student_id' => $b['student_id'],
+                    'student_class_id' => $record->StudentClassID, 'class_session_id' => $record->ClassSessionID,
+                    'teacher_id' => $b['teacher_id'], 'campus_id' => $b['campus_id'], 'content' => '第二戶',
+                ]);
+            });
+            $this->putJson($this->parentUrl($a), ['content' => '第一戶'], $headers)->assertOk();
+            $this->assertTrue($inserted);
+            $this->assertSame(1, $peer->table('learning_record_feedbacks')->where('learning_record_id', $b['record_id'])->count());
+            $this->assertDatabaseHas('learning_record_feedbacks', ['learning_record_id' => $a['record_id'], 'content' => '第一戶']);
+        } finally {
+            $peer->rollBack();
+            DB::purge('feedback_peer');
+        }
+    }
+
+    private function continuityFixture(): array
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $this->freezeTime();
+        $s = $this->record();
+        $lesson = DB::table('LearningRecord')->find($s['record_id']);
+        $s['session_id'] = $lesson->ClassSessionID;
+        $s['course_id'] = $lesson->StudentClassID;
+        $parent = $this->bearer($this->parentToken($s['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
+        return [$s, $this->parentUrl($s), $parent, $director];
+    }
+
+    private function assertContinuedConversation(array $s, int $id, array $parent, array $director): void
+    {
+        $url = $this->parentUrl($s);
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
+        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '追問']);
+        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
+        $teacher = $this->bearer($this->staffToken($s['teacher'], [$s['campus_id']]));
+        $this->postJson("/api/v1/learning-record-feedbacks/{$id}/reply", ['content' => '回覆'], $teacher)->assertOk();
+    }
+
+    private function continuationCourse(int $studentId, int $teacherId): int
+    {
+        return DB::table('StudentClass')->insertGetId([
+            'StudentID' => $studentId, 'TeacherID' => $teacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'by1' => 1, 'Period' => 4, 'StartDate' => now()->subDays(30)->toDateString(),
+            'TotalHours' => 20, 'Charge' => 1000, 'Pay' => 500, 'Paid' => 0, 'Rate' => 1000,
+            'Stop' => 0, 'RemainingSessions' => 10, 'UsedSessions' => 0, 'SessionCount' => 10,
+            'SessionDuration' => 60, 'ClassType' => 'one_on_one',
+        ]);
+    }
+
+    public function test_existing_replies_follow_successive_audited_contract_reassignments(): void
+    {
+        [$record, $url, $parent, $director] = $this->continuityFixture();
+        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
+        $this->postJson($url.'/reply', ['content' => '原追問'], $parent)->assertOk();
+
+        for ($moves = 0; $moves <= 2; $moves++) {
+            $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
+                ->assertJsonPath('feedback.content', '原留言')->assertJsonPath('feedback.replies.0.content', '原追問');
+            $this->assertContinuedConversation($record, $id, $parent, $director);
+            if ($moves < 2) {
+                $target = $this->continuationCourse($record['student_id'], $record['teacher_id']);
+                $this->postJson("/api/v1/class-sessions/{$record['session_id']}/reassign-contract",
+                    ['new_student_class_id' => $target, 'reason' => '同生同科續約'], $director)->assertOk();
+            }
+        }
+
+    }
+
+    public function test_substitutes_feedback_follows_the_lesson_only_to_the_assessment_authors_contract(): void
+    {
+        [$record, $url, $parent, $director] = $this->continuityFixture();
+        $contractTeacher = $this->user('T');
+        DB::table('StudentClass')->where('ID', $record['course_id'])->update(['TeacherID' => $contractTeacher->id]);
+        $id = $this->putJson($url, ['content' => '請代課老師指導'], $parent)->assertOk()->json('feedback.id');
+        $move = "/api/v1/class-sessions/{$record['session_id']}/reassign-contract";
+
+        $wrong = $this->continuationCourse($record['student_id'], $contractTeacher->id);
+        $this->postJson($move, ['new_student_class_id' => $wrong, 'reason' => '改掛原約老師'], $director)
+            ->assertStatus(409)->assertJsonPath('code', 'approved_assessment_teacher_locked');
+        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $record['session_id']]);
+
+        $target = $this->continuationCourse($record['student_id'], $record['teacher_id']);
+        $this->postJson($move, ['new_student_class_id' => $target, 'reason' => '改掛實授老師'], $director)->assertOk();
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
+            ->assertJsonPath('feedback.content', '請代課老師指導');
+        $this->postJson($url.'/reply', ['content' => '改掛後追問'], $parent)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '改掛後追問']);
+        $author = $this->bearer($this->staffToken($record['teacher'], [$record['campus_id']]));
+        $original = $this->bearer($this->staffToken($contractTeacher, [$record['campus_id']]));
+        $this->getJson('/api/v1/me/unread-feedback-count', $author)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/me/unread-feedback-count', $original)->assertOk()->assertJsonPath('count', 0);
+        $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies", $original)->assertForbidden();
+    }
+
+    public static function lessonMoves(): array
+    {
+        return [['split'], ['cutover'], ['entitlement'], ['change-default-teacher'], ['shared-subject']];
+    }
+
+    // each of these moves keeps the same approved assessment and teacher.
+    #[\PHPUnit\Framework\Attributes\DataProvider('lessonMoves')]
+    public function test_feedback_stays_with_the_taught_lesson(string $move): void
+    {
+        [$s, $url, $parent, $director] = $this->continuityFixture();
+        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
+        $target = $this->continuationCourse($s['student_id'], $s['teacher_id']);
+        DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
+            ->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
+        if ($move === 'entitlement') {
+            app(\App\Services\SessionEntitlementTransferService::class)->transfer(
+                $s['course_id'], $target, $s['session_id'], '續約轉移', 'feedback-test');
+        } elseif (in_array($move, ['split', 'cutover'], true)) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $s['course_id'], 'SessionDate' => now()->subDays(2)->toDateString(),
+                'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'attended',
+            ]);
+            $payload = $move === 'split' ? ['session_ids' => [$s['session_id']]]
+                : ['teacher_id' => $this->user('T')->id, 'subject' => 'Math'];
+            $this->postJson("/api/v1/student-classes/{$s['course_id']}/split-contract", $payload + [
+                'start_date' => now()->subDay()->toDateString(), 'reason' => '拆分原合約',
+            ], $director)->assertCreated();
+        } else {
+            if ($move === 'shared-subject') {
+                $package = DB::table('course_packages')->insertGetId([
+                    'student_id' => $s['student_id'], 'campus_id' => $s['campus_id'], 'name' => '共用方案',
+                    'total_sessions' => 10, 'remaining_sessions' => 10, 'billing_mode' => 'count',
+                ]);
+                DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
+                    ->update(['PackageID' => $package]);
+                DB::table('StudentClass')->where('ID', $target)->update(['SubjectID' => 2]);
+            }
+            $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
+                ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
+            if ($move === 'change-default-teacher') {
+                $next = $this->user('T');
+                DB::table('StudentClass')->where('ID', $target)->update(['TeacherID' => $next->id]);
+                $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies",
+                    $this->bearer($this->staffToken($next, [$s['campus_id']])))->assertForbidden();
+            }
+        }
+
+        $this->assertContinuedConversation($s, $id, $parent, $director);
+        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
+    }
+
     public function test_mark_read_does_not_touch_feedback_updated_at(): void
     {
         $campus = CampusFactory::new()->create();
