@@ -110,10 +110,29 @@ describe('ending a shared plan from one of its subjects', () => {
     expect(r.alerts).toEqual([]);
   });
 
-  it('a connection lost while ending never claims the plan was not ended, and refreshes', async () => {
-    const r = await run([reply(preview()), Promise.reject(new TypeError('Failed to fetch'))], [true]);
-    expect(r.alerts.join()).toContain('無法確認方案是否已結束');
-    expect(r.alerts.join()).not.toContain('沒有結束方案');
+  const cutOff = { ok: true, status: 200, json: async () => { throw new TypeError('terminated'); } };
+  const unclear = [
+    ['no reply', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a reply cut off halfway', () => cutOff],
+    ['a gateway error', () => ({ ok: false, status: 504, json: async () => { throw new SyntaxError('html'); } })],
+  ];
+  it.each(unclear)('%s to the close never claims the plan was not ended, and refreshes', async (_, answer) => {
+    const r = await run([reply(preview()), answer()], [true]);
+    expect(r.result).toBe(false);
+    expect(r.alerts).toEqual([expect.stringContaining('無法確認方案是否已結束')]);
     expect(r.reloads).toBe(1);
+  });
+
+  it.each(unclear)('%s to the undo never claims it was not undone, and refreshes', async (_, answer) => {
+    const r = await run([reply(preview()), reply({ eligible: true, refusals: [], correlation_id: 'c1' }), reply({ eligible: true, refusals: [], preview_token: token('b') }), answer()], [true, true]);
+    expect(r.alerts).toEqual([expect.stringContaining('無法確認是否已復原')]);
+    expect(r.closed).toEqual([]);
+    expect(r.reloads).toBe(1);
+  });
+
+  it('a preview that fails is a plain failure: nothing was sent to change the plan', async () => {
+    const r = await run([cutOff], []);
+    expect(r.alerts).toEqual([expect.stringContaining('沒有結束方案')]);
+    expect(r.reloads).toBe(0);
   });
 });

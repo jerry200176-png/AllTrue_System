@@ -27,10 +27,12 @@ export async function closeCoursePackage({
     if (!token) throw new Error('請重新登入');
     const res = await authedFetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-    }, token).catch(() => { throw Object.assign(new Error('連線中斷，請稍後再試'), { noAnswer: true }); });
-    const json = await res.json().catch(() => ({}));
-    if (res.status === 403) throw new Error('只有這個分校的主任可以結束共用方案。');
-    if (!res.ok && !json.refusals?.length) throw new Error(json.message || `操作失敗（${res.status}）`);
+    }, token).catch(() => null);
+    const json = await res?.json().catch(() => null);
+    if (res?.status === 403) throw new Error('只有這個分校的主任可以結束共用方案。');
+    // No reply, a reply cut off halfway, or a server / gateway error: a write may still have been committed.
+    if (!res || res.status >= 500 || (res.ok && !json)) throw Object.assign(new Error(json?.message || '連線中斷，請稍後再試'), { noAnswer: true });
+    if (!res.ok && !json?.refusals?.length) throw new Error(json?.message || `操作失敗（${res.status}）`);
     return json;
   };
   const refused = async (refusals) => {
@@ -67,16 +69,20 @@ export async function closeCoursePackage({
   }
 
   let ended = true;
+  sending = false;
   if (await confirmImpl('整個共用方案已結束。按錯了嗎？現在可以復原。', { title: '方案已結束', confirmLabel: '復原', cancelLabel: '完成' })) {
     try {
       const body = { correlation_id: closed.correlation_id, reason: '按錯，立即復原' };
       const preview = await post(`${base}/undo`, { ...body, dry_run: true });
+      sending = preview.eligible;
       const undone = preview.eligible
         ? await post(`${base}/undo`, { ...body, dry_run: false, preview_token: preview.preview_token }) : preview;
       if (undone.eligible) ended = false;
       alertImpl(undone.eligible ? '已復原，方案和課程回到結束前的狀態。' : `無法復原：\n${undone.refusals.map((r) => `・${r.message}`).join('\n')}`);
     } catch (error) {
-      alertImpl(`無法復原：${error?.message || '請稍後再試'}`);
+      const unclear = sending && error?.noAnswer;
+      if (unclear) ended = false;
+      alertImpl(unclear ? '連線中斷，無法確認是否已復原。列表會重新整理，請再確認一次。' : `無法復原：${error?.message || '請稍後再試'}`);
     }
   }
   if (ended) {
