@@ -299,16 +299,28 @@ final class DirectorSecretaryTest extends TestCase
         $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
     }
 
-    public function test_taking_a_leave_back_counts_as_dealing_with_it(): void
+    #[DataProvider('corrections')]
+    public function test_correcting_a_lesson_counts_unless_it_only_takes_the_roll_call_back(string $from, string $to, bool $settles): void
     {
-        $lesson = $this->lesson($this->course, '2027-01-08', 'leave');
+        $lesson = $this->lesson($this->course, '2027-01-05', $from);
         Carbon::setTestNow(now()->addMinutes(30));
         $this->message('想銷假', ['sent_at' => now()->subMinutes(10)]);
         $this->actAs($this->director);
         $this->assertSame(1, $this->ask()['asked_not_scheduled']['total']);
 
-        $lesson->update(['Status' => 'scheduled']);
-        $this->assertSame(0, $this->ask()['asked_not_scheduled']['total']);
+        $lesson->update(['Status' => $to]);
+        $this->assertSame($settles ? 0 : 1, $this->ask()['asked_not_scheduled']['total']);
+    }
+
+    /** @return array<string, array{string, string, bool}> */
+    public static function corrections(): array
+    {
+        return [
+            'leave taken back' => ['leave', 'scheduled', true],
+            'marked lesson cancelled' => ['absent', 'cancelled', true],
+            'marked lesson turned into leave' => ['attended', 'leave', true],
+            'roll call taken back' => ['attended', 'scheduled', false],
+        ];
     }
 
     public function test_a_refund_or_a_dispute_is_not_waiting_for_a_bill(): void

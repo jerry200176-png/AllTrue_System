@@ -280,7 +280,9 @@ final class DirectorSecretary implements ReadOperation
             substr((string) ($row['StartTime'] ?? ''), 0, 5), substr((string) ($row['EndTime'] ?? ''), 0, 5)];
 
         return $slot($old) !== $slot($new) || ($before !== $after && (SessionStatus::isLeaveLike($after)
-            || (in_array($after, self::PLANNED, true) && (in_array($before, self::PLANNED, true) || SessionStatus::isLeaveLike($before)))));
+            || (in_array($after, self::PLANNED, true)
+                // Back to scheduled from a roll-call result only takes the roll call back.
+                && ($after !== SessionStatus::SCHEDULED || in_array($before, self::PLANNED, true) || SessionStatus::isLeaveLike($before)))));
     }
 
     /**
