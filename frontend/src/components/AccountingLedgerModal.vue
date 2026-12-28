@@ -10,7 +10,8 @@
         aria-labelledby="ledger-modal-title"
         :aria-describedby="undefined"
         :close-button-attrs="{ class: 'tw:hidden' }"
-        class="tw:w-full tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[720px] tw:max-sm:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:max-sm:h-auto"
+        overlay-class="tw:z-[var(--ds-z-overlay)]"
+        class="tw:z-[var(--ds-z-overlay)] tw:w-full tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[720px] tw:max-sm:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:max-sm:h-auto"
         :style="sheetOnly ? { display: 'none' } : undefined"
         @escape-key-down="onSheetEscape"
         @open-auto-focus.prevent
