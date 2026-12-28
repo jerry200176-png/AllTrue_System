@@ -88,8 +88,16 @@ final class SubjectCreditPreview
         // #6188: the direct transfer may cross prices and lesson lengths (whole lessons on both sides only);
         // the existing-course allocation path keeps the same-unit rule.
         $this->assertUnits($source, $target, !$sourceEvidenceOnly);
-        if ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '') {
-            $this->refuse('subject_credit_source_closed', '來源合約已停課或結案，請先核對原合約。');
+        // #6778: a plain pause has already released the future lessons, so the direct transfer accepts it (what a pause left on the
+        // calendar is still reserved below). Every close stays refused, and the allocation path keeps refusing any stopped source.
+        $paused = !$sourceEvidenceOnly && (int) $source->Stop === 1 && (string) ($source->closed_reason ?? '') === '' && !$source->isUsageSettlementLocked();
+        if (!$paused && ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '')) {
+            $left = max(0, (int) $source->RemainingSessions);
+            $this->refuse('subject_credit_source_closed', match (true) {
+                $sourceEvidenceOnly => '來源合約已停課或結案，請先核對原合約。',
+                $source->isUsageSettlementLocked() => "這門課已經結清，還有 {$left} 堂沒上，不能恢復，也不能跨科轉用。有疑問請用「回報問題」通知系統管理員。",
+                default => "這門課已經結案，還有 {$left} 堂沒上，不能跨科轉用。如果是按錯結束：當天由按結束的本人按「恢復課程」；隔天之後請用「回報問題」通知系統管理員。",
+            });
         }
 
         // Lock financial and lesson evidence before the first repeatable-read projection.
@@ -167,6 +175,7 @@ final class SubjectCreditPreview
         $used = (int) $usage['expected_used'];
         $remaining = $purchased - $used;
         $reserved = 0;
+        $pausable = 0; // reserved lessons that a pause would cancel (ContractRenewal::cancelFutureScheduledSessions)
         foreach ($sessions as $session) {
             $status = strtolower((string) $session->Status);
             if (in_array($status, ClassSession::HELD_STATUSES, true)) {
@@ -189,12 +198,16 @@ final class SubjectCreditPreview
                 $this->refuse('subject_credit_unmarked', '來源合約有已結束但尚未點名的堂次，請先完成點名或取消。');
             }
             $reserved++;
+            $pausable += $status === SessionStatus::SCHEDULED ? 1 : 0;
         }
         // Conservatively reserve scheduled rows even if attendance and status have not yet converged.
         $available = max(0, $remaining - $reserved);
         $moving = (int) $input['sessions'];
         if (!$sourceEvidenceOnly && ($moving < 1 || $moving > $available)) {
-            $this->refuse('subject_credit_unavailable', '可轉用堂數不足；已上課與已排課堂數都會保留。');
+            $this->refuse('subject_credit_unavailable', $moving > $remaining
+                ? "這門課只剩 {$remaining} 堂沒上，不能轉 {$moving} 堂。請把轉用堂數改成 {$remaining} 堂以內。"
+                : "這門課還有 {$remaining} 堂沒上，其中 {$reserved} 堂已排在課表上，現在可以轉 {$available} 堂。"
+                    . (!$paused && $moving <= $available + $pausable ? '請先按「暫停課程」取消未來的排課，再回來轉用。' : '請先處理或取消課表上的堂次，再回來轉用。'));
         }
         try {
             $amount = $rate->multipliedBy($moving)->toInt();

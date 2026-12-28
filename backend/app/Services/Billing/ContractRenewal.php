@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
@@ -872,6 +873,51 @@ final class ContractRenewal
                 'Note' => DB::raw("CONCAT(COALESCE(Note,''), ' {$noteTag}')"),
                 'updated_at' => now(),
             ]);
+    }
+
+    /**
+     * Undo exactly what cancelFutureScheduledSessions() (or the FixOrphanScheduledSessions companion job, tag [孤兒停用取消])
+     * did on pause: restore the sessions it cancelled back to scheduled, scoped to our own note tags so a director's unrelated
+     * manual cancellation is never touched (in-app #219: resume only reset Stop/closed_reason, never the sessions the pause
+     * itself cancelled, so they silently stayed invisible on the calendar).
+     *
+     * #6778: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject it may restore only
+     * as many as the source still has, nearest upcoming first. The rest keep their tag: undoing the transfer lifts the cap.
+     * Caller holds the course row lock; $studentClass is that locked row. Reads here are current (locking) reads.
+     *
+     * @return array{restored: int, withheld: int}
+     */
+    public function restorePauseCancelledSessions(StudentClass $studentClass): array
+    {
+        $id = (int) $studentClass->getKey();
+        $cancelled = ClassSession::query()->where('StudentClassID', $id)
+            ->where('Status', 'cancelled')
+            ->where(function ($q) {
+                $q->where('Note', 'like', '%[暫停取消]%')
+                    ->orWhere('Note', 'like', '%[結案取消]%')
+                    ->orWhere('Note', 'like', '%[孤兒停用取消]%');
+            });
+        $withheld = 0;
+        if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
+            $today = Carbon::today()->toDateString();
+            $holding = ClassSession::query()->where('StudentClassID', $id)->lockForUpdate()->get(['id', 'SessionDate', 'Status'])
+                ->filter(fn (ClassSession $s) => !in_array(strtolower((string) $s->Status), SessionStatus::futureReservationExclusionStatuses(), true)
+                    // A lesson already taught is in UsedSessions, not in RemainingSessions.
+                    && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
+                ->count();
+            $ids = (clone $cancelled)->orderByRaw('CASE WHEN SessionDate >= ? THEN 0 ELSE 1 END', [$today])
+                ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->pluck('id');
+            $keep = $ids->take(max(0, (int) $studentClass->RemainingSessions - $holding));
+            $withheld = $ids->count() - $keep->count();
+            $cancelled->whereIn('id', $keep->all());
+        }
+        $restored = $cancelled->update([
+            'Status' => 'scheduled',
+            'Note' => DB::raw("TRIM(REPLACE(REPLACE(REPLACE(COALESCE(Note,''), ' [暫停取消]', ''), ' [結案取消]', ''), ' [孤兒停用取消]', ''))"),
+            'updated_at' => now(),
+        ]);
+
+        return ['restored' => $restored, 'withheld' => $withheld];
     }
 
     /**

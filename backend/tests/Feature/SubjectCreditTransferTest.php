@@ -549,4 +549,130 @@ class SubjectCreditTransferTest extends TestCase
         \App\Models\Payment::create(['InvoiceID' => $inv->id, 'Amount' => 12000, 'PaidAt' => '2026-09-01', 'Method' => 'cash']);
         $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/subject-credit-transfer/preview", ['target_course_id' => $source->ID, 'sessions' => 1])->assertOk()->assertJsonPath('plan.destination_sessions', 1);
     }
+
+    /** #6778: bought 8, taught 3, the 5 future lessons are cancelled by the pause; those 5 move to the other subject. */
+    public function test_a_paused_source_transfers_its_unused_lessons_with_the_same_money_rows_as_a_running_one(): void
+    {
+        $rows = [];
+        foreach ([true, false] as $paused) {
+            [$token, $source, $template, $invoice] = $this->fixture(used: 3);
+            if ($paused) $this->pauseWithFutureLessons($token, $source, 5);
+            $history = $this->lessons($source);
+            $r = $this->send($token, $source, $this->payload($token, $source, $template, 5))->assertCreated()->assertJsonPath('transfer.moved_sessions', 5);
+            $new = StudentClass::findOrFail($r->json('transfer.target_course_id'));
+            $bill = Invoice::where('StudentClassID', $new->ID)->firstOrFail();
+            $rows[] = [
+                'source' => $source->fresh()->only(['SessionCount', 'UsedSessions', 'RemainingSessions', 'Charge', 'Pay', 'Paid', 'Stop', 'closed_reason']),
+                'target' => $new->only(['SubjectID', 'SessionCount', 'RemainingSessions', 'Charge', 'Pay', 'Paid', 'Stop']),
+                'bills' => [$invoice->fresh()->only(['TotalAmount', 'PaidAmount', 'Status']), $bill->only(['TotalAmount', 'PaidAmount', 'Status'])],
+                'payments' => Payment::whereIn('InvoiceID', [$invoice->id, $bill->id])->orderBy('id')->get(['Amount', 'Method'])->toArray(),
+            ];
+            $this->assertSame($history, $this->lessons($source)); // the transfer itself never touches lessons
+        }
+        $src = $rows[0]['source'];
+        $this->assertSame([3, 0, 4500, 1, 'completed'], [(int) $src['SessionCount'], (int) $src['RemainingSessions'], (int) $src['Charge'], (int) $src['Stop'], $src['closed_reason']]);
+        $this->assertSame([5, 7500], [(int) $rows[0]['target']['SessionCount'], (int) $rows[0]['target']['Charge']]);
+        $this->assertEquals($rows[1], $rows[0]);
+    }
+
+    /** #6778: a resume after the transfer gives back only as many lessons as the source still has, nearest first. */
+    public function test_resuming_a_paused_source_after_a_transfer_never_restores_more_than_the_remaining_lessons(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        $this->pauseWithFutureLessons($token, $source, 5);
+        $this->send($token, $source, $this->payload($token, $source, $template, 3))->assertCreated();
+        $this->assertSame([1, null, 2], [(int) $source->fresh()->Stop, $source->fresh()->closed_reason, (int) $source->fresh()->RemainingSessions]);
+
+        foreach ([1, 2] as $round) { // a second pause and resume must not find the held-back lessons either
+            $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 2)
+                ->assertJsonPath('withheld_count', 3)
+                ->assertJsonPath('message', '課程已恢復，可重新排課。已恢復 2 堂先前暫停時取消的堂次。另有 3 堂沒有恢復，因為這門課有堂數已轉到別科。');
+            $this->assertSame(['2026-10-01', '2026-10-02'], $this->scheduledDates($source), "round {$round}");
+            $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', 2);
+        }
+    }
+
+    /** #6778: lessons that stayed on the calendar through the pause already use up the remaining lessons. */
+    public function test_resume_counts_lessons_that_still_hold_a_place(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        $this->appendClassSession($source, '2026-10-20', 'leave_requested'); // a pause cancels only scheduled lessons
+        $this->pauseWithFutureLessons($token, $source, 4);
+        $this->send($token, $source, $this->payload($token, $source, $template, 3))->assertCreated();
+        $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 1)->assertJsonPath('withheld_count', 3);
+        $this->assertSame(['2026-10-01'], $this->scheduledDates($source));
+    }
+
+    /** #6778: when every lesson moved the source is closed; even a super admin reopening it gets no lesson back. */
+    public function test_reopening_a_fully_transferred_source_restores_no_lesson(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        $this->pauseWithFutureLessons($token, $source, 5);
+        $this->send($token, $source, $this->payload($token, $source, $template, 5))->assertCreated();
+        $this->toggle($token, $source, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        $admin = \App\Models\User::create(['LoginName' => uniqid('credit-admin-'), 'Name' => 'isolated admin', 'PSW' => 'test-only', 'type' => 'S', 'phone' => '0900000000']);
+        $adminToken = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $admin->id, 'token' => $adminToken, 'expires_at' => now()->addDay()]);
+        $this->toggle($adminToken, $source, ['action' => 'resume', 'reopen_reason' => 'isolated reopen'])->assertOk()
+            ->assertJsonPath('restored_count', 0)->assertJsonPath('withheld_count', 5);
+        $this->assertSame([], $this->scheduledDates($source));
+    }
+
+    /** #6778: undo returns the source to the pause it was in; a resume then gives back every lesson, as before the transfer. */
+    public function test_reversing_a_transfer_from_a_paused_source_returns_to_the_prior_pause(): void
+    {
+        foreach ([3, 5] as $moved) { // part of the lessons, then all of them (which closes the source)
+            [$token, $source, $template, $invoice] = $this->fixture(used: 3);
+            $this->pauseWithFutureLessons($token, $source, 5);
+            $state = fn () => [$source->fresh()->only(\App\Services\Billing\SubjectCreditState::COURSE_FIELDS),
+                $invoice->fresh()->only(['TotalAmount', 'PaidAmount', 'Status']),
+                (int) \App\Models\InvoiceItem::where('InvoiceID', $invoice->id)->value('Amount'),
+                (int) Payment::where('InvoiceID', $invoice->id)->sum('Amount'), $this->lessons($source)];
+            $before = $state();
+            $id = $this->send($token, $source, $this->payload($token, $source, $template, $moved))->assertCreated()->json('transfer.id');
+            $this->assertNotEquals($before, $state());
+            $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/{$id}/reverse", ['reason' => 'isolated reversal'])->assertOk();
+            $this->assertEquals($before, $state());
+            $this->assertSame([1, null], [(int) $source->fresh()->Stop, $source->fresh()->closed_reason]);
+            $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 5)->assertJsonPath('withheld_count', 0);
+            $this->assertCount(5, $this->scheduledDates($source));
+        }
+    }
+
+    /** #6778 leaves this refusal alone: a dated calendar row that outlives the pause still blocks the transfer. */
+    public function test_a_dated_calendar_row_left_by_the_pause_still_refuses_the_transfer(): void
+    {
+        [$token, $source, $template] = $this->fixture(used: 3);
+        DB::table('schedules')->insert(['student_id' => $source->StudentID, 'student_course_id' => $source->ID,
+            'branch_id' => (int) \App\Models\Student::find($source->StudentID)->CampusID, 'schedule_date' => '2026-10-01', 'day_of_week' => 4,
+            'start_time' => '08:00', 'end_time' => '09:00', 'status' => 'scheduled', 'type' => 'normal']);
+        $this->pauseWithFutureLessons($token, $source, 5);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview",
+            ['target_course_id' => $template->ID, 'sessions' => 5])->assertStatus(422)->assertJsonPath('code', 'subject_credit_projection_pending');
+    }
+
+    private function pauseWithFutureLessons(string $token, StudentClass $source, int $n): void
+    {
+        for ($i = 1; $i <= $n; $i++) {
+            $this->appendClassSession($source, Carbon::parse('2026-09-30')->addDays($i)->toDateString(), 'scheduled');
+        }
+        $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', $n);
+        $this->assertSame([1, null], [(int) $source->fresh()->Stop, $source->fresh()->closed_reason]);
+    }
+
+    private function toggle(string $token, StudentClass $source, array $body)
+    {
+        return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/pause", $body);
+    }
+
+    private function lessons(StudentClass $source): array
+    {
+        return DB::table('ClassSession')->where('StudentClassID', $source->ID)->orderBy('id')->get(['id', 'SessionDate', 'Status', 'Note'])->map(fn ($s) => (array) $s)->all();
+    }
+
+    private function scheduledDates(StudentClass $source): array
+    {
+        return DB::table('ClassSession')->where('StudentClassID', $source->ID)->where('Status', 'scheduled')->orderBy('SessionDate')
+            ->pluck('SessionDate')->map(fn ($d) => substr((string) $d, 0, 10))->all();
+    }
 }
