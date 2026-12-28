@@ -12,6 +12,10 @@ FIELDS = {
 }
 
 
+class SlowQueryDisabled(ValueError):
+    """Only a fully validated aggregate can report that logging is disabled."""
+
+
 def unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -34,6 +38,8 @@ def report(monitor, raw):
             raise ValueError
     if monitor == "td059-decision-b":
         return "review" if values["partial_minutes_signal"] else "clear"
+    if values["enabled"] == 0:
+        raise SlowQueryDisabled
     if values["enabled"] != 1:
         raise ValueError
     return (
@@ -43,9 +49,23 @@ def report(monitor, raw):
     )
 
 
+def cli_report(monitor, raw):
+    if monitor != "slow-query":
+        return report(monitor, raw)
+    # Report only what the parser observed, never the input or exception text.
+    if not raw:
+        raise SystemExit("SLOW_QUERY_NO_INPUT")
+    try:
+        return report(monitor, raw)
+    except SlowQueryDisabled:
+        raise SystemExit("SLOW_QUERY_DISABLED") from None
+    except (ValueError, RecursionError):
+        raise SystemExit("SLOW_QUERY_INVALID") from None
+
+
 if __name__ == "__main__":
     try:
-        print(report(sys.argv[1], sys.stdin.buffer.read(4097)))
+        print(cli_report(sys.argv[1], sys.stdin.buffer.read(4097)))
     except (IndexError, KeyError, ValueError, RecursionError, OSError):
         # The host's stdout and stderr may contain private data.
         raise SystemExit("Report unavailable. Check collection and configuration privately.")
