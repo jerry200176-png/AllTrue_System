@@ -49,16 +49,15 @@ final class ClassSessionCancelledDebit
             [$courseId, $planId] = [(int) $course->getKey(), (int) $plan->getKey()];
             $debit = $this->debit($lessonId, $course, $plan);
             $before = $this->counters($course, $plan);
-            $left = $plan->computeRemainingFromLedger(true);
+            $old = LessonBalance::lockedContractCounts($courseId);
+            $planOld = LessonBalance::lockedPlanCounts($plan);
             $refusal = match (true) {
                 $debit === null => ['ledger_on_other_contract', '這堂課的扣堂紀錄有一部分記在別的合約或方案，請先釐清'],
                 $debit === self::SETTLED => ['no_open_debit', '這堂課的扣堂已經退回，不用再沖回'],
                 !$this->isOneLesson($debit, $course) => ['debit_not_one_lesson', '這堂課還沒退回的扣堂不是剛好一堂，請先核對扣堂紀錄'],
                 PackageDeductionService::slotDebitHeir($planId, $lessonId) !== null
                     => ['slot_debit_shared', '方案在這個時段只扣一堂，而同時段還有別堂上過的課；這筆扣堂屬於那一堂，不能退回'],
-                (int) $before['course_packages'][$planId]['remaining_sessions'] !== $left
-                    || (int) $before['course_packages'][$planId]['used_sessions'] !== max(0, (int) $plan->getAttribute('total_sessions') - $left)
-                    => ['plan_count_differs', '方案記的已用、剩餘堂數與方案的扣堂紀錄不同，請先核對'],
+                !$planOld['matches_ledger'] => ['plan_count_differs', '方案記的已用、剩餘堂數與方案的扣堂紀錄不同，請先核對'],
                 default => null,
             };
             if ($refusal !== null) {
@@ -77,15 +76,15 @@ final class ClassSessionCancelledDebit
                 throw new RollbackWithResult($this->refused($lessonId, $dryRun, ['debit_not_one_lesson', '這堂課的扣堂不能剛好退回一堂，請先核對扣堂紀錄']));
             }
             // Recounting must not also correct some other difference: the stored count was right, or already left this debit out.
-            [$old, $new] = [$before['StudentClass'][$courseId], $after['StudentClass'][$courseId]];
-            $drop = (int) $old['UsedSessions'] - (int) $new['UsedSessions'];
+            $new = LessonBalance::lockedContractCounts($courseId);
+            $drop = ($old['used'] ?? 0) - ($new['used'] ?? 0);
             $buysLessons = $course->getAttribute('ScheduleMode') === 'count' && (int) $course->getAttribute('SessionCount') > 0; // else 0 stays left
-            if (!in_array((int) $old['UsedSessions'], [$recounted, (int) $new['UsedSessions']], true) || !in_array($drop, [0, 1], true)
-                || (int) $new['RemainingSessions'] - (int) $old['RemainingSessions'] !== ($buysLessons ? $drop : 0)) {
+            if ($old === null || $new === null || !in_array($old['used'], [$recounted, $new['used']], true) || !in_array($drop, [0, 1], true)
+                || $new['remaining'] - $old['remaining'] !== ($buysLessons ? $drop : 0)) {
                 throw new RollbackWithResult($this->refused($lessonId, $dryRun, ['course_count_differs', '這門課記的已用、剩餘堂數與依點名和扣堂重算的不同，請先核對']));
             }
 
-            $body = $this->answer($lessonId, $dryRun, $before, $after);
+            $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);
             if ($dryRun) {
                 throw new RollbackWithResult(['status' => 200, 'body' => $body + ['preview_token' => $expected]]);
             }
@@ -123,6 +122,7 @@ final class ClassSessionCancelledDebit
             }
             [$courseId, $planId] = [(int) $course->getKey(), (int) $plan->getKey()];
             $before = $this->counters($course, $plan);
+            [$old, $planOld] = [LessonBalance::lockedContractCounts($courseId), LessonBalance::lockedPlanCounts($plan)];
             $refusal = match (true) {
                 PackageDeductionService::slotChargedByAnother($planId, $lessonId) => ['slot_charged_since', '方案在這個時段已改由另一堂課扣堂，撤回會重複扣'],
                 // An overdrawn plan had none left before the return either; then only an unchanged plan goes back.
@@ -151,7 +151,7 @@ final class ClassSessionCancelledDebit
                 throw new \RuntimeException("Lesson {$lessonId}: the restored debit differs from the returned one; rolling back.");
             }
 
-            $body = $this->answer($lessonId, $dryRun, $before, $this->counters($course, $plan));
+            $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);
             if ($dryRun) {
                 throw new RollbackWithResult(['status' => 200, 'body' => $body + ['preview_token' => $expected]]);
             }
@@ -285,21 +285,18 @@ final class ClassSessionCancelledDebit
     }
 
     /**
-     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $before
-     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $after
+     * Counts before (as read then) and after (as they are now).
+     * @param array{used: int, remaining: int}|null $course0
+     * @param array{used: int, remaining: int, matches_ledger: bool} $plan0
      * @return array<string, mixed>
      */
-    private function answer(int $lessonId, bool $dryRun, array $before, array $after): array
+    private function answer(int $lessonId, bool $dryRun, StudentClass $course, CoursePackage $plan, ?array $course0, array $plan0): array
     {
-        $counts = static function (array $stored): array {
-            [$courseId, $planId] = [array_key_first($stored['StudentClass']), array_key_first($stored['course_packages'])];
-            [$course, $plan] = [$stored['StudentClass'][$courseId], $stored['course_packages'][$planId]];
+        $counts = static fn (?array $c, array $p): array => ['course' => ['id' => (int) $course->getKey()] + ($c ?? []),
+            'plan' => ['id' => (int) $plan->getKey(), 'used' => $p['used'], 'remaining' => $p['remaining']]];
 
-            return ['course' => ['id' => $courseId, 'used' => (int) $course['UsedSessions'], 'remaining' => (int) $course['RemainingSessions']],
-                'plan' => ['id' => $planId, 'used' => (int) $plan['used_sessions'], 'remaining' => (int) $plan['remaining_sessions']]];
-        };
-
-        return ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'class_session_id' => $lessonId, 'before' => $counts($before), 'after' => $counts($after)];
+        return ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'class_session_id' => $lessonId, 'before' => $counts($course0, $plan0),
+            'after' => $counts(LessonBalance::lockedContractCounts((int) $course->getKey()), LessonBalance::lockedPlanCounts($plan))];
     }
 
     /**

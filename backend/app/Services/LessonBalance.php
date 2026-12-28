@@ -152,6 +152,21 @@ final class LessonBalance
     }
 
     /**
+     * The plan's own locked counts, and whether they are what its ledger gives. A correction must not start from a plan
+     * whose counts already differ: recounting would hide that difference.
+     * @return array{used:int,remaining:int,matches_ledger:bool}
+     */
+    public static function lockedPlanCounts(CoursePackage $plan): array
+    {
+        $row = self::stored([], [(int) $plan->getKey()])['course_packages'][(int) $plan->getKey()] ?? [];
+        [$used, $remaining] = [(int) ($row['used_sessions'] ?? -1), (int) ($row['remaining_sessions'] ?? -1)];
+        $left = $plan->computeRemainingFromLedger(true);
+
+        return ['used' => $used, 'remaining' => $remaining,
+            'matches_ledger' => $remaining === $left && $used === max(0, (int) $plan->getAttribute('total_sessions') - $left)];
+    }
+
+    /**
      * The counters exactly as stored, for an undo that must return the very numbers (#6665); not for showing. Locking reads.
      *
      * @param array<int|string> $studentClassIds
