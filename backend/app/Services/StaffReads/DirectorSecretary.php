@@ -297,7 +297,7 @@ final class DirectorSecretary implements ReadOperation
         if ($asked === []) {
             return [];
         }
-        $bills = Invoice::query()->whereIn('StudentID', self::childIds($asked))->whereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE])
+        $bills = Invoice::query()->whereIn('StudentID', self::childIds($asked))->activeBill()->where('Status', '!=', Invoice::STATUS_ESTIMATE)
             ->get(['id', 'StudentID', 'IssueDate', 'ScheduleModeAtIssue', 'created_at']);
         $payments = DB::table('Payment as pay')->leftJoin('payment_reports as report', 'report.id', '=', 'pay.payment_report_id')
             ->whereIn('pay.InvoiceID', $bills->pluck('id'))

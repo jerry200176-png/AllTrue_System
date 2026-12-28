@@ -273,6 +273,27 @@ final class DirectorSecretaryTest extends TestCase
         $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
     }
 
+    #[DataProvider('billStatuses')]
+    public function test_only_a_bill_the_billing_pages_treat_as_active_answers_the_question(string $status, bool $answers): void
+    {
+        Carbon::setTestNow(now()->addHours(3));
+        $this->message('這期學費多少', ['sent_at' => now()->subHour()]);
+        $bill = $this->bill($this->course, $status);
+
+        $this->assertSame($answers ? 0 : 1, $this->ask()['asked_not_billed']['total']);
+        $this->assertSame($answers, $status !== Invoice::STATUS_ESTIMATE && Invoice::query()->activeBill()->whereKey($bill->id)->exists());
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function billStatuses(): array
+    {
+        return [
+            'unpaid' => ['unpaid', true], 'partly paid' => ['partial', true], 'paid' => ['paid', true],
+            'void' => ['void', false], 'cancelled' => ['cancelled', false], 'estimate' => [Invoice::STATUS_ESTIMATE, false],
+            'a status nobody knows follows the shared rule' => ['legacy', true],
+        ];
+    }
+
     public function test_a_reversed_payment_no_longer_answers_the_question(): void
     {
         $bill = $this->bill($this->course);
