@@ -70,6 +70,15 @@ describe('Package close boundary from actual alert rows', () => {
       await flushPromises();
       expect(confirmState.value).toBeNull();
       expect(report).toHaveBeenCalledTimes(2);
+
+      // Same when another student's ledger, opened by course (no list position), is on screen by then.
+      const state = page.vm.$.setupState;
+      Object.assign(state, { ledgerStudentClassId: 31, ledgerOpen: true });
+      ledger.vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 31, packageId: 81 });
+      state.ledgerOpen = false;
+      Object.assign(state, { ledgerStudentClassId: 41, ledgerOpen: true });
+      await flushPromises();
+      expect(confirmState.value).toBeNull();
     } finally {
       window.removeEventListener('alltrue-open-bug-report', report);
       page.unmount();

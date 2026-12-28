@@ -9,9 +9,11 @@ import { authedFetch, getAccessToken } from './authedFetch';
  */
 export async function closeCoursePackage({
   packageId,
+  courseId,
   studentName,
   reloadCourses,
   onReport,
+  onClosed,
   confirmImpl = globalThis.confirm,
   alertImpl = globalThis.alert,
 }) {
@@ -64,6 +66,10 @@ export async function closeCoursePackage({
     } catch (error) {
       alertImpl(`無法復原：${error?.message || '請稍後再試'}`);
     }
+  }
+  if (ended) {
+    const own = closed.members?.find((m) => Number(m.student_class_id) === Number(courseId));
+    onClosed?.({ pendingReconciliation: own?.after?.closed_reason === 'settled_pending' });
   }
   // Committed either way; a failed refresh must not read as a failed end.
   const reloaded = await Promise.resolve().then(reloadCourses).then((r) => r?.ok !== false, () => false);

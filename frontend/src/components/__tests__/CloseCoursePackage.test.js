@@ -14,7 +14,7 @@ const preview = (after = 'completed') => ({
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 
 function run(replies, answers) {
-  const seen = { requests: [], confirms: [], alerts: [], reloads: 0 };
+  const seen = { requests: [], confirms: [], alerts: [], closed: [], reloads: 0 };
   authedFetch.mockImplementation(async (url, options) => {
     seen.requests.push([url, JSON.parse(options.body)]);
     return replies.shift();
@@ -22,6 +22,7 @@ function run(replies, answers) {
   const done = closeCourseNoRenew({
     course: { id: 42, subject: '英文', PackageID: 81 }, studentName: '學生',
     getRemainingSessions: () => 0, getSubjectLabel: (s) => s, isCourseSettled: () => true,
+    onClosed: (info) => seen.closed.push(info),
     reloadCourses: async () => { seen.reloads += 1; },
     confirmImpl: (message) => { seen.confirms.push(message); return answers.shift(); },
     alertImpl: (message) => seen.alerts.push(message),
@@ -47,6 +48,12 @@ describe('ending a shared plan from one of its subjects', () => {
     expect(r.confirms[0]).toContain('尚未完成繳費');
     expect(r.requests).toHaveLength(1);
     expect(r.reloads).toBe(0);
+  });
+
+  it.each([['settled_pending', true], ['completed', false]])('tells the page whether its own course ended %s', async (reason, pendingReconciliation) => {
+    const members = [{ student_class_id: 42, after: { closed_reason: reason } }, { student_class_id: 43, after: { closed_reason: 'settled_pending' } }];
+    const r = await run([reply(preview(reason)), reply({ eligible: true, refusals: [], correlation_id: 'c1', members })], [true, false]);
+    expect(r.closed).toEqual([{ pendingReconciliation }]);
   });
 
   it('shows every server reason and offers HQ, without a write', async () => {
@@ -81,6 +88,7 @@ describe('ending a shared plan from one of its subjects', () => {
       [`${URL_CLOSE}/undo`, 'c1', true, undefined], [`${URL_CLOSE}/undo`, 'c1', false, token('b')],
     ]);
     expect(r.alerts.join()).toContain('已復原');
+    expect(r.closed).toEqual([]);
     expect(r.reloads).toBe(1);
   });
 });

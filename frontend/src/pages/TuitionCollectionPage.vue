@@ -1213,9 +1213,8 @@ function endCoursePackage(course) {
   if (!canVoid.value) return;
   const report = () => openCourseReport({ ...course, description: PACKAGE_CLOSE_REPORT });
   if (!course.packageId) { report(); return; }
-  // A slow reply must not ask about this plan after the director moved to another student or campus.
-  const [branch, student] = [props.branchId, ledgerNavStudentId.value];
-  const here = () => ledgerOpen.value && props.branchId === branch && ledgerNavStudentId.value === student;
+  const visit = ledgerVisit;
+  const here = () => ledgerOpen.value && ledgerVisit === visit;
   return closeCoursePackage({
     packageId: course.packageId,
     studentName: rows.value.find((r) => Number(r.student_id) === Number(course.studentId))?.student_name,
@@ -1814,6 +1813,11 @@ async function checkReviewed(row) {
 // F-5a1: 改成不收 / 撤銷收款 / 結案 on the drawer's contract cards. The page decides who may see them (the rules the old
 // table used) and answers a click with its existing dialog and request; nothing about the money path is new.
 const ledgerModal = ref(null);
+// #6779: closing the ledger or moving it to another student, course, report or campus ends the visit, so a slow reply cannot
+// ask about the previous plan. Sync: a close and reopen within one tick still counts.
+let ledgerVisit = 0;
+watch(() => [ledgerOpen.value, props.branchId, ledgerNavStudentId.value, ledgerStudentId.value, ledgerStudentClassId.value, ledgerReportId.value],
+  () => { ledgerVisit += 1; }, { flush: 'sync' });
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
   const paidGroup = ['paid', 'renew_needed', 'monthly_due_soon'].includes(r.payment_status);
   return [Number(r.id), {

@@ -29,7 +29,7 @@ export async function closeCourseNoRenew({
   if (isPackageMember(course)) {
     const packageId = Number(course.PackageID ?? course.package_id);
     return closeCoursePackage({
-      packageId, studentName, reloadCourses, confirmImpl, alertImpl,
+      packageId, courseId, studentName, reloadCourses, onClosed, confirmImpl, alertImpl,
       onReport: () => globalThis.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: {
         relatedReference: `課程ID ${courseId} 共用方案編號 ${packageId}`, description: PACKAGE_CLOSE_REPORT,
       } })),
