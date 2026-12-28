@@ -90,13 +90,22 @@ final class SearchHelp implements ReadOperation
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
         // A code must match exactly. How many lessons are left describes the case, and no card lists it.
-        $stated = '/(?:還有|剩下|還剩|剩餘|剩)\h*[0-9]{1,3}\h*堂/u';
-        preg_match_all('/[a-z0-9_]+/', (string) preg_replace($stated, ' ', $question), $literal);
+        $statedBalance = '(?:還有|剩下|還剩|剩餘|剩)\h*[0-9]{1,3}\h*堂';
+        $withoutBalance = (string) preg_replace('/'.$statedBalance.'/u', ' ', $question, -1, $balances);
+        preg_match_all('/[a-z0-9_]+/', $withoutBalance, $literal);
+        // A monthly or same-subject scheduling question can mention credits without asking about a transfer.
+        $avoidTransfer = $balances > 0
+            && preg_match('/排不|(?:不能|無法)(?:再)?排/u', $question)
+            && !preg_match('/跨科|轉科|換科|另一科/u', $question)
+            && (str_contains($question, '月結') || preg_match('/(\p{sc=Han}{2})課?'.$statedBalance.'.{0,10}\1/u', $question));
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
         $hits = [];
         foreach ($cards as $card) {
+            if ($avoidTransfer && preg_match('/跨科轉用|給另一科用/u', $card['title'])) {
+                continue;
+            }
             $text = self::searchText($card, 300);
             $has = static fn (string $s): bool => str_contains($text, $s);
             $matches = count(array_filter($terms, $has));
