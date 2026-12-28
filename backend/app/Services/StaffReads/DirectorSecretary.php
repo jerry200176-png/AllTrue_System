@@ -299,22 +299,20 @@ final class DirectorSecretary implements ReadOperation
         }
         $bills = Invoice::query()->whereIn('StudentID', self::childIds($asked))->whereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE])
             ->get(['id', 'StudentID', 'IssueDate', 'ScheduleModeAtIssue', 'created_at']);
-        // The ledger orders receipts by PaidAt, a day staff type in, and returns its first 10 characters. Here it gets the
-        // moment the payment was entered, as a 10-digit timestamp, so a payment earlier the same day is told apart.
         $payments = DB::table('Payment as pay')->leftJoin('payment_reports as report', 'report.id', '=', 'pay.payment_report_id')
             ->whereIn('pay.InvoiceID', $bills->pluck('id'))
-            ->get(['pay.id', 'pay.InvoiceID', 'pay.Amount', 'pay.Method', 'pay.created_at', 'pay.payment_report_id', 'report.payment_id as report_payment_id'])
-            ->each(static function (object $row): void {
-                $row->PaidAt = $row->created_at === null ? '' : (string) Carbon::parse($row->created_at)->getTimestamp();
-            })->groupBy('InvoiceID');
+            ->get(['pay.id', 'pay.InvoiceID', 'pay.Amount', 'pay.Method', 'pay.PaidAt', 'pay.created_at', 'pay.payment_report_id', 'report.payment_id as report_payment_id'])
+            ->groupBy('InvoiceID');
         $today = Carbon::today('Asia/Taipei')->toDateString();
         $last = [];
         foreach ($bills as $bill) {
             $created = (string) $bill->created_at;
             $issued = substr((string) $bill->IssueDate, 0, 10);
             $finalized = $bill->ScheduleModeAtIssue === 'date' && $issued > substr($created, 0, 10) && $issued <= $today ? "{$issued} 00:00:00" : '';
-            $receipt = isset($payments[$bill->id]) ? $resolver->latestStandingReceipt($payments[$bill->id]) : null;
-            $paid = $receipt === null ? '' : Carbon::createFromTimestamp((int) $receipt['paid_at'], 'Asia/Taipei')->toDateTimeString();
+            // The ledger decides which receipts stand, by payment date. When each was entered is asked only after that.
+            $rows = $payments[$bill->id] ?? collect();
+            $standing = array_column($resolver->standingReceipts($rows), 'id');
+            $paid = (string) $rows->whereIn('id', $standing)->max('created_at');
             $at = max($created, $finalized, $paid);
             if ($at !== '' && (!isset($last[$bill->StudentID]) || $last[$bill->StudentID]->lt($at))) {
                 $last[$bill->StudentID] = Carbon::parse($at);

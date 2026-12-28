@@ -655,6 +655,25 @@ class BillingPayableResolver
      */
     public function latestStandingReceipt(Collection $payments): ?array
     {
+        $latest = null;
+        foreach ($this->standingReceipts($payments) as $receipt) {
+            if ($receipt['paid_at'] !== '' && ($latest === null || $receipt['paid_at'] >= $latest['paid_at'])) { // same date: the later-written one
+                $latest = $receipt;
+            }
+        }
+
+        return $latest === null ? null : ['paid_at' => substr($latest['paid_at'], 0, 10), 'amount' => $latest['left']];
+    }
+
+    /**
+     * Every receipt of one invoice with money left after its reversals, oldest payment date first. Same rows and rules
+     * as latestStandingReceipt.
+     *
+     * @param  Collection<int, \stdClass>  $payments
+     * @return list<array{left: int, paid_at: string, id: int, report: int|null}>
+     */
+    public function standingReceipts(Collection $payments): array
+    {
         $payments = $payments->sortBy(fn ($p) => (int) $p->id)->values(); // reversals apply in write order
         $payments = $payments->reject(fn ($p) => Payment::isCreditMovement($p)); // Carry-over/compensation never changes the cash-receipt date.
         $isReversal = fn ($p) => (int) ($p->Amount ?? 0) < 0 || (string) ($p->Method ?? '') === 'void';
@@ -683,14 +702,7 @@ class BillingPayableResolver
         }
         $this->cancelReceipts($receipts, $orphaned, fn () => true);
 
-        $latest = null;
-        foreach ($receipts as $receipt) {
-            if ($receipt['left'] > 0 && $receipt['paid_at'] !== '' && ($latest === null || $receipt['paid_at'] >= $latest['paid_at'])) { // same date: the later-written one
-                $latest = $receipt;
-            }
-        }
-
-        return $latest === null ? null : ['paid_at' => substr($latest['paid_at'], 0, 10), 'amount' => $latest['left']];
+        return array_values(array_filter($receipts, static fn (array $receipt): bool => $receipt['left'] > 0));
     }
 
     /**

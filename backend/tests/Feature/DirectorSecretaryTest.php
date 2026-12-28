@@ -285,6 +285,32 @@ final class DirectorSecretaryTest extends TestCase
         $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
     }
 
+    /** The ledger reverses the oldest payment date first, whatever order the payments were entered in. */
+    #[DataProvider('enteredPayments')]
+    public function test_a_payment_entered_with_another_date_follows_the_ledger(string $before, string $after, int $open): void
+    {
+        $bill = $this->bill($this->course);
+        $enter = fn (int $amount, string $paidAt, string $method = 'cash') => Payment::create(
+            ['InvoiceID' => $bill->id, 'Amount' => $amount, 'PaidAt' => $paidAt, 'Method' => $method, 'Note' => '']);
+        $enter(2000, $before);
+        Carbon::setTestNow(now()->addHours(3));
+        $this->message('這期學費多少', ['sent_at' => now()->subHour()]);
+        $enter(2000, $after);
+        $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
+
+        $enter(-2000, '2027-01-06', 'void');
+        $this->assertSame($open, $this->ask()['asked_not_billed']['total']);
+    }
+
+    /** @return array<string, array{string, string, int}> */
+    public static function enteredPayments(): array
+    {
+        return [
+            'the new entry has the older date and is the one reversed' => ['2027-01-05', '2027-01-02', 1],
+            'the new entry has the newer date and stands' => ['2027-01-02', '2027-01-05', 0],
+        ];
+    }
+
     public function test_an_estimate_answers_the_question_once_it_becomes_a_bill(): void
     {
         $estimate = $this->bill($this->course, Invoice::STATUS_ESTIMATE);
