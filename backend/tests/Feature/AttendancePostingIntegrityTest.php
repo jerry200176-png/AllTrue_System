@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ClassSession, SessionDeductionLedger, StudentClass};
+use App\Models\{ClassSession, PendingSwipe, SessionDeductionLedger, StudentClass};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -100,12 +100,35 @@ final class AttendancePostingIntegrityTest extends TestCase
         $this->assertSame(4, (int) $course->refresh()->RemainingSessions);
     }
 
-    public function test_package_rebuild_preserves_a_converted_late_lesson_until_retro_leave(): void
+    #[TestWith([null])]
+    #[TestWith(['late'])]
+    #[TestWith(['attended'])]
+    public function test_package_rebuild_preserves_a_converted_late_lesson_until_retro_leave(?string $selfStudyStatus): void
     {
         [$package, $members] = $this->groupPlan(4);
         $course = $members[0];
         $course->update(['StartDate' => '2026-12-01']);
+        if ($selfStudyStatus !== null) {
+            $sibling = $members[1];
+            $sibling->update(['StartDate' => '2026-12-01']);
+            $swipe = PendingSwipe::create(['RFID' => 'synthetic', 'StudentID' => $sibling->StudentID,
+                'CampusID' => $this->campus->id, 'SwipeAt' => '2026-12-24 20:00:00', 'Reason' => 'no_course']);
+            $this->http()->postJson("/api/v1/pending-swipes/{$swipe->id}/match", ['StudentClassID' => $sibling->ID])->assertCreated();
+            $study = ClassSession::where('StudentClassID', $sibling->ID)->where('Note', 'manual-match')->sole();
+            if ($selfStudyStatus === 'late') {
+                $this->http()->patchJson("/api/v1/class-sessions/{$study->id}", ['status' => 'late'])->assertOk();
+            }
+            $this->assertSame($selfStudyStatus, $study->refresh()->Status);
+            $this->assertSame(0, SessionDeductionLedger::netCount($sibling->ID));
+            $this->assertSame(4, $package->refresh()->computeRemainingFromLedger());
+            $this->http()->postJson("/api/v1/course-packages/{$package->id}/rebuild-ledger", ['dry_run' => true])
+                ->assertOk()->assertJsonPath('rebuilt_entries', 0);
+        }
         $lesson = $this->lesson($course, '2026-12-24');
+        if ($selfStudyStatus === 'late') {
+            // A lesson retaining this marker still counts once a real conversion debits its own course.
+            $lesson->update(['Note' => 'manual-match']);
+        }
         $sign = $this->studySign((int) $course->StudentID);
         $this->http()->patchJson("/api/v1/attendance/{$sign->id}", ['status' => 'late'])->assertOk();
         $this->convert($sign->id, $course)->assertOk();
@@ -118,6 +141,9 @@ final class AttendancePostingIntegrityTest extends TestCase
             $rebuild($preview)->assertOk()->assertJsonPath('rebuilt_entries', 1)->assertJsonPath('remaining_sessions', 3);
         }
         $this->assertSame(3, $package->refresh()->computeRemainingFromLedger());
+        $this->assertDatabaseHas('package_session_ledger', [
+            'package_id' => $package->id, 'class_session_id' => $lesson->id, 'delta' => -1,
+        ]);
 
         $leave = fn () => $this->http()->postJson('/api/v1/schedules/retro-leave', [
             'student_course_id' => $course->ID, 'class_session_id' => $lesson->id, 'session_date' => '2026-12-24',

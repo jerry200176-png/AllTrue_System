@@ -697,6 +697,20 @@ class PackageDeductionService
                 // the representative class_session_id for the ledger row.
                 $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
                     ->whereIn('Status', ['attended', 'late'])
+                    // A swipe matched without a lesson is self-study. Its attendance alone never proves a charge.
+                    // For these rows use the owning course's net debit, as the package under-debit audit does.
+                    ->where(function ($query) {
+                        $query->whereRaw("TRIM(COALESCE(Note, '')) <> ?", ['manual-match'])
+                            ->orWhereExists(function ($ledger) {
+                                $ledger->selectRaw('1')->from('session_deduction_ledger as d')
+                                    ->whereColumn('d.class_session_id', 'ClassSession.id')
+                                    ->whereColumn('d.student_class_id', 'ClassSession.StudentClassID')
+                                    ->groupBy('d.class_session_id', 'd.student_class_id')
+                                    ->havingRaw("IF(COUNT(d.minutes) = COUNT(*),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0");
+                            });
+                    })
                     ->orderBy('id')
                     ->get(['id', 'StudentClassID', 'SessionDate', 'StartTimeHM']);
 
