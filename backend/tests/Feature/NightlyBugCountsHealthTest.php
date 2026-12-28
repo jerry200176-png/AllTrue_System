@@ -209,6 +209,63 @@ class NightlyBugCountsHealthTest extends TestCase
         $this->assertSame(array_fill(0, 7, null), NightlyBugCounts::closedCourseWeek($at->addHour()));
     }
 
+    private function regressedNight(CarbonImmutable $at, array $reminder = [], ?callable $change = null): void
+    {
+        $rows = [];
+        foreach (SchedulerEvidence::BUG_CONDITION_CODES as $key) {
+            $enforced = in_array($key, SchedulerEvidence::BUG_ENFORCED_CODES, true);
+            $rows[$key] = [
+                'key' => $key, 'count' => 0, 'enforced' => $enforced, 'baseline' => 0,
+                'state' => $enforced ? 'FIXED-OK' : 'OPEN-CLEARED',
+                'detail' => ['student_id' => self::PRIVATE_TEXT],
+            ];
+        }
+        $rows['closed_course_in_reminders'] = $reminder + ['census_error' => 0, 'unevaluated' => 0]
+            + $rows['closed_course_in_reminders'];
+        $rows['package_over_debit'] = ['count' => 1, 'state' => 'REGRESSED'] + $rows['package_over_debit'];
+        if ($change) $change($rows);
+        file_put_contents(SchedulerEvidence::outputPath(self::JOB, $at), json_encode([
+            'as_of' => $at->subSecond()->toIso8601String(), 'regressed' => 1, 'conditions' => array_values($rows),
+        ]));
+        SchedulerEvidence::recordCompletion(self::JOB, 'failed', $at);
+    }
+
+    public function test_a_completed_census_with_an_unrelated_regression_stays_in_the_week(): void
+    {
+        $at = $this->ranAt;
+        $this->regressedNight($at->subDays(3), ['state' => 'INCOMPLETE', 'census_error' => 1]);
+        $this->regressedNight($at->subDays(2), ['state' => 'OPEN', 'count' => 3, 'truncated' => true]);
+        $this->regressedNight($at->subDay());
+        $this->reminderResult($at->subMinutes(5), ['state' => 'OPEN', 'count' => 7]);
+        $this->regressedNight($at, ['state' => 'OPEN', 'count' => 2]);
+        $this->assertSame([
+            null, null, null, ['count' => null, 'complete' => false], ['count' => 3, 'complete' => false],
+            ['count' => 0, 'complete' => true], ['count' => 2, 'complete' => true],
+        ], NightlyBugCounts::closedCourseWeek($at));
+        // The observation does not change the scheduler verdict or revive the previous file.
+        $ledger = SchedulerEvidence::ledgerPath($at);
+        $this->assertStringContainsString('"status":"failed"', file_get_contents($ledger));
+        SchedulerEvidence::recordCompletion(self::JOB, 'failed', $at->addMinute());
+        $this->assertNull(NightlyBugCounts::closedCourseWeek($at->addHour())[6]);
+    }
+
+    public function test_ambiguous_failed_runs_are_not_evidence_for_reminders(): void
+    {
+        $at = $this->ranAt;
+        $this->regressedNight($at->subDays(6), [], static function (&$rows) { unset($rows['paid_flag_vs_invoice']); });
+        $this->regressedNight($at->subDays(5), [], static function (&$rows) { $rows['package_over_debit']['enforced'] = false; });
+        $this->regressedNight($at->subDays(4), [], static function (&$rows) { $rows['package_over_debit']['baseline'] = 1; });
+        $this->regressedNight($at->subDays(3), [], static function (&$rows) { $rows['package_over_debit']['state'] = 'FIXED-OK'; });
+        $this->regressedNight($at->subDays(2), ['detail' => str_repeat('x', SchedulerEvidence::FAILED_BUG_OUTPUT_MAX_BYTES)]);
+        $this->reminderResult($at->subDay(), [], 'failed');
+        $this->regressedNight($at);
+        $ledger = SchedulerEvidence::ledgerPath($at);
+        $entry = json_decode(file_get_contents($ledger), true);
+        $entry['exit_code'] = 0;
+        file_put_contents($ledger, json_encode($entry)."\n");
+        $this->assertSame(array_fill(0, 7, null), NightlyBugCounts::closedCourseWeek($at));
+    }
+
     private function cleanArtifacts(): void
     {
         for ($i = -7; $i <= 1; $i++) {

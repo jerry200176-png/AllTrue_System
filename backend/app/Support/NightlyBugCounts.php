@@ -63,18 +63,44 @@ final class NightlyBugCounts
     /** @return array{count:int|null,complete:bool}|null */
     private static function reminderDay(CarbonImmutable $day, CarbonImmutable $now): ?array
     {
-        $finished = self::completedAt($day, successfulOnly: true);
-        if (!is_string($finished) || $finished > $now->toIso8601String()) {
+        $last = self::lastEntry($day, bounded: true);
+        if (!is_array($last)) return null;
+        $entry = $last['entry'];
+        $finished = $entry['completed_at'] ?? null;
+        $path = SchedulerEvidence::outputPath(self::JOB, $day);
+        $status = $entry['status'] ?? null;
+        $failed = $status === 'failed';
+        if (!self::onDate($finished, $day) || $finished > $now->toIso8601String()
+            || ($entry['output_file'] ?? null) !== basename($path)
+            || !in_array($status, ['succeeded', 'failed'], true)
+            || ($failed ? ($entry['exit_code'] ?? null) !== 1 : ($entry['exit_code'] ?? 0) !== 0)) {
             return null;
         }
-        $output = SchedulerEvidence::validatedBugOutput(SchedulerEvidence::outputPath(self::JOB, $day), self::MAX_BYTES, true);
-        if ($output === null) {
-            return null;
-        }
+
+        // A complete run also exits 1 when an enforced condition regresses.
+        // On failure apply the scheduler's stricter bound and require the full registry.
+        $output = SchedulerEvidence::validatedBugOutput($path,
+            $failed ? SchedulerEvidence::FAILED_BUG_OUTPUT_MAX_BYTES : self::MAX_BYTES, !$failed);
+        if ($output === null) return null;
         $result = json_decode($output, true);
         $stamp = $result['as_of'] ?? null;
-        if (!self::onDate($stamp, $day) || $stamp > $finished) {
+        $previous = $last['previous'];
+        if (!self::onDate($stamp, $day) || $stamp > $finished
+            || ($previous !== null && (!self::onDate($previous, $day) || $stamp <= $previous))
+            || ($result['regressed'] > 0) !== $failed) {
             return null;
+        }
+        if ($failed) {
+            foreach ($result['conditions'] as $check) {
+                $enforced = in_array($check['key'], SchedulerEvidence::BUG_ENFORCED_CODES, true);
+                if (($check['enforced'] ?? null) !== $enforced) return null;
+                // Compare with the baseline stored by that run, not today's settings.
+                $baseline = $check['baseline'] ?? null;
+                if ($baseline !== null && (!is_int($baseline) || $baseline < 0)) return null;
+                $regressed = $enforced && (($baseline !== null && $check['count'] > $baseline)
+                    || ($check['census_error'] ?? 0) > 0);
+                if (($check['state'] === 'REGRESSED') !== $regressed) return null;
+            }
         }
         foreach ($result['conditions'] as $row) {
             if ($row['key'] !== 'closed_course_in_reminders') {
@@ -102,13 +128,26 @@ final class NightlyBugCounts
     }
 
     /** Completion time of the day's last run; null = no run recorded, false = the ledger cannot be trusted. */
-    private static function completedAt(CarbonImmutable $day, bool $successfulOnly = false): string|false|null
+    private static function completedAt(CarbonImmutable $day): string|false|null
+    {
+        $last = self::lastEntry($day, bounded: false);
+        if (!is_array($last)) return $last;
+        $found = $last['entry']['completed_at'] ?? false;
+        try {
+            return is_string($found) && $found !== '' ? CarbonImmutable::parse($found)->toIso8601String() : false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @return array{entry:array,previous:mixed}|false|null */
+    private static function lastEntry(CarbonImmutable $day, bool $bounded): array|false|null
     {
         $path = SchedulerEvidence::ledgerPath($day);
         if (!is_file($path)) {
             return null;
         }
-        if ($successfulOnly) {
+        if ($bounded) {
             $raw = is_link($path) ? false : @file_get_contents($path, false, null, 0, self::MAX_BYTES + 1);
             if ($raw === false || strlen($raw) > self::MAX_BYTES) {
                 return false;
@@ -120,7 +159,7 @@ final class NightlyBugCounts
                 return false;
             }
         }
-        $found = null;
+        $found = $previous = null;
         foreach ($lines as $line) {
             if ($line === '' || $line === "\r") {
                 continue;
@@ -130,22 +169,13 @@ final class NightlyBugCounts
                 return false;
             }
             if (($entry['job_key'] ?? $entry['job'] ?? null) === self::JOB) {
-                $found = $entry['completed_at'] ?? false;
-                if ($successfulOnly && (!self::onDate($found, $day)
-                    || ($entry['status'] ?? null) !== 'succeeded'
-                    || ($entry['output_file'] ?? null) !== basename(SchedulerEvidence::outputPath(self::JOB, $day)))) {
-                    $found = false;
-                }
+                // The dated file is overwritten. A later failure must never reuse the first run's data.
+                if ($found !== null) $previous = $found['completed_at'] ?? false;
+                $found = $entry;
             }
         }
-        if ($found === null) {
-            return null;
-        }
-        try {
-            return is_string($found) && $found !== '' ? CarbonImmutable::parse($found)->toIso8601String() : false;
-        } catch (\Throwable) {
-            return false;
-        }
+
+        return $found === null ? null : ['entry' => $found, 'previous' => $previous];
     }
 
     /**
