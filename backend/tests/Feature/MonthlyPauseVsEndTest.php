@@ -85,6 +85,33 @@ class MonthlyPauseVsEndTest extends TestCase
         $this->assertSame(0, Payment::count());
     }
 
+    public function test_resume_after_weeks_only_restores_lessons_that_can_still_be_taught(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->lifecycle($course, ['action' => 'pause'])->assertOk();
+
+        // Three weeks later: the 21st and 25th have passed, only the 28th is still ahead.
+        Carbon::setTestNow('2026-08-27 12:00:00');
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 1);
+
+        $scheduled = ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->pluck('SessionDate')->map(fn ($d) => substr((string) $d, 0, 10))->all();
+        $this->assertSame(['2026-08-28'], $scheduled, 'no overdue unmarked lesson is created by resuming');
+    }
+
+    public function test_resume_the_same_day_skips_a_lesson_that_already_ended_unstarted(): void
+    {
+        $course = $this->monthlyCourse();
+        Carbon::setTestNow('2026-08-21 07:00:00');
+        $early = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-21', 'StartTime' => '08:00', 'EndTime' => '09:00', 'Status' => 'scheduled']);
+        $this->lifecycle($course, ['action' => 'pause'])->assertOk();
+
+        Carbon::setTestNow('2026-08-21 13:00:00');
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+
+        $this->assertSame('cancelled', ClassSession::find($early->id)->Status, 'ended before anyone could teach it, never started: not an unmarked lesson');
+        $this->assertSame(1, ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-08-21')->where('Status', 'scheduled')->where('StartTime', '23:00')->count(), 'a later lesson the same day is restored');
+    }
+
     public function test_paused_month_is_not_collected_before_month_end_and_owes_held_lessons_after(): void
     {
         $course = $this->monthlyCourse();
