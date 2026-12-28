@@ -6,11 +6,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Support\WithRepairSwitch;
 use Tests\TestCase;
 
 class RepairLeaveCascadeSlotTimesTest extends TestCase
 {
     use RefreshDatabase;
+    use WithRepairSwitch;
 
     private const STUDENT_ID = 77621;
     private const TEACHER_ID = 77622;
@@ -61,14 +63,12 @@ class RepairLeaveCascadeSlotTimesTest extends TestCase
         $this->assertStringContainsString("cs={$csId}", $out);
         $this->assertStringContainsString('17:00-19:00 -> 10:00-12:00', $out);
 
-        putenv('ALLOW_PROD_REPAIR=1');
-        $_ENV['ALLOW_PROD_REPAIR'] = '1';
-        $exit = Artisan::call('repair:leave-cascade-slot-times', [
+        $exit = $this->withRepairSwitch(true, fn () => Artisan::call('repair:leave-cascade-slot-times', [
             '--course-id' => $courseId,
             '--execute' => true,
             '--force' => true,
             '--session-ids' => (string) $csId,
-        ]);
+        ]));
         $this->assertSame(0, $exit);
 
         $row = DB::table('ClassSession')->where('id', $csId)->first();
@@ -136,12 +136,10 @@ class RepairLeaveCascadeSlotTimesTest extends TestCase
 
     public function test_execute_without_session_ids_is_rejected(): void
     {
-        putenv('ALLOW_PROD_REPAIR=1');
-        $_ENV['ALLOW_PROD_REPAIR'] = '1';
-        $exit = Artisan::call('repair:leave-cascade-slot-times', [
+        $exit = $this->withRepairSwitch(true, fn () => Artisan::call('repair:leave-cascade-slot-times', [
             '--execute' => true,
             '--force' => true,
-        ]);
+        ]));
         $this->assertSame(1, $exit);
         $this->assertStringContainsString('--session-ids', Artisan::output());
     }
@@ -219,9 +217,7 @@ class RepairLeaveCascadeSlotTimesTest extends TestCase
             'expected_after_state' => [(string) $csId => '10:00-12:00'],
             'pre_exec_gates' => ['errors' => []],
         ], JSON_UNESCAPED_UNICODE));
-        putenv('ALLOW_PROD_REPAIR=1');
-        $_ENV['ALLOW_PROD_REPAIR'] = '1';
-        $exit = Artisan::call('repair:leave-cascade-slot-times', [
+        $exit = $this->withRepairSwitch(true, fn () => Artisan::call('repair:leave-cascade-slot-times', [
             '--course-id' => $courseId,
             '--execute' => true,
             '--force' => true,
@@ -229,7 +225,7 @@ class RepairLeaveCascadeSlotTimesTest extends TestCase
             '--bundle' => $bundlePath,
             '--verify-exit-gate' => true,
             '--actor' => 'rehearsal',
-        ]);
+        ]));
         $out = Artisan::output();
         $this->assertSame(0, $exit, $out);
         $this->assertStringContainsString('REPAIR_RESULT_JSON', $out);

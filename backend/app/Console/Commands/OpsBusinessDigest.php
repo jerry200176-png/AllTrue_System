@@ -42,7 +42,7 @@ class OpsBusinessDigest extends Command
             ['awaiting_confirmation_bills', $m['revenue']['awaiting_confirmation_bills'], 'reported paid, waiting for the director to confirm'],
             ['retention_risk_students', $m['retention']['no_upcoming_students'], 'active students with NO session in next 14 days'],
             ['  ├ dormant_prepaid_students', $m['retention']['dormant_prepaid_students'], 'of those: hold paid balance, not scheduled (#1152)'],
-            ['  ├ dormant_recoverable_ntd', $m['retention']['dormant_prepaid_recoverable_ntd'], 'est NT$ recoverable if re-scheduled/retained'],
+            ['  ├ dormant_recoverable_ntd', $m['retention']['dormant_prepaid_recoverable_ntd'] ?? 'unknown', 'est NT$ recoverable if re-scheduled/retained'],
             ['  └ reenroll_candidates', $m['retention']['reenroll_candidates'], 'of those: balance exhausted → re-enrollment (#1149)'],
             ['dq_attended_no_LR', $m['data_quality']['attended_without_lr'], 'attended sessions with no learning record (target 0)'],
             ['dq_cross_sc_dup', $m['data_quality']['cross_sc_duplicate'], 'same-student cross-contract duplicate slots (#1130)'],

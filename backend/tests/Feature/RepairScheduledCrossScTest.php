@@ -32,16 +32,12 @@ class RepairScheduledCrossScTest extends TestCase
     {
         [$keepId, $dropId, $ghostSc] = $this->seedCrossScScheduled();
 
-        putenv('ALLOW_PROD_REPAIR=1');
-        try {
-            $this->assertSame(0, Artisan::call('repair:duplicate-sessions', [
-                '--case' => 'scheduled-cross-sc',
-                '--execute' => true,
-                '--force' => true,
-            ]));
-        } finally {
-            putenv('ALLOW_PROD_REPAIR');
-        }
+        // The test application does not require a process-wide repair switch.
+        $this->assertSame(0, Artisan::call('repair:duplicate-sessions', [
+            '--case' => 'scheduled-cross-sc',
+            '--execute' => true,
+            '--force' => true,
+        ]));
 
         $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $keepId)->value('Status'));
         $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $dropId)->value('Status'));

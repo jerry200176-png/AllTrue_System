@@ -1651,6 +1651,7 @@ import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
 } from '../lib/authoritativeMutationRoutes.js';
+import { useExistingLessonReview } from '../composables/useExistingLessonReview';
 import { useLessonChange } from '../composables/calendar/useLessonChange';
 import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo } from '../lib/substituteApi.js';
 import { trialTargetPayload } from '../lib/trialTarget.js';
@@ -4055,22 +4056,35 @@ async function submitManualSession() {
   const course = manualSessionCourse.value;
   const form = manualSessionForm.value;
   const courseId = courseIdForAction(course);
-  if (!courseId || !manualSessionCheck.value?.can_add) return;
+  const check = manualSessionCheck.value;
+  if (!courseId || !check?.can_add || manualSessionChecking.value || manualSessionSubmitting.value) return;
+  // Send only what was on screen at the click: a later preview must not replace the lesson the director agreed to give up.
+  const body = JSON.stringify({
+    session_date: form.session_date,
+    start_time: form.start_time,
+    expected_gives_up: Array.isArray(check.gives_up_slots) ? check.gives_up_slots : [],
+  });
+  const version = manualSessionCheckVersion;
+  const branchId = props.branchId;
+  const sameVisit = () => showManualSessionModal.value && version === manualSessionCheckVersion
+    && manualSessionCourse.value === course && props.branchId === branchId;
   manualSessionSubmitting.value = true;
   try {
     const token = await getAccessToken();
     if (!token) throw new Error('請先登入');
+    if (!sameVisit()) throw new Error('排課視窗已關閉或換了內容，這一堂沒有建立');
     const res = await authedFetch(`/api/v1/student-classes/${courseId}/manual-sessions`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+      body,
     }, token);
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (!sameVisit()) throw new Error(json?.message || '這一堂沒有建立');
       manualSessionCheck.value = json;
       return;
     }
-    closeManualSessionModal();
+    if (sameVisit()) closeManualSessionModal();
     alert(json.created === false ? '這一堂已存在，未重複建立。' : '下一堂已建立，已加入課表。');
     await loadCourses();
   } catch (e) {
@@ -5207,6 +5221,7 @@ const {
   chipActionDialog, closeChipActionDialog, confirmChipActionDialog,
 } = useSessionEditFlow({
   unifiedLessonChange: FEATURE_SUBSTITUTE_V2,
+  reviewExisting: (...args) => reviewExisting(...args),
   supabase,
   branchId: computed(() => props.branchId),
   dayOfWeekFromDate,
@@ -5286,9 +5301,16 @@ const openSubstituteV2FromEdit = () => {
   showSubstituteV2Modal.value = true;
 };
 
+const reviewExisting = useExistingLessonReview(() => [
+  props.branchId, props.userRole, showSessionEditModal.value, sessionEditMode.value, sessionEditForm.value,
+  sessionEditForm.value?.session_id, sessionEditForm.value?.student_id, sessionEditForm.value?.substitute_teacher_id,
+  showSubstituteV2Modal.value, substituteV2Context.value, substituteV2SessionId.value,
+], (nav) => emit('navigate', nav));
+
 const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
   const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
   const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
+  const review = reviewExisting((ticket?.context ?? substituteV2Context.value).student_id, sessionId);
   try {
     const token = await getAccessToken();
     if (ticket && !ticket.owns()) return;
@@ -5318,6 +5340,7 @@ const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
     const json = await res.json().catch(() => ({}));
     if (ticket && !ticket.owns()) return;
     if (!res.ok) {
+      if (await review(res.status, json, () => { if (ticket) ticket.complete(); else showSubstituteV2Modal.value = false; })) return;
       if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
       const msg = json.message || res.statusText || '代課設定失敗';
       substituteV2PickerRef.value?.setError?.(msg);

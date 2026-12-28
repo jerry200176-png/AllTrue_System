@@ -2782,7 +2782,12 @@ class ClassSessionController extends Controller
                     return LearningRecordMutableOwnership::lockedResponse();
                 }
                 if (isset($moved['error'])) {
-                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']], 422);
+                    $response = ['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']];
+                    if (isset($moved['existing_lesson'])) {
+                        $response['existing_lesson'] = $moved['existing_lesson'];
+                    }
+
+                    return response()->json($response, 422);
                 }
 
                 return response()->json([

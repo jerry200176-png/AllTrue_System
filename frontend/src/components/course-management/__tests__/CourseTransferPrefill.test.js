@@ -142,7 +142,7 @@ describe('CourseTransferModal prefill', () => {
 });
 
 describe('CourseSaveErrorAlert (one next step per refusal)', () => {
-  const canOpen = (a) => ['course_transfer', 'billing_correction'].includes(a);
+  const canOpen = (a) => ['course_transfer', 'contract_adjustment'].includes(a);
 
   it('does not recreate an action explicitly withheld by the server', () => {
     const refusal = { code: 'subject_change_requires_transfer', message: '請先處理課程狀態' };
@@ -169,8 +169,8 @@ describe('CourseSaveErrorAlert (one next step per refusal)', () => {
   });
 
   it('keeps the existing next step when no transfer applies', () => {
-    const wrapper = mount(CourseSaveErrorAlert, { props: { error: { message: 'x', nextStep: 'billing_correction' }, canOpen } });
-    expect(wrapper.find('[data-testid="save-error-action"]').text()).toBe('更正未付款堂數');
+    const wrapper = mount(CourseSaveErrorAlert, { props: { error: { message: 'x', nextStep: 'contract_adjustment' }, canOpen } });
+    expect(wrapper.find('[data-testid="save-error-action"]').text()).toBe('合約／堂次調整');
     expect(wrapper.find('[data-testid="save-error-not-carried"]').exists()).toBe(false);
   });
 });
