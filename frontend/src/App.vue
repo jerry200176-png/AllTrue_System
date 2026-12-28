@@ -2658,6 +2658,12 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
     const contextKey = `${s.user.id}:${r}`;
     await directorBranchAuthorization.load(contextKey, () => loadBranchesForDirector(s.access_token), (list) => {
         if (!sessionCurrent()) return;
+        // A shortcut can be waiting for the director's first authorized campus.
+        // The synchronous branch watcher still clears every student and course.
+        const roster = MOVED_PAGES['tuition-report'];
+        const openingRoster = directorBranchStatus.value === 'loading' && roster
+            && active.value === roster.page && tuitionInitialTab.value === roster.tab
+            && tuitionInitialStudentId.value == null && tuitionInitialCourseId.value == null;
         branches.value = list;
         const savedBranch = refresh && currentBranch.value != null
             ? String(currentBranch.value) : localStorage.getItem('app_branch');
@@ -2670,6 +2676,7 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
         } else {
             currentBranch.value = list[0].id;
         }
+        if (openingRoster) tuitionInitialTab.value = roster.tab;
     }, { refresh, credential: () => sessionCurrent(s) ? s.access_token : null });
 }
 

@@ -903,36 +903,45 @@ it('accepts the empty course list without a second noncanonical read after savin
 const tuition = () => app.getComponent(TuitionCollectionPage).vm.$.setupState;
 const showTuition = () => openPage('tuition-collect', TuitionCollectionPage);
 
-it.each(['bookmark', 'menu'])('opens the monthly roster after a teacher → director switch via %s', async entry => {
-  user.role = 'teacher';
-  user.capabilities = ['director', 'teacher'];
-  writeActingAs('teacher');
-  localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'offline-fixture', user }));
-  const original = fetchMock.getMockImplementation();
-  fetchMock.mockImplementation((url, init) => {
-    if (!String(url).endsWith('/me')) return original(url, init);
-    const mode = new Headers(init.headers).get('X-Acting-As');
-    return Promise.resolve(Response.json({ ...user, role: mode, acting_as: mode }));
-  });
+it.each([['bookmark', 9], ['menu', 9], ['bookmark', 15], ['menu', 15]])(
+  'opens the monthly roster after a teacher → director switch via %s on campus %i', async (entry, campus) => {
+    const disjoint = campus !== 9;
+    user.role = 'teacher';
+    if (disjoint) user.campuses = [9];
+    user.capabilities = ['director', 'teacher'];
+    writeActingAs('teacher');
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'offline-fixture', user }));
+    const original = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, init) => {
+      if (disjoint && String(url).endsWith('/campuses')) return Promise.resolve(Response.json([campuses[1]]));
+      if (!String(url).endsWith('/me')) return original(url, init);
+      const mode = new Headers(init.headers).get('X-Acting-As');
+      const allowed = disjoint ? [mode === 'teacher' ? 9 : 15] : user.campuses;
+      return Promise.resolve(Response.json({ ...user, campuses: allowed, role: mode, acting_as: mode }));
+    });
 
-  if (entry === 'bookmark') {
-    await openPage('tuition-report', TuitionCollectionPage);
-  } else {
-    await openPage('calendar', SmartCalendar);
-    expect(state().role).toBe('teacher');
-    state().tuitionInitialStudentId = 99;
-    state().tuitionInitialCourseId = 4242;
-    state().setActivePage('tuition-report');
-    await vi.waitFor(() => expect(app.findComponent(TuitionCollectionPage).exists()).toBe(true));
-    await flushPromises();
-  }
+    if (entry === 'bookmark') {
+      await openPage('tuition-report', TuitionCollectionPage);
+    } else {
+      await openPage('calendar', SmartCalendar);
+      expect(state().role).toBe('teacher');
+      expect(state().currentBranch).toBe(9);
+      state().tuitionInitialStudentId = 99;
+      state().tuitionInitialCourseId = 4242;
+      state().setActivePage('tuition-report');
+      await vi.waitFor(() => expect(app.findComponent(TuitionCollectionPage).exists()).toBe(true));
+      await flushPromises();
+    }
 
-  expect([readActingAs(), state().role, state().active]).toEqual(['director', 'director', 'tuition-collect']);
-  expect(new URLSearchParams(location.search).get('app_page')).toBe('tuition-collect');
-  expect(tuition().activeAccountingTab).toBe('roster');
-  expect([state().tuitionInitialStudentId, state().tuitionInitialCourseId]).toEqual([null, null]);
-  expect(state().tuitionInitialTab).toBe('');
-});
+    expect([readActingAs(), state().role, state().active]).toEqual(['director', 'director', 'tuition-collect']);
+    expect(new URLSearchParams(location.search).get('app_page')).toBe('tuition-collect');
+    expect(state().currentBranch).toBe(campus);
+    expect(app.getComponent(TuitionCollectionPage).props('branchId')).toBe(campus);
+    expect(tuition().activeAccountingTab).toBe('roster');
+    expect([state().tuitionInitialStudentId, state().tuitionInitialCourseId]).toEqual([null, null]);
+    expect(state().tuitionInitialTab).toBe('');
+  },
+);
 
 it.each([false, true])('drops the old tuition drawer and report ids on A → B → A (cached=%s)', async away => {
   await showTuition();
