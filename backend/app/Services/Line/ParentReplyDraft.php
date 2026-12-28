@@ -90,7 +90,7 @@ final class ParentReplyDraft
             return $human('家長對費用或堂數有疑問，或說已經繳了，請您親自回覆', $allowed);
         }
 
-        $students = $this->meant(Student::query()->whereIn('id', $allowed)->orderBy('id')->get(['id', 'name'])->toBase(), $body);
+        $students = self::meant(Student::query()->whereIn('id', $allowed)->orderBy('id')->get(['id', 'name'])->toBase(), $body);
         $ids = $students->pluck('id')->all();
         [$text, $reason] = match ($intent) {
             ParentIntent::INTENT_SCHEDULE => $this->schedule($students, $message),
@@ -111,7 +111,7 @@ final class ParentReplyDraft
      * @param Collection<int, Student> $students
      * @return Collection<int, Student>
      */
-    private function meant(Collection $students, string $body): Collection
+    public static function meant(Collection $students, string $body): Collection
     {
         $named = $students->filter(function (Student $student) use ($body): bool {
             $name = self::name($student);
