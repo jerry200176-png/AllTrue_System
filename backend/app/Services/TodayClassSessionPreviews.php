@@ -78,6 +78,7 @@ final class TodayClassSessionPreviews
                 'OriginalSessionDate', 'OriginalStartTimeHM'])
             ->groupBy('StudentClassID') : collect();
         LessonNotHeld::flag($history->toBase()->collapse());
+        \App\Services\Scheduling\FixedWeekdayHistory::load($counted);
         $pending = TeacherClassCalendar::pendingCountReservations($weekly);
         $room = ContractScheduleQuota::roomForNewLessons($counted->only($weekly), $history->toBase()->only($weekly)->collapse());
         $plans = $checks = [];

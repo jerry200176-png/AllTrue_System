@@ -91,6 +91,9 @@ class StudentClass extends Model
     protected $primaryKey = 'ID';
     public $timestamps = false;
 
+    /** @var array<string, array<int, list<array{start:string,end:string}>>>|null Read-only projection context. */
+    public ?array $fixedWeekdayHistory = null;
+
     protected $hidden = ['pricing_snapshot'];
 
     private bool $allowPricingSnapshotInitialization = false;

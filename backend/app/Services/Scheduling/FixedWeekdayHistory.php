@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Services\Scheduling;
+
+use App\Models\StudentClass;
+use App\Services\ManualSessionBookingService;
+use Carbon\Carbon;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/** Each cutoff is exclusive: dates before it use the previously saved weekdays. */
+final class FixedWeekdayHistory
+{
+    public const TABLE = 'student_class_fixed_slot_history';
+
+    /** @param Collection<int, StudentClass> $courses Courses already authorized by the caller. */
+    public static function load(Collection $courses, array &$byCourse = []): void
+    {
+        $ids = array_diff($courses->pluck('ID')->all(), array_keys($byCourse));
+        if ($ids && Schema::hasTable(self::TABLE)) {
+            $periods = DB::table(self::TABLE)->whereIn('student_class_id', $ids)->pluck('periods', 'student_class_id');
+            foreach ($ids as $id) {
+                $byCourse[$id] = isset($periods[$id]) ? json_decode($periods[$id], true, 512, JSON_THROW_ON_ERROR) : [];
+            }
+        }
+        foreach ($courses as $course) {
+            $course->fixedWeekdayHistory = $byCourse[$course->ID] ?? [];
+        }
+    }
+
+    /** Count extensions with no real rows may backfill a newly enrolled course, but not an edited existing one. */
+    public static function hasEdits(StudentClass $course): bool
+    {
+        if ($course->fixedWeekdayHistory === null) {
+            self::load(collect([$course]));
+        }
+        return !empty($course->fixedWeekdayHistory);
+    }
+
+    /** Called under the course row lock; returns true for an edit or retry that must retain past lessons. */
+    public static function recordEdit(StudentClass $before, StudentClass $after, string $today, \Closure $priorPackageDays): bool
+    {
+        $start = ContractSessionSchedule::normalizeDateString($before->StartDate);
+        if (!$start || $start >= $today || $start !== ContractSessionSchedule::normalizeDateString($after->StartDate)
+            || $after->scheduling_policy === ManualSessionBookingService::POLICY) {
+            return false;
+        }
+        $old = self::weekdaySlots($before);
+        $new = self::weekdaySlots($after);
+        if (!Schema::hasTable(self::TABLE)) {
+            if ($old !== $new) {
+                throw new HttpResponseException(response()->json(['message' => '固定時段設定暫時無法儲存，請稍後再試。'], 503));
+            }
+            return false;
+        }
+        $query = DB::table(self::TABLE)->where('student_class_id', $before->ID);
+        $stored = $query->value('periods');
+        if ($old === $new) {
+            return $stored !== null;
+        }
+        if ($old === [] && $stored === null && $before->isPartOfPackage() && $before->ScheduleMode === 'count'
+            && $before->scheduling_policy !== ManualSessionBookingService::POLICY) {
+            $reader = app(\App\Services\SessionProjectionReadService::class);
+            foreach ($priorPackageDays() as $day) {
+                $old[$day] = [$reader->defaultSlotTimes($before)];
+            }
+        }
+        $history = $stored === null ? [] : json_decode($stored, true, 512, JSON_THROW_ON_ERROR);
+        $history[$today] ??= $old;
+        if ($history[$today] == $new) {
+            unset($history[$today]);
+        }
+        $after->fixedWeekdayHistory = $history;
+        if ($history === []) {
+            $query->delete();
+        } else {
+            DB::table(self::TABLE)->updateOrInsert(['student_class_id' => $before->ID],
+                ['periods' => json_encode($history, JSON_THROW_ON_ERROR)]);
+        }
+        return true;
+    }
+
+    /** @return array<int, list<array{start:string,end:string}>> Preserve slot order, including two lessons on one weekday. */
+    private static function weekdaySlots(StudentClass $course): array
+    {
+        $days = [];
+        foreach (['', '1', '2', '3', '4', '5', '6'] as $suffix) {
+            $day = (int) $course->getAttribute('week' . $suffix);
+            $start = substr(trim((string) $course->getAttribute('time' . $suffix)), 0, 5);
+            if ($day < 1 || $day > 7 || $start === '') {
+                continue;
+            }
+            $minutes = (int) ($course->getAttribute($suffix === '' ? 'SessionDuration' : 'duration' . $suffix) ?? $course->SessionDuration);
+            $days[$day][] = ['start' => $start, 'end' => Carbon::parse($start)->addMinutes($minutes > 0 ? $minutes : 120)->format('H:i')];
+        }
+        ksort($days);
+        return $days;
+    }
+
+    /** @return array<int, list<array{start:string,end:string}>>|null NULL means use the current schedule. */
+    public static function beforeCutoff(array $history, string $date): ?array
+    {
+        $next = null;
+        foreach ($history as $cutoff => $slots) {
+            if ($date < $cutoff && ($next === null || $cutoff < $next)) {
+                $next = $cutoff;
+            }
+        }
+        return $next !== null ? $history[$next] : null;
+    }
+}

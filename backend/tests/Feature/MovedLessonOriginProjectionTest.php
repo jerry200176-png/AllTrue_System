@@ -10,7 +10,10 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\FixedWeekdayHistory;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 /**
@@ -36,7 +39,7 @@ class MovedLessonOriginProjectionTest extends TestCase
         ]);
         UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
         $token = bin2hex(random_bytes(16));
-        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addWeeks(2)]);
         $this->headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
     }
 
@@ -76,7 +79,7 @@ class MovedLessonOriginProjectionTest extends TestCase
     {
         $json = $this->withHeaders($this->headers)->postJson('/api/v1/student-classes/session-dates', [
             'branch_id' => 1, 'range_start' => $from, 'range_end' => self::TO,
-            'courses' => [['id' => $course->ID, 'first_class_date' => '2026-04-06', 'sessions_purchased' => (int) $course->SessionCount, 'days_of_week' => array_values(array_filter([(int) $course->week, (int) $course->week1]))]],
+            'courses' => [['id' => $course->ID, 'first_class_date' => substr((string) $course->StartDate, 0, 10), 'sessions_purchased' => (int) $course->SessionCount, 'days_of_week' => array_values(array_filter([(int) $course->week, (int) $course->week1]))]],
         ])->assertOk()->json("{$course->ID}.{$kind}");
 
         return array_column($json ?? [], 'session_date');
@@ -100,6 +103,310 @@ class MovedLessonOriginProjectionTest extends TestCase
 
         return collect($courses->firstWhere('course_id', (int) $course->ID)['lessons'] ?? [])
             ->where('status', 'projected')->pluck('date')->values()->all();
+    }
+
+    private function history(StudentClass $course): array
+    {
+        FixedWeekdayHistory::load(collect([$course]));
+        return $course->fixedWeekdayHistory;
+    }
+
+    /** Course settings sends the unchanged first date; the time-only editor omits it. */
+    private function editWeekdays(StudentClass $course, array $days, bool $withStart = true): void
+    {
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'days_of_week' => $days, 'start_time' => '10:00', 'end_time' => '12:00',
+            'day_time_slots' => array_map(fn ($day) => ['day' => $day, 'start_time' => '10:00', 'duration_minutes' => 120], $days),
+            'force_rebuild_if_mismatch' => true,
+        ] + ($withStart ? ['first_class_date' => substr((string) $course->StartDate, 0, 10)] : []))->assertOk()->assertJsonMissingPath('fixed_weekday_history');
+        $course->refresh();
+    }
+
+    /** #6802 / in-app #698: the new Wednesday must not displace earlier, genuinely unmarked Mondays. */
+    #[TestWith(['date'])]
+    #[TestWith(['count'])]
+    public function test_added_weekday_starts_on_the_edit_date_in_both_contract_modes(string $mode): void
+    {
+        $course = $this->course($mode, ['RemainingSessions' => 3]);
+        $held = $this->lesson($course, '2026-04-06', '2026-04-06');
+        $this->editWeekdays($course, [1, 3]);
+        $this->editWeekdays($course, [1, 3]);
+        $this->assertSame('attended', $held->fresh()->Status);
+        $this->assertSame(3, (int) $course->RemainingSessions);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['student_class_id' => $course->ID]);
+        $expected = $mode === 'count' ? ['2026-04-13', '2026-04-20', '2026-04-22'] : ['2026-04-13', '2026-04-20'];
+        $this->assertSame($expected, $this->posted($course));
+        $this->assertSame($expected, $this->listed($course));
+        $this->assertSame($expected, $this->rosterPlanned($course));
+        if ($mode === 'date') {
+            $this->assertSame($expected, $this->indexed($course));
+            $this->assertSame(['2026-04-06', '2026-04-22', '2026-04-27', '2026-04-29'], $this->listed($course, 'materialized'));
+        }
+    }
+
+    /** Both forms previously rebuilt the entire period when an unmarked course lacked its first lesson. */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_added_weekday_preserves_unmarked_and_cancelled_rows_with_no_protected_history(bool $withStart): void
+    {
+        $course = $this->course('date');
+        $old = $this->lesson($course, '2026-04-13', '2026-04-13', 'scheduled');
+        $cancelled = $this->lesson($course, '2026-04-29', '2026-04-29', 'cancelled');
+        $this->editWeekdays($course, [1, 3], $withStart);
+        $this->assertSame(['2026-04-13', '2026-04-22', '2026-04-27'], $this->listed($course, 'materialized'));
+        $this->assertSame('scheduled', $old->fresh()->Status);
+        $this->assertSame('cancelled', $cancelled->fresh()->Status);
+        $this->assertSame(['2026-04-06', '2026-04-20'], $this->posted($course));
+        $this->assertDatabaseMissing('LearningRecord', ['StudentClassID' => $course->ID]);
+        $this->assertSame('2026-04-06', substr((string) $course->StartDate, 0, 10));
+        $this->assertSame(self::TO, substr((string) $course->EndDate, 0, 10));
+    }
+
+    public function test_same_day_reversal_and_later_weekday_changes_preserve_the_effective_periods(): void
+    {
+        $course = $this->course('count', ['SessionCount' => 12, 'RemainingSessions' => 12]);
+        $this->editWeekdays($course, [1, 3]);
+        $this->editWeekdays($course, [1]);
+        $this->assertSame([], $this->history($course));
+        $this->editWeekdays($course, [1, 3]);
+        $this->travelTo('2026-04-28 08:00:00');
+        $this->editWeekdays($course, [1, 5]);
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-22', '2026-04-27'], $this->posted($course));
+        $this->editWeekdays($course, [1, 3]);
+        $this->assertSame(['2026-04-22'], array_keys($this->history($course)));
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-22', '2026-04-27', '2026-04-29'], $this->posted($course));
+        $this->assertSame(12, (int) $course->RemainingSessions);
+    }
+
+    public function test_adding_a_weekday_keeps_a_previously_moved_second_slot_and_its_first_slot(): void
+    {
+        $course = $this->course('date', ['week1' => 1, 'time1' => '15:00:00']);
+        $this->lesson($course, '2026-04-15', '2026-04-13', 'attended', '15:00');
+        $this->editWeekdays($course, [1, 3]);
+        $this->assertContains('2026-04-13', $this->posted($course));
+        $this->lesson($course, '2026-04-16', '2026-04-13');
+        $this->assertNotContains('2026-04-13', $this->posted($course));
+    }
+
+    public function test_another_time_on_an_existing_weekday_keeps_its_unmarked_dates(): void
+    {
+        $course = $this->course('date');
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'first_class_date' => '2026-04-06', 'force_rebuild_if_mismatch' => true,
+            'day_time_slots' => [
+                ['day' => 1, 'start_time' => '10:00', 'duration_minutes' => 120],
+                ['day' => 1, 'start_time' => '15:00', 'duration_minutes' => 60],
+            ],
+        ])->assertOk();
+        $this->assertEquals(['2026-04-22' => [1 => [['start' => '10:00', 'end' => '12:00']]]], $this->history($course));
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20'], $this->posted($course->fresh()));
+        $this->assertSame(['10:00:00', '15:00:00'], ClassSession::where('StudentClassID', $course->ID)
+            ->whereDate('SessionDate', '2026-04-27')->orderBy('StartTime')->pluck('StartTime')->all());
+    }
+
+    public function test_a_weekday_edit_cannot_write_a_course_on_another_campus(): void
+    {
+        $course = $this->course('count');
+        $course->student->update(['CampusID' => 2]);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'days_of_week' => [1, 3], 'start_time' => '10:00', 'first_class_date' => '2026-04-06',
+        ])->assertForbidden();
+        $this->assertNull($course->fresh()->week1);
+        $this->assertSame([], $this->history($course));
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID]);
+    }
+
+    public function test_added_weekday_projects_only_inside_the_monthly_contract(): void
+    {
+        $course = $this->course('date', ['EndDate' => '2026-04-21']);
+        $this->editWeekdays($course, [1, 3]);
+        $this->assertSame([], $this->posted($course, 'projected', '2026-04-22'));
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID]);
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20'], $this->posted($course));
+    }
+
+    /** #512: replacing a capped monthly rebuild must not turn it into an unlimited monthly top-up. */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_preserving_elapsed_dates_keeps_the_monthly_rebuild_limit(bool $withStart): void
+    {
+        $course = $this->course('date', ['SessionCount' => 2]);
+        $old = $this->lesson($course, '2026-04-13', null, 'scheduled');
+        $this->lesson($course, '2026-04-20', null, 'cancelled');
+        $this->editWeekdays($course, [1, 3], $withStart);
+        $this->editWeekdays($course, [1, 3], $withStart);
+        $this->assertSame('scheduled', $old->fresh()->Status);
+        $this->assertSame(['2026-04-13', '2026-04-22'], $this->listed($course, 'materialized'));
+        $this->assertSame(2, (int) $course->SessionCount);
+    }
+
+    /** A running course that never had a weekly slot also has a real, empty historical pattern. */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_existing_empty_course_gets_its_first_weekday_from_today(bool $withStart): void
+    {
+        $course = $this->course('date', ['StartDate' => '2026-04-01', 'week' => null, 'time' => null]);
+        $old = $this->lesson($course, '2026-04-13', null, 'scheduled');
+        $this->editWeekdays($course, [3], $withStart);
+        $this->assertSame('scheduled', $old->fresh()->Status);
+        $this->assertSame([], $this->posted($course));
+        $this->assertSame(['2026-04-13', '2026-04-22', '2026-04-29'], $this->listed($course, 'materialized'));
+    }
+
+    public function test_clear_then_set_a_weekday_preserves_the_gap(): void
+    {
+        $course = $this->course('count', ['SessionCount' => 12]);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'StudentID' => $course->StudentID, 'week' => null, 'time' => null,
+        ])->assertOk();
+        $course->refresh();
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20'], $this->posted($course));
+        $this->travelTo('2026-04-28 09:00:00');
+        $this->editWeekdays($course, [3]);
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-29'], $this->posted($course));
+        $this->assertSame($this->posted($course), $this->listed($course));
+    }
+
+    public function test_setting_a_weekday_on_a_manual_course_preserves_its_booked_lessons_only(): void
+    {
+        $course = $this->course('count', ['week' => null, 'time' => null, 'scheduling_policy' => 'manual_occurrence']);
+        $lesson = $this->lesson($course, '2026-04-13', null, 'scheduled');
+        $this->editWeekdays($course, [3], false);
+        $this->assertSame([], $this->history($course));
+        $this->assertSame(['2026-04-13'], $this->listed($course, 'materialized'));
+        $this->assertSame([], $this->posted($course));
+        $this->assertSame('scheduled', $lesson->fresh()->Status);
+    }
+
+    public function test_removing_the_first_of_two_monday_times_preserves_the_past_morning(): void
+    {
+        $course = $this->course('date', ['week1' => 1, 'time1' => '15:00:00', 'duration1' => 60]);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'first_class_date' => '2026-04-06', 'force_rebuild_if_mismatch' => true,
+            'day_time_slots' => [['day' => 1, 'start_time' => '15:00', 'duration_minutes' => 60]],
+        ])->assertOk();
+        $slots = $this->withHeaders($this->headers)->getJson('/api/v1/student-classes/session-dates?branch_id=1&range_start=2026-04-01&range_end=2026-04-30')
+            ->assertOk()->json("{$course->ID}.projected");
+        $old = collect($slots)->firstWhere('session_date', '2026-04-13');
+        $this->assertSame('10:00', $old['start_time']);
+        $this->assertSame('12:00', $old['end_time']);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-27', 'StartTime' => '15:00:00']);
+    }
+
+    public function test_history_reads_batch_only_authorized_courses_and_stay_private_after_rollback(): void
+    {
+        $first = $this->course('date');
+        $this->editWeekdays($first, [1, 3]);
+        $second = $this->course('date');
+        $other = $this->course('date');
+        $other->student->update(['CampusID' => 2]);
+        $this->assertNotEmpty($this->history($first));
+        $this->assertArrayNotHasKey('fixedWeekdayHistory', $first->toArray());
+        $this->assertArrayNotHasKey('periods', (array) DB::table('StudentClass')->where('ID', $first->ID)->first());
+        $batches = [];
+        DB::listen(function ($query) use (&$batches) {
+            if (str_contains($query->sql, 'from `' . FixedWeekdayHistory::TABLE . '`')) {
+                $batches[] = array_map('intval', $query->bindings);
+            }
+        });
+        $ids = [$first->ID, $second->ID, $other->ID];
+        $url = '/api/v1/class-sessions?branch_id=1&start=2026-04-01&end=2026-04-30&' . http_build_query(['student_class_ids' => implode(',', $ids)]);
+        $this->withHeaders($this->headers)->getJson($url)->assertOk()->assertJsonMissingPath("projected.by_class.{$other->ID}");
+        $this->assertSame([[$first->ID, $second->ID]], $batches);
+        $batches = [];
+        $this->withHeaders($this->headers)->postJson('/api/v1/student-classes/session-dates', [
+            'branch_id' => 1, 'range_start' => self::FROM, 'range_end' => self::TO,
+            'courses' => array_map(fn ($id) => ['id' => $id], $ids),
+        ])->assertOk()->assertJsonMissingPath((string) $other->ID);
+        $this->assertSame([[$first->ID, $second->ID]], $batches);
+        $first->delete();
+        $this->assertDatabaseMissing(FixedWeekdayHistory::TABLE, ['student_class_id' => $first->ID]);
+    }
+
+    public function test_missing_history_storage_preserves_legacy_reads_and_rolls_back_the_complete_edit(): void
+    {
+        $schema = \Illuminate\Support\Facades\Schema::getFacadeRoot();
+        if ($schema->hasTable(FixedWeekdayHistory::TABLE)) {
+            $missing = \Mockery::mock($schema);
+            $missing->shouldReceive('hasTable')->andReturnUsing(fn ($table) => $table !== FixedWeekdayHistory::TABLE && $schema->hasTable($table));
+            \Illuminate\Support\Facades\Schema::swap($missing);
+        }
+        try {
+            $course = $this->course('date');
+            $old = $this->lesson($course, '2026-04-13', null, 'scheduled');
+            $before = $course->fresh()->getRawOriginal();
+            $oldValues = $old->fresh()->getRawOriginal();
+            $rolledBack = false;
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionRolledBack::class, function () use (&$rolledBack) { $rolledBack = true; });
+            $this->assertSame(['2026-04-06', '2026-04-20', '2026-04-27'], $this->listed($course));
+            $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+                'first_class_date' => '2026-04-06', 'force_rebuild_if_mismatch' => true,
+                'memo' => 'changed together with weekdays', 'days_of_week' => [1, 3], 'start_time' => '10:00',
+            ])->assertStatus(503);
+            $this->assertTrue($rolledBack);
+            $this->assertSame($before, $course->fresh()->getRawOriginal());
+            $this->assertSame([$old->id], ClassSession::where('StudentClassID', $course->ID)->pluck('id')->all());
+            $this->assertSame($oldValues, $old->fresh()->getRawOriginal());
+            $this->assertSame($this->listed($course), $this->posted($course));
+            $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+                'StudentID' => $course->StudentID, 'memo' => 'saved',
+            ])->assertOk();
+
+        } finally {
+            \Illuminate\Support\Facades\Schema::swap($schema);
+        }
+    }
+
+    public function test_daily_attendance_does_not_backfill_a_new_count_weekday_for_an_empty_existing_course(): void
+    {
+        $course = $this->course('count', ['week' => null, 'time' => null, 'StartDate' => '2026-04-01', 'RemainingSessions' => 4]);
+        $this->editWeekdays($course, [3]);
+        $this->withHeaders($this->headers)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-04-15&end=2026-04-15')->assertOk();
+        $this->assertFalse(ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '<', '2026-04-22')->exists());
+        $this->assertDatabaseMissing('session_deduction_ledger', ['student_class_id' => $course->ID]);
+        $this->assertSame(4, (int) $course->fresh()->RemainingSessions);
+    }
+
+    public function test_a_past_monthly_slot_can_be_booked_only_at_the_pre_edit_time(): void
+    {
+        $course = $this->course('date', ['week1' => 1, 'time1' => '15:00:00']);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'day_time_slots' => [['day' => 1, 'start_time' => '15:00', 'duration_minutes' => 60]],
+        ])->assertOk();
+        $this->withHeaders($this->headers)->postJson('/api/v1/class-sessions/ensure-projected', [
+            'student_class_id' => $course->ID, 'branch_id' => 1, 'session_date' => '2026-04-13', 'start_time' => '10:00',
+        ])->assertSuccessful();
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-13', 'StartTime' => '10:00:00']);
+        $this->editWeekdays($course, [1, 3]);
+        $this->withHeaders($this->headers)->postJson('/api/v1/class-sessions/ensure-projected', [
+            'student_class_id' => $course->ID, 'branch_id' => 1, 'session_date' => '2026-04-15', 'start_time' => '10:00',
+        ])->assertUnprocessable();
+    }
+
+    public function test_teacher_daily_monthly_attendance_materializes_only_the_slots_for_that_historical_date(): void
+    {
+        $teacher = User::create(['LoginName' => 'qa-monthly-history@example.test', 'Name' => '測試', 'PSW' => 'secret', 'type' => 'T', 'MustChangePassword' => false, 'phone' => 900000001]);
+        UserCampus::create(['UserID' => $teacher->id, 'CampusID' => 1, 'Admin' => 0, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $teacher->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $course = $this->course('date', ['TeacherID' => $teacher->id]);
+        $this->editWeekdays($course, [1, 3]);
+        foreach (['2026-04-15', '2026-04-13'] as $date) {
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])
+                ->getJson("/api/v1/class-sessions?branch_id=1&start={$date}&end={$date}")->assertOk();
+        }
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-15']);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-13', 'StartTime' => '10:00:00']);
+    }
+
+    public function test_first_explicit_weekday_preserves_a_count_package_members_prior_sibling_fallback(): void
+    {
+        $course = $this->course('count', ['week' => null, 'time' => null, 'PackageID' => 6582, 'SessionCount' => 8]);
+        StudentClass::whereKey($this->course('count', ['PackageID' => 6582, 'TeacherID' => 88])->ID)->update(['StudentID' => $course->StudentID]);
+        $this->editWeekdays($course, [3]);
+        $this->assertContains('2026-04-13', $this->listed($course));
+        $this->assertNotContains('2026-04-15', $this->listed($course));
+        $this->assertSame('16:00', $this->history($course)['2026-04-22'][1][0]['start']);
     }
 
     public function test_untouched_courses_keep_every_planned_date(): void
