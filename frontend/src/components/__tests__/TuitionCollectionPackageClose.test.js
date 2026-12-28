@@ -84,4 +84,28 @@ describe('Package close boundary from actual alert rows', () => {
       page.unmount();
     }
   });
+
+  it('a preview that answers after the director left the kept-alive page asks nothing', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-token', user: { role: 'director' } }));
+    vi.stubGlobal('fetch', vi.fn(async input => json(String(input).includes('/close')
+      ? { eligible: false, refusals: [{ code: 'x', message: '方案尚餘 2 堂' }] } : [])));
+    const app = shallowMount({ components: { TuitionCollectionPage }, data: () => ({ on: true }),
+      template: '<KeepAlive><TuitionCollectionPage v-if="on" :branch-id="1" /></KeepAlive>' },
+    { global: { stubs: { TuitionCollectionPage: false, KeepAlive: false }, renderStubDefaultSlot: true } });
+    try {
+      await flushPromises();
+      const page = app.findComponent(TuitionCollectionPage);
+      const end = () => page.findComponent({ name: 'AccountingLedgerModal' }).vm.$emit('report-package-close', { branchId: 1, studentId: 131, courseId: 31, packageId: 81 });
+      page.vm.$.setupState.ledgerOpen = true;
+      end();
+      await flushPromises();
+      expect(confirmState.value).not.toBeNull();
+      settleConfirm(false);
+      await flushPromises();
+      end();
+      await app.setData({ on: false });
+      await flushPromises();
+      expect(confirmState.value).toBeNull();
+    } finally { app.unmount(); }
+  });
 });

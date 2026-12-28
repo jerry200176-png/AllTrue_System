@@ -1743,10 +1743,13 @@ const canCloseCourse = (course) => {
     && course?.closed_reason !== 'settled_pending';
 };
 
+const beginCloseCourse = useScopedConfirm(() => [props.branchId, props.userRole]);
 async function closeCourseNoRenew(course, studentName) {
+  const { ask } = beginCloseCourse();
   return runCloseCourseNoRenew({
     course, studentName, getRemainingSessions: ownRemainingSessions,
     getSubjectLabel, isCourseSettled, reloadCourses: loadAllStudentCourses,
+    confirmImpl: (message, opts) => ask({ message, ...opts }),
   });
 }
 

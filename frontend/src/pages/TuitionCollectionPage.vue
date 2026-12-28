@@ -770,7 +770,7 @@ import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import RefundDialog from '../components/tuition/RefundDialog.vue';
 import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
 import { closeCoursePackage } from '../lib/closeCoursePackage.js';
 import { PACKAGE_CLOSE_REPORT } from '../lib/closeCourseNoRenew.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
@@ -1213,14 +1213,13 @@ function endCoursePackage(course) {
   if (!canVoid.value) return;
   const report = () => openCourseReport({ ...course, description: PACKAGE_CLOSE_REPORT });
   if (!course.packageId) { report(); return; }
-  const visit = ledgerVisit;
-  const here = () => ledgerOpen.value && ledgerVisit === visit;
+  const { ask } = beginPackageClose();
   return closeCoursePackage({
     packageId: course.packageId,
     studentName: rows.value.find((r) => Number(r.student_id) === Number(course.studentId))?.student_name,
     reloadCourses: () => Promise.all([ledgerModal.value?.reload?.(), onLedgerChanged()]),
     onReport: report,
-    confirmImpl: async (message, opts) => here() && askConfirm({ message, ...opts }),
+    confirmImpl: (message, opts) => ask({ message, ...opts }),
     alertImpl: (message) => showToast(message, 'warning'),
   });
 }
@@ -1813,11 +1812,9 @@ async function checkReviewed(row) {
 // F-5a1: 改成不收 / 撤銷收款 / 結案 on the drawer's contract cards. The page decides who may see them (the rules the old
 // table used) and answers a click with its existing dialog and request; nothing about the money path is new.
 const ledgerModal = ref(null);
-// #6779: closing the ledger or moving it to another student, course, report or campus ends the visit, so a slow reply cannot
-// ask about the previous plan. Sync: a close and reopen within one tick still counts.
-let ledgerVisit = 0;
-watch(() => [ledgerOpen.value, props.branchId, ledgerNavStudentId.value, ledgerStudentId.value, ledgerStudentClassId.value, ledgerReportId.value],
-  () => { ledgerVisit += 1; }, { flush: 'sync' });
+// #6779: closing the ledger, moving it to another student, course, report or campus, or leaving the page drops the request,
+// so a slow reply cannot ask about the previous plan.
+const beginPackageClose = useScopedConfirm(() => [ledgerOpen.value, props.branchId, ledgerNavStudentId.value, ledgerStudentId.value, ledgerStudentClassId.value, ledgerReportId.value]);
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
   const paidGroup = ['paid', 'renew_needed', 'monthly_due_soon'].includes(r.payment_status);
   return [Number(r.id), {
