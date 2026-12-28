@@ -141,7 +141,36 @@ final class ClassSessionCancelledDebitTest extends TestCase
         DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 4, 'RemainingSessions' => 4]);
         $before = $this->state();
         $this->assertSame('course_count_differs', $this->refusal($this->giveBack()));
-        $this->giveBack(['dry_run' => false])->assertStatus(409);
+        $this->giveBack(['dry_run' => false])->assertStatus(422);
+        $this->assertSame($before, $this->state());
+    }
+
+    /** The counts also follow the course's other lessons: when one of those changes the outcome, the preview no longer holds. */
+    public function test_a_change_to_another_lesson_that_changes_the_outcome_makes_the_preview_stale(): void
+    {
+        $absent = $this->absentButCharged();
+        $this->recount();
+        $preview = $this->giveBack();
+        $this->assertSame([2, 1], [$preview->json('before.course.used'), $preview->json('after.course.used')]);
+        DB::table('ClassSession')->where('id', $absent->id)->update(['Status' => 'attended']);
+        $before = $this->state();
+        $this->giveBack(['dry_run' => false, 'preview_token' => $preview->json('preview_token')])->assertStatus(409)->assertJsonPath('code', 'stale_preview');
+        $this->assertSame($before, $this->state());
+        $this->assertSame([2, 2], [$this->giveBack()->json('before.course.used'), $this->giveBack()->json('after.course.used')]);
+    }
+
+    /** An overdrawn plan shows 0 left before and after, so only its ledger tells whether the returned lesson was used since. */
+    public function test_an_overdrawn_plan_takes_the_debit_back_only_while_its_ledger_is_unchanged(): void
+    {
+        $this->lessonsCharged(8);
+        $original = $this->state();
+        $returned = $this->confirm();
+        $this->undo($returned)->assertOk();
+        $this->assertSame($original, $this->state());
+        $returned = $this->confirm();
+        $this->lessonsCharged(1);
+        $before = $this->state();
+        $this->assertSame('plan_has_no_lesson_left', $this->refusal($this->undo($returned, false)));
         $this->assertSame($before, $this->state());
     }
 
@@ -308,10 +337,21 @@ final class ClassSessionCancelledDebitTest extends TestCase
     }
 
     /** A lesson the course charged without it being held, so the course's own debits outnumber its held lessons. */
-    private function absentButCharged(): void
+    private function absentButCharged(): ClassSession
     {
         $absent = $this->lesson($this->member, '2026-12-21', '19:00:00', 'absent');
         SessionDeductionService::deductForSession((int) $this->member->ID, (int) $absent->id);
+
+        return $absent;
+    }
+
+    private function lessonsCharged(int $count): void
+    {
+        for ($i = 0; $i < $count; $i++) {
+            $day = Carbon::parse('2026-12-01')->addDays(ClassSession::query()->count())->toDateString();
+            SessionDeductionService::deductForSession((int) $this->member->ID, (int) $this->lesson($this->member, $day, '09:00:00')->id);
+        }
+        $this->recount();
     }
 
     private function recount(): void

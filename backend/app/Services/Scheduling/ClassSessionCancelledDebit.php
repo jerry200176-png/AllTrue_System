@@ -63,10 +63,7 @@ final class ClassSessionCancelledDebit
             if ($refusal !== null) {
                 return $this->refused($lessonId, $dryRun, $refusal);
             }
-            $expected = $this->token('return', $lessonId, $course, $plan, $basis);
-            if (!$dryRun && !hash_equals($expected, (string) $token)) {
-                return $this->stale();
-            }
+            $version = $this->version('return', $lessonId, $course, $plan, $basis);
 
             $recounted = SessionDeductionService::batchExpectedUsedSessions([$courseId])[$courseId] ?? -1;
             SessionDeductionService::reverseForSession($courseId, $lessonId, self::SOURCE, $actorId, $this->note('總部退回已取消堂次的扣堂', $basis));
@@ -85,12 +82,16 @@ final class ClassSessionCancelledDebit
             }
 
             $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);
+            $expected = $this->token($version, $body);
+            if (!$dryRun && !hash_equals($expected, (string) $token)) {
+                throw new RollbackWithResult($this->stale());
+            }
             if ($dryRun) {
                 throw new RollbackWithResult(['status' => 200, 'body' => $body + ['preview_token' => $expected]]);
             }
 
             return ['status' => 200, 'body' => $body + ['correlation_id' => $this->audit(self::RETURNED, $lessonId, $campusId, $actorId, $basis, null, [
-                'course_id' => $courseId, 'plan_id' => $planId, 'debit' => $debit,
+                'course_id' => $courseId, 'plan_id' => $planId, 'debit' => $debit, 'plan_ledger' => $this->planLedger($plan),
                 'state' => ClassSessionHqCorrection::chargeState($lessonId), 'counters' => ['before' => $before, 'after' => $after]])]];
         });
     }
@@ -126,17 +127,14 @@ final class ClassSessionCancelledDebit
             $refusal = match (true) {
                 PackageDeductionService::slotChargedByAnother($planId, $lessonId) => ['slot_charged_since', '方案在這個時段已改由另一堂課扣堂，撤回會重複扣'],
                 // An overdrawn plan had none left before the return either; then only an unchanged plan goes back.
-                $before['course_packages'][$planId] != $done['counters']['after']['course_packages'][$planId] && $plan->computeRemainingFromLedger(true) < 1
+                $this->planLedger($plan) !== $done['plan_ledger'] && $plan->computeRemainingFromLedger(true) < 1
                     => ['plan_has_no_lesson_left', '退回的那一堂已經用掉，方案沒有剩餘堂數可以扣回'],
                 default => null,
             };
             if ($refusal !== null) {
                 return $this->refused($lessonId, $dryRun, $refusal);
             }
-            $expected = $this->token("undo:{$correlationId}", $lessonId, $course, $plan, $basis);
-            if (!$dryRun && !hash_equals($expected, (string) $token)) {
-                return $this->stale();
-            }
+            $version = $this->version("undo:{$correlationId}", $lessonId, $course, $plan, $basis);
 
             $note = $this->note('總部撤回：已取消堂次的扣堂恢復', $basis);
             if ($done['debit']['course'] === 1) {
@@ -152,6 +150,10 @@ final class ClassSessionCancelledDebit
             }
 
             $body = $this->answer($lessonId, $dryRun, $course, $plan, $old, $planOld);
+            $expected = $this->token($version, $body);
+            if (!$dryRun && !hash_equals($expected, (string) $token)) {
+                throw new RollbackWithResult($this->stale());
+            }
             if ($dryRun) {
                 throw new RollbackWithResult(['status' => 200, 'body' => $body + ['preview_token' => $expected]]);
             }
@@ -254,11 +256,29 @@ final class ClassSessionCancelledDebit
         return LessonBalance::stored([(int) $course->getKey()], [(int) $plan->getKey()]);
     }
 
-    /** @param array{basis: string, basis_note: string, bug_report_id: int} $basis */
-    private function token(string $operation, int $lessonId, StudentClass $course, CoursePackage $plan, array $basis): string
+    /**
+     * The counts are part of what was previewed: they also follow the course's other lessons, whose rows are not in the version.
+     * @param array<string, mixed> $body
+     */
+    private function token(string $version, array $body): string
     {
-        return hash_hmac('sha256', json_encode(['cancelled_debit', $operation, $lessonId, $basis,
-            ClassSessionHqCorrection::version([$lessonId], [(int) $course->getKey()], [(int) $plan->getKey()])], JSON_THROW_ON_ERROR), (string) config('app.key'));
+        return hash_hmac('sha256', json_encode([$version, $body['before'], $body['after']], JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
+    /**
+     * What the plan holds, not capped at 0 as its counts are: lessons bought and the sum of its ledger.
+     * @return array{int, int}
+     */
+    private function planLedger(CoursePackage $plan): array
+    {
+        return [(int) $plan->getAttribute('total_sessions'), (int) DB::table('package_session_ledger')->where('package_id', $plan->getKey())->sharedLock()->sum('delta')];
+    }
+
+    /** @param array{basis: string, basis_note: string, bug_report_id: int} $basis */
+    private function version(string $operation, int $lessonId, StudentClass $course, CoursePackage $plan, array $basis): string
+    {
+        return hash('sha256', json_encode(['cancelled_debit', $operation, $lessonId, $basis,
+            ClassSessionHqCorrection::version([$lessonId], [(int) $course->getKey()], [(int) $plan->getKey()])], JSON_THROW_ON_ERROR));
     }
 
     /** @param array{basis: string, basis_note: string, bug_report_id: int} $basis */
