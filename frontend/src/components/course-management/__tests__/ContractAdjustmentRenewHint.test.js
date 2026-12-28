@@ -36,7 +36,7 @@ describe('add lessons via 續課 (#4014)', () => {
   });
 
   it('a locked lesson count leads to 合約／堂次調整, where 續課 is offered (#6779)', () => {
-    expect(editabilityNextStepForError({ code: 'billing_contract_locked' })).toBe('contract_adjustment');
+    expect(editabilityNextStepForError({ code: 'billing_contract_locked', locked_fields: ['SessionCount'] })).toBe('contract_adjustment');
     expect(read('../../CourseEditForm.vue')).toContain('堂數請到「合約／堂次調整」加減。');
   });
 });

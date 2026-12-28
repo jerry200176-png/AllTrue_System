@@ -267,6 +267,9 @@ class ActualDurationContractFieldsTest extends TestCase
             $this->assertStringContainsString('合約／堂次調整', (string) $response->json('message'));
             $this->assertStringNotContainsString('結案', (string) $response->json('message'));
         }
+        // 標準堂長 is not something 合約／堂次調整 can change, so a refusal that includes it does not send the director there.
+        $mixed = $this->patchCourse($sc, ['sessions_purchased' => 6, 'standard_lesson_minutes' => 90])->assertStatus(422);
+        $this->assertStringNotContainsString('合約／堂次調整', (string) $mixed->json('message'));
         $this->assertSame(8, (int) $sc->fresh()->SessionCount);
     }
 

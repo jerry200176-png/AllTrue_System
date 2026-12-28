@@ -30,7 +30,6 @@ const NEXT_STEP_LABELS = {
 };
 
 const ERROR_NEXT_STEPS = {
-  billing_contract_locked: 'contract_adjustment',
   payment_record_locked: 'void_payment',
   billing_correction_payment_locked: 'void_payment',
   billing_correction_payment_report_locked: 'payment_report',
@@ -87,7 +86,7 @@ export function editabilityActionDescription(action) {
 }
 
 export function editabilityNextStepForError(error) {
-  return error?.next_step || ERROR_NEXT_STEPS[error?.code] || '';
+  return error?.next_step || ERROR_NEXT_STEPS[error?.code] || (isLockedLessonCountError(error) ? 'contract_adjustment' : '');
 }
 
 export function editabilityReasonSummary(reason) {
@@ -96,7 +95,8 @@ export function editabilityReasonSummary(reason) {
   return nextStep ? `${reason.message} ${nextStep}` : String(reason.message || '');
 }
 
-// #6779: 購買堂數 of a course that already has taught lessons is changed only in 合約／堂次調整.
+// #6779: 合約／堂次調整 changes 購買堂數 only. A refusal that also (or only) names 標準堂長 / 扣堂方式 has no such exit.
 export function isLockedLessonCountError(error) {
-  return error?.code === 'billing_contract_locked' && (error.locked_fields || []).includes('SessionCount');
+  const fields = error?.locked_fields || [];
+  return error?.code === 'billing_contract_locked' && fields.length > 0 && fields.every((f) => f === 'SessionCount');
 }

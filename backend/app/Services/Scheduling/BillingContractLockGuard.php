@@ -53,7 +53,7 @@ final class BillingContractLockGuard
 
         // #6779 row 13: closing the course to change its lesson count throws the unused lessons away. Reducing, correcting
         // and adding lessons already exist behind 合約／堂次調整 (a shared plan: 方案調整), so name that instead.
-        if (in_array('SessionCount', $attempted, true) && (string) ($course->ScheduleMode ?? 'count') === 'count') {
+        if ($attempted === ['SessionCount'] && (string) ($course->ScheduleMode ?? 'count') === 'count') {
             return [
                 'locked' => true,
                 'attempted_fields' => $attempted,

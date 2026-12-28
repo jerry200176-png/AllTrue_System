@@ -422,7 +422,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'open-billing']);
 // #6779: the course drawer provides the way to 合約／堂次調整, the one place a used contract's lesson count changes.
-const adjustLessons = inject('adjustLessons', null);
+const adjustLessons = inject('adjustLessons', ref(null));
 
 const defaultForm = {
   subject: 'Math',

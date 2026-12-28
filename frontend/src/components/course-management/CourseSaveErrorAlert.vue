@@ -32,7 +32,7 @@
 // One next step per refused 課程設定 save (in-app #409): the same next-step map
 // (courseEditability.js) the editability panel uses; the parent opens it through
 // openEditabilityAction().
-import { computed, inject } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { editabilityActionLabel, editabilityNextStepLabel } from '../../lib/courseEditability.js';
@@ -45,8 +45,8 @@ const props = defineProps({
 });
 defineEmits(['action']);
 // #6779: inside the course drawer a refused lesson count opens 合約／堂次調整 directly.
-const adjustLessons = inject('adjustLessons', null);
-const canAdjust = computed(() => Boolean(adjustLessons) && props.error?.nextStep === 'contract_adjustment');
+const adjustLessons = inject('adjustLessons', ref(null));
+const canAdjust = computed(() => Boolean(adjustLessons.value) && props.error?.nextStep === 'contract_adjustment');
 
 const transferDate = computed(() => (
   props.error?.nextStep === 'course_transfer' ? formatTransferStartDate(props.error?.transferPrefill?.start_date) : ''

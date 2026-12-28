@@ -3575,7 +3575,7 @@ const persistCourse = async () => {
         return;
       }
       const err = await res.json().catch(() => ({}));
-      courseEditNeedsAdjustment.value = isLockedLessonCountError(err);
+      courseEditNeedsAdjustment.value = isLockedLessonCountError(err) && !isPackageMember(rawCourse);
       courseEditConflicts.value = Array.isArray(err?.conflicts) ? err.conflicts : [];
       // The clash itself shows under its slot row; the footer only points there.
       courseEditError.value = slotSaveErrorMessage(courseEditConflicts.value, form.day_time_slots, parseApiErrorMessage(err, '更新課程失敗'));
