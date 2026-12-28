@@ -323,6 +323,16 @@ final class ParentIntent
         ];
     }
 
+    /**
+     * Nobody can tell what is asked: the director answers without a draft, and headquarters sees the sentence.
+     *
+     * @param array{intent: string, confidence: string, matched: list<string>} $read
+     */
+    public static function unclear(array $read): bool
+    {
+        return $read['intent'] === self::INTENT_OTHER || $read['confidence'] !== self::CONFIDENCE_HIGH;
+    }
+
     private static function normalize(string $text): string
     {
         // Normalize full-width spaces/punctuation to half-width, collapse whitespace, lowercase ASCII.
