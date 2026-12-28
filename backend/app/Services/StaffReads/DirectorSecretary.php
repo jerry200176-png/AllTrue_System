@@ -166,15 +166,20 @@ final class DirectorSecretary implements ReadOperation
                 $unbound['bill'] += $money ? 1 : 0;
                 continue;
             }
-            $children = [];
-            foreach (ParentReplyDraft::meant(Student::query()->whereIn('id', $ids)->orderBy('id')->get(['id', 'name'])->toBase(), $body) as $child) {
-                $children[(int) $child->getKey()] = (string) $child->getAttribute('name');
-            }
-            if ($subjects !== []) {
-                $arrange[] = ['at' => $row->sent_at, 'children' => $children, 'subjects' => $subjects];
-            }
-            if ($money) {
-                $bill[] = ['at' => $row->sent_at, 'children' => $children, 'subjects' => ['費用']];
+            $students = Student::query()->whereIn('id', $ids)->orderBy('id')->get(['id', 'name'])->toBase();
+            $named = ParentReplyDraft::named($students, $body);
+            // Each named child is a request of its own; with no name nobody can tell which child it is.
+            foreach ($named->isEmpty() ? [$students] : $named->chunk(1) as $group) {
+                $children = [];
+                foreach ($group as $child) {
+                    $children[(int) $child->getKey()] = (string) $child->getAttribute('name');
+                }
+                if ($subjects !== []) {
+                    $arrange[] = ['at' => $row->sent_at, 'children' => $children, 'subjects' => $subjects];
+                }
+                if ($money) {
+                    $bill[] = ['at' => $row->sent_at, 'children' => $children, 'subjects' => ['費用']];
+                }
             }
         }
 
@@ -189,7 +194,7 @@ final class DirectorSecretary implements ReadOperation
     }
 
     /**
-     * One item per family, waiting since the first message nobody has acted on. A message that names no child is
+     * One item per child, or per family when no child was named, waiting since the first message nobody has acted on. A message that names no child is
      * settled by a change for any of them.
      *
      * @param list<Asked> $asked oldest first

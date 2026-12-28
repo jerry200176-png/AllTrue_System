@@ -237,6 +237,17 @@ final class DirectorSecretaryTest extends TestCase
         $this->assertSame(0, $this->ask()['asked_not_scheduled']['total']);
     }
 
+    public function test_two_named_children_are_each_open_until_their_own_lessons_change(): void
+    {
+        $sister = $this->child('測試小妹');
+        $this->message('測試甲生和測試小妹都想請假', ['student_ids' => [$this->child->id, $sister->id]]);
+        $this->assertSame(["測○○生（#{$this->child->id}）", "測○○妹（#{$sister->id}）"], array_column($this->ask()['asked_not_scheduled']['items'], 'student'));
+
+        $this->actAs($this->director);
+        $this->lesson($this->course, '2027-01-11', 'leave');
+        $this->assertSame(["測○○妹（#{$sister->id}）"], array_column($this->ask()['asked_not_scheduled']['items'], 'student'));
+    }
+
     public function test_a_question_about_money_stays_listed_until_there_is_a_bill_or_a_payment(): void
     {
         $old = $this->bill($this->course);

@@ -111,15 +111,26 @@ final class ParentReplyDraft
      * @param Collection<int, Student> $students
      * @return Collection<int, Student>
      */
-    public static function meant(Collection $students, string $body): Collection
+    private static function meant(Collection $students, string $body): Collection
     {
-        $named = $students->filter(function (Student $student) use ($body): bool {
+        $named = self::named($students, $body);
+
+        return $named->count() === 1 ? $named : $students->values();
+    }
+
+    /**
+     * Every child the sentence names.
+     *
+     * @param Collection<int, Student> $students
+     * @return Collection<int, Student>
+     */
+    public static function named(Collection $students, string $body): Collection
+    {
+        return $students->filter(function (Student $student) use ($body): bool {
             $name = self::name($student);
 
             return mb_strlen($name) >= 2 && (str_contains($body, $name) || (mb_strlen($name) >= 3 && str_contains($body, mb_substr($name, 1))));
-        });
-
-        return $named->count() === 1 ? $named->values() : $students->values();
+        })->values();
     }
 
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
