@@ -25,7 +25,7 @@ function setup(putResponse) {
   };
   const fetchMock = vi.fn(async (url, opts = {}) => (opts.method === 'PUT' ? putResponse : { ok: true, status: 200, json: async () => ledger }));
   vi.stubGlobal('fetch', fetchMock);
-  return { fetchMock, mountIt: () => mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } }) };
+  return { fetchMock, mountIt: () => mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } }) };
 }
 
 describe('學生帳務 · 撤銷收據被拒絕後', () => {

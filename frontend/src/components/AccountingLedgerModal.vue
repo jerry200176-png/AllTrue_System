@@ -1,23 +1,32 @@
 <template>
-  <Transition name="ledger-fade">
-    <div v-if="show" v-show="!sheetOnly" class="ledger-overlay" @click.self="$emit('close')">
+  <template v-if="show">
+    <!-- Shell: the shared Sheet (right panel; full screen on phone above the bottom nav). In sheet-entry mode the panel stays
+         mounted but hidden: the cards and receipt dialogs below still run from it, and the entry form opens on its own. -->
+    <Sheet :open="!sheetOnly" @update:open="(o) => { if (!o) $emit('close'); }">
+      <SheetContent
+        side="right"
+        force-mount
+        data-testid="ledger-sheet"
+        aria-labelledby="ledger-modal-title"
+        :aria-describedby="undefined"
+        :close-button-attrs="{ class: 'tw:hidden' }"
+        class="tw:w-full tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[720px] tw:max-sm:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:max-sm:h-auto"
+        :style="sheetOnly ? { display: 'none' } : undefined"
+        @escape-key-down="onSheetEscape"
+        @open-auto-focus.prevent
+      >
       <div
         ref="modalEl"
-        class="ledger-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ledger-modal-title"
+        class="ledger-modal tw:h-full tw:overflow-y-auto tw:overscroll-contain tw:px-4 tw:pt-4 tw:pb-8 tw:outline-none tw:sm:px-5 tw:sm:pt-5"
         tabindex="-1"
         @pointerdown.capture="keepLedgerPosition"
         @click.capture="keepLedgerPosition"
         @wheel.capture.passive="keepLedgerPosition"
         @keydown.capture="keepLedgerPosition"
-        @keydown.esc.stop.prevent="onEsc"
-        @keydown.tab="trapTab"
         @keydown="onStepKey"
       >
         <div class="tw:mb-4 tw:flex tw:items-start tw:justify-between tw:gap-3">
-          <h3 id="ledger-modal-title" class="tw:m-0 tw:min-w-0 tw:flex-1 tw:pt-2 tw:text-tpl-list tw:font-bold tw:text-balance">{{ panelTitle }}</h3>
+          <SheetTitle as="h3" id="ledger-modal-title" class="tw:m-0 tw:min-w-0 tw:flex-1 tw:pt-2 tw:text-tpl-list tw:font-bold tw:text-balance">{{ panelTitle }}</SheetTitle>
           <div v-if="canStep" class="tw:ml-auto tw:flex tw:shrink-0 tw:gap-1" role="group" aria-label="切換學生">
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="上一位學生" data-testid="ledger-step-prev" @click="$emit('step', -1)"><ChevronUp aria-hidden="true" class="tw:size-5" /></Button>
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="下一位學生" data-testid="ledger-step-next" @click="$emit('step', 1)"><ChevronDown aria-hidden="true" class="tw:size-5" /></Button>
@@ -176,7 +185,7 @@
               <table class="ledger-table tw:block tw:w-full tw:text-tpl-body" role="table" data-slot="table">
                 <thead class="tw:sr-only" role="rowgroup">
                   <tr role="row">
-                    <th role="columnheader" class="ledger-col-expand" scope="col"><span class="sr-only">展開上課日與收款</span></th>
+                    <th role="columnheader" class="ledger-col-expand" scope="col"><span class="tw:sr-only">展開上課日與收款</span></th>
                     <th role="columnheader" scope="col">帳單（科目）</th>
                     <th role="columnheader" scope="col">應繳日</th>
                     <th role="columnheader" scope="col">應收</th>
@@ -391,7 +400,7 @@
           </section>
 
           <!-- PRD v2 D5/D18: one 登記收款 for every open contract (allocation step); each card keeps 登記這筆. -->
-          <div v-if="allocContracts.length" class="ledger-sticky-pay" data-testid="ledger-sticky-pay">
+          <div v-if="allocContracts.length" class="tw:sticky tw:bottom-[-2rem] tw:z-[2] tw:-mx-4 tw:-mb-8 tw:mt-4 tw:border-t tw:border-border tw:bg-background tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:sm:-mx-5 tw:sm:px-5" data-testid="ledger-sticky-pay">
             <p id="ledger-pay-scope" class="tw:m-0 tw:mb-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-pay-scope">{{ payScopeText }}</p>
             <Button type="button" :class="[control.page, 'tw:w-full']" data-testid="ledger-sticky-pay-btn" aria-describedby="ledger-pay-scope" @click="allocating = true">
               登記收款<span class="tw:ml-2 tw:font-normal tw:opacity-85">{{ allocContracts.length > 1 ? `${allocContracts.length} 份合約` : allocContracts[0].subject }}</span>
@@ -400,6 +409,9 @@
           </div>
         </template>
       </div>
+      </SheetContent>
+    </Sheet>
+    <!-- Dialogs below are siblings of the panel (their own layers), so they also work while the panel is hidden. -->
       <!-- F-2 (Founder A): step 2 right after step 1, same person, but its own button and its own request. -->
       <FormDialog
         :open="!!justRecorded"
@@ -465,8 +477,7 @@
       />
       <ReceiptModal :show="receiptOpen" :report-id="receiptReportId" :later-label="receiptLaterLabel" :return-focus-to="modalEl" @close="receiptOpen = false" />
       <PaymentSlipModal :show="slipOpen" :invoice-id="slipInvoiceId" :student-class-id="slipStudentClassId" :return-focus-to="modalEl" @close="slipOpen = false" />
-    </div>
-  </Transition>
+  </template>
 </template>
 
 <script setup>
@@ -483,6 +494,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { TableCell, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormDialog } from '@/components/app-overlay';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { StatusBadge, control, toneText } from '@/components/ui/page';
 import { ChevronDown, ChevronRight, ChevronUp, X } from '@lucide/vue';
 import {
@@ -582,10 +594,11 @@ defineExpose({ reload: () => loadLedger(), focus: () => modalEl.value?.focus() }
 // a11y: Esc closes, Tab stays inside the panel, focus returns to the opener.
 const modalEl = ref(null);
 let returnFocusEl = null;
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-function onEsc() {
-  if (reasonAsk.value) return closeReason(false);
-  if (!entryOpen.value) emit('close');
+// Esc closes the panel (Reka); while the reason field is open it only cancels that field.
+function onSheetEscape(event) {
+  if (!reasonAsk.value) return;
+  event.preventDefault();
+  closeReason(false);
 }
 // ↑/↓ moves to the adjacent student (Linear-style peek). Only when the drawer itself or a step button has focus,
 // so arrows still work inside fields and selects.
@@ -595,16 +608,6 @@ function onStepKey(event) {
   if (t !== modalEl.value && !t.classList?.contains('ledger-step')) return;
   event.preventDefault();
   emit('step', event.key === 'ArrowDown' ? 1 : -1);
-}
-function trapTab(event) {
-  const panel = modalEl.value;
-  if (!panel) return;
-  const items = [...panel.querySelectorAll(FOCUSABLE)];
-  if (!items.length) { event.preventDefault(); panel.focus(); return; }
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 // A different student keeps the drawer open: start at the top.
 watch(() => [props.studentClassId, props.studentId], () => { if (modalEl.value) modalEl.value.scrollTop = 0; });
@@ -1699,24 +1702,3 @@ const anomalyLabel = (code) => labelMap({
   receipt_payment_outside_ledger: '收據收款不在本學生帳本',
 }, code) || '需注意';
 </script>
-
-<style scoped>
-.ledger-overlay{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.28);display:flex;justify-content:flex-end}
-.ledger-modal{width:min(720px,100vw);height:100vh;overflow:auto;background:var(--surface,var(--ds-canvas));color:var(--text,var(--ds-ink));box-shadow:-16px 0 44px rgba(15,23,42,.22);padding:20px 22px 32px}
-.ledger-modal:focus{outline:none}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.ledger-fade-enter-active,.ledger-fade-leave-active{transition:opacity .16s ease}
-.ledger-fade-enter-from,.ledger-fade-leave-to{opacity:0}
-.ledger-sticky-pay{position:sticky;bottom:-32px;margin:16px -22px -32px;padding:10px 22px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface,var(--ds-canvas));border-top:1px solid var(--ds-border);z-index:2}
-.ledger-sticky-pay__scope{margin:0 0 6px}
-@media (max-width:768px){
-  .ledger-modal{width:100vw;padding:16px}
-  .ledger-sticky-pay{bottom:-16px;margin:16px -16px -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
-}
-@media (max-width:640px){
-  /* the phone bottom nav (z-index above this drawer) must not cover the last row: the drawer ends above it */
-  .ledger-overlay{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
-  .ledger-modal{height:100%}
-}
-</style>
-
