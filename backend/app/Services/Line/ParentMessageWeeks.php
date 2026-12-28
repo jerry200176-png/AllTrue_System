@@ -96,7 +96,7 @@ final class ParentMessageWeeks
             foreach ($sentences as $sentence) {
                 $text = $clean($sentence);
                 $key = 'k' . mb_strtolower((string) preg_replace('/[\s\p{P}\p{S}]+/u', '', $text));
-                $found[$key] ??= ['text' => mb_strimwidth($text, 0, self::MAX_LENGTH * 2, '…'), 'count' => 0];
+                $found[$key] ??= ['text' => mb_strlen($text) > self::MAX_LENGTH ? mb_substr($text, 0, self::MAX_LENGTH - 1) . '…' : $text, 'count' => 0];
                 $found[$key]['count']++;
             }
         }

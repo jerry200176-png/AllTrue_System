@@ -118,6 +118,16 @@ class ParentMessageWeeksTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/受傷|投訴/u', (string) json_encode($unclear, JSON_UNESCAPED_UNICODE));
     }
 
+    public function test_a_long_sentence_is_cut_to_sixty_characters_in_any_script(): void
+    {
+        $exact = str_repeat('x', 60);
+        foreach ([str_repeat('a', 75), str_repeat('停車ab', 20), $exact, str_repeat('停', 60) . '一', str_repeat('停', 60) . '二'] as $text) {
+            $this->message($text);
+        }
+        $cut = str_repeat('停', 59) . '…'; // two different sentences stay two rows
+        $this->assertSame([str_repeat('a', 59) . '…', mb_substr(str_repeat('停車ab', 20), 0, 59) . '…', $exact, $cut, $cut], array_column($this->summary()['unclear'], 'text'));
+    }
+
     public function test_no_name_and_no_id_leaves_with_a_sentence(): void
     {
         StudentFactory::new()->create(['CampusID' => $this->campus, 'enable' => 1, 'name' => '王小明']);

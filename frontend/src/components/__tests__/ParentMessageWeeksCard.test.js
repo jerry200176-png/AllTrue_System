@@ -9,7 +9,7 @@ const week = (total, asked = {}, answered = {}) => ({
   answered: { sent: 0, edited: 0, typed: 0, closed: 0, waiting: 0, ...answered },
 });
 const answer = { enabled: true, weeks: [week(5, { schedule: 3, unclear: 2 }, { sent: 4, waiting: 1 }), week(9, { leave: 9 }, { edited: 9 })], unclear: [{ text: '冷氣會開嗎', count: 2 }] };
-const respond = (body, ok = true) => vi.fn(async () => ({ ok, json: async () => body }));
+const respond = (body, ok = true, status = ok ? 200 : 500) => vi.fn(async () => ({ ok, status, json: async () => body }));
 const show = async (fetchMock) => {
   vi.stubGlobal('fetch', fetchMock);
   const view = mount(ParentMessageWeeksCard, { props: { token: 'tok' } });
@@ -45,6 +45,28 @@ describe('ParentMessageWeeksCard (#6440)', () => {
     ]) {
       expect((await show(fetchMock)).find('[data-testid="parent-message-weeks"]').exists()).toBe(false);
     }
+  });
+
+  it('clears everything when the sign-in ended or this account may no longer look, even with an empty answer', async () => {
+    const empty = vi.fn(async () => ({ ok: false, status: 403, json: async () => { throw new SyntaxError('empty'); } }));
+    for (const refused of [respond({}, false, 401), respond({}, false, 403), empty]) {
+      const view = await show(respond(answer));
+      vi.stubGlobal('fetch', refused);
+      await view.setProps({ refreshing: true });
+      await flushPromises();
+      expect(view.find('[data-testid="parent-message-weeks"]').exists()).toBe(false);
+    }
+  });
+
+  it('lists two long sentences that look the same once shortened', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const view = await show(respond(answer));
+    vi.stubGlobal('fetch', respond({ ...answer, unclear: [{ text: '同一段…', count: 2 }, { text: '同一段…', count: 1 }] }));
+    await view.setProps({ refreshing: true });
+    await flushPromises();
+    expect(view.findAll('[data-testid="unclear-sentences"] li')).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('reads again with the page, keeps what it shows when that fails, and drops it for another account', async () => {
