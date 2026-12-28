@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import CourseEditForm from '../../CourseEditForm.vue';
 import { isLockedLessonCountError } from '../../../lib/courseEditability.js';
 import CourseManager from '../CourseManager.vue';
+import CourseSaveErrorAlert from '../CourseSaveErrorAlert.vue';
 import CourseEditStatus from '../../CourseEditStatus.vue';
 
 vi.mock('../../../lib/substituteApi.js', () => ({ fetchTeacherAvailability: vi.fn(async () => []) }));
@@ -44,6 +45,17 @@ describe('locked lesson count', () => {
     expect(w.find('[data-testid="adjust-lessons"]').exists()).toBe(false);
     await w.setProps({ editability: { locked_fields: ['sessions_purchased'] }, packageInfo: { total_sessions: 12 } });
     expect(w.find('[data-testid="adjust-lessons"]').exists()).toBe(false);
+  });
+
+  it('a refused save in the drawer opens the adjustment although the page has no handler for it', async () => {
+    const adjustLessons = vi.fn();
+    const props = { error: { message: 'x', nextStep: 'contract_adjustment' }, canOpen: () => false };
+    const w = mount(CourseSaveErrorAlert, { props, global: { provide: { adjustLessons } } });
+    await w.get('[data-testid="save-error-action"]').trigger('click');
+    expect(adjustLessons).toHaveBeenCalledTimes(1);
+    expect(w.emitted('action')).toBeUndefined();
+    await w.setProps({ error: { message: 'x', nextStep: 'unknown' } });
+    expect(w.find('[data-testid="save-error-action"]').exists()).toBe(false);
   });
 
   it('a refused save in 學生管理 shows the way out next to the error', async () => {

@@ -13,13 +13,13 @@
       <p v-if="error.transferPrefill?.blocked_reason" class="tw:m-0 tw:text-sm" data-testid="save-error-transfer-blocked">
         {{ error.transferPrefill.blocked_reason }}
       </p>
-      <div v-if="canOpen(error.nextStep) && !error.transferPrefill?.blocked_reason" class="tw:pt-1">
+      <div v-if="(canAdjust || canOpen(error.nextStep)) && !error.transferPrefill?.blocked_reason" class="tw:pt-1">
         <Button
           type="button"
           size="sm"
           class="tw:min-h-11"
           data-testid="save-error-action"
-          @click="$emit('action', error.nextStep)"
+          @click="canAdjust ? adjustLessons() : $emit('action', error.nextStep)"
         >
           {{ actionLabel }}
         </Button>
@@ -32,7 +32,7 @@
 // One next step per refused 課程設定 save (in-app #409): the same next-step map
 // (courseEditability.js) the editability panel uses; the parent opens it through
 // openEditabilityAction().
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { editabilityActionLabel, editabilityNextStepLabel } from '../../lib/courseEditability.js';
@@ -44,6 +44,9 @@ const props = defineProps({
   canOpen: { type: Function, default: () => false },
 });
 defineEmits(['action']);
+// #6779: inside the course drawer a refused lesson count opens 合約／堂次調整 directly.
+const adjustLessons = inject('adjustLessons', null);
+const canAdjust = computed(() => Boolean(adjustLessons) && props.error?.nextStep === 'contract_adjustment');
 
 const transferDate = computed(() => (
   props.error?.nextStep === 'course_transfer' ? formatTransferStartDate(props.error?.transferPrefill?.start_date) : ''
