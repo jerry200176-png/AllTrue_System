@@ -20,7 +20,6 @@ export function hasUniformFixedSlotDuration(course) {
   });
 }
 const NEXT_STEP_LABELS = {
-  billing_correction: '堂數若要更正或加堂（還沒收款、還沒開帳單），請用「合約／堂次調整」裡的「更正未付款堂數」；已開帳單後要加課請用「續課」。',
   edit_charge_only: '堂數維持不變，請在一般編輯畫面只調整總費用。',
   void_payment: '若收款是誤登錄，請先到收費頁作廢帳單。',
   payment_report: '請先到繳費回報處理或作廢該筆回報。',
@@ -31,7 +30,7 @@ const NEXT_STEP_LABELS = {
 };
 
 const ERROR_NEXT_STEPS = {
-  billing_contract_locked: 'billing_correction',
+  billing_contract_locked: 'contract_adjustment',
   payment_record_locked: 'void_payment',
   billing_correction_payment_locked: 'void_payment',
   billing_correction_payment_report_locked: 'payment_report',
@@ -49,6 +48,7 @@ const FIELD_LABELS = {
 
 const ACTION_LABELS = {
   billing_correction: '更正未付款堂數',
+  contract_adjustment: '合約／堂次調整',
   transfer_sessions: '搬移上課紀錄',
   void_payment: '查看帳單與作廢流程',
   payment_report: '查看帳單與繳費回報',
@@ -60,6 +60,7 @@ const ACTION_LABELS = {
 
 const ACTION_DESCRIPTIONS = {
   billing_correction: '只調整尚未收款的堂數；已上課紀錄會保留。',
+  contract_adjustment: '減堂、更正堂數或加課；已上課紀錄會保留。',
   transfer_sessions: '把已上課、點名與評量紀錄搬到正確合約，不改金額。',
   void_payment: '先在帳單與對帳查看收款，再依權限作廢或更正。',
   payment_report: `先處理「${REPORT_STATUS_LABELS.pending}」的繳費回報，完成後再回來編輯。`,
@@ -93,4 +94,9 @@ export function editabilityReasonSummary(reason) {
   if (!reason) return '';
   const nextStep = editabilityNextStepLabel(reason.next_step);
   return nextStep ? `${reason.message} ${nextStep}` : String(reason.message || '');
+}
+
+// #6779: 購買堂數 of a course that already has taught lessons is changed only in 合約／堂次調整.
+export function isLockedLessonCountError(error) {
+  return error?.code === 'billing_contract_locked' && (error.locked_fields || []).includes('SessionCount');
 }

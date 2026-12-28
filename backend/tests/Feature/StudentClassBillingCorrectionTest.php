@@ -270,6 +270,7 @@ class StudentClassBillingCorrectionTest extends TestCase
             ->assertJsonPath('status', 'ready')
             ->assertJsonPath('locked_fields.0', 'sessions_purchased')
             ->assertJsonFragment(['code' => 'billing_contract_locked'])
+            ->assertJsonPath('reasons.0.next_step', 'contract_adjustment')
             ->assertJsonPath('available_actions.1', 'billing_correction')
             ->assertJsonPath('available_actions.2', 'transfer_sessions');
 

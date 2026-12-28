@@ -1,5 +1,5 @@
 <script>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { trapTab } from '../../lib/focusTrap.js';
 import { RENEW_LESSONS_LABEL } from '../../lib/courseIntent.js';
 import { monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
@@ -164,6 +164,7 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
+    provide('adjustLessons', () => act('contract-adjust')); // #6779: used by CourseEditForm in the settings slot
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';

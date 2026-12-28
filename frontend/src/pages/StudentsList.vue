@@ -813,7 +813,7 @@
           </div>
         </fieldset>
         </div>
-        <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
+        <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :error-action="courseEditNeedsAdjustment ? '到這門課調整堂數' : ''" :blocked-reason="courseEditBlockedReason" @error-action="openLessonAdjustment" />
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="courseEditSaving" @click="closeCourseModal">取消</Button>
           <Button type="button" :class="control.row" :disabled="courseEditSaving || editFormRef?.hasErrors" @click="submitCourse">
@@ -1137,6 +1137,7 @@ import CourseEditForm from '../components/CourseEditForm.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import { Loader2 } from 'lucide-vue-next';
 import { courseSaveResultTitle, billBehindFeeToast } from '../lib/coursePricing.js';
+import { isLockedLessonCountError } from '../lib/courseEditability.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import UniversalClassScheduler from '../components/UniversalClassScheduler.vue';
@@ -1333,6 +1334,7 @@ const editingCourseId = ref(null);
 const courseEditorOpen = computed(() => showCourseModal.value && Boolean(editingCourseId.value) && studentsPageActive.value);
 const courseEditSaving = ref(false);
 const courseEditError = ref('');
+const courseEditNeedsAdjustment = ref(false); // #6779: the save was refused for a lesson count that 合約／堂次調整 changes
 const courseEditConflicts = ref([]); // conflicts of the last failed save, shown under the matching slot row (in-app #613)
 const editingCourseFromLaravel = ref(false);
 const editingCourseRaw = ref(null);
@@ -3278,6 +3280,7 @@ const resetCourseModal = () => {
   editingCourseRaw.value = null;
   editingCourseFromLaravel.value = false;
   courseEditError.value = '';
+  courseEditNeedsAdjustment.value = false;
 };
 
 const closeCourseModal = () => {
@@ -3289,6 +3292,13 @@ const closeCourseModal = () => {
 
 const guardCourseDismissal = (event) => {
   if (courseEditSaving.value) event.preventDefault();
+};
+
+const openLessonAdjustment = () => {
+  const course = editingCourseRaw.value;
+  const name = selectedStudent.value?.name || '';
+  if (!course || !closeCourseModal()) return;
+  emit('navigate', { ...buildCourseMgmtOpsNav(course, { intent: 'lessons' }), studentName: name });
 };
 
 const handleOpenBillingFromEdit = () => {
@@ -3565,6 +3575,7 @@ const persistCourse = async () => {
         return;
       }
       const err = await res.json().catch(() => ({}));
+      courseEditNeedsAdjustment.value = isLockedLessonCountError(err);
       courseEditConflicts.value = Array.isArray(err?.conflicts) ? err.conflicts : [];
       // The clash itself shows under its slot row; the footer only points there.
       courseEditError.value = slotSaveErrorMessage(courseEditConflicts.value, form.day_time_slots, parseApiErrorMessage(err, '更新課程失敗'));
@@ -3614,6 +3625,7 @@ const courseEditBlockedReason = computed(() => {
 const submitCourse = async () => {
   if (!courseEditorOpen.value || courseEditSaving.value || partnerEditLoading.value || editFormRef.value?.hasErrors) return;
   courseEditError.value = '';
+  courseEditNeedsAdjustment.value = false;
   courseEditConflicts.value = [];
   courseEditSaving.value = true;
   try {

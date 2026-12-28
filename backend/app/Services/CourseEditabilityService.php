@@ -46,7 +46,7 @@ final class CourseEditabilityService
             $reasons[] = [
                 'code' => 'billing_contract_locked',
                 'message' => '已有扣堂紀錄；購買堂數、標準堂長與扣堂方式不可用一般編輯修改。',
-                'next_step' => $isCountCourse && !$isPackage ? 'billing_correction' : 'new_contract',
+                'next_step' => $isPackage ? 'package_adjustment' : ($isCountCourse ? 'contract_adjustment' : 'new_contract'),
             ];
         }
         if ($hasPaymentRecord) {

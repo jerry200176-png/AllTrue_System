@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ContractAdjustmentChoiceModal from '../ContractAdjustmentChoiceModal.vue';
-import { editabilityReasonSummary } from '../../../lib/courseEditability';
+import { editabilityNextStepForError } from '../../../lib/courseEditability';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (p) => readFileSync(resolve(__dirname, p), 'utf8');
@@ -35,8 +35,8 @@ describe('add lessons via 續課 (#4014)', () => {
     expect(fn).not.toMatch(/authedFetch|apiFetch/);
   });
 
-  it('locked lesson-count copy names 續課 for adding lessons', () => {
-    expect(editabilityReasonSummary({ message: '已有扣堂紀錄。', next_step: 'billing_correction' })).toContain('續課');
-    expect(read('../../CourseEditForm.vue')).toMatch(/已有扣堂紀錄[^<]*更正未付款堂數[^<]*已開帳單後要加課請用「續課」/);
+  it('a locked lesson count leads to 合約／堂次調整, where 續課 is offered (#6779)', () => {
+    expect(editabilityNextStepForError({ code: 'billing_contract_locked' })).toBe('contract_adjustment');
+    expect(read('../../CourseEditForm.vue')).toContain('堂數請到「合約／堂次調整」加減。');
   });
 });

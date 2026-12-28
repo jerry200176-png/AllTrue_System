@@ -51,6 +51,18 @@ final class BillingContractLockGuard
             return ['locked' => false, 'attempted_fields' => $attempted, 'message' => null];
         }
 
+        // #6779 row 13: closing the course to change its lesson count throws the unused lessons away. Reducing, correcting
+        // and adding lessons already exist behind 合約／堂次調整 (a shared plan: 方案調整), so name that instead.
+        if (in_array('SessionCount', $attempted, true) && (string) ($course->ScheduleMode ?? 'count') === 'count') {
+            return [
+                'locked' => true,
+                'attempted_fields' => $attempted,
+                'message' => $course->isPartOfPackage()
+                    ? '這是共用方案，堂數要從「方案調整」改。沒有修改任何資料。'
+                    : '這門課已經上過課，堂數要從「合約／堂次調整」加減，已上課紀錄會保留。沒有修改任何資料。',
+            ];
+        }
+
         return [
             'locked' => true,
             'attempted_fields' => $attempted,
