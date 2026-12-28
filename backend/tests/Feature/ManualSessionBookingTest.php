@@ -273,7 +273,7 @@ class ManualSessionBookingTest extends TestCase
     {
         $package = CoursePackage::create([
             'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '週課含手動堂', 'billing_mode' => 'count',
-            'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0, 'rate' => 500,
+            'total_sessions' => 4, 'remaining_sessions' => 4, 'used_sessions' => 0, 'rate' => 500,
             'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
         ]);
         $weekly = $this->course->replicate();
@@ -395,6 +395,49 @@ class ManualSessionBookingTest extends TestCase
         $this->assertNotNull($mid->fresh());
         $this->assertNotNull($far->fresh());
         $this->assertSame(0, ClassSession::where('StudentClassID', $this->course->ID)->count());
+
+        // Case 4: a swap was shown, but room opened up before submit -> refused, so nobody believes a lesson was swapped out.
+        $shown = $this->postJson($url.'/check', $payload)->assertOk()->json('gives_up_slots');
+        $this->assertNotEmpty($shown);
+        $far->delete();
+        $this->postJson($url, $payload + ['expected_gives_up' => $shown])
+            ->assertStatus(409)->assertJsonPath('conflict_type', 'gives_up_changed');
+        $this->assertSame(0, ClassSession::where('StudentClassID', $this->course->ID)->count());
+        // With room and nothing shown, a client that sends no field books as before.
+        $this->postJson($url, $payload)->assertCreated();
+    }
+
+    public function test_group_pool_names_every_subject_it_gives_up_and_an_over_planned_pool_gives_up_nothing(): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '團班換課', 'billing_mode' => 'count',
+            'total_sessions' => 2, 'remaining_sessions' => 2, 'used_sessions' => 0, 'rate' => 500,
+            'rate_unit' => 'session', 'class_type' => 'one_on_two', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        [$a, $b] = array_map(function (string $name) use ($package): StudentClass {
+            $weekly = $this->course->replicate();
+            $weekly->ID = null;
+            $weekly->forceFill(['PackageID' => $package->id, 'scheduling_policy' => 'auto_recurrence', 'week' => 1, 'time' => '18:00',
+                'SubjectID' => \Illuminate\Support\Facades\DB::table('Subject')->insertGetId(['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 0])])->save();
+            return $weekly;
+        }, ['換課國文', '換課數學']);
+        $this->course->update(['PackageID' => $package->id]);
+        $far = [];
+        foreach ([$a, $b] as $weekly) {
+            $this->plannedSession($weekly, 7);
+            $far[] = $this->plannedSession($weekly, 21);
+        }
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions/check";
+        $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
+
+        $this->withHeaders($this->headers())->postJson($url, $payload)->assertOk()->assertJsonPath('can_add', true)
+            ->assertJsonPath('gives_up_session_ids', [$far[0]->id, $far[1]->id])
+            ->assertJsonPath('projected_future_planned_sessions', 2)
+            ->assertJsonPath('gives_up', '換課國文、換課數學 ' . today()->addDays(21)->toDateString() . ' 16:00');
+
+        // Three slots planned for two lessons left: one for one would keep it over, so it is refused.
+        $this->plannedSession($a, 28);
+        $this->postJson($url, $payload)->assertUnprocessable()->assertJsonPath('conflict_type', 'package_limit');
     }
 
     public function test_shared_plan_holds_unmarked_and_completed_dates_until_the_ledger_catches_up(): void

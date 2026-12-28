@@ -196,16 +196,20 @@ class ManualSessionBookingService
         if ($isSharedPackage && !$isMonthly) {
             $planning = app(SharedPackagePlanningService::class);
             $base = array_merge($base, $planning->summarize($package, 1));
-            $base['available_sessions'] = $planning->manualAvailable($package, $base);
+            $balance = $planning->manualBalance($package, $base);
+            $base['available_sessions'] = max(0, $balance);
             if ($planning->overPlanIfAdded($package, $sessionDate, $startTime, $base['available_sessions'])) {
-                // in-app #693: a full pool swaps out its farthest system-planned weekly lesson instead of refusing.
-                $givesUp = (int) $base['remaining_sessions'] > 0 ? $planning->slotToGiveUp($package, $date, $lock) : null;
+                // in-app #693: a full pool swaps out its farthest system-planned weekly lesson instead of refusing. One slot
+                // for one lesson, so a pool already planned past what it has left (negative balance) is still refused.
+                $givesUp = (int) $base['remaining_sessions'] > 0 && $balance === 0 ? $planning->slotToGiveUp($package, $date, $lock) : null;
                 if ($givesUp === null) {
                     return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
                         : '共用方案已排滿，請先核對已排和未點名的課堂。');
                 }
                 $far = $givesUp->first();
-                $farCourse = StudentClass::query()->find((int) $far->StudentClassID);
+                // A group slot is one row per subject: name every one of them, they all go.
+                $subjects = StudentClass::query()->whereIn('ID', $givesUp->pluck('StudentClassID'))->orderBy('ID')->get()
+                    ->map(static fn (StudentClass $c): string => (string) $c->displaySubjectName())->filter()->unique()->implode('、');
                 $slots = $givesUp->sortBy('id')->values()->map(static fn (ClassSession $s): array => [
                     'id' => (int) $s->id,
                     'session_date' => substr((string) $s->SessionDate, 0, 10),
@@ -213,8 +217,9 @@ class ManualSessionBookingService
                 ])->all();
                 $base['gives_up_slots'] = $slots;
                 $base['gives_up_session_ids'] = array_column($slots, 'id');
-                $base['gives_up'] = trim(($farCourse?->displaySubjectName() ?? '') . ' ' . substr((string) $far->SessionDate, 0, 10)
+                $base['gives_up'] = trim($subjects . ' ' . substr((string) $far->SessionDate, 0, 10)
                     . ' ' . substr((string) $far->StartTime, 0, 5));
+                $base['projected_future_planned_sessions'] = $base['future_planned_sessions'];
             }
             $base['overage_sessions'] = 0;
             $base['renewal_warning'] = false;
@@ -302,7 +307,8 @@ class ManualSessionBookingService
             }
 
             $actualSlots = $check['gives_up_slots'] ?? [];
-            if ($actualSlots !== [] && ($expected === null || $expected !== $actualSlots)) {
+            // Both ways: a swap nobody was shown, and a shown swap that is no longer needed.
+            if (($expected ?? []) !== $actualSlots) {
                 return $this->blocked($check, 'gives_up_changed', '共用方案排課已變動，請重新檢查換課對象後再預約');
             }
 

@@ -218,6 +218,12 @@ class SharedPackagePlanningService
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */
     public function manualAvailable(CoursePackage $package, array $usage): int
     {
+        return max(0, $this->manualBalance($package, $usage));
+    }
+
+    /** manualAvailable() before it stops at 0: negative = more lessons are already held than the pool has left. */
+    public function manualBalance(CoursePackage $package, array $usage): int
+    {
         $available = max(0, (int) $usage['remaining_sessions']);
         if (!$available) return 0;
         $group = in_array($package->class_type, self::GROUP_CLASS_TYPES, true);
@@ -235,7 +241,7 @@ class SharedPackagePlanningService
             ->where('l.package_id', $package->id)->get([...$fields, 'l.delta'])->groupBy($key);
         $unposted = $held->reject(fn ($s, $k) => ($net->get($k)?->sum('delta') ?? 0) < 0);
 
-        return max(0, $available - $unposted->count());
+        return $available - $unposted->count();
     }
 
     /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */
