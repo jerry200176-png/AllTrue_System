@@ -921,6 +921,7 @@ import Login from './pages/Login.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
 const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
+const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'));
 const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
@@ -958,7 +959,6 @@ const ReleaseNotesPage      = asyncPage(() => import('./pages/ReleaseNotesPage.v
 const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcilePanel.vue'));
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
-import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
 import ToastStack from './components/app-overlay/ToastStack.vue';
 import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
