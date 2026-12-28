@@ -201,11 +201,11 @@ final class SubjectCreditPreview
             $reserved++;
             $pausable += $status === SessionStatus::SCHEDULED ? 1 : 0;
         }
-        // #6778: a pause also cancels a lesson that ended earlier that day without attendance. Unknown is not unused.
-        $unsettled = $paused ? $sessions->filter(fn (ClassSession $s) => $s->pausedAfterItEnded()) : collect();
+        // #6778: a pause also cancels a lesson that started earlier that day and has no attendance. Unknown is not unused.
+        $unsettled = $paused ? $sessions->filter(fn (ClassSession $s) => $s->pausedAfterItStarted()) : collect();
         if ($unsettled->isNotEmpty()) {
             $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
-            $this->refuse('subject_credit_unmarked', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經下課但還沒點名，不能確定有沒有上。"
+            $this->refuse('subject_credit_unmarked', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
                 . '請先按「恢復課程」，把這些堂次點名或取消，再按「暫停課程」，然後轉用。');
         }
         // Conservatively reserve scheduled rows even if attendance and status have not yet converged.

@@ -199,17 +199,17 @@ class ClassSession extends Model
     }
 
     /**
-     * #6778: the pause cancelled this lesson after its end time, so nobody ever said whether it was taught. The bulk cancel stamps
+     * #6778: the pause cancelled this lesson once it had started, so nobody ever said whether it was taught. The bulk cancel stamps
      * updated_at. A later edit of the row moves that stamp and can only make this answer "unknown", never "unused".
      */
-    public function pausedAfterItEnded(): bool
+    public function pausedAfterItStarted(): bool
     {
         if (strtolower((string) $this->Status) !== 'cancelled' || !\Illuminate\Support\Str::contains((string) $this->Note, self::PAUSE_CANCEL_TAGS)) {
             return false;
         }
 
-        return !$this->SessionDate || !$this->EndTime || \App\Services\Scheduling\ContractSessionSchedule::sessionEndedByEndTime(
-            substr((string) $this->SessionDate, 0, 10), (string) $this->EndTime, \Carbon\Carbon::parse($this->updated_at ?? now()));
+        return !$this->SessionDate || !$this->StartTime
+            || \Carbon\Carbon::parse(substr((string) $this->SessionDate, 0, 10) . ' ' . $this->StartTime)->lte(\Carbon\Carbon::parse($this->updated_at ?? now()));
     }
 
     private function assertCourseIsMutable(): void

@@ -660,7 +660,7 @@ class SubjectCreditTransferTest extends TestCase
             ['target_course_id' => $template->ID, 'sessions' => $n]);
         $preview(1)->assertStatus(422)->assertJsonPath('code', 'subject_credit_unmarked');
         $this->pauseWithFutureLessons($token, $source, 4, 5);
-        $message = '這門課暫停時，有 1 堂（2026-09-30）已經下課但還沒點名，不能確定有沒有上。請先按「恢復課程」，把這些堂次點名或取消，再按「暫停課程」，然後轉用。';
+        $message = '這門課暫停時，有 1 堂（2026-09-30）已經開始或下課，但還沒點名，不能確定有沒有上。請先按「恢復課程」，把這些堂次點名或取消，再按「暫停課程」，然後轉用。';
         foreach (['2026-09-30 10:00:00', '2026-10-01 07:00:00'] as $now) { // the next day it is still unknown
             Carbon::setTestNow(Carbon::parse($now, 'Asia/Taipei'));
             $token = $this->freshToken($source);
@@ -676,7 +676,7 @@ class SubjectCreditTransferTest extends TestCase
     }
 
     /** #6778 review: a lesson cancelled by the pause before it started stays free credit, also after its hour has passed. */
-    public function test_a_lesson_paused_before_it_ended_is_free_credit_on_later_days_too(): void
+    public function test_a_lesson_paused_before_it_started_is_free_credit_on_later_days_too(): void
     {
         [$token, $source, $template] = $this->fixture(used: 3);
         DB::table('ClassSession')->insert(['StudentClassID' => $source->ID, 'SessionDate' => '2026-09-30', 'StartTime' => '18:00', 'EndTime' => '19:00', 'Status' => 'scheduled']);
@@ -700,6 +700,28 @@ class SubjectCreditTransferTest extends TestCase
         $token = $this->freshToken($source);
         $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 2)->assertJsonPath('withheld_count', 3);
         $this->assertSame(['2026-10-01', '2026-10-02'], $this->scheduledDates($source));
+    }
+
+    /** #6778 review: the line is the start time. From then on a lesson nobody marked may have been taught, on that day and every later one. */
+    public function test_a_lesson_paused_at_or_after_its_start_is_unknown_and_one_second_earlier_is_free(): void
+    {
+        foreach (['07:59:59' => true, '08:00:00' => false, '08:30:00' => false, '09:00:00' => false] as $pausedAt => $free) {
+            Carbon::setTestNow(Carbon::parse("2026-09-30 {$pausedAt}", 'Asia/Taipei'));
+            [$token, $source, $template] = $this->fixture(used: 3);
+            $this->appendClassSession($source, '2026-09-30', 'scheduled'); // 08:00–09:00
+            $this->pauseWithFutureLessons($token, $source, 4, 5);
+            foreach (["2026-09-30 {$pausedAt}", '2026-10-01 07:00:00'] as $now) {
+                Carbon::setTestNow(Carbon::parse($now, 'Asia/Taipei'));
+                $r = $this->withToken($this->freshToken($source))->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview",
+                    ['target_course_id' => $template->ID, 'sessions' => 5]);
+                $free ? $r->assertOk()->assertJsonPath('plan.available_sessions', 5)
+                    : $r->assertStatus(422)->assertJsonPath('code', 'subject_credit_unmarked');
+            }
+        }
+        // Without a start time nothing proves the pause came first.
+        Carbon::setTestNow(Carbon::parse('2026-09-30 10:00:00', 'Asia/Taipei'));
+        $lesson = (new \App\Models\ClassSession())->forceFill(['Status' => 'cancelled', 'Note' => ' [暫停取消]', 'SessionDate' => '2026-10-05', 'StartTime' => null, 'updated_at' => now()]);
+        $this->assertTrue($lesson->pausedAfterItStarted());
     }
 
     private function pauseWithFutureLessons(string $token, StudentClass $source, int $n, ?int $cancelled = null): void

@@ -903,7 +903,7 @@ final class ContractRenewal
                     && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
                 ->count();
             $ids = (clone $cancelled)->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
-                ->sortBy(fn (ClassSession $s) => $s->pausedAfterItEnded() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
+                ->sortBy(fn (ClassSession $s) => $s->pausedAfterItStarted() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
             // An unknown count restores nothing.
             $keep = $ids->take(max(0, (LessonBalance::lockedContractCounts($id)['remaining'] ?? 0) - $holding));
             $withheld = $ids->count() - $keep->count();
