@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\LessonBalance;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -883,7 +884,7 @@ final class ContractRenewal
      *
      * #6778: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject it may restore only
      * as many as the source still has, nearest upcoming first. The rest keep their tag: undoing the transfer lifts the cap.
-     * Caller holds the course row lock; $studentClass is that locked row. Reads here are current (locking) reads.
+     * Caller holds the course row lock. Reads here are current (locking) reads.
      *
      * @return array{restored: int, withheld: int}
      */
@@ -902,12 +903,13 @@ final class ContractRenewal
             $today = Carbon::today()->toDateString();
             $holding = ClassSession::query()->where('StudentClassID', $id)->lockForUpdate()->get(['id', 'SessionDate', 'Status'])
                 ->filter(fn (ClassSession $s) => !in_array(strtolower((string) $s->Status), SessionStatus::futureReservationExclusionStatuses(), true)
-                    // A lesson already taught is in UsedSessions, not in RemainingSessions.
+                    // A lesson already taught is counted as used, not as remaining.
                     && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
                 ->count();
             $ids = (clone $cancelled)->orderByRaw('CASE WHEN SessionDate >= ? THEN 0 ELSE 1 END', [$today])
                 ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->pluck('id');
-            $keep = $ids->take(max(0, (int) $studentClass->RemainingSessions - $holding));
+            // An unknown count restores nothing.
+            $keep = $ids->take(max(0, (LessonBalance::lockedContractCounts($id)['remaining'] ?? 0) - $holding));
             $withheld = $ids->count() - $keep->count();
             $cancelled->whereIn('id', $keep->all());
         }

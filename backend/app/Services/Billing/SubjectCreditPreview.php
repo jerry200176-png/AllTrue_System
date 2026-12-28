@@ -4,6 +4,7 @@ namespace App\Services\Billing;
 
 use App\Models\{Campus, ClassSession, Invoice, InvoiceItem, Payment, PaymentReport, Student, StudentClass, SubjectCreditTransfer};
 use App\Models\Scopes\OperationalTenantScope;
+use App\Services\LessonBalance;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -92,7 +93,7 @@ final class SubjectCreditPreview
         // calendar is still reserved below). Every close stays refused, and the allocation path keeps refusing any stopped source.
         $paused = !$sourceEvidenceOnly && (int) $source->Stop === 1 && (string) ($source->closed_reason ?? '') === '' && !$source->isUsageSettlementLocked();
         if (!$paused && ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '')) {
-            $left = max(0, (int) $source->RemainingSessions);
+            $left = max(0, LessonBalance::lockedContractCounts((int) $source->ID)['remaining'] ?? 0);
             $this->refuse('subject_credit_source_closed', match (true) {
                 $sourceEvidenceOnly => '來源合約已停課或結案，請先核對原合約。',
                 $source->isUsageSettlementLocked() => "這門課已經結清，還有 {$left} 堂沒上，不能恢復，也不能跨科轉用。有疑問請用「回報問題」通知系統管理員。",
