@@ -20,6 +20,7 @@ use App\Services\StudentClassPricingService;
 use App\Services\TeacherClassCalendar;
 use App\Services\ApprovalSessionSyncService;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractAmendmentService;
 use App\Services\ContractScheduleMatcher;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\EnrollmentService;
@@ -42,6 +43,7 @@ use App\Support\DeadlockRetry;
 use App\Support\LearningRecordMutableOwnership;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -777,6 +779,8 @@ class ClassSessionController extends Controller
 
     private const ATTENDED_STATUSES = ['attended', 'completed', 'late', 'absent'];
     private const LEAVE_ADJUSTED_REQUIRES = ['director', 'admin', 'super_admin'];
+    private const CONTRACT_REDUCTION_RESTORE_CODE = 'contract_amendment_requires_revert';
+    private const CONTRACT_REDUCTION_RESTORE_MESSAGE = '這堂課已隨合約減堂取消。請至課程管理使用「撤銷調整」。';
 
     /**
      * A legacy scheduled exception can be visible as a projected chip before
@@ -986,16 +990,22 @@ class ClassSessionController extends Controller
         $newStatus = strtolower(trim((string) $data['status']));
 
         if ($currentStatus === $newStatus) {
-            // One transaction: a retimed package lesson's ledger fix commits or rolls back with its new time (#4455). Decide
-            // against the row locked here (lesson first, a locking read), not the model loaded before an overlapping edit.
-            $session = DB::transaction(function () use ($session, $data, $newStatus, $authUserId) {
-                /** @var ClassSession|null $locked */
-                $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
+            // A retimed package lesson's ledger fix commits or rolls back with its new time (#4455).
+            $session = DB::transaction(function () use ($session, $data, $newStatus, $authUserId, $request) {
+                if ($newStatus === 'cancelled') {
+                    [$locked, $course] = $this->lockSessionForRecovery($request, $session);
+                    $this->assertNotContractReduction($course, $locked);
+                } else {
+                    $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
+                }
                 abort_if($locked === null, 404, '找不到該堂次');
                 self::assertAsConfirmed($locked, $data);
-                if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
-                    // #6627: a restore that committed after the read above brought the attendance back; do not void it again.
-                    abort_if(strtolower(trim((string) $locked->Status)) !== $newStatus, 409, '這堂課已有新變更，請重新整理後再確認。');
+                $lockedStatus = strtolower(trim((string) ($locked->Status ?? 'scheduled')));
+                $voiding = in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true);
+                // An intervening cancellation or restore wins over a stale note, time or attendance update.
+                abort_if(($voiding || $lockedStatus === 'cancelled') && $lockedStatus !== $newStatus,
+                    409, '這堂課已有新變更，請重新整理後再確認。');
+                if ($voiding) {
                     $this->voidAttendanceArtifacts($locked, $authUserId, trim((string) ($data['reason'] ?? ''))
                         ?: ($newStatus === 'cancelled' ? CourseLeaveCascadeService::VOID_REASON_CANCELLED : '單堂標記請假'));
                 }
@@ -1063,8 +1073,15 @@ class ClassSessionController extends Controller
         }
 
         try {
-            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
-                $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
+            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $request) {
+                if ($currentStatus === 'cancelled') {
+                    [$session, $studentClass] = $this->lockSessionForRecovery($request, $session);
+                    $this->assertNotContractReduction($studentClass, $session);
+                    abort_if($studentClass->isUsageSettlementLocked(), 409,
+                        '此課程已提前結清並鎖定點名，不可再變更出勤狀態。如需調整請開新約。');
+                } else {
+                    $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
+                }
                 self::assertAsConfirmed($session, $data);
                 // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
                 if (strtolower(trim((string) ($session->Status ?? 'scheduled'))) !== $currentStatus) {
@@ -1272,7 +1289,14 @@ class ClassSessionController extends Controller
         if ($found instanceof \Symfony\Component\HttpFoundation\Response) {
             return $found;
         }
-        [$session] = $found;
+        [$session, $course] = $found;
+        if (app(ContractAmendmentService::class)->ownsLessonCancellation($course, $session)) {
+            return response()->json([
+                'available' => false,
+                'code' => self::CONTRACT_REDUCTION_RESTORE_CODE,
+                'message' => self::CONTRACT_REDUCTION_RESTORE_MESSAGE,
+            ]);
+        }
         $audit = $this->latestCancellationAudit($session);
         if (!$audit) {
             return response()->json([
@@ -1303,17 +1327,10 @@ class ClassSessionController extends Controller
         if ($found instanceof \Symfony\Component\HttpFoundation\Response) {
             return $found;
         }
-        return DB::transaction(function () use ($id, $data, $reason, $request) {
-            $session = ClassSession::query()->where('id', $id)->lockForUpdate()->first();
-            $studentClass = $session ? StudentClass::whereKey($session->StudentClassID)->lockForUpdate()->first() : null;
-            if (!$studentClass) {
-                return response()->json(['message' => '找不到對應課程'], 404);
-            }
-            $billingCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
-            $campusIds = $request->attributes->get('auth_campus_ids', []);
-            if ($request->attributes->get('auth_role') !== 'super_admin' && !in_array($billingCampus, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
+        [$seen] = $found;
+        return DB::transaction(function () use ($seen, $data, $reason, $request) {
+            [$session, $studentClass, $billingCampus] = $this->lockSessionForRecovery($request, $seen);
+            $this->assertNotContractReduction($studentClass, $session);
             if ($studentClass->isUsageSettlementLocked()) {
                 return response()->json(['message' => '此課程已結算鎖定，請先由帳務流程解除鎖定後再復原。'], 422);
             }
@@ -1385,10 +1402,36 @@ class ClassSessionController extends Controller
         $role = $request->attributes->get('auth_role');
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
         $campusId = (int) (Student::query()->where('id', $studentClass->getAttribute('StudentID'))->value('CampusID') ?? 0);
-        if (!empty($campusIds) && !in_array($campusId, $campusIds, true)) {
+        if ($role !== 'super_admin' && !in_array($campusId, $campusIds, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
         return [$session, $studentClass];
+    }
+
+    /** @return array{0: ClassSession, 1: StudentClass, 2: int} */
+    private function lockSessionForRecovery(Request $request, ClassSession $seen): array
+    {
+        // A contract reduction and its revert both acquire the contract before its lessons.
+        $course = StudentClass::query()->whereKey($seen->StudentClassID)->lockForUpdate()->first();
+        abort_if(!$course, 404, '找不到對應課程');
+        $campus = (int) Student::query()->whereKey($course->StudentID)->sharedLock()->value('CampusID');
+        abort_if($request->attributes->get('auth_role') !== 'super_admin'
+            && !in_array($campus, $request->attributes->get('auth_campus_ids', []), true), 403, 'Forbidden');
+        $session = ClassSession::query()->whereKey($seen->getKey())->lockForUpdate()->first();
+        abort_if(!$session, 404, '找不到該堂次');
+        abort_if((int) $session->StudentClassID !== (int) $course->getKey(),
+            409, '這堂課已有新變更，請重新整理後再確認。');
+        return [$session, $course, $campus];
+    }
+
+    private function assertNotContractReduction(StudentClass $course, ClassSession $session): void
+    {
+        if (app(ContractAmendmentService::class)->ownsLessonCancellation($course, $session, true)) {
+            throw new HttpResponseException(response()->json([
+                'code' => self::CONTRACT_REDUCTION_RESTORE_CODE,
+                'message' => self::CONTRACT_REDUCTION_RESTORE_MESSAGE,
+            ], 409));
+        }
     }
 
     private function latestCancellationAudit(ClassSession $session): ?ScheduleAuditLog

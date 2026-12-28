@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractAmendmentService;
 use App\Services\LessonBalance;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
@@ -894,6 +895,7 @@ final class ContractRenewal
         $cancelled = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
             ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
+        app(ContractAmendmentService::class)->excludeSelectedLessonCancellations($studentClass, $cancelled);
         $withheld = 0;
         if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
             $today = Carbon::today()->toDateString();
