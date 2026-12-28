@@ -973,8 +973,8 @@ class LearningRecordController extends Controller
         $streakDays = 0;
         for ($i = count($byDay) - 1; $i >= 0; $i--) {
             $d = $byDay[$i];
-            $expected = (int) ($d['expected_sessions'] ?? 0);
-            $completed = (int) ($d['completed_sessions'] ?? 0);
+            $expected = (int) $d['expected_sessions'];
+            $completed = (int) $d['completed_sessions'];
             if ($expected <= 0 || $completed < $expected) {
                 break;
             }

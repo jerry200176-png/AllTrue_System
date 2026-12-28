@@ -13,6 +13,8 @@ let kept; // what was recorded: [method, url, body]
 let projection;
 let teacherRows;
 let pilot;
+let model; // what the second reading answers
+let asked; // what it was asked
 let view;
 
 async function open(branchId = 3) {
@@ -32,6 +34,8 @@ describe('DirectorAssistant (#6468)', () => {
     reads = [];
     kept = [];
     pilot = () => reply({ enabled: true });
+    model = () => reply({ available: false, reason: 'off' });
+    asked = [];
     projection = lessons;
     teacherRows = [{ id: 21, name: '陳大文' }, { id: 22, name: '離職老師', status: 'inactive' }];
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {
@@ -39,6 +43,10 @@ describe('DirectorAssistant (#6468)', () => {
         expect(options.headers.Authorization).toBe('Bearer test-token');
         kept.push([options.method, url, JSON.parse(options.body)]);
         return reply({ id: 41, key: 'k41' }, 201);
+      }
+      if (url === '/api/v1/schedule-sentence/parse') {
+        asked.push(JSON.parse(options.body));
+        return model();
       }
       expect(options?.method ?? 'GET').toBe('GET'); // it never writes anything else
       reads.push(url);
@@ -74,6 +82,49 @@ describe('DirectorAssistant (#6468)', () => {
     expect(view.findAll('button')).toHaveLength(1);
     await send('你好');
     expect(log()).toContain('我會調課、請假');
+  });
+
+  it('puts spoken words in the box, and only the director sends them', async () => {
+    const made = [];
+    const OnDevice = class {
+      static available = async () => 'available';
+      constructor() { made.push(this); }
+      start() {}
+      stop() {}
+      abort() { this.aborted = true; }
+    };
+    OnDevice.prototype.processLocally = false;
+    vi.stubGlobal('SpeechRecognition', OnDevice);
+    const say = (words) => made.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: words }], { isFinal: true })] });
+    await open();
+    const speak = view.get('[data-testid="director-assistant-speak"]');
+    expect([speak.text(), speak.attributes('aria-pressed'), speak.attributes('type')]).toEqual(['用講的', 'false', 'button']);
+    await view.get('input').setValue('王小明');
+    await speak.trigger('click');
+    expect([speak.text(), speak.attributes('aria-pressed')]).toEqual(['正在聽', 'true']);
+    say('下週三');
+    say('請假');
+    await flushPromises();
+    expect(view.get('input').element.value).toBe('王小明 下週三 請假');
+    expect(log()).toBe('');
+    expect(kept).toEqual([]);
+    expect(view.emitted('navigate')).toBeUndefined();
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'leave', date: '2026-12-30' });
+    expect([made[0].aborted, speak.attributes('aria-pressed')]).toEqual([true, 'false']);
+    say('太晚了');
+    await flushPromises();
+    expect(view.get('input').element.value).toBe('');
+    await speak.trigger('click');
+    await view.setProps({ branchId: 4 }); // another campus: the microphone does not stay on
+    await flushPromises();
+    expect(made[1].aborted).toBe(true);
+  });
+
+  it('has no microphone button where the browser cannot listen', async () => {
+    await open();
+    expect(view.find('[data-testid="director-assistant-speak"]').exists()).toBe(false);
   });
 
   it('shows the sentence and one progress line while it looks', async () => {
@@ -271,6 +322,96 @@ describe('DirectorAssistant (#6468)', () => {
     await send(text);
     expect(view.findAll('[role="log"] button').length).toBeGreaterThanOrEqual(1);
     expect(view.emitted('navigate')).toBeUndefined();
+  });
+
+  const guess = (fields) => reply({ available: true, result: { intent: 'leave', student: 0, teacher: null, subject: null, date: '2026-12-30', time: null, new_date: null, new_time: null, confident: true, ...fields } });
+
+  it('offers what the model read as one button, and the rules open the window after the tap', async () => {
+    model = () => guess();
+    await open();
+    await send('王小明下週三感冒要休息');
+    expect(asked).toEqual([{ branch_id: 3, sentence: '王小明下週三感冒要休息', students: ['王小明'], teachers: ['陳大文'], subjects: [] }]);
+    expect(log()).toContain('是這個意思嗎？');
+    expect(view.emitted('navigate')).toBeUndefined();
+    const buttons = view.findAll('[role="log"] button');
+    expect(buttons.map((button) => button.text())).toEqual(['王小明 12/30 請假']);
+    expect(kept[0][2]).toMatchObject({ understood: false, action: null });
+    await buttons[0].trigger('click');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'leave', courseId: 70, date: '2026-12-30' });
+    expect(asked).toHaveLength(1);
+  });
+
+  it('asks nobody when the rules understood, or offered something themselves', async () => {
+    await open();
+    for (const sentence of ['王小明 下週三 請假', '點名', '王小明', '王小明 昨天 請假', '王曉明 下週三 請假', '王小明 下週三 不請假']) await send(sentence);
+    expect(asked).toEqual([]);
+  });
+
+  it('answers as before when there is no key, and does not ask again', async () => {
+    await open();
+    await send('王小明下週三感冒要休息');
+    await send('天氣真好');
+    expect(asked).toHaveLength(1);
+    expect(view.findAll('[role="log"] li')[0].findAll('button').map((button) => button.text())).toEqual(ASSISTANT_EXAMPLES);
+  });
+
+  it.each([
+    ['fails', () => reply({}, 500)], ['is asked too often', () => reply({}, 429)],
+    ['is offline', () => { throw new Error('offline'); }], ['does not know either', () => guess({ intent: 'not_understood', student: null, date: null })],
+  ])('answers as before when the model %s', async (_name, answer) => {
+    model = answer;
+    await open();
+    await send('王小明下週三感冒要休息');
+    expect(log()).toContain('沒寫要調課還是請假');
+    expect(view.findAll('[role="log"] button').length).toBeGreaterThanOrEqual(1);
+    expect(view.get('button[type="submit"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('drops the model\'s answer when the campus changes meanwhile', async () => {
+    await open();
+    let answer;
+    model = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明下週三感冒要休息');
+    await view.setProps({ branchId: 4 });
+    await flushPromises();
+    answer(guess());
+    await flushPromises();
+    expect(log()).toBe('');
+    expect(kept.map(([, , body]) => [body.branch_id, body.understood])).toEqual([[3, null]]);
+  });
+
+  it('still asks in the next campus when the one before answers late that it is off', async () => {
+    await open();
+    let answer;
+    model = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明下週三感冒要休息');
+    await view.setProps({ branchId: 4 });
+    await flushPromises();
+    answer(reply({ available: false, reason: 'off' }));
+    await flushPromises();
+    model = () => guess();
+    await send('王小明下週三感冒要休息');
+    expect(asked.map(({ branch_id }) => branch_id)).toEqual([3, 4]);
+  });
+
+  it.each([
+    ['the campus changes', async () => { await view.setProps({ branchId: 4 }); }],
+    ['the wait is over', async () => { await vi.advanceTimersByTimeAsync(10000); }],
+  ])('sends nothing to the model when %s while the teachers are read', async (_name, happen) => {
+    await open();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-24T10:00:00+08:00') });
+    const usual = globalThis.fetch;
+    let release;
+    vi.stubGlobal('fetch', (url, init) => (String(url).startsWith('/api/v1/teachers')
+      ? new Promise((resolve) => { release = () => resolve(usual(url, init)); }) : usual(url, init)));
+    await view.get('input').setValue('王小明下週三感冒要休息');
+    await view.get('form').trigger('submit');
+    await flushPromises();
+    await happen();
+    release();
+    await flushPromises();
+    expect(asked).toEqual([]);
   });
 
   it('gives up on a lookup that never comes back', async () => {

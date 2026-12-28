@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-sibling-transfer-subject-teacher
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 轉給手足可以換科目和老師
+    summary: 把剩餘堂數轉給手足時，可以直接選手足要上的科目和老師。
+    items:
+      - category: improved
+        text: 不選就和原本一樣；選了別科或別的老師，轉過去的堂數和金額不變。
+    source_refs:
+      - "changelog:2026-12-27:sibling-transfer-subject-teacher"

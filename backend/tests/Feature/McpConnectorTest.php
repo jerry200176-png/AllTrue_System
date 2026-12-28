@@ -110,6 +110,21 @@ class McpConnectorTest extends TestCase
         $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day', 'director_briefing', 'find_available_slots', 'student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup', 'exam_study_plan'], array_column($list, 'name'));
         $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:catalog', ['--json' => true]));
         $this->assertSame($list, json_decode(\Illuminate\Support\Facades\Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
+        // Clients can keep an earlier tools/list across releases (#6679). Today's schema validates
+        // against today's data even after a breaking removal. Exercise the shipped required keys too.
+        $published = [
+            'whoami' => 'role all_campuses campuses',
+            'search_help' => 'results',
+            'my_reports' => 'has_more reports',
+            'director_day' => 'branch_id date roll_call_total pending settled projected leave_requested rescheduled suspended ended_unmarked',
+            'director_briefing' => 'branch_id date today_roll_call sessions_next_7d unpaid_active_courses stranded_sessions trust_score trust_status critical_count warning_count action_items links unpaid_bills awaiting_confirmation_bills',
+            'find_available_slots' => 'branch_id date class_type requested_window truncated teachers calendar_link',
+            'student_snapshot' => 'branch_id truncated students links',
+            'leave_and_makeup_list' => 'branch_id from_date to_date counts truncated items links',
+            'billing_status_lookup' => 'branch_id billing_period counts totals truncated items billing_link',
+            'exam_study_plan' => 'branch_id as_of_date truncated students links',
+        ];
+        $this->assertSame([], array_diff(array_keys($published), array_column($list, 'name')));
         $cases = [
             'whoami' => [],
             'search_help' => ['query' => '各科輪流排', 'limit' => 1],
@@ -128,6 +143,12 @@ class McpConnectorTest extends TestCase
             $result = $this->postJson('/mcp', $this->rpc($name, $cases[$name]), $headers)->assertOk()->json('result');
             $this->assertFalse($result['isError']);
             $this->assertSame($result['structuredContent'], json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+            if (isset($published[$name])) {
+                $this->assertSame([], array_values(array_diff(
+                    explode(' ', $published[$name]),
+                    array_keys($result['structuredContent']),
+                )), "A cached $name output schema still requires these keys");
+            }
             $instance = json_decode($result['content'][0]['text']);
             $schema = json_decode(json_encode($tool['outputSchema'], JSON_THROW_ON_ERROR));
             $validator = new \JsonSchema\Validator();
@@ -960,7 +981,7 @@ class McpConnectorTest extends TestCase
 
         foreach ([
             '共用方案還有37堂卻不能再排另一科，怎麼看未來安排' => ['不必跨科轉用', '各科未來安排'],
-            '已付清的單科剩堂怎麼換科' => ['按金額換算', '餘額留在原科'],
+            '已付清的單科剩堂怎麼換科' => ['按金額換算', '餘額留在原科', '暫停中可轉', '已結案不能轉', '已開始未點名', '最多排回剩餘堂數'],
             '固定課表有排課但老師找不到待點名的課' => ['預排待核對', '今日已標記狀態堂次', '不要重複點名'],
             '已取消的堂次還有扣堂紀錄，要怎麼核對' => ['查看上課紀錄', '先不要重排'],
         ] as $query => $directions) {
@@ -994,6 +1015,9 @@ class McpConnectorTest extends TestCase
             ['學生剩幾堂時會跳出續課提醒', ['怎麼找出快上完的學生，提前通知繳費？']],
             ['請問 課程剩下多少堂時會顯示續課提醒？', ['怎麼找出快上完的學生，提前通知繳費？']],
             ['合約還有幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有幾堂沒上，不續報怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有剩堂要怎麼結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['剩下幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
             ['單科剩幾堂可以轉給另一科', ['一科買的堂數可以給另一科用嗎？']],
             ['提醒要續課但另一份合約還有幾堂，為什麼', ['提醒要續課，但同科目還有剩堂，為什麼？']],
             ['家長端會不會顯示還剩幾堂', ['家長端看得到孩子上了幾堂、哪幾天嗎？']],

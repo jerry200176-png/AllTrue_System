@@ -57,14 +57,19 @@
           <p v-if="initialActionNote" class="tw:rounded-2xl tw:border tw:border-dashed tw:border-border tw:p-6 tw:text-center tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" role="status" data-testid="ledger-initial-action-note">{{ initialActionNote }}</p>
           <!-- PRD v2 D8: owed-by-today first, same rule as the student list. -->
           <div class="ledger-owed tw:mb-4 tw:grid tw:gap-1" data-testid="ledger-owed">
-            <p class="ledger-conclusion tw:m-0 tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body tw:text-pretty" data-testid="ledger-conclusion">
+            <div class="ledger-conclusion tw:m-0 tw:mb-2 tw:text-tpl-body tw:text-pretty" data-testid="ledger-conclusion">
               <strong>{{ conclusion }}</strong>
-              <AtHelpDisclosure label="為什麼？">
-                <p>「未繳」是到今天已到期、還沒收到的金額；之後才到期的另列在下面。</p>
-                <p>「待確認入帳」是家長說繳了、你還沒按「確認入帳」的金額，確認前不算已收。</p>
-                <p v-if="overpaidTotal > 0">多收記在同一張帳單上，不會自動抵上面的未繳金額。</p>
-              </AtHelpDisclosure>
-            </p>
+              <details class="tw:group">
+                <summary class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-1 tw:rounded-xl tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:[&::-webkit-details-marker]:hidden" aria-label="為什麼？" data-testid="ledger-conclusion-why">
+                  <span class="tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary">為什麼？</span><ChevronDown aria-hidden="true" class="tw:size-4 tw:text-tpl-secondary tw:transition-transform tw:motion-reduce:transition-none tw:group-open:rotate-180" />
+                </summary>
+                <div class="tw:mt-1 tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="ledger-why-note">
+                  <p class="tw:m-0">「未繳」是到今天已到期、還沒收到的金額；之後才到期的另列在下面。</p>
+                  <p class="tw:m-0">「待確認入帳」是家長說繳了、你還沒按「確認入帳」的金額，確認前不算已收。</p>
+                  <p v-if="overpaidTotal > 0" class="tw:m-0">多收記在同一張帳單上，不會自動抵上面的未繳金額。</p>
+                </div>
+              </details>
+            </div>
             <p class="ledger-owed__label tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">{{ owedLabel }}</p>
             <p class="ledger-owed__now tw:m-0 tw:text-tpl-page tw:font-bold tw:tabular-nums" :class="owedSplit.now > 0 ? ['due', toneText.danger] : toneText.neutral" data-testid="ledger-owed-now">{{ formatCurrency(owedSplit.now) }}</p>
             <p v-if="owedSplit.later > 0" class="ledger-owed__later tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums" data-testid="ledger-owed-later">之後還會到期 {{ formatCurrency(owedSplit.later) }}</p>
@@ -118,7 +123,7 @@
           <section v-if="contractCourses.length" class="tw:mt-6 tw:border-t tw:border-border tw:pt-4" data-testid="ledger-contracts">
             <h4 class="tw:m-0 tw:mb-1 tw:text-tpl-list tw:font-bold tw:text-balance">合約（每一堂課與付款）</h4>
             <p class="tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
-            <AtHelpDisclosure v-if="contractCourses.some(hasMultiplePackageBills)" label="共用方案" data-testid="ledger-package-batch-note"><p>共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p></AtHelpDisclosure>
+            <p v-if="contractCourses.some(hasMultiplePackageBills)" class="tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-package-batch-note">共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p>
             <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-shared-package-close">{{ reason }}</p>
             <div class="ledger-contracts tw:grid tw:gap-3">
               <ContractCard
@@ -500,7 +505,6 @@ import ReceiptModal from './ReceiptModal.vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
 import ReceiptMoveDialog from './ReceiptMoveDialog.vue';
 import PaymentSlipModal from './PaymentSlipModal.vue';
-import AtHelpDisclosure from './design-system/AtHelpDisclosure.vue';
 import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRenewal';
 import PaymentEntryModal from './PaymentEntryModal.vue';
 import PaymentAllocation from './tuition/PaymentAllocation.vue';

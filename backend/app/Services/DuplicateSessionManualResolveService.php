@@ -15,6 +15,7 @@ use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
 use App\Services\Scheduling\ClassSessionHqCorrection;
 use App\Services\Scheduling\ClassSessionKeptEvidence;
+use App\Services\Scheduling\ClassSessionHqGroupPair;
 use App\Support\DeadlockRetry;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
@@ -167,13 +168,26 @@ final class DuplicateSessionManualResolveService
                 $sessionsToCancel[] = ['class_session_id' => $sid, 'student_class_id' => $scId, 'before_status' => strtolower((string) $row->Status), 'after_status' => 'cancelled', 'will_cancel' => !$wasCancelled];
 
                 $deduction = $this->inspectSessionDeductions($scId, $sid, $studentId, $studentCampusId, $course instanceof StudentClass ? $course : null, (string) ($row->SessionDate ?? ''), (string) ($row->StartTimeHM ?? ''));
+                $groupPlan = null;
+                if ($pair !== null && $refusals === [] && $sid === $pair['drop'] && $course instanceof StudentClass
+                    && $deduction['refusal_code'] === 'unsupported_group_package_debit'
+                    && ($keeper = $lockedCourses->get($keepScId)) instanceof StudentClass) {
+                    $groupPlan = ClassSessionHqGroupPair::inspect($pair, $course, $keeper, $studentCampusId);
+                    if ($groupPlan !== null) {
+                        $versions[] = $groupPlan['version'];
+                        unset($groupPlan['version']);
+                        $deduction['refusal_code'] = null;
+                        $deduction['will_reverse'] = true;
+                    }
+                }
                 $deductionFingerprints[] = $deduction['fingerprint'];
                 if ($deduction['refusal_code'] !== null) {
                     $addRefusal($deduction['refusal_code'], $deduction['refusal_message'] ?? "堂次 #{$sid} 扣堂帳本不符合自動回補安全條件", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                 } elseif ($deduction['will_reverse']) {
-                    $deductionsToReverse[] = ['class_session_id' => $sid, 'student_class_id' => $scId, 'course_ledger_ids' => $deduction['course_ledger_ids'], 'package_ledger_ids' => $deduction['package_ledger_ids'], 'will_reverse' => true];
+                    $deductionsToReverse[] = ['class_session_id' => $sid, 'student_class_id' => $scId, 'course_ledger_ids' => $deduction['course_ledger_ids'], 'package_ledger_ids' => $deduction['package_ledger_ids'], 'will_reverse' => true]
+                        + ($groupPlan === null ? [] : ['group_plan' => $groupPlan]);
                 }
-                $droppedPlans[] = ['row' => $row, 'course' => $course instanceof StudentClass ? $course : null, 'deduction' => $deduction];
+                $droppedPlans[] = ['row' => $row, 'course' => $course instanceof StudentClass ? $course : null, 'deduction' => $deduction, 'group' => $groupPlan];
             }
 
             $groupSummary = ['group_id' => $groupId, 'student_id' => $studentId, 'date' => $date, 'time' => $time, 'keep_student_class_id' => $keepScId, 'kept_session_ids' => $keptSessionIds];
@@ -242,7 +256,18 @@ final class DuplicateSessionManualResolveService
                     $pkgRevs = DB::table('package_session_ledger')->where('class_session_id', $sid)->where('id', '>', $beforePkgMaxId)->orderBy('id')->get(['id', 'package_id', 'student_class_id', 'delta', 'reason'])
                         ->map(static fn (\stdClass $r): array => ['id' => (int) $r->id, 'package_id' => (int) $r->package_id, 'student_class_id' => (int) $r->student_class_id, 'delta' => (int) $r->delta, 'reason' => (string) $r->reason])->all();
 
-                    $restoreSessions[] = [
+                    $groupAudit = [];
+                    if ($plan['group'] !== null && $pair !== null) {
+                        $estimate = $plan['group'];
+                        $after = ClassSessionHqGroupPair::current($estimate['package_id'], $studentId, $studentCampusId, $pair['keep'], $sid, true);
+                        if (!$after || $after['used'] !== $estimate['used_after'] || $after['remaining'] !== $estimate['remaining_after']
+                            || $courseRevs !== [] || count($pkgRevs) !== 1 || $pkgRevs[0]['delta'] !== 1) {
+                            throw new \RuntimeException('Group debit reversal diverged from preview.');
+                        }
+                        $groupAudit = ['group_plan' => $estimate, 'group_state' => $after['version']];
+                    }
+
+                    $restoreSessions[] = $groupAudit + [
                         'session_id' => $sid, 'student_class_id' => $scId, 'package_id' => (int) ($row->PackageID ?? 0),
                         'session_date' => substr((string) $session->SessionDate, 0, 10),
                         'start_time' => substr((string) $session->StartTime, 0, 5),
@@ -257,6 +282,12 @@ final class DuplicateSessionManualResolveService
                 foreach ($affectedScStops as $scId => $beforeStop) {
                     SessionDeductionService::recomputeCounters((int) $scId);
                     DB::table('StudentClass')->where('ID', $scId)->update(['Stop' => $beforeStop]);
+                }
+
+                foreach ($restoreSessions as $spec) {
+                    if (isset($spec['group_plan']) && !ClassSessionHqGroupPair::memberMatches($spec['student_class_id'], $spec['group_plan'], true)) {
+                        throw new \RuntimeException('Group member recount diverged from preview.');
+                    }
                 }
 
                 $correlationId = (string) Str::uuid();
@@ -404,6 +435,14 @@ final class DuplicateSessionManualResolveService
                     $addRefusal('ledger_changed_after_resolve', "堂次 #{$sid} 帳本於處理後另有新異動，無法自動復原", ['class_session_id' => $sid]);
                 }
 
+                if (isset($spec['group_plan'])) {
+                    $group = $isPair ? ClassSessionHqGroupPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], $sid, true) : null;
+                    if (!$group || $group['version'] !== ($spec['group_state'] ?? '') || $group['remaining'] < 1
+                        || !ClassSessionHqGroupPair::memberMatches($scId, $spec['group_plan'], true)) {
+                        $addRefusal('group_debit_changed', '共用方案的成員、時段或扣堂已變更，請重新核對後再處理');
+                    }
+                }
+
                 $beforeNote = $latestAudit instanceof ScheduleAuditLog ? (string) data_get($latestAudit->getAttribute('old_data'), 'Note', '') : '';
                 $restorePlan[] = ['session' => $session, 'course' => $course, 'spec' => $spec, 'before_note' => $beforeNote];
             }
@@ -503,6 +542,16 @@ final class DuplicateSessionManualResolveService
                     PackageDeductionService::recomputeCounters((int) $pkgId);
                 }
                 ClassSessionHqCorrection::putBackCounters($counters['before'], $counters['after'], $countersNow);
+
+                foreach ($sessionSpecs as $spec) {
+                    if (isset($spec['group_plan'])) {
+                        $group = ClassSessionHqGroupPair::current((int) $spec['package_id'], $studentId, $studentCampusId, (int) $snapshot['keep_id'], (int) $spec['session_id'], false);
+                        if (!$group || $group['used'] !== $spec['group_plan']['used_before'] || $group['remaining'] !== $spec['group_plan']['remaining_before']
+                            || !ClassSessionHqGroupPair::memberMatches((int) $spec['student_class_id'], $spec['group_plan'], false)) {
+                            throw new \RuntimeException('Group debit restore diverged from audit.');
+                        }
+                    }
+                }
 
                 $undoCorrelationId = (string) Str::uuid();
                 SecurityAuditEvent::append('duplicate_session.manual_review_undone', 'success', [

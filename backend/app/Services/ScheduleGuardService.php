@@ -274,13 +274,15 @@ class ScheduleGuardService
      * $lock is server-owned: atomic apply uses current reads inside its transaction; previews remain unlocked.
      *
      * @param  array<string, mixed>  $payload
+     * @param  bool  $allowUnassignedRoom  Check room capacity when moving an unassigned lesson.
      * @return array<int, array<string, mixed>>
      */
-    public function validateScheduleOccurrence(array $payload, bool $lock = false, array $coTeachers = []): array
+    public function validateScheduleOccurrence(array $payload, bool $lock = false, array $coTeachers = [], bool $allowUnassignedRoom = false): array
     {
         $teacherId = (int) ($payload['teacher_id'] ?? 0);
         $branchId = (int) ($payload['branch_id'] ?? 0);
-        if ($teacherId <= 0 || $branchId <= 0) {
+        $roomId = isset($payload['room_id']) && $payload['room_id'] ? (int) $payload['room_id'] : null;
+        if ($branchId <= 0 || ($teacherId <= 0 && (!$allowUnassignedRoom || !$roomId))) {
             return [];
         }
 
@@ -305,7 +307,6 @@ class ScheduleGuardService
         ];
 
         $classType = (string) ($payload['class_type'] ?? 'one_on_one');
-        $roomId = isset($payload['room_id']) && $payload['room_id'] ? (int) $payload['room_id'] : null;
         $excludeScheduleId = isset($payload['exclude_schedule_id']) && $payload['exclude_schedule_id']
             ? (int) $payload['exclude_schedule_id']
             : null;
@@ -321,7 +322,7 @@ class ScheduleGuardService
         // Serialize same-room writers on rooms(id) before per-teacher rows to prevent AB-BA deadlocks.
         if ($lock && $roomId) { $this->loadRoom($roomId, true); }
 
-        $entries = $this->buildTeacherDateOccupancyEntries(
+        $entries = $teacherId > 0 ? $this->buildTeacherDateOccupancyEntries(
             $teacherId,
             $branchId,
             $date,
@@ -333,7 +334,7 @@ class ScheduleGuardService
             $lock,
             false,
             $excludeTrialHoldId
-        );
+        ) : [];
         $overlaps = array_values(array_filter($entries, function ($entry) use ($startTime, $endTime) {
             return $this->timesOverlap($startTime, $endTime, (string) $entry['start_time'], (string) $entry['end_time']);
         }));
@@ -341,7 +342,11 @@ class ScheduleGuardService
         $conflicts = [];
 
         $partnerOnly = !empty($payload['partner_capacity_only']);
-        $teacherGroups = $partnerOnly ? $this->partnerOccupancyGroups($overlaps, $slot, $this->partnerCourseIds($overlaps, $branchId, $lock)) : [$overlaps];
+        $teacherGroups = match (true) {
+            $teacherId <= 0 => [],
+            $partnerOnly => $this->partnerOccupancyGroups($overlaps, $slot, $this->partnerCourseIds($overlaps, $branchId, $lock)),
+            default => [$overlaps],
+        };
         foreach ($teacherGroups as $group) {
             $teacherConflict = $this->buildTeacherCapacityConflict($classType, $slot, $group, $this->trialTargetFrom($payload));
             if ($teacherConflict) {
@@ -370,7 +375,7 @@ class ScheduleGuardService
                 break;
             }
         }
-        if ($cross = $this->crossCampusOccurrenceConflict($teacherId, $branchId, $date, $startTime, $endTime, $excludeScheduleId, $excludeStudentId, $excludeTrialHoldId)) {
+        if ($teacherId > 0 && ($cross = $this->crossCampusOccurrenceConflict($teacherId, $branchId, $date, $startTime, $endTime, $excludeScheduleId, $excludeStudentId, $excludeTrialHoldId))) {
             $conflicts[] = $cross;
         }
 
@@ -753,9 +758,9 @@ class ScheduleGuardService
      *
      * @return array<string, mixed>|null
      */
-    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, array $sharedIds = []): ?array
+    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, array $sharedIds = [], bool $lock = false): ?array
     {
-        $entries = $this->studentOverlapEntries($course, $date, $startTime, $endTime);
+        $entries = $this->studentOverlapEntries($course, $date, $startTime, $endTime, $lock);
         if ($sharedIds) $entries = array_values(array_filter($entries, fn ($e) => !in_array($e['source_id'], $sharedIds, true)));
         if ($entries === []) {
             return null;
@@ -795,7 +800,7 @@ class ScheduleGuardService
     /**
      * @return array<int, array{source: string, source_id: int, course_id: int, student_id: int, start_time: string, end_time: string}>
      */
-    private function studentOverlapEntries(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime): array
+    private function studentOverlapEntries(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, bool $lock): array
     {
         $rows = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
@@ -808,6 +813,7 @@ class ScheduleGuardService
             })
             ->orderBy('cs.StartTime')->orderBy('cs.id')
             ->select(['cs.id', 'cs.StudentClassID', 'cs.StartTime', 'cs.EndTime'])
+            ->when($lock, static fn ($q) => $q->sharedLock())
             ->get();
         $entries = [];
         foreach ($rows as $row) {
@@ -2493,7 +2499,9 @@ class ScheduleGuardService
                 'room_id' => $row->room_id ? (int) $row->room_id : null,
                 'start_time' => $start,
                 'end_time' => $end,
-            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + (($row->ClassType ?? '') === 'trial' ? ['trial_target_class_type' => $row->trial_target_class_type ?? null] : []);
+            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + (($row->ClassType ?? '') === 'trial' ? [
+                'session_id' => (int) $row->session_id, 'trial_target_class_type' => $row->trial_target_class_type ?? null,
+            ] : []);
             $existingKeys[$courseId . '|' . $start . '|' . $end] = true;
             if ($courseId > 0) {
                 $classSessionCourseIds[$courseId] = true;
@@ -2597,7 +2605,7 @@ class ScheduleGuardService
                 ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
                 ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
                 ->select([$lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
-                    'cs.StartTime', 'cs.EndTime', 'sc.StudentID', 'sc.ClassType', 'sc.room_id', 'sc.trial_target_class_type'])
+                    'cs.id as session_id', 'cs.StartTime', 'cs.EndTime', 'sc.StudentID', 'sc.ClassType', 'sc.room_id', 'sc.trial_target_class_type'])
                 ->when($lock, fn ($q) => $q->lockForUpdate())->get());
         }
         return $sessions;

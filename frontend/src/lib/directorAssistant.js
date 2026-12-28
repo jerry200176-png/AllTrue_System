@@ -26,8 +26,8 @@ export function readAssistantSentence(text) {
     if (pages.length) return { kind: 'open', answer: pages[0].answer, open: pages[0].open };
   }
   if (leave || move || day) return { kind: 'lesson' };
-  // It may be a student's name on its own; only the timetable can tell.
-  return { kind: 'unknown', maybeName: sentence.length > 1 && sentence.length <= 20, answer: `我會調課、請假、換老師、找時段、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
+  // It may be a student's name on its own, or words only the model can place: both need the timetable's names.
+  return { kind: 'unknown', maybeName: sentence.length > 1 && sentence.length <= 200, answer: `我會調課、請假、換老師、找時段、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
 }
 
 /** A sentence that opened nothing always ends in something to tap: its own example first, then the usual ones. */

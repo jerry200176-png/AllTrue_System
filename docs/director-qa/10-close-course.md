@@ -5,6 +5,8 @@ asks:
   - "結束課程在哪裡"
   - "不讀了要怎麼結案"
   - "課程結束要按哪裡"
+  - "還有課沒上要怎麼結案"
+  - "不續報，還有剩堂要怎麼結束課程"
 audiences: [director]
 screen: course-mgmt
 evidence:
@@ -13,7 +15,7 @@ evidence:
   - "frontend/src/lib/closeCourseNoRenew.js:12-76"
   - "backend/app/Http/Controllers/StudentClassController.php:7360-7580"
   - "frontend/src/components/tuition/ContractCard.vue:16-29"
-verified_at: "2026-12-27"
+verified_at: "2026-12-28"
 status: ready
 ---
 到「課程查找」那門課按「⋯」，選「結束課程（不再續課）」，看完提醒再按「結束課程」。上課和收款紀錄都會保留。

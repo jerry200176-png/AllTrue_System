@@ -2760,6 +2760,9 @@ class ClassSessionController extends Controller
                 }
             }
             LearningRecordMutableOwnership::assertTeacherChangeAllowed((int) $session->id, (int) $newTeacherId); // #3824
+            $originalTrial = [$sessionDate, $startTime, $endTime] === [$origSessionDate, $origStartTime, $origEndTime]
+                ? app(\App\Services\SubstituteUndoGuard::class)->originalTrial($currentCourse, $session)
+                : null;
             $durationHours = 2;
             if ($startTime && $endTime) {
                 $mins = abs(Carbon::parse($startTime)->diffInMinutes(Carbon::parse($endTime)));
@@ -3097,6 +3100,8 @@ class ClassSessionController extends Controller
             $notification = null;
             try {
                 $notification = $substituteSvc->createParentNotification([
+                    'original_slot_context' => $originalTrial,
+                    'substitution_context' => \App\Services\SubstituteUndoGuard::context($currentCourse, $session, (int) $scheduledId, (int) $rescheduledId),
                     'campus_id' => $campusId,
                     'class_session_id' => $session->id,
                     'student_id' => $studentId,
@@ -3164,6 +3169,7 @@ class ClassSessionController extends Controller
                 'scheduled_schedule_id' => $scheduledId,
                 'learning_record_id' => $lrId,
                 'notification_id' => $notification ? (int) $notification->id : null,
+                'substitution_revision' => $notification?->Payload['substitution_revision'] ?? null,
                 'cross_campus' => $crossCampus,
                 // PRD f0cce4d5：合併代課+換時的新時段資訊（純代課時回原時段）
                 'operation_type' => $hasReschedule ? 'substitute_with_reschedule' : 'substitute',

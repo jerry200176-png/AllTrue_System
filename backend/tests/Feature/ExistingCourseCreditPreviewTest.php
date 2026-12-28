@@ -99,6 +99,14 @@ class ExistingCourseCreditPreviewTest extends TestCase
         $this->assertRefused($source, $targets, $ids, 'subject_credit_units_differ');
     }
 
+    /** #6778: the direct transfer accepts a plain pause; this stricter path does not. */
+    public function test_a_plainly_paused_source_is_still_refused_here(): void
+    {
+        [$source, $targets, $ids] = $this->allocationFixture();
+        $source->forceFill(['Stop' => 1, 'closed_reason' => null])->save();
+        $this->assertRefused($source, $targets, $ids, 'subject_credit_source_closed');
+    }
+
     public function test_empty_campus_scope_cannot_use_a_valid_allocation_preview(): void
     {
         [$source, $targets, $ids] = $this->allocationFixture();

@@ -70,7 +70,8 @@ final class ParentReplyDraft
             return ['state' => 'human', 'intent' => ParentIntent::INTENT_OTHER, 'reason' => '訊息已無法讀取', 'text' => null, 'student_ids' => []];
         }
         $body = trim((string) $message->body);
-        ['intent' => $intent, 'confidence' => $confidence, 'matched' => $matched] = ParentIntent::classify($body);
+        $read = ParentIntent::classify($body);
+        ['intent' => $intent, 'matched' => $matched] = $read;
         $human = static fn (string $reason, array $ids = []): array => [
             'state' => 'human', 'intent' => $intent, 'reason' => $reason, 'text' => null, 'student_ids' => $ids,
         ];
@@ -82,7 +83,7 @@ final class ParentReplyDraft
         if ($allowed === []) {
             return $human('這個 LINE 還沒有綁定學生');
         }
-        if ($intent === ParentIntent::INTENT_OTHER || $confidence !== ParentIntent::CONFIDENCE_HIGH) {
+        if (ParentIntent::unclear($read)) {
             return $human('看不出家長要問什麼', $allowed);
         }
         if (in_array($intent, [ParentIntent::INTENT_BALANCE, ParentIntent::INTENT_UNPAID], true) && preg_match(self::MONEY_DOUBT, $body) === 1) {

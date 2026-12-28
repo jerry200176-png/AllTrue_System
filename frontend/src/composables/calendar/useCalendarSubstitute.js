@@ -1,7 +1,7 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, computed } from 'vue';
 import { resolveSessionIdForSubstitute } from '../../lib/classSessionPick.js';
-import { undoSubstitute } from '../../lib/substituteApi.js';
+import { substitutionUndo } from '../../lib/substituteApi.js';
 import { trackedFetch } from '../../lib/loadingBar';
 
 const FEATURE_SUBSTITUTE_V2 = ((import.meta?.env?.VITE_FEATURE_SUBSTITUTE_V2 ?? '1') + '') !== '0';
@@ -242,15 +242,17 @@ export function useCalendarSubstitute({
     showSubstituteV2Modal.value = true;
   };
 
-  const onSubstituteV2Submit = async (submitPayload) => {
+  const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
     if (substituteV2Submitting.value) return;
     const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
-    const sessionId = substituteV2SessionId.value;
-    const submitted = substituteV2Context.value;
+    const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
+    const submitted = ticket?.context ?? substituteV2Context.value;
     substituteV2Submitting.value = true;
     try {
       const ses = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
       const tkn = ses?.access_token || '';
+      if (ticket && !ticket.owns()) return;
+      if (!tkn && ticket) return ticket.fail('請重新登入');
       if (!tkn) throw new Error('請重新登入');
       const body = {
         substitute_teacher_id: Number(substitute_teacher_id),
@@ -267,7 +269,9 @@ export function useCalendarSubstitute({
         body: JSON.stringify(body),
       });
       const json = await res.json().catch(() => ({}));
+      if (ticket && !ticket.owns()) return;
       if (!res.ok) {
+        if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
         if (res.status === 422 && json?.code === 'no_class_session') {
           substituteV2PickerRef.value?.setError?.(
             '此日期尚未建立課堂，請先在課程管理確認課堂日期，再重新指派代課。',
@@ -279,6 +283,8 @@ export function useCalendarSubstitute({
         }
         throw new Error(json.message || res.statusText || '代課設定失敗');
       }
+      if (ticket && !ticket.accept(json)) return;
+      ticket?.complete();
       onCommitted?.(submitted, body);
       showSubstituteV2Modal.value = false;
       if (json.restored_teacher_id != null || json.subject_moved === true) {
@@ -286,7 +292,7 @@ export function useCalendarSubstitute({
         // #6530: neither is a shared-pool lesson that became the other subject's own lesson.
         toastRef.value?.show?.({
           title: json.message || '已回復正班老師',
-          description: substituteV2Context.value.student_name || '',
+          description: submitted.student_name || '',
           variant: 'success',
           durationMs: 5000,
         });
@@ -297,10 +303,10 @@ export function useCalendarSubstitute({
       const uiSeconds = Number(json.undo_window_seconds);
       const durationMs = Number.isFinite(uiSeconds) && uiSeconds > 0 ? uiSeconds * 1000 : 5000;
       const isCombined = json.rescheduled === true || json.operation_type === 'substitute_with_reschedule';
-      const effDate = json.session_date || substituteV2Context.value.session_date;
-      const effStart = json.start_time || substituteV2Context.value.start_time;
-      const effEnd = json.end_time || substituteV2Context.value.end_time;
-      const studentName = substituteV2Context.value.student_name || '';
+      const effDate = json.session_date || submitted.session_date;
+      const effStart = json.start_time || submitted.start_time;
+      const effEnd = json.end_time || submitted.end_time;
+      const studentName = submitted.student_name || '';
       const description = isCombined
         ? `${studentName ? `${studentName} · ` : ''}已調整至 ${effDate} ${effStart}~${effEnd}`
         : (studentName ? `${studentName} · ${effDate} ${effStart}` : '');
@@ -310,13 +316,11 @@ export function useCalendarSubstitute({
         variant: 'success',
         durationMs,
         undoDescription: isCombined ? '代課與換時已撤銷，家長通知已作廢' : '代課已撤銷，家長通知已作廢',
-        onUndo: async () => {
-          await undoSubstitute(sessionId);
-          await loadCourses();
-        },
+        onUndo: substitutionUndo(sessionId, json.substitution_revision, () => loadCourses()),
       });
       await loadCourses();
     } catch (e) {
+      if (ticket) return ticket.accept(null);
       substituteV2PickerRef.value?.setError?.(e?.message || '代課設定失敗');
     } finally {
       substituteV2Submitting.value = false;

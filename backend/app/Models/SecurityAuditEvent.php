@@ -42,6 +42,8 @@ final class SecurityAuditEvent
         // Contract start-date correction (#6627): the two dates, so the earlier value can be put back,
         // and a sha256 of the state it checked, so an undo can tell that nothing changed since.
         'previous_start_date', 'new_start_date', 'state_hash',
+        // Contract / sibling transfer (#6738): subject and teacher record ids before and after, no names.
+        'subject_before', 'subject_after', 'teacher_before', 'teacher_after',
     ];
 
     /** Keys whose string value may exceed the usual 120-char cap (bounded; callers must check). */

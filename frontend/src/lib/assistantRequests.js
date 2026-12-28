@@ -51,10 +51,18 @@ function read(text, { sessions, teachers, today }) {
   const named = takeNames(subject ? rest.replace(plain(subject), ' ') : rest, staff);
   rest = named.rest;
   const when = [];
+  const timeGaps = [];
+  let previousTimeEnd;
   const take = (pattern, type) => {
     rest = rest.replace(pattern, (raw, ...args) => {
       const groups = type ? { week: args[0] } : args[args.length - 1];
       if (groups.move) return raw;
+      if (groups.hour) {
+        // TOKEN has named groups. The third argument from the end is the offset before replacement.
+        const start = args[args.length - 3];
+        if (previousTimeEnd !== undefined) timeGaps.push(rest.slice(previousTimeEnd, start));
+        previousTimeEnd = start + raw.length;
+      }
       when.push({ ...groups, raw: raw.trim(), type: type || (groups.leave ? 'leave' : groups.hour ? 'time' : 'day') });
       return ' ';
     });
@@ -80,7 +88,7 @@ function read(text, { sessions, teachers, today }) {
   };
   const marked = takeNames(takeNames(plain(text), known, '人').rest, staff, '人').rest
     .replace(WHEN, (raw, ...args) => (args[args.length - 1].move || args[args.length - 1].leave ? raw : `<${raw.trim()}>`));
-  return { known, marked, later: /以後|之後/.test(text), all, today, names, subject, when, matches, wanted, name, teacher, typed: words, unread: letters(rest.replace(NOISE, ' ').replace(FILLER, '')) };
+  return { known, marked, timeGaps, later: /以後|之後/.test(text), all, today, names, subject, when, matches, wanted, name, teacher, typed: words, unread: letters(rest.replace(NOISE, ' ').replace(FILLER, '')) };
 }
 
 /** What sentenceShape cannot see of these two requests: 「王同學」, 「下週」, 「晚上」. Closed values and booleans only, like there. */
@@ -151,6 +159,8 @@ function readWhen(r, ending) {
     if (open[0] > end) return no(`${spokenDate(open[0])}太遠了，只能看這五週內。`, swap(token.raw, ['下週', '下下週']), true);
     dates = unique([...(dates || []), ...open]);
   }
+  // A date between two times binds them to separate days. Never apply both times to every day.
+  if (r.timeGaps.some((gap) => gap.search(WHEN) !== -1)) return no('請一次說一組日期和時間，例如「下週三 16:00」。', [], true);
   const times = r.when.filter(({ type }) => type === 'time').map((token) => ({ raw: token.raw, ...readTime(token) }));
   for (const { raw, error } of times) {
     if (error === 'half') return no(`「${raw}」是上午還是下午？`, swap(raw, [`上午${raw}`, `下午${raw}`]));
@@ -158,7 +168,8 @@ function readWhen(r, ending) {
   }
   const parts = unique(r.when.filter(({ type }) => type === 'part').map(({ raw }) => raw));
   const only = (kind, raws) => raws.map((raw) => ({ name: raw, sentence: sentenceFor(r, ending, { when: unique(r.when.filter((x) => x.type !== kind || x.raw === raw).map((x) => x.raw)).join(' ') }) }));
-  if (times.length > 2) return no('一次只能找一個時間，是哪一個？', only('time', unique(times.map(({ raw }) => raw))), true);
+  // 「週三或週四 16:00 到 18:00」 has a shared range. Only an 或 between times asks for a choice.
+  if (times.length > 2 || r.timeGaps.some((gap) => gap.includes('或'))) return no('一次只能找一個時間，是哪一個？', only('time', unique(times.map(({ raw }) => raw))), true);
   if (!times.length && parts.length > 1) return no('是哪個時段？', only('part', parts), true);
   const part = PARTS[parts[0]] || [];
   return { dates, from: times[0]?.value || part[0], to: times.length ? times[1]?.value : part[1] };

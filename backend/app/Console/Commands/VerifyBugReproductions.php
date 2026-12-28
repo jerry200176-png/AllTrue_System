@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
+use App\Services\Billing\PackagePaidFlagInvoiceCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\HeldClassSessionOverlap;
@@ -14,7 +15,9 @@ use App\Services\LessonBalanceMemberCensus;
 use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
+use App\Services\Scheduling\TeacherCapacityCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\Scheduling\PastUnmarkedLessonCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
@@ -256,6 +259,12 @@ class VerifyBugReproductions extends Command
                 'census' => PaidFlagInvoiceMismatch::class,
             ],
             [
+                'key' => 'package_paid_flag_vs_invoice',
+                'label' => 'Session package payment flags versus net receipts on positive live bills (one per package, observation only)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PackagePaidFlagInvoiceCensus::class,
+            ],
+            [
                 // No `sql`: counted by InvoiceAmountParityCensus. Reported first; enforce after 14 nights at 0 (#4991 item 2).
                 'key' => 'screen_amount_vs_resolver',
                 'label' => 'Live bills whose header, line items and the amount the screens show (resolver) do not agree',
@@ -369,6 +378,12 @@ class VerifyBugReproductions extends Command
                                 AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
                               OR EXISTS (SELECT 1 FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.InvoiceID WHERE {$liveBill} AND {$ownLine}
                                 AND DATE(ii.PeriodStart) <= LAST_DAY(cs.SessionDate) AND DATE(ii.PeriodEnd) >= DATE_FORMAT(cs.SessionDate, '%Y-%m-01')))",
+            ],
+            [
+                'key' => 'past_unmarked_lesson',
+                'label' => 'Past scheduled lessons still awaiting reconciliation on active or stopped contracts',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PastUnmarkedLessonCensus::class,
             ],
             [
                 // in-app #619 (#5803): a raise of a package total or lesson count filled the empty past weekly slots of a course
@@ -579,6 +594,12 @@ class VerifyBugReproductions extends Command
                             GROUP BY si.ClassSessionID
                             HAVING COUNT(*) > 1
                           ) d",
+            ],
+            [
+                'key' => 'teacher_tomorrow_capacity_conflict',
+                'label' => 'Teachers with a cross-site clash or an impossible simultaneous load tomorrow (Taipei)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => TeacherCapacityCensus::class,
             ],
             [
                 // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.

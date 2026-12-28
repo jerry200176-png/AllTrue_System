@@ -1071,7 +1071,7 @@ const PAGES = [
   },
   {
     // 班級行事曆 調課 dialog (FormDialog, issue 4989): a long student name stays readable, the dialog sits inside the viewport at every 字級,
-    // focus ends inside it, 取消 and 確認調課 stay on screen and are 44px targets, and 確認請假 stays off until the impact is confirmed.
+    // focus ends inside it, 取消 and 確認調課 stay on screen and are 44px targets, and a no-op is disabled.
     key: 'calendar-reschedule-dialog',
     url: '/pilot-mount.html?page=calendar',
     names: ['測試學生超長姓名驗證行事曆卡片折行'],
@@ -1085,7 +1085,11 @@ const PAGES = [
     setup: async (page) => {
       await page.locator('.course-block').first().press('Enter');
       await page.getByRole('dialog', { name: '單堂檢視', exact: true }).getByRole('button', { name: /調課/ }).press('Enter');
-      await expect(page.getByRole('dialog', { name: '調課' })).toBeVisible();
+      const edit = page.getByRole('dialog', { name: '改這堂課', exact: true });
+      await expect(edit).toBeVisible();
+      await expect(edit.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+      await edit.getByLabel('新日期').fill('2026-09-23');
+      await expect(edit.getByRole('button', { name: '確認調課' })).toBeEnabled();
       await waitForDialogMotion(page);
       await expect(page.getByTestId('calendar-course-preview')).toHaveCount(0);
     },
@@ -1108,7 +1112,7 @@ const PAGES = [
         expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
         expect(r.sticks, 'nothing inside the dialog sticks out sideways').toEqual([]);
         expect(r.footerOnScreen, '取消 and 確認調課 stay on screen').toBe(true);
-        expect(r.submitOn, '確認調課 stays on for a prefilled date').toBe(true);
+        expect(r.submitOn, '確認調課 stays on for a changed date').toBe(true);
         expect(r.named, 'the dialog has a name and a description').toBe(true);
       },
     },
@@ -1798,6 +1802,55 @@ const PAGES = [
         expect(r.moreButton, 'three exceptions fold behind a 還有 N 項 button').toBe(1);
         expect(r.rowInsideList, 'exceptions render as hairline list rows').toBe(true);
         expect(r.oldChrome, 'the old header / close / step chrome is gone').toBe(false);
+      },
+    },
+  },
+  {
+    // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 4: the 「為什麼？」 explanation is a plain inline disclosure (no floating ⓘ panel, no AtHelpDisclosure).
+    key: 'tuition-ledger-why',
+    url: '/ledger-issue-pilot-mount.html?plain=1',
+    names: ['歐陽子安的帳務'],
+    rows: [],
+    touch: ['[data-testid="ledger-conclusion"] summary'],
+    mock: async (page) => {
+      await page.route('**/api/v1/accounting/ledger*', (r) => json(r, {
+        student: { id: 5, name: '歐陽子安', campus_id: 1 }, summary: {}, scope: { student_class_id: 11 }, anomalies: [],
+        courses: [{ id: 11, subject: '國中理化與生物綜合複習衝刺班', schedule_mode: 'count', charge: 12345678, paid: false, stop: false, package_id: null }],
+        invoices: [{ id: 1, student_class_id: 11, status: 'unpaid', outstanding_amount: 12345678, total_amount: 12345678, due_date: '2026-10-01', payments: [] }],
+        receipts: [],
+      }));
+      await page.route('**/api/v1/accounting/monthly-drafts*', (r) => json(r, { data: [] }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('ledger-owed-now')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+      await page.locator('[data-testid="ledger-conclusion"] summary').click();
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const box = dialog.querySelector('[data-testid="ledger-conclusion"]');
+        const summary = box.querySelector('summary');
+        const note = box.querySelector('[data-testid="ledger-why-note"]');
+        const label = dialog.querySelector('[data-testid="ledger-owed"] .ledger-owed__label');
+        return {
+          open: box.querySelector('details').open,
+          summaryHeight: summary.getBoundingClientRect().height,
+          noteVisible: !!note && note.getBoundingClientRect().height > 0,
+          noteBelowSummary: !!note && note.getBoundingClientRect().top >= summary.getBoundingClientRect().bottom - 1,
+          pushesTotal: label.getBoundingClientRect().top >= note.getBoundingClientRect().bottom - 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          oldHelp: !!dialog.querySelector('.at-help, [data-testid="at-help"]'),
+        };
+      },
+      assert: (r) => {
+        expect(r.open, 'the explanation opens in place').toBe(true);
+        expect(r.summaryHeight, 'the toggle is a 44px target').toBeGreaterThanOrEqual(43.5);
+        expect(r.noteVisible, 'the explanation is readable').toBe(true);
+        expect(r.noteBelowSummary, 'it opens under the toggle, not floating over data').toBe(true);
+        expect(r.pushesTotal, 'the owed total moves down instead of being covered').toBe(true);
+        expect(r.dialogOverflowX, 'no sideways scroll').toBeLessThanOrEqual(1);
+        expect(r.oldHelp, 'the old floating help is gone').toBe(false);
       },
     },
   },

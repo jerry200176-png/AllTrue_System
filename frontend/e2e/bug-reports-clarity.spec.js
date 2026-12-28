@@ -1,7 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { isFontCdn } from './fixtures/fontCdn.js';
+import { installVisualFonts } from './visual-fonts/install.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1418,11 +1418,12 @@ test.describe('Bug reports clarity browser verification', () => {
   });
 
   test('keeps one clear reporter workflow across responsive widths', async ({ page }) => {
+    await installVisualFonts({ page });
     await installMock(page);
     const consoleErrors = [];
     const failedRequests = [];
     page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
-    page.on('requestfailed', (request) => isFontCdn(request) || failedRequests.push(`${request.method()} ${request.url()}`));
+    page.on('requestfailed', (request) => failedRequests.push(`${request.method()} ${request.url()}`));
 
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
