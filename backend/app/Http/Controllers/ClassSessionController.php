@@ -1000,14 +1000,14 @@ class ClassSessionController extends Controller
                 }
                 abort_if($locked === null, 404, '找不到該堂次');
                 self::assertAsConfirmed($locked, $data);
-                $lockedStatus = strtolower(trim((string) ($locked->Status ?? 'scheduled')));
-                $voiding = in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true);
-                // An intervening cancellation or restore wins over a stale note, time or attendance update.
-                abort_if(($voiding || $lockedStatus === 'cancelled') && $lockedStatus !== $newStatus,
-                    409, '這堂課已有新變更，請重新整理後再確認。');
-                if ($voiding) {
+                if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
+                    // #6627: a restore that committed after the read above brought the attendance back; do not void it again.
+                    abort_if(strtolower(trim((string) $locked->Status)) !== $newStatus, 409, '這堂課已有新變更，請重新整理後再確認。');
                     $this->voidAttendanceArtifacts($locked, $authUserId, trim((string) ($data['reason'] ?? ''))
                         ?: ($newStatus === 'cancelled' ? CourseLeaveCascadeService::VOID_REASON_CANCELLED : '單堂標記請假'));
+                } else {
+                    // An intervening cancellation wins over a stale edit from the scheduled lesson.
+                    abort_if(strtolower(trim((string) $locked->Status)) === 'cancelled', 409, '這堂課已有新變更，請重新整理後再確認。');
                 }
                 $this->applyTimeAndNoteUpdates($locked, $data);
 

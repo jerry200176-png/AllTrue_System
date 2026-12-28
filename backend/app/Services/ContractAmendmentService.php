@@ -7,12 +7,15 @@ use App\Models\Schedule;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\Scheduling\ContractScheduleQuota;
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -20,6 +23,7 @@ final class ContractAmendmentService
 {
     public const CLOSED_REASON = 'contract_amended';
     private const CANCEL_NOTE = '[合約提前結束取消]';
+    private const STATUSES_WITH_LINKED_DEBITS = [SessionStatus::SCHEDULED, SessionStatus::RESCHEDULED, 'absent'];
     public function preview(StudentClass $course, int $newCount): array
     {
         $this->assertRequest($course, $newCount);
@@ -120,7 +124,7 @@ final class ContractAmendmentService
             }
             if ($selectedLesson === null) {
                 $preview = $this->preview($locked, $newCount);
-                $sessions = $this->scheduledLessons((int) $locked->getKey())->lockForUpdate()->get()->slice($preview['new_remaining_sessions']);
+                $sessions = $this->futureLessons((int) $locked->getKey())->lockForUpdate()->get()->slice($preview['new_remaining_sessions']);
                 $scheduleIds = [];
             } else {
                 [$preview, $sessions, $scheduleIds] = $selectedLesson($locked);
@@ -233,13 +237,13 @@ final class ContractAmendmentService
         $classId = (int) $course->getKey();
         $campus = Student::query()->whereKey($course->StudentID)->when($lock, static fn ($q) => $q->sharedLock())->value('CampusID');
         abort_if($campus === null || ($campusIds !== null && !in_array((int) $campus, $campusIds, true)), 403, 'Forbidden');
-        $sessions = $this->scheduledLessons($classId)->when($lock, static fn ($q) => $q->lockForUpdate())->get();
+        $sessions = $this->reservationLessons($classId)->when($lock, static fn ($q) => $q->lockForUpdate())->get();
         $calendar = Schedule::query()->where('student_course_id', $classId)
             ->whereDate('schedule_date', '>=', Carbon::today()->toDateString())
             ->orderBy('schedule_date')->orderBy('start_time')->orderBy('id')
             ->when($lock, static fn ($q) => $q->lockForUpdate())->get();
         $session = $sessions->firstWhere('id', $lessonId);
-        if (!$session || !$session->StartTime || !$session->EndTime
+        if (!$session || strtolower((string) $session->Status) !== SessionStatus::SCHEDULED || !$session->StartTime || !$session->EndTime
             || Carbon::parse(substr((string) $session->SessionDate, 0, 10) . ' ' . $session->StartTime)->lte(now())
             || (int) $session->IsContractException === 1) {
             throw ValidationException::withMessages(['class_session_id' => '只能減少這份合約尚未開始、仍在預排的例行課程。']);
@@ -267,7 +271,8 @@ final class ContractAmendmentService
                 || (substr((string) $row->original_schedule_date, 0, 10) === $date
                     && substr((string) $row->original_start_time, 0, 5) === $start));
         $schedule = $matchingRows->first();
-        if ($sessions->filter(fn (ClassSession $row): bool => $this->lessonSlot($row) === $slot)->count() !== 1
+        if ($sessions->filter(fn (ClassSession $row): bool =>
+            in_array(strtolower((string) $row->Status), SessionStatus::PLANNED_STATUSES, true) && $this->lessonSlot($row) === $slot)->count() !== 1
             || $matchingRows->count() > 1 || ($schedule && ($this->calendarSlot($schedule) !== $slot
                 || strtolower(trim($schedule->status)) !== 'scheduled' || strtolower(trim($schedule->type)) !== 'normal'
                 || (int) $schedule->student_id !== (int) $course->StudentID || $schedule->original_schedule_id !== null))) {
@@ -281,13 +286,13 @@ final class ContractAmendmentService
             throw ValidationException::withMessages(['class_session_id' => '合約剩餘堂數與扣堂紀錄不一致，請先核對合約。']);
         }
         $preview += $this->reducedMinuteBalance($course, $preview['new_remaining_sessions']);
-        $remainingSlots = $sessions->reject(fn (ClassSession $row): bool => (int) $row->getKey() === $lessonId)
-            ->map(fn (ClassSession $row): string => $this->lessonSlot($row))
-            ->concat($calendar->filter(static fn (Schedule $row): bool => strtolower(trim($row->status)) === 'scheduled')
-                ->reject(static fn (Schedule $row): bool => $schedule && $row->getKey() === $schedule->getKey())
-                ->map(fn (Schedule $row): string => $this->calendarSlot($row)))->unique()->count();
+        $remainingSlots = $this->reservedSlotCount(
+            $sessions->reject(static fn (ClassSession $row): bool => (int) $row->getKey() === $lessonId),
+            $calendar->filter(static fn (Schedule $row): bool => strtolower(trim($row->status)) === 'scheduled')
+                ->reject(static fn (Schedule $row): bool => $schedule && $row->getKey() === $schedule->getKey()),
+        );
         if ($remainingSlots > $preview['new_remaining_sessions']) {
-            throw ValidationException::withMessages(['class_session_id' => '只取消這一堂後，其他預排仍超過剩餘堂數，請先確認課表。']);
+            throw ValidationException::withMessages(['class_session_id' => '只取消這一堂後，保留的堂次仍超過剩餘堂數，請先確認課表與未點名的堂次。']);
         }
         $scheduleIds = $schedule ? [(int) $schedule->getKey()] : [];
         $preview['affected_future_scheduled_count'] = 1;
@@ -295,7 +300,7 @@ final class ContractAmendmentService
         $preview['affected_future_schedules_count'] = count($scheduleIds);
         $preview['affected_future_schedules'] = $schedule ? [self::calendarPreviewRow($schedule)] : [];
         $version = hash('sha256', json_encode([
-            'contract-amendment-lesson', (int) $campus, $course->getRawOriginal(), $preview,
+            'contract-amendment-lesson', (int) $campus, $course->getRawOriginal(), $preview, $remainingSlots,
             $sessions->map->getRawOriginal()->all(), $calendar->map->getRawOriginal()->all(),
         ], JSON_THROW_ON_ERROR));
 
@@ -354,14 +359,64 @@ final class ContractAmendmentService
         return implode(' ', array_slice(self::calendarPreviewRow($schedule), 1));
     }
 
-    private function scheduledLessons(int $classId): \Illuminate\Database\Eloquent\Builder
+    /**
+     * @param Collection<int, ClassSession> $lessons
+     * @param Collection<int, Schedule> $scheduledCalendar
+     */
+    private function reservedSlotCount(Collection $lessons, Collection $scheduledCalendar): int
     {
-        return ClassSession::query()->where('StudentClassID', $classId)->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
+        $today = Carbon::today()->toDateString();
+        $date = static fn (ClassSession $lesson): string => substr((string) $lesson->SessionDate, 0, 10);
+        $status = static fn (ClassSession $lesson): string => strtolower((string) $lesson->Status);
+        [$future, $past] = $lessons->partition(static fn (ClassSession $lesson): bool => $date($lesson) >= $today);
+        $futureCalendar = $scheduledCalendar->filter(static fn (Schedule $row): bool => substr((string) $row->schedule_date, 0, 10) >= $today);
+
+        // Apply the existing scheduled-row evidence check to today's moved and absent lessons as well.
+        $todayForQuota = $future->filter(static fn (ClassSession $lesson): bool =>
+            $date($lesson) === $today && in_array($status($lesson), self::STATUSES_WITH_LINKED_DEBITS, true))
+            ->map(static fn (ClassSession $lesson): ClassSession => (clone $lesson)->forceFill(['Status' => SessionStatus::SCHEDULED]));
+        $quota = ContractScheduleQuota::split($past->concat($todayForQuota));
+        $pastReserved = $quota['unrecorded']->filter(static fn (ClassSession $lesson): bool => $date($lesson) < $today)->count()
+            + $past->filter(static fn (ClassSession $lesson): bool => SessionStatus::isPendingLeave($lesson->Status))->count();
+        $released = $quota['recorded']->filter(static fn (ClassSession $lesson): bool => $date($lesson) === $today)
+            ->concat($future->filter(static fn (ClassSession $lesson): bool =>
+                in_array($status($lesson), SessionStatus::confirmedLeaveStatuses(), true)
+                || ($date($lesson) === $today && in_array($status($lesson), ClassSession::HELD_STATUSES, true))))
+            ->toBase()->map($this->lessonSlot(...))->flip();
+        $futurePlanned = $future->filter(static fn (ClassSession $lesson): bool => in_array($status($lesson), SessionStatus::PLANNED_STATUSES, true));
+
+        return $pastReserved + $futurePlanned->toBase()->map($this->lessonSlot(...))
+            ->concat($futureCalendar->toBase()->map($this->calendarSlot(...)))
+            ->reject(static fn (string $slot): bool => $released->has($slot))->unique()->count();
+    }
+
+    /** @return Builder<ClassSession> */
+    private function reservationLessons(int $classId): Builder
+    {
+        $statuses = [...SessionStatus::PLANNED_STATUSES, ...SessionStatus::confirmedLeaveStatuses(), ...ClassSession::HELD_STATUSES, 'absent'];
+
+        return $this->lessonsWithStatuses($classId, $statuses)->where(static fn ($query) =>
+            $query->whereIn('Status', SessionStatus::PLANNED_STATUSES)->orWhereDate('SessionDate', '>=', Carbon::today()->toDateString()));
+    }
+
+    /**
+     * @param list<string> $statuses
+     * @return Builder<ClassSession>
+     */
+    private function lessonsWithStatuses(int $classId, array $statuses): Builder
+    {
+        return ClassSession::query()->where('StudentClassID', $classId)->whereIn('Status', $statuses)
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id');
     }
 
-    private function scheduledCalendarRows(int $classId): \Illuminate\Database\Eloquent\Builder
+    /** @return Builder<ClassSession> */
+    private function futureLessons(int $classId): Builder
+    {
+        return $this->lessonsWithStatuses($classId, [SessionStatus::SCHEDULED])->whereDate('SessionDate', '>=', Carbon::today()->toDateString());
+    }
+
+    /** @return Builder<Schedule> */
+    private function scheduledCalendarRows(int $classId): Builder
     {
         return Schedule::query()->where('student_course_id', $classId)->where('status', 'scheduled')
             ->whereDate('schedule_date', '>=', Carbon::today()->toDateString())
@@ -410,7 +465,7 @@ final class ContractAmendmentService
     }
     private function futureScheduled(int $classId): array
     {
-        return $this->scheduledLessons($classId)->get(['id', 'SessionDate', 'StartTime', 'EndTime'])
+        return $this->futureLessons($classId)->get(['id', 'SessionDate', 'StartTime', 'EndTime'])
             ->map(self::lessonPreviewRow(...))->values()->all();
     }
     /** Public for the #5617 exact closeout: the same rows execute() cancels must be absent there. */
@@ -517,6 +572,27 @@ final class ContractAmendmentService
         return ($snap['kind'] ?? null) === self::CLOSED_REASON && isset($snap['lesson_selection']) ? $snap : null;
     }
 
+    /**
+     * @param Collection<int, ClassSession>|null $restoringLessons
+     * @param Collection<int, Schedule>|null $restoringCalendar
+     */
+    private function coveredLessonCountForRevert(int $courseId, array $snapshot, ?Collection $restoringLessons = null, ?Collection $restoringCalendar = null): int
+    {
+        if (!isset($snapshot['lesson_selection'])) {
+            return $this->futureLessons($courseId)->count() + ($restoringLessons?->count() ?? 0);
+        }
+
+        $planned = $this->reservationLessons($courseId)->get();
+        $plannedCalendar = $this->scheduledCalendarRows($courseId)->get();
+        if ($restoringLessons !== null) {
+            $planned = $planned->concat($restoringLessons->map(
+                static fn (ClassSession $lesson): ClassSession => (clone $lesson)->forceFill(['Status' => SessionStatus::SCHEDULED])
+            ));
+        }
+
+        return $this->reservedSlotCount($planned, $plannedCalendar->concat($restoringCalendar ?? []));
+    }
+
     public function revertPreview(StudentClass $course): array
     {
         $snap = $this->assertRevertible($course);
@@ -524,7 +600,7 @@ final class ContractAmendmentService
         $sessions = $this->revertibleSessions($snap);
         $schedules = $this->revertibleSchedules($snap);
         $this->assertSelectedRevert($course, $snap, $sessions, $schedules, false);
-        $futureCovered = count($this->futureScheduled((int) $course->getKey())) + $sessions->count();
+        $covered = $this->coveredLessonCountForRevert((int) $course->getKey(), $snap, $sessions, $schedules);
         return [
             'student_class_id' => (int) $course->getKey(),
             'current_session_count' => (int) $course->getAttribute('SessionCount'),
@@ -535,7 +611,7 @@ final class ContractAmendmentService
             'restored_charge' => array_key_exists('charge', $snap['after']) ? (int) $before['charge'] : (int) $course->getAttribute('Charge'),
             'restorable_sessions_count' => $sessions->count(),
             'restorable_schedules_count' => $schedules->count(),
-            'unscheduled_remaining_sessions' => max(0, (int) $before['remaining_sessions'] - $futureCovered),
+            'unscheduled_remaining_sessions' => max(0, (int) $before['remaining_sessions'] - $covered),
             'reopens_contract' => (int) $before['stop'] === 0,
             'financial_mutation' => array_key_exists('charge', $snap['after']) ? 'charge' : 'none',
         ];
@@ -638,7 +714,7 @@ final class ContractAmendmentService
                     'outcome' => 'success',
                 ]
             );
-            $unscheduled = max(0, (int) $before['remaining_sessions'] - count($this->futureScheduled((int) $locked->getKey())));
+            $unscheduled = max(0, (int) $before['remaining_sessions'] - $this->coveredLessonCountForRevert((int) $locked->getKey(), $snap));
             return [
                 'message' => "已撤銷調整，合約恢復為 {$before['session_count']} 堂、剩餘 {$before['remaining_sessions']} 堂。帳務資料未變更。"
                     . ($unscheduled > 0 ? "尚有 {$unscheduled} 堂未排課，請自行排課。" : ''),

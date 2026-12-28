@@ -14,9 +14,11 @@ use App\Models\SessionDeductionLedger;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\ContractAmendmentService;
+use App\Services\CourseLeaveCascadeService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ContractAmendmentTest extends TestCase
@@ -680,6 +682,223 @@ class ContractAmendmentTest extends TestCase
             ->assertJsonPath('after.SessionCount', 8);
     }
 
+    public function test_selected_reduction_keeps_pending_leave_reservations_in_the_remaining_count(): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+        $selected = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $firstPending = $this->createClassSession($course->ID, now()->addDays(3)->toDateString(), 'leave_requested');
+        $secondPending = $this->createClassSession($course->ID, now()->addDays(4)->toDateString(), 'leave_requested');
+        $pendingCalendar = $this->scheduleFor($course, $firstPending);
+        $amendment = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $url = "$amendment/lesson";
+        $input = ['class_session_id' => $selected->id];
+
+        $this->withToken($token)->postJson("$url/preview", $input)->assertUnprocessable()
+            ->assertJsonValidationErrors('class_session_id');
+        $this->withToken($token)->postJson("$url/preview", ['class_session_id' => $firstPending->id])->assertUnprocessable();
+
+        $secondPending->update(['Status' => 'leave']);
+        $preview = $this->withToken($token)->postJson("$url/preview", $input)->assertOk()
+            ->assertJsonPath('new_remaining_sessions', 1);
+        $secondPending->update(['Status' => 'leave_requested']);
+        $this->withToken($token)->postJson($url, $input + ['preview_token' => $preview->json('preview_token'), 'reason' => '減堂'])
+            ->assertConflict();
+        $this->assertSame('scheduled', $selected->fresh()->Status);
+        $this->assertSame('leave_requested', $firstPending->fresh()->Status);
+        $this->assertSame('leave_requested', $secondPending->fresh()->Status);
+        $this->assertSame([2, 2, 2200], array_values(array_map('intval', $course->fresh()->only(['SessionCount', 'RemainingSessions', 'Charge']))));
+
+        $secondPending->update(['Status' => 'leave']);
+        $this->applySelectedLesson($token, $amendment, $selected);
+        $this->assertSame('cancelled', $selected->fresh()->Status);
+        $this->assertSame('leave_requested', $firstPending->fresh()->Status);
+        $this->assertSame('leave', $secondPending->fresh()->Status);
+        $this->assertSame('scheduled', $pendingCalendar->fresh()->status);
+        $this->withToken($token)->postJson("$amendment/revert/preview")->assertOk()->assertJsonPath('unscheduled_remaining_sessions', 0);
+        $this->withToken($token)->postJson("$amendment/revert", ['reason' => '撤銷減堂'])->assertOk()
+            ->assertJsonPath('unscheduled_remaining_sessions', 0);
+    }
+
+    public function test_selected_reduction_reserves_unmarked_history_without_recounting_debits(): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 3, 'RemainingSessions' => 3, 'Charge' => 3300]);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $pending = $this->createClassSession($course->ID, now()->addDays(3)->toDateString(), 'leave_requested');
+        $calendar = $this->scheduleOnly($course, now()->addDays(4)->toDateString());
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $input = ['class_session_id' => $target->id];
+        $initial = $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertOk();
+        $past = $this->createClassSession($course->ID, now()->subDay()->toDateString(), 'scheduled');
+        $preview = $this->withToken($token)->postJson("$url/lesson/preview", $input);
+        $execution = $this->withToken($token)->postJson("$url/lesson", $input + [
+            'preview_token' => $initial->json('preview_token'), 'reason' => '減堂',
+        ]);
+        $this->assertSame([422, 409], [$preview->status(), $execution->status()]);
+        $preview->assertJsonValidationErrors('class_session_id');
+        $this->assertSame('scheduled', $target->fresh()->Status);
+        $this->assertSame(3, (int) $course->fresh()->RemainingSessions);
+
+        // The scheduled history row has already used a lesson once it has a debit.
+        SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $past->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]);
+        $course->update(['SessionCount' => 4, 'UsedSessions' => 1, 'RemainingSessions' => 3, 'Charge' => 4400]);
+        $this->applySelectedLesson($token, $url, $target);
+        $this->assertSame('scheduled', $past->fresh()->Status);
+        $this->assertSame('leave_requested', $pending->fresh()->Status);
+        $this->assertSame('scheduled', $calendar->fresh()->status);
+        $this->assertSame('cancelled', $target->fresh()->Status);
+        $updated = $course->fresh();
+        $this->assertSame([3, 1, 2, 3300], array_map('intval', [
+            $updated->SessionCount, $updated->UsedSessions, $updated->RemainingSessions, $updated->Charge,
+        ]));
+    }
+
+    public static function selectedRevertCalendarTiming(): array
+    {
+        return ['before reduction' => [true, 2], 'after reduction' => [false, 2], 'with spare capacity' => [true, 3]];
+    }
+
+    #[DataProvider('selectedRevertCalendarTiming')]
+    public function test_selected_revert_counts_a_future_calendar_only_lesson_once(bool $calendarBeforeReduction, int $count): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => $count, 'RemainingSessions' => $count, 'Charge' => 1100 * $count]);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $mirror = $this->scheduleFor($course, $target);
+        $day = now()->addDays(3)->toDateString();
+        $calendar = $calendarBeforeReduction ? $this->scheduleOnly($course, $day) : null;
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $this->applySelectedLesson($token, $url, $target);
+        $calendar ??= $this->scheduleOnly($course, $day);
+
+        $preview = $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+        $result = $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk();
+        $expected = $count - 2;
+        $this->assertSame([$expected, $expected], [$preview->json('unscheduled_remaining_sessions'), $result->json('unscheduled_remaining_sessions')]);
+        $this->assertSame('scheduled', $target->fresh()->Status);
+        $this->assertSame('scheduled', $mirror->fresh()->status);
+        $this->assertSame('scheduled', $calendar->fresh()->status);
+    }
+
+    public function test_selected_revert_retains_an_unmarked_lesson_across_midnight(): void
+    {
+        $morning = now()->setTime(10, 0);
+        $this->travelTo($morning, function () use ($morning): void {
+            [$token] = $this->director();
+            $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+            $target = $this->createClassSession($course->ID, $morning->toDateString(), 'scheduled');
+            $mirror = $this->scheduleFor($course, $target);
+            $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+            $this->applySelectedLesson($token, $url, $target);
+
+            $this->travelTo($morning->copy()->addDay()->setTime(0, 5));
+            $preview = $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+            $result = $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk();
+            $this->assertSame([1, 1], [$preview->json('unscheduled_remaining_sessions'), $result->json('unscheduled_remaining_sessions')]);
+            $this->assertSame('scheduled', $target->fresh()->Status);
+            $this->assertSame('scheduled', $mirror->fresh()->status);
+        });
+    }
+
+    public function test_selected_reduction_keeps_pending_leave_across_midnight_until_approval(): void
+    {
+        $morning = now()->setTime(10, 0);
+        $this->travelTo($morning, function () use ($morning): void {
+            [$token] = $this->director();
+            $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+            $pending = $this->createClassSession($course->ID, $morning->toDateString(), 'leave_requested');
+            $target = $this->createClassSession($course->ID, $morning->copy()->addDays(2)->toDateString(), 'scheduled');
+            $calendar = $this->scheduleOnly($course, $morning->copy()->addDays(3)->toDateString());
+            $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+            $input = ['class_session_id' => $target->id];
+
+            $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable();
+            $this->travelTo($morning->copy()->addDay()->setTime(0, 5));
+            $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable();
+            $this->assertSame('scheduled', $target->fresh()->Status);
+
+            $pending->update(['Status' => 'leave']);
+            $this->applySelectedLesson($token, $url, $target);
+            $this->assertSame('leave', $pending->fresh()->Status);
+            $this->assertSame('scheduled', $calendar->fresh()->status);
+            $this->assertSame(1, (int) $course->fresh()->RemainingSessions);
+        });
+    }
+
+    public function test_selected_revert_preserves_pending_leave_coverage_across_midnight(): void
+    {
+        $morning = now()->setTime(10, 0);
+        $this->travelTo($morning, function () use ($morning): void {
+            [$token] = $this->director();
+            $course = $this->course($this->student()->id, ['SessionCount' => 3, 'RemainingSessions' => 3, 'Charge' => 3300]);
+            $pending = $this->createClassSession($course->ID, $morning->toDateString(), 'leave_requested');
+            $target = $this->createClassSession($course->ID, $morning->copy()->addDays(2)->toDateString(), 'scheduled');
+            $this->scheduleOnly($course, $morning->copy()->addDays(3)->toDateString());
+            $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+            $this->applySelectedLesson($token, $url, $target);
+
+            $this->travelTo($morning->copy()->addDay()->setTime(0, 5));
+            $preview = $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+            $result = $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk();
+            $this->assertSame([0, 0], [$preview->json('unscheduled_remaining_sessions'), $result->json('unscheduled_remaining_sessions')]);
+            $this->assertSame('leave_requested', $pending->fresh()->Status);
+        });
+    }
+
+    public static function debitedStatusToday(): array
+    {
+        return ['scheduled' => ['scheduled'], 'rescheduled' => ['rescheduled'], 'attended' => ['attended'], 'absent' => ['absent']];
+    }
+
+    #[DataProvider('debitedStatusToday')]
+    public function test_selected_reduction_and_revert_do_not_reserve_a_lesson_debited_today(string $status): void
+    {
+        $evening = now()->setTime(20, 0);
+        $this->travelTo($evening, function () use ($evening, $status): void {
+            [$token] = $this->director();
+            $course = $this->course($this->student()->id, ['SessionCount' => 3, 'UsedSessions' => 1, 'RemainingSessions' => 2, 'Charge' => 3300]);
+            $debited = $this->createClassSession($course->ID, $evening->toDateString(), $status);
+            SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $debited->id,
+                'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]);
+            $mirror = $this->scheduleFor($course, $debited);
+            $target = $this->createClassSession($course->ID, $evening->copy()->addDays(2)->toDateString(), 'scheduled');
+            $calendar = $this->scheduleOnly($course, $evening->copy()->addDays(3)->toDateString());
+            $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+            $this->applySelectedLesson($token, $url, $target);
+
+            $calendar->update(['status' => 'cancelled']);
+            $today = $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+            $this->travelTo($evening->copy()->addDay()->setTime(0, 5));
+            $tomorrow = $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+            $result = $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk();
+            $this->assertSame([1, 1, 1], [
+                $today->json('unscheduled_remaining_sessions'), $tomorrow->json('unscheduled_remaining_sessions'),
+                $result->json('unscheduled_remaining_sessions'),
+            ]);
+            $this->assertSame(1, (int) $course->fresh()->UsedSessions);
+            $this->assertSame('scheduled', $mirror->fresh()->status);
+        });
+    }
+
+    public function test_selected_reduction_releases_the_calendar_mirror_of_approved_leave(): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+        $leave = $this->createClassSession($course->ID, now()->addDay()->toDateString(), 'leave_requested');
+        $mirror = $this->scheduleFor($course, $leave);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $this->scheduleOnly($course, now()->addDays(3)->toDateString());
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $this->withToken($token)->postJson("$url/lesson/preview", ['class_session_id' => $target->id])->assertUnprocessable();
+
+        CourseLeaveCascadeService::markSessionLeaveOnly($leave, 'parent-leave-approved');
+        $this->applySelectedLesson($token, $url, $target);
+        $this->assertSame('leave', $leave->fresh()->Status);
+        $this->assertSame('scheduled', $mirror->fresh()->status);
+    }
+
     public function test_selected_lesson_refuses_stale_calendar_and_wrong_target_without_writing(): void
     {
         [$token] = $this->director();
@@ -792,6 +1011,11 @@ class ContractAmendmentTest extends TestCase
         });
         $student->update(['CampusID' => 2]);
         $this->withToken($token)->postJson($url, ['class_session_id' => $future->id])->assertForbidden();
+    }
+
+    private function scheduleOnly(StudentClass $course, string $date): Schedule
+    {
+        return $this->scheduleFor($course, new ClassSession(['SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => '17:00']));
     }
 
     private function scheduleFor(StudentClass $course, ClassSession $session): Schedule

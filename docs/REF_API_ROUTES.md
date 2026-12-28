@@ -872,6 +872,8 @@
 | POST | `api/v1/student-classes/{studentClass}/confirm-payment` | `StudentClassController@confirmPayment` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/continue-tutoring` | `StudentClassController@continueTutoring` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment` | `ContractAmendmentController@execute` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson` | `ContractAmendmentController@executeLesson` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview` | `ContractAmendmentController@previewLesson` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/preview` | `ContractAmendmentController@preview` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert` | `ContractAmendmentController@revert` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert/preview` | `ContractAmendmentController@revertPreview` | role+campus |
