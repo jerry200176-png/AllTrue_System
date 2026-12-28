@@ -755,6 +755,38 @@ class ContractAmendmentTest extends TestCase
         ]));
     }
 
+    public static function prematurelyHeldStatuses(): array
+    {
+        return [['attended'], ['completed'], ['late']];
+    }
+
+    #[DataProvider('prematurelyHeldStatuses')]
+    public function test_selected_reduction_reserves_future_held_lessons(string $status): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled');
+        $held = $this->createClassSession($course->ID, now()->addDays(3)->toDateString(), $status);
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $this->applySelectedLesson($token, $url, $target);
+        $this->withToken($token)->postJson("$url/revert/preview")->assertOk()->assertJsonPath('unscheduled_remaining_sessions', 0);
+        $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk()->assertJsonPath('unscheduled_remaining_sessions', 0);
+
+        $input = ['class_session_id' => $target->id];
+        $extra = $this->scheduleOnly($course, now()->addDays(4)->toDateString());
+        $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable()->assertJsonValidationErrors('class_session_id');
+        $extra->update(['status' => 'cancelled']);
+
+        // The future mirror, an earlier absence and a posted past lesson add no reservations.
+        $this->scheduleFor($course, $held);
+        $this->createClassSession($course->ID, now()->subDay()->toDateString(), 'absent');
+        $posted = $this->createClassSession($course->ID, now()->subDays(2)->toDateString(), $status);
+        SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $posted->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]);
+        $course->update(['SessionCount' => 3, 'UsedSessions' => 1, 'RemainingSessions' => 2, 'Charge' => 3300]);
+        $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertOk();
+    }
+
     public static function selectedRevertCalendarTiming(): array
     {
         return ['before reduction' => [true, 2], 'after reduction' => [false, 2], 'with spare capacity' => [true, 3]];

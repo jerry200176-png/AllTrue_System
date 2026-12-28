@@ -384,9 +384,12 @@ final class ContractAmendmentService
                 in_array($status($lesson), SessionStatus::confirmedLeaveStatuses(), true)
                 || ($date($lesson) === $today && in_array($status($lesson), ClassSession::HELD_STATUSES, true))))
             ->toBase()->map($this->lessonSlot(...))->flip();
-        $futurePlanned = $future->filter(static fn (ClassSession $lesson): bool => in_array($status($lesson), SessionStatus::PLANNED_STATUSES, true));
+        // Held lessons enter usage on their lesson date. Until then they still reserve a slot.
+        $futureReserved = $future->filter(static fn (ClassSession $lesson): bool =>
+            in_array($status($lesson), SessionStatus::PLANNED_STATUSES, true)
+            || ($date($lesson) > $today && in_array($status($lesson), ClassSession::HELD_STATUSES, true)));
 
-        return $pastReserved + $futurePlanned->toBase()->map($this->lessonSlot(...))
+        return $pastReserved + $futureReserved->toBase()->map($this->lessonSlot(...))
             ->concat($futureCalendar->toBase()->map($this->calendarSlot(...)))
             ->reject(static fn (string $slot): bool => $released->has($slot))->unique()->count();
     }
