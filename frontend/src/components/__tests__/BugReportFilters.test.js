@@ -299,7 +299,7 @@ describe('staff resolution drafts', () => {
     expect(submit().element.disabled).toBe(true);
     expect(addBugComment).not.toHaveBeenCalled();
 
-    const corrected = `已修好並上線。請主任有空時再試一次。${outcomes}`;
+    const corrected = `已修好並上線。請您確認堂數是否正確。${outcomes}`;
     await draft().setValue(corrected);
     expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
     expect(submit().element.disabled).toBe(false);
