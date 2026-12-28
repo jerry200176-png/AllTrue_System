@@ -532,11 +532,13 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   expect(submissions[0].auto_approve).toBe(false);
 });
 
-for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [360, 'unavailable']]) {
+for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [360, 'unavailable'], [360, 'handoff']]) {
   test('#6781 shared booking reads only available subjects @' + width + ' ' + entry, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;
     expect(new URL(origin).hostname).toBe('127.0.0.1');
-    const deepLink = entry !== 'list';
+    const handoff = entry === 'handoff';
+    let restored = 0;
+    const deepLink = !handoff && entry !== 'list';
     const lookups = [];
     const first = { ...course, PackageID: 7020, status: 'active', Stop: 0, closed_reason: null,
       is_active_course: true, package_remaining_sessions: 2, package_future_planned_sessions: 2 };
@@ -563,7 +565,11 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
       if (path === '/api/v1/campuses' || path === '/api/v1/branches') return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
       const params = new URL(req.url()).searchParams;
       const pinned = params.get('course_id');
-      if (path === '/api/v1/student-classes' && !pinned && params.has('student_id')) {
+      if (handoff && path === '/api/v1/student-classes' && !params.has('student_id')) {
+        restored++;
+        return route.fulfill({ json: { data: [], total: 0, current_page: 1, last_page: 1 } });
+      }
+      if (path === '/api/v1/student-classes' && !pinned && params.has('campus_id') && params.has('student_id')) {
         lookups.push([params.get('campus_id'), params.get('student_id')]);
         if (entry === 'unavailable') return route.fulfill({ status: 503, json: {} });
       }
@@ -574,7 +580,10 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
       branchId: 1, courseId: course.id, readWindow: () => ({ materialized: [], projected: [] }),
     });
     const manager = page.getByTestId('course-manager');
-    if (deepLink) {
+    if (handoff) {
+      await page.goto('/pilot-mount.html?page=course&mode=manual-session&student_id=' + course.student_id + '&course_id=' + course.id);
+      await dismissOverlays(page);
+    } else if (deepLink) {
       await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=' + course.student_id + '&course_id=' + course.id);
       await dismissOverlays(page);
       await manager.getByRole('tab', { name: '堂次', exact: true }).click();
@@ -607,11 +616,17 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
     const subject = entry === 'unavailable' ? '數學' : '歷史';
     await modal.getByRole('button', { name: new RegExp('查看' + subject + '堂次') }).click();
     await expect(modal).toHaveCount(0);
-    if (deepLink || await manager.isVisible()) {
+    if (handoff || deepLink || await manager.isVisible()) {
       await expect(manager.locator('#cm-title')).toContainText(subject);
       await expect(manager.getByTestId('course-manager-sessions')).toBeVisible();
     } else {
       await expect(page.locator('#course-usage-session-heading-' + sibling.id)).toBeVisible();
+    }
+    if (handoff) {
+      expect(restored).toBe(0);
+      await manager.getByRole('button', { name: '關閉', exact: true }).click();
+      await expect(manager).not.toBeVisible();
+      await expect.poll(() => restored).toBe(1);
     }
     expect(attempted).toEqual([]);
   });

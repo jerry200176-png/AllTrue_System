@@ -1799,6 +1799,7 @@ const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
+let restoreAfterSharedReview = false;
 const convertTrialStudentId = ref(null);
 const coursesLoading = ref(true); // 首次載入完成前顯示骨架，避免「0 位學生」假空狀態
 let courseLoadRequestId = 0;
@@ -1895,6 +1896,7 @@ watch(focusedStudentKey, syncScrollLock);
 // An explicit jump (student, teacher, dashboard drill-down) replaces the kept-alive page's old filters and focus,
 // as a fresh mount did; ordinary page switches keep them (Codex P2s on #4894).
 function applyExplicitNav(patch) {
+  restoreAfterSharedReview = false;
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
   trustStudentId.value = 0;
@@ -3006,6 +3008,11 @@ function reviewSharedCourse(id) {
   if (!course) return;
   // A handoff restores its old filters on close. A sibling can also be outside those filters.
   const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
+  // Returning to the original list now could close the sibling drawer before anyone can read it.
+  if (handoffNarrowedList.value) {
+    restoreAfterSharedReview = true;
+    handoffNarrowedList.value = false;
+  }
   closeManualSessionModal();
   if (useDialog) return openCourseManager(course, 'sessions');
   return openUsageReviewSessions(course);
@@ -3134,6 +3141,7 @@ function closeCourseManager() {
   courseManagerSessionFocusId.value = null;
   sessionFocusLoad.value = null;
   showEditModal.value = false;
+  if (restoreAfterSharedReview) loadCourses(1);
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
 const askDiscardChanges = (message) => askConfirm({ title: '放棄未儲存的變更？', message, confirmLabel: '放棄變更', danger: true });
@@ -5001,6 +5009,7 @@ function onCourseWaived() {
   reloadCoursesQuietly();
 }
 const loadCourses = async (page = 1) => {
+  restoreAfterSharedReview = false; // This refresh or a new destination supersedes pending restoration.
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
   courseNavigationError.value = '';
