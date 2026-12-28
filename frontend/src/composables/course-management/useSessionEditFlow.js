@@ -22,6 +22,7 @@ import { durationHoursBetween, lessonRescheduleSlot } from '../../lib/calendarFo
 
 export function useSessionEditFlow({
   unifiedLessonChange = false,
+  reviewExisting,
   supabase,
   branchId,
   dayOfWeekFromDate,
@@ -653,6 +654,7 @@ export function useSessionEditFlow({
     const form = sessionEditForm.value;
     if (!form.session_id || !form.substitute_teacher_id) return;
     form.blocked = null;
+    const review = reviewExisting?.(form.student_id, form.session_id);
     if (!await askConfirm({ title: '換為代課老師？', message: '只影響這一堂，不影響後續排課。', confirmLabel: '確認代課' })) return;
 
     sessionEditSubmitting.value = true;
@@ -671,6 +673,7 @@ export function useSessionEditFlow({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (await review?.(res.status, json, closeSessionEdit)) return;
         let errMsg = json.message || res.statusText;
         const blockers = res.status === 409 ? uniqueScheduleBlockers(json.conflicts) : [];
         if (blockers.length) {

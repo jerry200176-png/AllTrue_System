@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-shared-substitute-review
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 換老師時可直接查看同時段的課
+    summary: 在行事曆或課程管理換老師時，如果同方案的另一科在該時段已有課，可以先核對原課。
+    items:
+      - category: improved
+        text: 選「查看已排的課」直接看那一堂。有多筆符合時會列出該科的堂次，不會自動取消或合併。
+      - category: improved
+        text: 選「留在這裡」會保留剛才的輸入。這次沒有換老師，也沒有扣堂。
+    source_refs:
+      - "changelog:2026-12-28:shared-substitute-review"
