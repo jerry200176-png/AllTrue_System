@@ -174,7 +174,7 @@ class SharedPackagePlanningService
         if ($weekly->isEmpty()) return null;
 
         $free = $this->plannedSlots($package, $lock)[0];
-        $manualIds = $this->manualOccurrenceSessionIds($free->flatten(1)->pluck('id')->all());
+        $manualIds = $this->explicitlyBookedSessionIds($free->flatten(1)->pluck('id')->all());
 
         return $free->reverse()->first(static fn (Collection $slot): bool
             => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
@@ -191,26 +191,28 @@ class SharedPackagePlanningService
      * @param  array<int, int|string>  $sessionIds
      * @return array<int, true>
      */
-    private function manualOccurrenceSessionIds(array $sessionIds): array
+    private function explicitlyBookedSessionIds(array $sessionIds): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $sessionIds), static fn (int $id): bool => $id > 0)));
         if ($ids === [] || !\Illuminate\Support\Facades\Schema::hasTable('schedule_audit_logs')) {
             return [];
         }
 
-        $manual = [];
-        $logs = DB::table('schedule_audit_logs')
+        // A director can replace the entire note on an existing calendar lesson.
+        // Read the original placement from the audit trail and leave the note untouched.
+        $protected = DB::table('schedule_audit_logs')
             ->whereIn('session_id', $ids)
-            ->where('action_type', 'create')
-            ->get(['session_id', 'new_data']);
-        foreach ($logs as $log) {
-            $data = is_string($log->new_data) ? json_decode($log->new_data, true) : (is_array($log->new_data) ? $log->new_data : null);
-            if (is_array($data) && ($data['source'] ?? null) === 'manual_occurrence') {
-                $manual[(int) $log->session_id] = true;
-            }
-        }
+            ->whereIn('action_type', ['create', 'update'])
+            ->where(function ($query) {
+                $query->where('new_data->source', ManualSessionBookingService::POLICY);
+                foreach (['old_data->Note', 'new_data->Note'] as $note) {
+                    $query->orWhere($note, 'like', '%系統加課%')
+                        ->orWhere($note, 'like', '%系統調整堂次%');
+                }
+            })
+            ->distinct()->pluck('session_id');
 
-        return $manual;
+        return array_fill_keys($protected->map(static fn ($id): int => (int) $id)->all(), true);
     }
 
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */

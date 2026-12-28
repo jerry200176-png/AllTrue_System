@@ -307,6 +307,58 @@ class ManualSessionBookingTest extends TestCase
         $this->assertNull($mid->fresh());
     }
 
+    public static function calendarEditNotes(): array
+    {
+        return [
+            'short note' => ['更新教室備註'],
+            'maximum length with distinct ends' => ['首' . str_repeat('課', 253) . '末'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('calendarEditNotes')]
+    public function test_reentering_a_calendar_lesson_with_an_updated_note_keeps_it_out_of_pool_replacement(string $note): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => 'Calendar placement',
+            'billing_mode' => 'count', 'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
+            'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $calendarDate = today()->addWeeks(5);
+        $weekly = $this->course->replicate();
+        $weekly->ID = null;
+        $weekly->forceFill([
+            'PackageID' => $package->id, 'scheduling_policy' => 'auto_recurrence',
+            'week' => $calendarDate->dayOfWeekIso, 'time' => '16:00',
+        ])->save();
+        $this->course->update(['PackageID' => $package->id]);
+
+        $calendarUrl = "/api/v1/student-classes/{$weekly->ID}/add-session";
+        $slot = ['session_date' => $calendarDate->toDateString(), 'start_time' => '16:00', 'duration_minutes' => 60];
+        $calendarId = $this->withHeaders($this->headers())->postJson($calendarUrl, $slot)
+            ->assertCreated()->json('class_session_id');
+        $this->postJson($calendarUrl, $slot + ['note' => $note])
+            ->assertCreated()->assertJsonPath('class_session_id', $calendarId);
+        $calendarLesson = ClassSession::findOrFail($calendarId);
+        $this->assertSame(0, (int) $calendarLesson->IsContractException);
+        $this->assertSame($note, $calendarLesson->Note);
+
+        $near = $this->plannedSession($weekly, 7);
+        $replaceable = $this->plannedSession($weekly, 21);
+        $manualUrl = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+        $requested = ['session_date' => today()->addDays(14)->toDateString(), 'start_time' => '10:00'];
+        $preview = $this->postJson($manualUrl.'/check', $requested)->assertOk()->assertJsonPath('can_add', true);
+        $this->assertSame([$replaceable->id], $preview->json('gives_up_session_ids'));
+        $this->postJson($manualUrl, $requested + ['expected_gives_up' => $preview->json('gives_up_slots')])
+            ->assertCreated()->assertJsonPath('created', true);
+
+        $this->assertNotNull($calendarLesson->fresh());
+        $this->assertNotNull($near->fresh());
+        $this->assertNull($replaceable->fresh());
+        $this->assertSame(3, (int) $package->fresh()->remaining_sessions);
+        $this->assertSame(0, (int) $package->fresh()->used_sessions);
+    }
+
     public function test_create_refuses_when_gives_up_target_changes_or_was_not_previewed(): void
     {
         $package = CoursePackage::create([
