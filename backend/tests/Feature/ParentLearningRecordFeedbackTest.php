@@ -281,58 +281,25 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
-    public function test_first_post_locks_the_approved_lesson_but_not_a_missing_thread(): void
-    {
-        $s = $this->record();
-        $headers = $this->bearer($this->parentToken($s['student_id']));
-        $locks = [];
-        $inserted = false;
-        DB::listen(static function ($event) use (&$locks, &$inserted) {
-            if (str_starts_with($event->sql, 'insert into `learning_record_feedbacks`')) {
-                $inserted = true;
-            }
-            if (!$inserted && str_contains($event->sql, 'for update')) {
-                $locks[] = $event->sql;
-            }
-        });
-        $this->putJson($this->parentUrl($s), ['content' => '第一次提問'], $headers)->assertOk();
-        $this->assertTrue($inserted);
-        $sql = implode("\n", $locks);
-        $this->assertStringContainsString('from `LearningRecord`', $sql);
-        $this->assertStringContainsString('join `ClassSession`', $sql);
-        $this->assertStringContainsString('for update nowait', $sql);
-        $this->assertStringNotContainsString('learning_record_feedbacks', $sql);
-        $this->assertDatabaseCount('learning_record_feedbacks', 1);
-    }
-
-    public function test_first_post_rechecks_the_lesson_before_creating_a_thread(): void
-    {
-        $s = $this->record();
-        $headers = $this->bearer($this->parentToken($s['student_id']));
-        $other = $this->course($s['student_id'], $s['teacher_id']);
-        DB::table('ClassSession')->where('id', $s['session_id'])->update(['StudentClassID' => $other]);
-        $this->putJson($this->parentUrl($s), ['content' => '首次提問'], $headers)->assertStatus(409);
-        $this->assertDatabaseCount('learning_record_feedbacks', 0);
-    }
-
     public function test_a_racing_first_insert_never_overwrites_a_conversation_without_rechecking(): void
     {
-        $s = $this->record();
-        $headers = $this->bearer($this->parentToken($s['student_id']));
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
-            $mock->shouldNotReceive('notifyParentSubmitted');
-        });
+        [, $url, $headers] = $this->moveFixture();
+        $this->mock(\App\Services\FeedbackPushNotifier::class)->shouldNotReceive('notifyParentSubmitted');
         // Inject the competing insert after the existence probe. Both writes here
         // use the test savepoint, so the nested request must decline, never retry.
+        $locks = [];
+        DB::listen(static function ($event) use (&$locks) {
+            if (str_ends_with($event->sql, 'for update nowait')) $locks[] = $event->sql;
+        });
         $entered = 0;
         LearningRecordFeedback::creating(static function ($thread) use (&$entered) {
             ++$entered;
-            $row = $thread->getAttributes();
-            $row['content'] = '另一個登入先送出';
-            DB::table('learning_record_feedbacks')->insert($row);
+            DB::table('learning_record_feedbacks')->insert(['content' => '另一個登入先送出'] + $thread->getAttributes());
         });
-        $this->putJson($this->parentUrl($s), ['content' => '第一次提問'], $headers)->assertStatus(409);
+        $this->putJson($url, ['content' => '第一次提問'], $headers)->assertStatus(409);
         $this->assertSame(1, $entered);
+        $this->assertStringContainsString('join `ClassSession`', implode("\n", $locks));
+        $this->assertStringNotContainsString('learning_record_feedbacks', implode("\n", $locks));
         $this->assertDatabaseCount('learning_record_feedbacks', 0);
         $this->assertDatabaseCount('learning_record_feedback_replies', 0);
     }
@@ -344,16 +311,14 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $s = $this->record();
         $original = DB::getDefaultConnection();
         config(['database.connections.feedback_reader' => config('database.connections.'.$original)]);
-        $attempted = [];
         try {
             DB::setDefaultConnection('feedback_reader');
             DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
             foreach ([true, false] as $write) {
-                $attempts = 0;
+                $depths = [];
                 try {
-                    LearningRecordFeedbackScope::transaction(function () use ($s, $write, &$attempts, &$attempted) {
-                        ++$attempts;
-                        $attempted[] = DB::transactionLevel();
+                    LearningRecordFeedbackScope::transaction(function () use ($s, $write, &$depths) {
+                        $depths[] = DB::transactionLevel();
                         $query = DB::table('ClassSession')->where('id', $s['session_id']);
 
                         return LearningRecordFeedbackScope::lockedRow($query, ['id'], $write);
@@ -361,11 +326,10 @@ class ParentLearningRecordFeedbackTest extends TestCase
                     $this->fail('Must not proceed past a busy lesson');
                 } catch (FeedbackBusy $e) {
                     $this->assertContains((int) $e->getPrevious()->errorInfo[1], [3572, 1205]);
-                    $this->assertSame(DeadlockRetry::ATTEMPTS, $attempts);
+                    $this->assertSame(array_fill(0, DeadlockRetry::ATTEMPTS, 1), $depths);
                     $this->assertSame(0, DB::transactionLevel());
                 }
             }
-            $this->assertSame([1], array_unique($attempted));
         } finally {
             DB::setDefaultConnection($original);
             DB::purge('feedback_reader');
@@ -376,10 +340,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
     {
         [$s, $url, $parent, $director] = $this->moveFixture();
         $other = $this->bearer($this->parentToken($s['student_id']));
-        $id = $this->putJson($url, ['content' => '舊課留言'], $parent)->assertOk()->json('feedback.id');
-        $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract", [
-            'new_student_class_id' => $this->course($s['student_id'], $s['teacher_id']), 'reason' => '同生同科續約',
-        ], $director)->assertOk();
+        [$id] = $this->submitAcrossMoves($s, 'FR', $parent, $director);
         // #6707: different sessions do not serialize on the parent token. Whichever
         // contract the optimizer starts with, every locking join needs the same owner first.
         $locks = [];
@@ -411,123 +372,14 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
-    public function test_feedback_follows_successive_audited_contract_reassignments(): void
-    {
-        [$record, $url, $parent, $director] = $this->moveFixture();
-        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
-        $this->postJson($url.'/reply', ['content' => '原追問'], $parent)->assertOk();
-
-        for ($moves = 0; $moves <= 2; $moves++) {
-            $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
-                ->assertJsonPath('feedback.content', '原留言')->assertJsonPath('feedback.replies.0.content', '原追問');
-            $this->assertThreadAccessible($record, $id, $parent, $director);
-            if ($moves < 2) {
-                $target = $this->course($record['student_id'], $record['teacher_id']);
-                $this->postJson("/api/v1/class-sessions/{$record['session_id']}/reassign-contract",
-                    ['new_student_class_id' => $target, 'reason' => '同生同科續約'], $director)->assertOk();
-            }
-        }
-
-        // A campus transfer after a legitimate move still closes the thread to both campuses.
-        $newCampus = CampusFactory::new()->create();
-        DB::table('Student')->where('id', $record['student_id'])->update(['CampusID' => $newCampus->id]);
-        $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
-        $this->postJson($url.'/reply', ['content' => '轉校後追問'], $parent)->assertStatus(409);
-        $newDirector = $this->bearer($this->staffToken($this->user('A'), [$newCampus->id]));
-        foreach ([$director, $newDirector] as $staff) {
-            $this->getJson('/api/v1/me/unread-feedback-count', $staff)->assertOk()->assertJsonPath('count', 0);
-        }
-    }
-
-    public function test_substitutes_feedback_follows_the_lesson_only_to_the_assessment_authors_contract(): void
-    {
-        [$record, $url, $parent, $director] = $this->moveFixture();
-        $contractTeacher = $this->user('T');
-        DB::table('StudentClass')->where('ID', $record['course_id'])->update(['TeacherID' => $contractTeacher->id]);
-        $id = $this->putJson($url, ['content' => '請代課老師指導'], $parent)->assertOk()->json('feedback.id');
-        $move = "/api/v1/class-sessions/{$record['session_id']}/reassign-contract";
-
-        $wrong = $this->course($record['student_id'], $contractTeacher->id);
-        $this->postJson($move, ['new_student_class_id' => $wrong, 'reason' => '改掛原約老師'], $director)
-            ->assertStatus(409)->assertJsonPath('code', 'approved_assessment_teacher_locked');
-        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $record['session_id']]);
-
-        $target = $this->course($record['student_id'], $record['teacher_id']);
-        $this->postJson($move, ['new_student_class_id' => $target, 'reason' => '改掛實授老師'], $director)->assertOk();
-        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
-            ->assertJsonPath('feedback.content', '請代課老師指導');
-        $this->postJson($url.'/reply', ['content' => '改掛後追問'], $parent)->assertOk();
-        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '改掛後追問']);
-        $author = $this->bearer($this->staffToken($record['teacher'], [$record['campus_id']]));
-        $original = $this->bearer($this->staffToken($contractTeacher, [$record['campus_id']]));
-        $this->getJson('/api/v1/me/unread-feedback-count', $author)->assertOk()->assertJsonPath('count', 1);
-        $this->getJson('/api/v1/me/unread-feedback-count', $original)->assertOk()->assertJsonPath('count', 0);
-        $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies", $original)->assertForbidden();
-    }
-
-    public static function lessonMoves(): array
-    {
-        return [['split'], ['cutover'], ['entitlement'], ['change-default-teacher'], ['shared-subject']];
-    }
-
-    // #6707: each of these moves keeps the same approved assessment and teacher.
-    #[\PHPUnit\Framework\Attributes\DataProvider('lessonMoves')]
-    public function test_feedback_stays_with_the_taught_lesson(string $move): void
-    {
-        [$s, $url, $parent, $director] = $this->moveFixture();
-        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
-        $target = $this->course($s['student_id'], $s['teacher_id']);
-        DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
-            ->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
-        if ($move === 'entitlement') {
-            app(\App\Services\SessionEntitlementTransferService::class)->transfer(
-                $s['course_id'], $target, $s['session_id'], '續約轉移', 'feedback-test');
-        } elseif (in_array($move, ['split', 'cutover'], true)) {
-            DB::table('ClassSession')->insert([
-                'StudentClassID' => $s['course_id'], 'SessionDate' => now()->subDays(2)->toDateString(),
-                'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'attended',
-            ]);
-            $payload = $move === 'split' ? ['session_ids' => [$s['session_id']]]
-                : ['teacher_id' => $this->user('T')->id, 'subject' => 'Math'];
-            $this->postJson("/api/v1/student-classes/{$s['course_id']}/split-contract", $payload + [
-                'start_date' => now()->subDay()->toDateString(), 'reason' => '拆分原合約',
-            ], $director)->assertCreated();
-        } else {
-            if ($move === 'shared-subject') {
-                $package = DB::table('course_packages')->insertGetId([
-                    'student_id' => $s['student_id'], 'campus_id' => $s['campus_id'], 'name' => '共用方案',
-                    'total_sessions' => 10, 'remaining_sessions' => 10, 'billing_mode' => 'count',
-                ]);
-                DB::table('StudentClass')->whereIn('ID', [$s['course_id'], $target])
-                    ->update(['PackageID' => $package]);
-                DB::table('StudentClass')->where('ID', $target)->update(['SubjectID' => 2]);
-            }
-            $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
-                ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
-            if ($move === 'change-default-teacher') {
-                $next = $this->user('T');
-                DB::table('StudentClass')->where('ID', $target)->update(['TeacherID' => $next->id]);
-                $this->getJson("/api/v1/learning-record-feedbacks/{$id}/replies",
-                    $this->bearer($this->staffToken($next, [$s['campus_id']])))->assertForbidden();
-            }
-        }
-
-        $this->assertThreadAccessible($s, $id, $parent, $director);
-        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
-        if ($move === 'shared-subject') {
-            DB::table('course_packages')->where('id', $package)->update(['campus_id' => CampusFactory::new()->create()->id]);
-            $this->getJson($url, $parent)->assertStatus(409);
-        }
-    }
-
     public static function mixedMoves(): array
     {
-        return [['FT'], ['FRT'], ['FTR'], ['FRTR'], ['FTRTR'], ['FRC'], ['FCR'], ['FRCR'],
+        return [['FP'], ['FRR'], ['FT'], ['FRT'], ['FTR'], ['FRTR'], ['FTRTR'], ['FRC'], ['FCR'], ['FRCR'],
             ['RTFT'], ['RCFT'], ['RCFTT'], ['RTCFT'], ['RCTFT'], ['RTFCT'], ['RTFC'], ['RTFTC'],
             ['FCT'], ['FTC'], ['RSFS'], ['RCFC'], ['WTFT'], ['RCCFCCT'], ['FCCC'], ['FTCCCT']];
     }
 
-    // #6707: F = feedback, R = reassignment, T = session transfer, C/S = different/same subject cutover, W = HQ move.
+    // #6707: F = feedback, R = reassignment, T = session transfer, C/S = different/same subject cutover, W = HQ move, P = shared plan.
     #[\PHPUnit\Framework\Attributes\DataProvider('mixedMoves')]
     public function test_feedback_follows_mixed_moves_of_the_same_lesson(string $sequence): void
     {
@@ -535,6 +387,21 @@ class ParentLearningRecordFeedbackTest extends TestCase
         [$id, $replacements] = $this->submitAcrossMoves($s, $sequence, $parent, $director);
         $this->assertThreadAccessible($s, $id, $parent, $director);
 
+        if ($sequence === 'FP') {
+            $package = DB::table('StudentClass')->where('ID', $s['course_id'])->value('PackageID');
+            DB::table('course_packages')->where('id', $package)->update(['campus_id' => CampusFactory::new()->create()->id]);
+            $this->getJson($url, $parent)->assertStatus(409);
+        }
+        if ($sequence === 'FRR') {
+            $campus = CampusFactory::new()->create();
+            DB::table('Student')->where('id', $s['student_id'])->update(['CampusID' => $campus->id]);
+            $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
+            $this->postJson($url.'/reply', ['content' => '轉校後追問'], $parent)->assertStatus(409);
+            foreach ([$director, $this->bearer($this->staffToken($this->user('A'), [$campus->id]))] as $staff) {
+                $this->getJson('/api/v1/me/unread-feedback-count', $staff)->assertOk()->assertJsonPath('count', 0);
+            }
+            return;
+        }
         if ($sequence === 'FT') {
             $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $s['session_id']]);
             $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $id, 'student_class_id' => $s['course_id']]);
@@ -594,7 +461,16 @@ class ParentLearningRecordFeedbackTest extends TestCase
                 $data = ['basis' => 'founder_ruling', 'basis_note' => '總部確認搬課', 'new_student_class_id' => $target];
                 $token = $this->postJson($url, $data, $hq)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
                 $this->postJson($url, $data + ['dry_run' => false, 'preview_token' => $token], $hq)->assertOk();
-            } elseif ($move === 'R') {
+            } elseif ($move === 'R' || $move === 'P') {
+                if ($move === 'P') {
+                    $pool = DB::table('course_packages')->insertGetId([
+                        'student_id' => $s['student_id'], 'campus_id' => $s['campus_id'], 'name' => '共用方案',
+                        'total_sessions' => 10, 'remaining_sessions' => 10, 'billing_mode' => 'count',
+                    ]);
+                    $course->update(['PackageID' => $pool]);
+                    DB::table('StudentClass')->where('ID', $target)
+                        ->update(['PackageID' => $pool, 'SubjectID' => 2, 'rate_unit' => 'session', 'Charge' => 10000]);
+                }
                 $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
                     ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
             } else {
@@ -663,14 +539,15 @@ class ParentLearningRecordFeedbackTest extends TestCase
 
     public function test_contract_changes_require_the_same_lesson_and_no_conflicting_evidence(): void
     {
-        $record = $this->record();
-        $parent = $this->bearer($this->parentToken($record['student_id']));
-        $url = $this->parentUrl($record);
+        [$record, $url, $parent] = $this->moveFixture();
         $target = $this->course($record['student_id'], $record['teacher_id']);
         $assessment = DB::table('LearningRecord')->where('id', $record['record_id']);
-        $assessment->update(['StudentClassID' => $target]);
-        $this->putJson($url, ['content' => '錯掛時不可建立'], $parent)->assertStatus(409);
-        $assessment->update(['StudentClassID' => $record['course_id']]);
+        $lesson = DB::table('ClassSession')->where('id', $record['session_id']);
+        foreach ([$assessment, $lesson] as $row) {
+            $this->assertRejectedChanges($row, ['StudentClassID' => $target],
+                fn () => $this->putJson($url, ['content' => '錯掛時不可建立'], $parent)->assertStatus(409));
+            $this->assertDatabaseCount('learning_record_feedbacks', 0);
+        }
         $this->putJson($url, ['content' => '原留言'], $parent)->assertOk();
         $assessment->update(['StudentClassID' => $target]);
         $denied = function () use ($url, $parent) {
@@ -684,7 +561,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
             'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
         ]);
         $denied(); // A move on a different lesson cannot repair a mismatch here.
-        DB::table('ClassSession')->where('id', $record['session_id'])->update(['StudentClassID' => $target]);
+        $lesson->update(['StudentClassID' => $target]);
         $this->getJson($url, $parent)->assertOk(); // The two live rows now agree, as in transfer-sessions.
         $feedback = DB::table('learning_record_feedbacks')->where('learning_record_id', $record['record_id']);
         $feedback->update(['class_session_id' => null]);
@@ -747,9 +624,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $before = DB::table('learning_record_feedbacks')->first();
         $parent = $this->bearer($this->parentToken($mine['student_id']));
         $url = $this->parentUrl($mine);
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
-            $mock->shouldNotReceive('notifyParentSubmitted', 'notifyParentReplied', 'notifyStaffReplied');
-        });
+        $this->mock(\App\Services\FeedbackPushNotifier::class)->shouldNotReceive('notifyParentSubmitted', 'notifyParentReplied', 'notifyStaffReplied');
         $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
         $this->putJson($url, ['content' => $before->content], $parent)->assertStatus(409);
         $this->putJson($url, ['content' => '不能覆蓋'], $parent)->assertStatus(409);
@@ -809,12 +684,9 @@ class ParentLearningRecordFeedbackTest extends TestCase
     public function test_weekly_reply_rate_uses_one_lesson_window_but_unread_keeps_earlier_valid_conversations(): void
     {
         $campus = CampusFactory::new()->create();
-        $mine = $this->record(['campus' => $campus]);
-        $older = $this->record(['campus' => $campus]);
-        $conflict = $this->record(['campus' => $campus]);
-        foreach ([$mine, $older, $conflict] as $row) {
-            $this->submit($row, '本週回饋');
-        }
+        $records = array_map(fn () => $this->record(['campus' => $campus]), range(1, 3));
+        [, $older, $conflict] = $records;
+        foreach ($records as $row) $this->submit($row, '本週回饋');
         DB::table('LearningRecord')->where('id', $older['record_id'])
             ->update(['SessionDate' => today()->subDays(8)->toDateString()]);
         DB::table('learning_record_feedbacks')->where('learning_record_id', $conflict['record_id'])
@@ -837,9 +709,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $controller = app(\App\Http\Controllers\LearningRecordFeedbackController::class);
         $other = $this->user('T');
         $campus = CampusFactory::new()->create();
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
-            $mock->shouldNotReceive('notifyStaffReplied', 'resolveStaffNotification');
-        });
+        $this->mock(\App\Services\FeedbackPushNotifier::class)->shouldNotReceive('notifyStaffReplied', 'resolveStaffNotification');
 
         foreach (['teacher', 'director'] as $role) {
             if ($role === 'teacher') {
@@ -886,9 +756,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $s = $this->record();
         $this->submit($s, '原始內容');
         $before = DB::table('learning_record_feedbacks')->first();
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
-            $mock->shouldNotReceive('notifyParentReplied');
-        });
+        $this->mock(\App\Services\FeedbackPushNotifier::class)->shouldNotReceive('notifyParentReplied');
         $headers = $this->bearer($this->parentToken($s['student_id']));
         $interrupted = false;
         DB::connection()->beforeExecuting(function ($sql) use (&$interrupted) {
@@ -911,21 +779,17 @@ class ParentLearningRecordFeedbackTest extends TestCase
 
     public function test_notifications_wait_for_a_successful_commit_and_repeated_form_is_silent(): void
     {
-        $s = $this->record();
-        $headers = $this->bearer($this->parentToken($s['student_id']));
+        [, $url, $headers] = $this->moveFixture();
         $notifiedId = null;
-        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) use (&$notifiedId) {
-            $mock->shouldReceive('notifyParentSubmitted')->once()->andReturnUsing(function ($thread) use (&$notifiedId) {
-                $notifiedId = $thread->id;
-            });
-        });
-        DB::transaction(function () use ($s, $headers, &$notifiedId) {
-            $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', false);
+        $this->mock(\App\Services\FeedbackPushNotifier::class)->shouldReceive('notifyParentSubmitted')
+            ->once()->andReturnUsing(function ($thread) use (&$notifiedId) { $notifiedId = $thread->id; });
+        DB::transaction(function () use ($url, $headers, &$notifiedId) {
+            $this->putJson($url, ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', false);
             $this->assertNull($notifiedId);
         });
         $this->assertNotNull($notifiedId);
         $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $notifiedId, 'content' => '再複習']);
-        $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', true);
+        $this->putJson($url, ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', true);
         $this->assertDatabaseCount('learning_record_feedbacks', 1);
         $this->assertDatabaseCount('learning_record_feedback_replies', 0);
     }

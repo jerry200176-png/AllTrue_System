@@ -6,8 +6,8 @@ use App\Exceptions\FeedbackBusy;
 use App\Models\LearningRecordFeedback;
 use App\Support\DeadlockRetry;
 use Illuminate\Database\MySqlConnection;
-use Illuminate\Database\QueryException;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -22,10 +22,8 @@ final class LearningRecordFeedbackScope
         return DB::table('LearningRecord as lr')
             ->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->where(function ($q) {
-                $q->whereNull('lr.StudentID')->orWhere('lr.StudentID', 0)
-                    ->orWhereColumn('lr.StudentID', 'sc.StudentID');
-            })
+            ->where(fn ($q) => $q->whereNull('lr.StudentID')->orWhere('lr.StudentID', 0)
+                ->orWhereColumn('lr.StudentID', 'sc.StudentID'))
             ->whereNull('lr.VoidedAt')
             ->where('lr.Status', 'approved');
     }
@@ -142,29 +140,19 @@ final class LearningRecordFeedbackScope
             SQL, [now()]);
     }
 
-    /**
-     * The optimizer may visit the current and original contracts in either order.
-     * In the caller's transaction take the common student first, then recheck all
-     * owners under the same lock mode. Never upgrade a shared lock on a write path.
-     */
+    // Serialize both contract orders by student. Keep the same lock mode through the join.
     public static function lockStudent(int $studentId, int $campusId, bool $forUpdate = true): bool
     {
         return DB::table('Student')->where('id', $studentId)->where('CampusID', $campusId)
             ->lock($forUpdate)->first(['id']) !== null;
     }
 
-    /**
-     * Never wait for a lesson or a contract while holding its student. A reassignment
-     * can already own those rows and need the student for its final overlap check.
-     *
-     * @param list<string> $columns
-     */
+    // A reassignment can already hold the lesson and be waiting for this student.
+    /** @param list<string> $columns */
     public static function lockedRow(Builder $query, array $columns, bool $forUpdate = true): ?object
     {
         $db = $query->getConnection();
-        if (!$db instanceof MySqlConnection) {
-            return $query->lock($forUpdate)->first($columns);
-        }
+        if (!$db instanceof MySqlConnection) return $query->lock($forUpdate)->first($columns);
         $lock = $forUpdate ? 'for update nowait' : ($db->isMaria() ? 'lock in share mode nowait' : 'for share nowait');
         try {
             return $query->lock($lock)->first($columns);
@@ -188,9 +176,7 @@ final class LearningRecordFeedbackScope
                     return $work();
                 }, $remaining);
             } catch (FeedbackBusy $e) {
-                if (!$remaining || DB::transactionLevel() !== 0) {
-                    throw $e;
-                }
+                if ($remaining <= 0 || DB::transactionLevel() !== 0) throw $e;
                 usleep(random_int(15000, 45000));
             }
         }

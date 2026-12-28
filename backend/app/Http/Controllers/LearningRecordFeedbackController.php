@@ -222,24 +222,18 @@ class LearningRecordFeedbackController extends Controller
         $isContentChange = $existing && !$isCreate;
 
         if ($isCreate) {
-            try {
-                $feedback = LearningRecordFeedback::create([
-                    'learning_record_id' => $learningRecord->id,
-                    'student_id' => $ctx['student_id'],
-                    'student_class_id' => $ctx['student_class_id'],
-                    'class_session_id' => $ctx['class_session_id'],
-                    'teacher_id' => $ctx['teacher_id'],
-                    'campus_id' => $ctx['campus_id'],
-                    'content' => $content,
-                    'parent_session_id' => $session->id,
-                    'last_read_by_teacher_at' => null,
-                    'last_read_by_director_at' => null,
-                ]);
-            } catch (UniqueConstraintViolationException $e) {
-                // Another login may have created this thread after our first snapshot.
-                // Start over and validate the winner's owners before reading or editing it.
-                throw new FeedbackBusy('Concurrent first feedback', previous: $e);
-            }
+            $feedback = $this->createThread([
+                'learning_record_id' => $learningRecord->id,
+                'student_id' => $ctx['student_id'],
+                'student_class_id' => $ctx['student_class_id'],
+                'class_session_id' => $ctx['class_session_id'],
+                'teacher_id' => $ctx['teacher_id'],
+                'campus_id' => $ctx['campus_id'],
+                'content' => $content,
+                'parent_session_id' => $session->id,
+                'last_read_by_teacher_at' => null,
+                'last_read_by_director_at' => null,
+            ]);
         } else {
             // E2: real content change — update body, clear staff unread, append parent reply for stable ordering.
             DB::table($existing->getTable())->where('id', $existing->id)->update([
@@ -636,6 +630,16 @@ class LearningRecordFeedbackController extends Controller
         $ctx['feedback'] = $exists ? (new LearningRecordFeedback())->newFromBuilder((array) $current) : null;
 
         return $ctx;
+    }
+
+    private function createThread(array $data): LearningRecordFeedback
+    {
+        try {
+            return LearningRecordFeedback::create($data);
+        } catch (UniqueConstraintViolationException $e) {
+            // A concurrent first post can be newer than the probe. Reauthorize before touching it.
+            throw new FeedbackBusy('Concurrent first feedback', previous: $e);
+        }
     }
 
     private function withFeedbackLocks(\Closure $work)
