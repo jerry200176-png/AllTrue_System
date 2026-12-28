@@ -160,6 +160,48 @@ it.each([[[]], [[null, false, true, -1, 0, 9.5, '9.0', '9e0', [9], {}, 'NaN']]])
   },
 );
 
+it.each([[[9, 15], 15], [[9], 9], [[], null]])(
+  'overlapping SIGNED_IN and login callbacks keep only an authorized preference for %j (#6189)', async (ids, expected) => {
+    app = shallowMount(App);
+    await vi.waitFor(() => expect(state().loading).toBe(false));
+    await flushPromises();
+    expect(state().currentBranch).toBe(15);
+    history.replaceState({}, '', '/?app_page=teacher-home');
+    const listener = supabase.auth.onAuthStateChange.mock.calls.at(-1)[0];
+    const login = JSON.parse(localStorage.getItem('alltrue_session'));
+    login.user = { ...login.user, role: 'teacher', campuses: [] };
+    writeActingAs('teacher');
+    localStorage.setItem('alltrue_session', JSON.stringify(login));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: login } });
+    teacherIds = ids;
+    let release;
+    const firstReply = new Promise(resolve => { release = resolve; });
+    let finish;
+    const secondReply = new Promise(resolve => { finish = resolve; });
+    teacherFetch = vi.fn().mockImplementationOnce(() => firstReply).mockImplementationOnce(() => secondReply);
+    const first = listener('SIGNED_IN', login);
+    try {
+      await flushPromises();
+      expect(state().currentBranch).toBeNull();
+      await state().handleLoginSuccess({ user: login.user, profile: login.user });
+      await flushPromises();
+      expect(teacherFetch).toHaveBeenCalledTimes(2);
+      expect(launcher().branchId).toBeNull();
+      expect(localStorage.getItem('app_branch')).toBeNull();
+      finish();
+      await vi.waitFor(() => expect(state().userProfile.branch_ids).toEqual(ids));
+    } finally {
+      finish();
+      release(Response.json({ ...login.user, role: 'teacher', campuses: [501] }));
+      await first;
+    }
+    await flushPromises();
+    expect(state().currentBranch).toBe(expected);
+    expect(launcher().branchId).toBe(expected);
+    expect(localStorage.getItem('app_branch')).toBe(expected === null ? null : String(expected));
+  },
+);
+
 it('ignores old director notification targets in teacher mode', async () => {
   await openTeacherProfile();
   state().onNavigateLearningFromTeacherHome({ branchId: 15, classSessionId: 14 });

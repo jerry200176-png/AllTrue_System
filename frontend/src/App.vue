@@ -1109,6 +1109,7 @@ async function clearLocalIdentity(revision, { clearAuthStorage = false } = {}) {
   if (!isCurrentAuth(revision)) return;
   directorBranchAuthorization.reset();
   resetTrueFitBackendFlag();
+  pendingTeacherPreference = null;
   const hadInMemorySession = session.value != null;
   session.value = null;
   userProfile.value = null;
@@ -2818,6 +2819,7 @@ onMounted(async () => {
             if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             triggerBrandIntroOncePerSessionToken();
         } else {
+            pendingTeacherPreference = null;
             resetTrueFitBackendFlag();
             userProfile.value = null;
             localStorage.removeItem('alltrue_session');
@@ -2850,12 +2852,17 @@ onMounted(async () => {
 });
 
 let teacherScopeRequest = 0;
+let pendingTeacherPreference = null;
 const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
     if (!token) return;
-    const preferred = currentBranch.value;
+    // SIGNED_IN and login-success can overlap. Keep only a preference for the same
+    // teacher in memory. It never authorizes a branch before /me has confirmed it.
+    const preferred = currentBranch.value ?? (pendingTeacherPreference?.user === _uid
+      ? pendingTeacherPreference.branch : null);
     // A lost /me must leave a way back without letting a previous campus authorize a report.
     const scopeRequest = teacherScopeLoading.value ? ++teacherScopeRequest : null;
+    pendingTeacherPreference = scopeRequest ? { user: _uid, branch: preferred } : null;
     const controller = scopeRequest ? new AbortController() : null;
     const timeout = controller && setTimeout(() => controller.abort(), 15000);
     if (scopeRequest) {
@@ -2897,6 +2904,7 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
         if (!isCurrentAuth(revision) || getSessionUserId(session.value) !== _uid) return;
         if (!sessionCurrent()) return;
         if (readStoredSession()?.access_token !== token) return reloadIfRotated();
+        pendingTeacherPreference = null;
         const mustChangePassword = Boolean(me?.must_change_password);
         const caps = Array.isArray(me?.capabilities) ? me.capabilities : [];
         staffCapabilities.value = caps;
@@ -2974,7 +2982,7 @@ const handleLoginSuccess = async ({ user, profile }) => {
       resetTrueFitBackendFlag();
     }
     session.value = data.session;
-    userProfile.value = profile ?? null;
+    userProfile.value = data.session.user?.role === 'teacher' ? { ...profile, branch_ids: null } : profile ?? null;
 
     const mustChangePassword = Boolean(profile?.must_change_password ?? session.value?.user?.must_change_password);
     if (session.value?.user) {
