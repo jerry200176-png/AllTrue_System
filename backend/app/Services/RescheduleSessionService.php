@@ -234,7 +234,8 @@ class RescheduleSessionService
                     throw new RescheduleSessionException((string) $locked['message'], 409, (string) $locked['code']);
                 }
                 if (isset($moved['error'])) {
-                    throw new RescheduleSessionException($moved['error'], 422, AttendanceSubjectGuard::CODE);
+                    throw new RescheduleSessionException($moved['error'], 422, AttendanceSubjectGuard::CODE,
+                        isset($moved['existing_lesson']) ? ['existing_lesson' => $moved['existing_lesson']] : []);
                 }
 
                 return ['message' => self::SUBJECT_MOVED, 'scheduled_schedule_id' => null,

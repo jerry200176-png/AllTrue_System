@@ -1651,6 +1651,7 @@ import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
 } from '../lib/authoritativeMutationRoutes.js';
+import { useExistingLessonReview } from '../composables/useExistingLessonReview';
 import { useLessonChange } from '../composables/calendar/useLessonChange';
 import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo } from '../lib/substituteApi.js';
 import { trialTargetPayload } from '../lib/trialTarget.js';
@@ -5207,6 +5208,7 @@ const {
   chipActionDialog, closeChipActionDialog, confirmChipActionDialog,
 } = useSessionEditFlow({
   unifiedLessonChange: FEATURE_SUBSTITUTE_V2,
+  reviewExisting: (...args) => reviewExisting(...args),
   supabase,
   branchId: computed(() => props.branchId),
   dayOfWeekFromDate,
@@ -5286,9 +5288,16 @@ const openSubstituteV2FromEdit = () => {
   showSubstituteV2Modal.value = true;
 };
 
+const reviewExisting = useExistingLessonReview(() => [
+  props.branchId, props.userRole, showSessionEditModal.value, sessionEditMode.value, sessionEditForm.value,
+  sessionEditForm.value?.session_id, sessionEditForm.value?.student_id, sessionEditForm.value?.substitute_teacher_id,
+  showSubstituteV2Modal.value, substituteV2Context.value, substituteV2SessionId.value,
+], (nav) => emit('navigate', nav));
+
 const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
   const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
   const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
+  const review = reviewExisting((ticket?.context ?? substituteV2Context.value).student_id, sessionId);
   try {
     const token = await getAccessToken();
     if (ticket && !ticket.owns()) return;
@@ -5318,6 +5327,7 @@ const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
     const json = await res.json().catch(() => ({}));
     if (ticket && !ticket.owns()) return;
     if (!res.ok) {
+      if (await review(res.status, json, () => { if (ticket) ticket.complete(); else showSubstituteV2Modal.value = false; })) return;
       if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
       const msg = json.message || res.statusText || '代課設定失敗';
       substituteV2PickerRef.value?.setError?.(msg);

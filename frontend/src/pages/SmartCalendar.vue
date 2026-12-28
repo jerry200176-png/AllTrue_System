@@ -737,6 +737,7 @@ import { calendarViewLabel, formatCalendarRange, dayViewScrollTop } from '../lib
 import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad.js';
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
+import { useExistingLessonReview } from '../composables/useExistingLessonReview';
 import { useLessonChange, calendarLessonForm } from '../composables/calendar/useLessonChange';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
@@ -1203,6 +1204,7 @@ const {
   allStudents,
   getSubjectLabel,
   onCommitted: (form, saved) => sentenceCommitted(form, saved),
+  reviewExisting: (...args) => reviewExisting(...args),
 });
 
 const {
@@ -1236,6 +1238,12 @@ function openLessonChange() {
   rescheduleForm.value = calendarLessonForm(rescheduleForm.value, modalForm.value, source, rescheduleDisplay.value.studentName);
 }
 const editingLesson = computed(() => !!(showRescheduleModal.value && rescheduleForm.value.lesson_change && !isTeacher.value));
+const reviewExisting = useExistingLessonReview(() => [
+  props.branchId, props.userRole, showRescheduleModal.value, rescheduleForm.value,
+  rescheduleForm.value?.session_id, rescheduleForm.value?.student_id,
+  showSubstituteModal.value, substituteForm.value, substituteForm.value.substitute_teacher_id,
+  showSubstituteV2Modal.value, substituteV2Context.value, substituteV2SessionId.value,
+], (nav) => emit('navigate', nav));
 const lessonEdit = useLessonChange({
   form: rescheduleForm, open: editingLesson, teachers, branchId: computed(() => props.branchId),
   fetchBatch: fetchTeachersAvailability, submitTeacher: onSubstituteV2Submit,
