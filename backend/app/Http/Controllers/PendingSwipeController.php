@@ -12,6 +12,7 @@ use App\Models\StudentSignIn;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\AttendanceEffectsService;
 use App\Services\SessionDeductionService;
+use App\Support\AttendanceTransaction;
 use App\Support\TeachingCampus;
 use App\Services\StudentPresenceBackfillService;
 use Carbon\Carbon;
@@ -80,19 +81,26 @@ class PendingSwipeController extends Controller
             return response()->json(['message' => 'Student not found for this swipe'], 422);
         }
 
-        return DB::transaction(function () use ($pendingSwipe, $data) {
+        $source = $pendingSwipe;
+        return AttendanceTransaction::request(function () use ($source, $data) {
             // Locking reads first, before any plain read fixes this transaction's REPEATABLE READ snapshot
             // (#4454): the swipe row stops a double submit; the course row, then its shared package row (the
             // locks the ledger writers take, in their order) serialize two swipes matched to one lesson or to
             // one group-package slot, so the sign-in, ledger and slot reads below see the other match once it
             // commits. Keep these statements first.
-            if (!PendingSwipe::query()->whereKey($pendingSwipe->getKey())->lockForUpdate()->first()) {
+            $pendingSwipe = PendingSwipe::query()->whereKey($source->getKey())->lockForUpdate()->first();
+            if (!$pendingSwipe) {
                 return response()->json(['message' => 'Swipe already matched'], 409);
+            }
+            $identity = ['StudentID', 'CampusID', 'SwipeAt', 'RFID'];
+            if ($pendingSwipe->only($identity) !== $source->only($identity)) {
+                return response()->json(['message' => '待配對的刷卡紀錄已變更，請重新整理。'], 409);
             }
             $packageId = (int) StudentClass::query()->whereKey((int) $data['StudentClassID'])->lockForUpdate()->value('PackageID');
             if ($packageId > 0) {
                 CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first();
             }
+            if ($refusal = $this->authorizeSwipeCampus($pendingSwipe)) return $refusal;
             $authUser = request()->attributes->get('auth_user');
             $studentClass = StudentClass::findOrFail($data['StudentClassID']);
             if ((int) $studentClass->StudentID !== (int) $pendingSwipe->StudentID) {
