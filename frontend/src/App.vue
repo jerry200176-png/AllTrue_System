@@ -887,6 +887,7 @@ import {
   branches,
   loadBranches,
   loadBranchesForDirector,
+  restorePublicBranchDirectory,
   getDefaultBranchId,
   resolveSavedBranchChoice,
 } from './lib/useBranches';
@@ -1779,7 +1780,8 @@ function applyDeepLinkFromUrl() {
   try {
     const { page, section, workflowId, branchId } = parseInboxDeepLinkSearch(window.location.search);
     if (branchId) {
-      const safe = resolveAuthorizedBranchId(branchId, branches.value.map((b) => b.id), { allowAny: role.value === 'super_admin' });
+      const choices = isTeacher.value ? teacherBranches.value : branches.value;
+    const safe = resolveAuthorizedBranchId(branchId, choices.map((b) => b.id), { allowAny: role.value === 'super_admin' });
       if (safe) currentBranch.value = safe;
     }
     const authorizedPages = authorizedNavigationPages();
@@ -2630,6 +2632,7 @@ const teacherBranches = computed(() => {
 
 function ensureTeacherBranch() {
   if (!isTeacher.value) return;
+  restorePublicBranchDirectory();
   const allowed = teacherBranches.value;
   if (allowed.length > 0) {
     const allowedIds = new Set(allowed.map(b => b.id));
@@ -2637,6 +2640,11 @@ function ensureTeacherBranch() {
     const preferred = allowed[0].id;
     currentBranch.value = preferred;
     localStorage.setItem('app_branch', String(preferred));
+  } else if (userProfile.value?.branch_ids?.length) {
+    // No active directory row matches this teacher. Never fall back to the
+    // old director campus or the first unrelated public campus.
+    currentBranch.value = null;
+    localStorage.removeItem('app_branch');
   } else if (branches.value.length > 0) {
     if (currentBranch.value != null && branches.value.some(b => b.id === currentBranch.value)) return;
     currentBranch.value = branches.value[0].id;
@@ -3033,7 +3041,8 @@ watch(showSidebarMore, (open) => {
 
 watch(currentBranch, (value, previous) => {
   if (!sessionCurrent()) return;
-  localStorage.setItem('app_branch', value);
+  if (value == null) localStorage.removeItem('app_branch');
+  else localStorage.setItem('app_branch', value);
   if (previous != null && value !== previous) {
     unreadNotificationCount.value = 0;
     urgentNotificationCount.value = 0;
@@ -3041,6 +3050,7 @@ watch(currentBranch, (value, previous) => {
     inboxUrgentTotal.value = 0;
     inboxCountScopeKey.value = '';
 
+    if (value == null) return;
     const branchList = Array.isArray(branches.value) && branches.value.length ? branches.value : (teacherBranches.value || []);
     const targetBranch = branchList.find((b) => Number(b.id) === Number(value));
     const branchName = targetBranch ? targetBranch.name.split('(')[0].trim() : `分校 #${value}`;

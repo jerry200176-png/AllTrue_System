@@ -1,0 +1,124 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { flushPromises, shallowMount } from '@vue/test-utils';
+import App from '../../App.vue';
+import BugReportLauncher from '../BugReportLauncher.vue';
+import { supabase } from '../../supabase';
+import { writeActingAs } from '../../lib/staffActingContext';
+import { branches, restorePublicBranchDirectory } from '../../lib/useBranches';
+
+const directory = [
+  { id: 9, name: '合成甲校' },
+  { id: 15, name: '合成乙校' },
+  { id: 501, name: '合成丙校' },
+];
+const state = () => app.vm.$.setupState;
+const launcher = () => app.findComponent(BugReportLauncher).props();
+let app, directorIds, teacherIds;
+
+beforeEach(() => {
+  directorIds = [15];
+  teacherIds = [9];
+  const user = {
+    id: 419, name: '合成帳號', role: 'director', campuses: [...directorIds],
+    capabilities: ['director', 'teacher'], must_change_password: false,
+  };
+  const session = { user, access_token: 'offline-fixture' };
+  writeActingAs('director');
+  localStorage.setItem('alltrue_session', JSON.stringify(session));
+  localStorage.setItem('app_branch', '15');
+  sessionStorage.setItem('alltrue_brand_intro_seen_token', session.access_token);
+  vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session }, error: null });
+  vi.spyOn(supabase.auth, 'onAuthStateChange').mockImplementation(() => {});
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    const path = new URL(String(url), 'https://fixture.invalid').pathname;
+    if (path.endsWith('/branches')) return Response.json(directory);
+    if (path.endsWith('/campuses')) return Response.json(directory.filter(b => directorIds.includes(b.id)));
+    if (path.endsWith('/me')) {
+      const mode = new Headers(init.headers).get('X-Acting-As');
+      return Response.json({
+        ...user, role: mode, acting_as: mode, campuses: mode === 'teacher' ? teacherIds : directorIds,
+      });
+    }
+    if (path.endsWith('/me/pin/status')) return Response.json({ verified: true, pin_set: true });
+    if (path.includes('/notifications')) return Response.json({ data: [], unread_count: 0 });
+    return Response.json([]);
+  }));
+  vi.stubGlobal('__alltrueActingAsFetchBridge', false);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('__APP_BUILD_TIME__', '2026-12-28T00:00:00Z');
+  vi.stubGlobal('scrollTo', vi.fn());
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  restorePublicBranchDirectory();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState({}, '', '/');
+});
+
+async function openTeacherProfile() {
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await flushPromises();
+  expect(state().role).toBe('director');
+  expect(branches.value.map(b => b.id)).toEqual(directorIds);
+  expect(launcher().branchId).toBe(15);
+  await state().switchStaffMode('teacher');
+  await flushPromises();
+  expect(state().role).toBe('teacher');
+  expect(state().userProfile.branch_ids).toEqual(teacherIds);
+}
+
+it.each([
+  [[9], 9, '合成甲校'],
+  [[501], 501, '合成丙校'],
+  [[9, 15], 15, '合成乙校'],
+  [['9', '501'], 9, '合成甲校'],
+])('uses the teacher campuses %j and the same report source after leaving director mode', async (ids, selected, label) => {
+  teacherIds = ids;
+  await openTeacherProfile();
+  expect(state().teacherBranches.map(b => b.id)).toEqual(ids.map(Number));
+  expect(state().currentBranch).toBe(selected);
+  expect(localStorage.getItem('app_branch')).toBe(String(selected));
+  expect(launcher()).toMatchObject({ branchId: selected, branchName: label });
+});
+
+it('rejects an old director bookmark, while a second teacher campus can still open', async () => {
+  teacherIds = [9, 501];
+  await openTeacherProfile();
+  for (const [requested, expected] of [[15, 9], [501, 501], [15, 501]]) {
+    history.replaceState({}, '', '/?app_page=teacher-home&branch_id=' + requested);
+    state().applyDeepLinkFromUrl();
+    await flushPromises();
+    expect(state().currentBranch).toBe(expected);
+    expect(launcher().branchId).toBe(expected);
+  }
+});
+
+it('does not keep a director selection if no teacher campus has a directory entry', async () => {
+  teacherIds = [999];
+  await openTeacherProfile();
+  expect(state().teacherBranches).toEqual([]);
+  expect(state().currentBranch).toBeNull();
+  expect(launcher().branchId).toBeNull();
+  expect(launcher().branchName).toBe('');
+  expect(localStorage.getItem('app_branch')).toBeNull();
+});
+
+it('restores only the director subset on return and uses the next teacher profile on another switch', async () => {
+  await openTeacherProfile();
+  expect(launcher().branchId).toBe(9);
+  await state().switchStaffMode('director');
+  await flushPromises();
+  expect(branches.value.map(b => b.id)).toEqual([15]);
+  expect(launcher()).toMatchObject({ branchId: 15, branchName: '合成乙校' });
+  teacherIds = [501];
+  await state().switchStaffMode('teacher');
+  await flushPromises();
+  expect(state().teacherBranches.map(b => b.id)).toEqual([501]);
+  expect(launcher()).toMatchObject({ branchId: 501, branchName: '合成丙校' });
+});

@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-28-teacher-campus-return
+    published_at: "2026-12-28"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 切回老師時顯示任教分校
+    summary: 同時擔任主任和老師時，切回老師模式後，分校選單和新回報來源會跟著任教分校更新。
+    items:
+      - category: fixed
+        text: 若原校也是任教分校，切換後會保留。若兩個身分的分校不同，則選擇可用的任教分校。
+      - category: fixed
+        text: 從舊連結開啟頁面時，會保留目前老師可用的校區。
+    source_refs:
+      - "changelog:2026-12-28:teacher-campus-return"
