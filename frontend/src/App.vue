@@ -570,7 +570,7 @@
       />
       <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" :initial-action="calendarInitialAction" @clear-initial-action="calendarInitialAction = null" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <KeepAlive :key="'tuition-collect:' + pageCacheRevision"><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
@@ -1784,12 +1784,11 @@ function applyDeepLinkFromUrl() {
     }
     const authorizedPages = authorizedNavigationPages();
     const linkedPage = deepLinkTargetPage(window.location.search);
-    // A moved page asks for the page it moved to, with its tab set now: a staff-mode switch below rewrites the URL to it.
-    const requestedPage = retiredPageTarget(linkedPage);
+    const requestedPage = navigationTarget(linkedPage);
     if (requestedPage && !authorizedPages.has(requestedPage)) {
       const ctx = routeContextSwitch(requestedPage);
       if (ctx.action === 'switch') {
-        void autoSwitchForPage(requestedPage, ctx.context);
+        void autoSwitchForPage(linkedPage, ctx.context);
         return;
       }
     }
@@ -1846,6 +1845,10 @@ function clearCalendarNavigationContext() {
 }
 
 // A moved page (當月學收 → 帳務中心 > 月對帳表): its menu tab, old ?app_page= links and bookmarks open the new place.
+function navigationTarget(page) {
+  return MOVED_PAGES[page]?.page ?? page;
+}
+
 function retiredPageTarget(page) {
   const moved = MOVED_PAGES[page];
   if (!moved) return page;
@@ -2066,16 +2069,16 @@ const pageScroll = new Map();
 const pageCacheRevision = ref(0);
 
 function setActivePage(page, { history = 'push', preserveInboxContext = false } = {}) {
-  page = retiredPageTarget(page);
   if (page === 'truefit') {
     openTrueFitWorkspace();
     return;
   }
-  const routeCtx = routeContextSwitch(page);
+  const routeCtx = routeContextSwitch(navigationTarget(page));
   if (routeCtx.action === 'switch') {
     void autoSwitchForPage(page, routeCtx.context);
     return;
   }
+  page = retiredPageTarget(page);
   closeSidebarMore(false);
   closeMoreMenu(false);
   dashboardReturnContext.value = null;
@@ -2218,7 +2221,9 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
     userProfile.value = { ...userProfile.value, role: normalized };
   }
   const home = normalized === 'teacher' ? 'teacher-home' : 'director';
-  active.value = page && authorizedNavigationPages().has(page) ? page : home;
+  // The synchronous role watcher discarded the previous visit. Resolve only the
+  // authorized shortcut's static tab now, before the URL loses its original page.
+  active.value = page && authorizedNavigationPages().has(navigationTarget(page)) ? retiredPageTarget(page) : home;
   // URL must match the new context before /me reload re-reads it, or the deep-link
   // handler would see a page from the old mode and switch straight back.
   syncAppPageUrl(active.value, {
@@ -2653,6 +2658,12 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
     const contextKey = `${s.user.id}:${r}`;
     await directorBranchAuthorization.load(contextKey, () => loadBranchesForDirector(s.access_token), (list) => {
         if (!sessionCurrent()) return;
+        // A shortcut can be waiting for the director's first authorized campus.
+        // The synchronous branch watcher still clears every student and course.
+        const roster = MOVED_PAGES['tuition-report'];
+        const openingRoster = directorBranchStatus.value === 'loading' && roster
+            && active.value === roster.page && tuitionInitialTab.value === roster.tab
+            && tuitionInitialStudentId.value == null && tuitionInitialCourseId.value == null;
         branches.value = list;
         const savedBranch = refresh && currentBranch.value != null
             ? String(currentBranch.value) : localStorage.getItem('app_branch');
@@ -2665,6 +2676,7 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
         } else {
             currentBranch.value = list[0].id;
         }
+        if (openingRoster) tuitionInitialTab.value = roster.tab;
     }, { refresh, credential: () => sessionCurrent(s) ? s.access_token : null });
 }
 
@@ -2998,6 +3010,8 @@ const onPasswordChangeComplete = async () => {
 watch([() => getSessionUserId(session.value), role, () => inboxScopeKey(currentBranch.value)], () => {
   pageCacheRevision.value += 1;
   clearStudentNavigationContext();
+  clearTuitionNavigationContext();
+  pageScroll.delete('tuition-collect');
   pageScroll.delete('students');
   pageScroll.delete('calendar');
   settleConfirm(false); // A shared dialog may still refer to the previous page.
