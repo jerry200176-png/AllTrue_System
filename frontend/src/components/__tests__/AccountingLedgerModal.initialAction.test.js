@@ -608,16 +608,54 @@ describe('月結開單只屬於這一次打開的學生帳務 (#6189)', () => {
       expect(question().textContent).toContain('合成科目12');
       expect(w.text()).not.toContain('舊單訊息');
       expect(button().disabled).toBe(true);
-      expect(w.emitted('changed')).toBeUndefined();
+      // The first bill was issued, so the list rereads; this drawer does not.
+      expect(w.emitted('changed') || []).toHaveLength(ok ? 1 : 0);
       expect(calls('/accounting/ledger')).toHaveLength(2);
       second.release({ ok: true, status: 200, json: async () => ({}) });
       await flushPromises();
       expect(question()).toBeNull();
-      expect(w.emitted('changed')).toHaveLength(1);
+      expect(w.emitted('changed')).toHaveLength(ok ? 2 : 1);
       expect(calls('/accounting/ledger')).toHaveLength(3);
       expect(calls('/renew-monthly').map(([url]) => url)).toEqual([
         '/api/v1/student-classes/11/renew-monthly', '/api/v1/student-classes/12/renew-monthly',
       ]);
+    } finally { token.mockRestore(); }
+  });
+
+  const leave = {
+    close: (w) => w.setProps({ show: false }),
+    step: (w) => w.setProps({ studentClassId: 12 }),
+    campus: async (w) => { invalidateRequestScope(); await w.setProps({ branchId: 2 }); },
+    account: async () => storeSession(2),
+  };
+
+  it.each([['close', 1], ['step', 1], ['campus', 0], ['account', 0]])('after a payment succeeds, %s during the reload notifies the list %i time(s)', async (how, times) => {
+    const gate = deferred();
+    const beforeLedger = vi.fn().mockResolvedValueOnce().mockReturnValueOnce(gate.pending);
+    const w = issueLedger({ beforeLedger, invoices: [inv(1, 11)], props: { initialAction: 'record' } });
+    await flushPromises();
+    w.getComponent(EntryStub).vm.$emit('confirmed', { report_id: 5, status: 'confirmed' });
+    await flushPromises();
+    expect(beforeLedger).toHaveBeenCalledTimes(2);
+    await leave[how](w);
+    gate.release();
+    await flushPromises();
+    expect(w.emitted('changed') || []).toHaveLength(times);
+  });
+
+  it.each([['close', 1], ['step', 1], ['campus', 0], ['account', 0]])('after a bill was sent, %s before the answer notifies the list %i time(s)', async (how, times) => {
+    const gate = deferred();
+    const w = issueLedger({ renew: () => gate.pending });
+    await flushPromises();
+    const token = vi.spyOn(auth, 'getAccessToken').mockResolvedValue('t');
+    try {
+      button().click();
+      await flushPromises();
+      expect(calls('/renew-monthly')).toHaveLength(1);
+      await leave[how](w);
+      gate.release({ ok: true, status: 200, json: async () => ({}) });
+      await flushPromises();
+      expect(w.emitted('changed') || []).toHaveLength(times);
     } finally { token.mockRestore(); }
   });
 });

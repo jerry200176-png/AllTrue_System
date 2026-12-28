@@ -1351,11 +1351,16 @@ async function submitIssue() {
   const version = ledgerRequestVersion;
   const valid = () => currentLedger(version) && issueDraft.value === d;
   if (!d || issueBusy.value || !valid()) return;
+  const sameScope = ownsView;
   issueBusy.value = true;
   issueError.value = '';
   try {
     const out = await submitRenewal({ id: d.student_class_id }, d.proposed_end_date, valid);
-    if (!valid()) return;
+    if (!valid()) {
+      // The bill exists even though this drawer moved on: leave the drawer alone, but the list must reread.
+      if (out.status === 'ok' && sameScope()) emit('changed');
+      return;
+    }
     if (out.status !== 'ok') { issueError.value = out.message || '請重新登入後再試'; return; }
     issueDraft.value = null;
     await onPanelChanged();
@@ -1609,10 +1614,10 @@ watch(() => props.show, () => { justRecorded.value = null; });
 
 async function onPanelChanged() {
   entryOpen.value = false;
-  const pending = loadLedger();
-  const version = ledgerRequestVersion;
-  await pending;
-  if (currentLedger(version)) emit('changed');
+  // A write succeeded: closing or stepping during the reload must not hide it from the list. Only another account or campus does.
+  const sameScope = ownsView;
+  await loadLedger();
+  if (sameScope()) emit('changed');
 }
 
 const visibleExceptions = computed(() => (
