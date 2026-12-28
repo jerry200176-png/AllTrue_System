@@ -68,6 +68,8 @@ final class ClassSessionCancelledDebit
             $version = $this->version('return', $lessonId, $course, $plan, $basis);
 
             $recounted = SessionDeductionService::batchExpectedUsedSessions([$courseId])[$courseId] ?? -1;
+            // As the row has it: empty means a whole lesson, whatever length the course gets later.
+            $rowMinutes = DB::table('session_deduction_ledger')->where('class_session_id', $lessonId)->where('event_type', 'deduct')->orderByDesc('id')->sharedLock()->value('minutes');
             SessionDeductionService::reverseForSession($courseId, $lessonId, self::SOURCE, $actorId, $this->note('總部退回已取消堂次的扣堂', $basis));
             $this->recountCourse($course);
             $after = $this->counters($course, $plan);
@@ -88,7 +90,7 @@ final class ClassSessionCancelledDebit
             }
 
             return ['status' => 200, 'body' => $body + ['correlation_id' => $this->audit(self::RETURNED, $lessonId, $campusId, $actorId, $basis, null, [
-                'course_id' => $courseId, 'plan_id' => $planId, 'debit' => $debit, 'plan_ledger' => $this->planLedger($plan),
+                'course_id' => $courseId, 'plan_id' => $planId, 'debit' => $debit, 'row_minutes' => $rowMinutes, 'plan_ledger' => $this->planLedger($plan),
                 'state' => ClassSessionHqCorrection::chargeState($lessonId), 'counters' => ['before' => $before, 'after' => $after]])]];
         });
     }
@@ -137,7 +139,7 @@ final class ClassSessionCancelledDebit
 
             $note = $this->note('總部撤回：已取消堂次的扣堂恢復', $basis);
             if ($done['debit']['course'] === 1) {
-                SessionDeductionService::deductForSession($courseId, $lessonId, self::SOURCE, $actorId, $note, $done['debit']['minutes']);
+                SessionDeductionService::deductForSession($courseId, $lessonId, self::SOURCE, $actorId, $note, $done['row_minutes']);
             } else {
                 PackageDeductionService::deductUnderSlotRule($planId, $courseId, $lessonId, self::SOURCE, $actorId, $note);
                 PackageDeductionService::recomputeCounters($planId);
@@ -199,7 +201,9 @@ final class ClassSessionCancelledDebit
             !$plan->isOwnedBy((int) $course->getAttribute('StudentID'), $campusId) || $course->teachingCampusId() !== $campusId
                 => ['plan_not_owned', '課程和方案不是同一位學生、同一分校'],
             !BugReport::query()->whereKey($reportId)->where('CampusID', $campusId)->sharedLock()->exists() => ['report_of_another_campus', '回報編號不是這個分校的回報'],
-            $course->isUsageSettlementLocked() => ['contract_settled', "合約 #{$course->getKey()} 已結清或結案，堂數不能再變動"],
+            $plan->getAttribute('billing_mode') !== CoursePackage::BILLING_MODE_SESSION => ['plan_not_lesson_count', '這個方案不是堂數制，沒有可以退回的堂數'],
+            $plan->stop || !$plan->enabled || (string) $plan->getAttribute('closed_reason') !== '' => ['plan_closed', '這個方案已停用或結案，堂數不能再變動'],
+            $course->isUsageSettlementLocked() || (string) $course->getAttribute('closed_reason') !== '' => ['contract_settled', "合約 #{$course->getKey()} 已結清或結案，堂數不能再變動"],
             StudentSignIn::query()->active()->where('ClassSessionID', $lessonId)->sharedLock()->exists() => ['lesson_has_sign_in', '這堂課還有有效的簽到，請先核對是否真的沒上'],
             LearningRecord::query()->where('ClassSessionID', $lessonId)->whereNull('VoidedAt')->where('Status', 'approved')->sharedLock()->exists()
                 => ['lesson_has_approved_record', '這堂課還有已核准的評量，請先核對是否真的沒上'],

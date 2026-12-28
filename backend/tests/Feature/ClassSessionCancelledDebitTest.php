@@ -201,6 +201,29 @@ final class ClassSessionCancelledDebitTest extends TestCase
         $this->assertSame($original, $this->state());
     }
 
+    /** A whole lesson is stored without minutes; written back as a number it would turn partial when the course's length changes. */
+    public function test_the_undo_writes_the_debit_back_as_it_was_stored(): void
+    {
+        foreach ([null, 120] as $minutes) {
+            DB::table('session_deduction_ledger')->where('class_session_id', $this->cancelled->id)->where('event_type', 'deduct')->update(['minutes' => $minutes]);
+            $this->undo($this->confirm())->assertOk();
+            $this->assertSame($minutes, DB::table('session_deduction_ledger')->where('class_session_id', $this->cancelled->id)->orderByDesc('id')->value('minutes'));
+        }
+    }
+
+    /** More lessons were held than the course bought: its capped count stays, so the merge must be refused before, not answer 500 after. */
+    public function test_the_merge_preview_refuses_a_count_its_other_lessons_hold_in_place(): void
+    {
+        $this->confirm();
+        $this->lesson($this->member, '2026-12-22', '09:00:00');
+        DB::table('StudentClass')->where('ID', $this->member->ID)->update(['SessionCount' => 1]);
+        $this->recount();
+        $before = $this->state();
+        $this->assertSame('course_count_would_not_drop', $this->keepOne()->assertOk()->json('refusals.0.reason'));
+        $this->keepOne(['dry_run' => false])->assertStatus(422);
+        $this->assertSame($before, $this->state());
+    }
+
     /** The undo takes back this one lesson only, also when the plan and the course were used meanwhile. */
     public function test_the_undo_moves_one_lesson_and_refuses_counts_that_drifted_since(): void
     {
@@ -297,6 +320,11 @@ final class ClassSessionCancelledDebitTest extends TestCase
             ['report_of_another_campus', fn () => DB::table('bug_reports')->where('id', $this->bugId)->update(['CampusID' => $otherCampus])],
             ['contract_settled', $contract(['closed_reason' => 'waived'])],
             ['contract_settled', $contract(['closed_reason' => 'usage_settled'])],
+            ['contract_settled', $contract(['closed_reason' => 'completed'])],
+            ['plan_closed', $plan(['stop' => 1])],
+            ['plan_closed', $plan(['enabled' => 0])],
+            ['plan_closed', $plan(['closed_reason' => 'completed'])],
+            ['plan_not_lesson_count', $plan(['billing_mode' => 'date'])],
             ['plan_count_differs', $plan(['used_sessions' => 5])],
             ['plan_count_differs', $plan(['remaining_sessions' => 5])],
             ['month_locked', fn () => DB::table('payroll_month_status')->insert(['branch_id' => $this->campus->id, 'month' => '2026-12', 'status' => 'locked'])],

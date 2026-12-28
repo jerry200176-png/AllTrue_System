@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Only the explicit HQ pair flow may return a group debit, and only if no handoff
- * is possible. All reads are current, in the caller's transaction. No writes here.
+ * is possible. All reads are current, in the caller's transaction. Nothing it writes is kept.
  */
 final class ClassSessionHqGroupPair
 {
@@ -114,14 +114,13 @@ final class ClassSessionHqGroupPair
         $counts = LessonBalance::lockedContractCounts($memberId);
         $memberUsed = $counts['used'] ?? -1;
         $memberLeft = $counts['remaining'] ?? -1;
-        $recount = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$memberId])[$memberId] ?? null;
-        if ($recount === null || $memberUsed < 1 || $memberLeft < 0 || $memberUsed + $memberLeft !== (int) $course->SessionCount
-            || $recount['expected_used'] !== $memberUsed) {
+        if ($memberUsed < 1 || $memberLeft < 0 || $memberUsed + $memberLeft !== (int) $course->SessionCount
+            || (int) (SessionDeductionService::batchExpectedUsedSessions([$memberId])[$memberId] ?? -1) !== $memberUsed) {
             return self::refuse('course_count_differs', $course);
         }
-        // The dropped lesson has no debit in the course ledger. When that ledger alone already gives the count, cancelling
-        // the lesson cannot lower it, and memberMatches() would fail after the write: say so in the preview (in-app #687).
-        if ($recount['has_partial'] || $recount['ledger_used'] >= $memberUsed) {
+        // Other debits, sign-ins or lessons may hold the count where it is; memberMatches() would then fail after the
+        // write. Say so in the preview (in-app #687).
+        if (self::usedWithout($drop, $memberId) !== $memberUsed - 1) {
             return self::refuse('course_count_would_not_drop', $course);
         }
         $state = self::state($package, $student, $campus, $keep, $drop, false);
@@ -138,6 +137,19 @@ final class ClassSessionHqGroupPair
             'member_used_before' => $memberUsed, 'member_remaining_before' => $memberLeft,
             'version' => hash('sha256', json_encode([$state['version'], $pair['basis']], JSON_THROW_ON_ERROR)),
         ];
+    }
+
+    /** The course's recount with this lesson cancelled: the service's own formula, on a savepoint that is always rolled back. */
+    private static function usedWithout(int $lessonId, int $courseId): int
+    {
+        DB::beginTransaction();
+        try {
+            DB::table('ClassSession')->where('id', $lessonId)->update(['Status' => 'cancelled']);
+
+            return (int) (SessionDeductionService::batchExpectedUsedSessions([$courseId])[$courseId] ?? -1);
+        } finally {
+            DB::rollBack();
+        }
     }
 
     /**
