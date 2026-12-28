@@ -30,7 +30,7 @@ class ManualSessionBookingService
     /**
      * @return array<string, mixed>
      */
-    public function check(StudentClass $course, string $sessionDate, string $startTime, ?int $branchId = null): array
+    public function check(StudentClass $course, string $sessionDate, string $startTime, ?int $branchId = null, bool $lock = false): array
     {
         $date = Carbon::parse($sessionDate)->toDateString();
         $start = Carbon::createFromFormat('H:i', substr($startTime, 0, 5));
@@ -199,7 +199,7 @@ class ManualSessionBookingService
             $base['available_sessions'] = $planning->manualAvailable($package, $base);
             if ($planning->overPlanIfAdded($package, $sessionDate, $startTime, $base['available_sessions'])) {
                 // in-app #693: a full pool swaps out its farthest system-planned weekly lesson instead of refusing.
-                $givesUp = (int) $base['remaining_sessions'] > 0 ? $planning->slotToGiveUp($package, $date) : null;
+                $givesUp = (int) $base['remaining_sessions'] > 0 ? $planning->slotToGiveUp($package, $date, $lock) : null;
                 if ($givesUp === null) {
                     return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
                         : '共用方案已排滿，請先核對已排和未點名的課堂。');
@@ -276,7 +276,8 @@ class ManualSessionBookingService
                     ->lockForUpdate()
                     ->first();
             }
-            $check = $this->check($lockedCourse, $sessionDate, $startTime, $branchId);
+            // $lock: the lesson a full pool gives up is chosen and locked here, inside the write, not taken from an earlier check.
+            $check = $this->check($lockedCourse, $sessionDate, $startTime, $branchId, true);
 
             if (!$check['can_add']) {
                 return $check;
@@ -306,8 +307,7 @@ class ManualSessionBookingService
 
             // The lesson given up never happened: deleted, not cancelled (a cancelled weekly date is planned again), as a
             // rebalance does. ClassSessionObserver::deleted audits each row.
-            ClassSession::query()->whereIn('id', $check['gives_up_session_ids'] ?? [])->where('Status', 'scheduled')
-                ->lockForUpdate()->get()->each->delete();
+            ClassSession::query()->whereIn('id', $check['gives_up_session_ids'] ?? [])->get()->each->delete();
 
             if (Schema::hasTable('schedule_audit_logs')) {
                 ScheduleAuditLog::create([

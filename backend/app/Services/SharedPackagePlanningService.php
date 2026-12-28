@@ -175,7 +175,9 @@ class SharedPackagePlanningService
 
         return $this->plannedSlots($package, $lock)[0]->reverse()->first(static fn (Collection $slot): bool
             => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
-            && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)));
+            && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
+                // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
+                && ClassSession::where('StudentClassID', $s->StudentClassID)->whereNotIn('id', $slot->pluck('id'))->exists()));
     }
 
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */
