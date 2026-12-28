@@ -127,7 +127,9 @@ const sheet = useMenuSheet();
 const items = () => [...(menu.value?.querySelectorAll('[role="menuitem"]') || [])];
 
 async function openAt(index) {
-  teleportTo.value = trigger.value?.closest('[role="dialog"]') || 'body';
+  const dlg = trigger.value?.closest('[role="dialog"]');
+  // a transformed dialog (centred Dialog) would become the containing block of the fixed menu, so only untransformed ones host it
+  teleportTo.value = dlg && ['', 'none'].includes(getComputedStyle(dlg).transform) ? dlg : 'body';
   place();
   if (!open.value) listenOutside();
   open.value = true;

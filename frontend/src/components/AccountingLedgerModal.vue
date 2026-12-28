@@ -2,7 +2,7 @@
   <template v-if="show">
     <!-- Shell: the shared Sheet (right panel; full screen on phone above the bottom nav). In sheet-entry mode the panel stays
          mounted but hidden: the cards and receipt dialogs below still run from it, and the entry form opens on its own. -->
-    <Sheet :open="!sheetOnly" @update:open="(o) => { if (!o) $emit('close'); }">
+    <Sheet :open="sheetActive" @update:open="(o) => { if (!o) $emit('close'); }">
       <SheetContent
         side="right"
         force-mount
@@ -12,7 +12,7 @@
         :close-button-attrs="{ class: 'tw:hidden' }"
         overlay-class="tw:z-[var(--ds-z-overlay)]"
         class="tw:z-[var(--ds-z-overlay)] tw:w-full tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[720px] tw:max-sm:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:max-sm:h-auto"
-        :style="sheetOnly ? { display: 'none' } : undefined"
+        :style="sheetActive ? undefined : { display: 'none' }"
         @escape-key-down="onSheetEscape"
         @open-auto-focus.prevent
       >
@@ -1345,6 +1345,9 @@ const entryOpen = ref(false);
 const entryRow = ref(null);
 const entryMode = ref('record');
 const sheetOnly = computed(() => props.sheetEntry && !ledgerFellBack.value);
+// In sheet-entry mode the panel stays hidden while the entry form or the confirm prompt is up, even if the ledger read fails meanwhile:
+// opening it then would put it on top of the form in the layer stack.
+const sheetActive = computed(() => !(sheetOnly.value || (props.sheetEntry && (entryOpen.value || justRecorded.value))));
 function onEntryClose() {
   entryOpen.value = false;
   if (sheetOnly.value) emit('close');
