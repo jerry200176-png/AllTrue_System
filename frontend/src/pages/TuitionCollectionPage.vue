@@ -1213,12 +1213,13 @@ function endCoursePackage(course) {
   if (!canVoid.value) return;
   const report = () => openCourseReport({ ...course, description: PACKAGE_CLOSE_REPORT });
   if (!course.packageId) { report(); return; }
-  const { ask } = beginPackageClose();
+  const { ask, owns } = beginPackageClose();
   return closeCoursePackage({
     packageId: course.packageId,
     studentName: rows.value.find((r) => Number(r.student_id) === Number(course.studentId))?.student_name,
     reloadCourses: () => Promise.all([ledgerModal.value?.reload?.(), onLedgerChanged()]),
     onReport: report,
+    owns,
     confirmImpl: (message, opts) => ask({ message, ...opts }),
     alertImpl: (message) => showToast(message, 'warning'),
   });

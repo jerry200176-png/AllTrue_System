@@ -1745,10 +1745,10 @@ const canCloseCourse = (course) => {
 
 const beginCloseCourse = useScopedConfirm(() => [props.branchId, props.userRole]);
 async function closeCourseNoRenew(course, studentName) {
-  const { ask } = beginCloseCourse();
+  const { ask, owns } = beginCloseCourse();
   return runCloseCourseNoRenew({
     course, studentName, getRemainingSessions: ownRemainingSessions,
-    getSubjectLabel, isCourseSettled, reloadCourses: loadAllStudentCourses,
+    getSubjectLabel, isCourseSettled, reloadCourses: loadAllStudentCourses, owns,
     confirmImpl: (message, opts) => ask({ message, ...opts }),
   });
 }

@@ -5,6 +5,7 @@ import { authedFetch, getAccessToken } from './authedFetch';
  * #6779 row 5: one subject of a shared plan cannot be ended alone, so the end action ends the whole plan through the
  * existing POST /course-packages/{id}/close. The server decides everything: this previews, shows its reasons or asks once,
  * then sends the preview token back. A mistaken end is offered the existing audited undo right away.
+ * `owns` turns false once the page, ledger or login that asked is gone: nothing more is sent, and a late reply stays silent.
  * Resolves true only when the plan was ended and not undone. Messages carry their own question, so window.confirm works too.
  */
 export async function closeCoursePackage({
@@ -14,12 +15,15 @@ export async function closeCoursePackage({
   reloadCourses,
   onReport,
   onClosed,
+  owns = () => true,
   confirmImpl = globalThis.confirm,
-  alertImpl = globalThis.alert,
+  alertImpl: showAlert = globalThis.alert,
 }) {
+  const alertImpl = (message) => { if (owns()) showAlert(message); };
   const base = `/api/v1/course-packages/${Number(packageId)}/close`;
   const post = async (url, body) => {
     const token = await getAccessToken();
+    if (!owns()) throw new Error('畫面已切換，沒有送出。'); // after the token wait, right before the request
     if (!token) throw new Error('請重新登入');
     const res = await authedFetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),

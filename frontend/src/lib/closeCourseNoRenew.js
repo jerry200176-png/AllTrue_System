@@ -20,6 +20,7 @@ export async function closeCourseNoRenew({
   reloadCourses,
   onClosed,
   onReloadFailed,
+  owns = () => true, // see closeCoursePackage
   confirmImpl = globalThis.confirm,
   alertImpl = globalThis.alert,
 }) {
@@ -29,7 +30,7 @@ export async function closeCourseNoRenew({
   if (isPackageMember(course)) {
     const packageId = Number(course.PackageID ?? course.package_id);
     return closeCoursePackage({
-      packageId, courseId, studentName, reloadCourses, onClosed, confirmImpl, alertImpl,
+      packageId, courseId, studentName, reloadCourses, onClosed, owns, confirmImpl, alertImpl,
       onReport: () => globalThis.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: {
         relatedReference: `課程ID ${courseId} 共用方案編號 ${packageId}`, description: PACKAGE_CLOSE_REPORT,
       } })),
@@ -50,6 +51,7 @@ export async function closeCourseNoRenew({
 
   try {
     const token = await getAccessToken();
+    if (!owns()) return false;
     if (!token) { alertImpl('請重新登入'); return false; }
     const res = await authedFetch(`/api/v1/student-classes/${courseId}/pause`, {
       method: 'POST',

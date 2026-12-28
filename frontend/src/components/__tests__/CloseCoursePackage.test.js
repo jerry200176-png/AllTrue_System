@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authedFetch = vi.fn();
-vi.mock('../../lib/authedFetch', () => ({ authedFetch: (...a) => authedFetch(...a), getAccessToken: async () => 'tok' }));
+const getAccessToken = vi.fn();
+vi.mock('../../lib/authedFetch', () => ({ authedFetch: (...a) => authedFetch(...a), getAccessToken: () => getAccessToken() }));
 import { closeCourseNoRenew } from '../../lib/closeCourseNoRenew.js';
 
 const URL_CLOSE = '/api/v1/course-packages/81/close';
@@ -13,15 +14,16 @@ const preview = (after = 'completed') => ({
 });
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 
-function run(replies, answers) {
+function run(replies, answers, { PackageID = 81, owns } = {}) {
   const seen = { requests: [], confirms: [], alerts: [], closed: [], reloads: 0 };
   authedFetch.mockImplementation(async (url, options) => {
     seen.requests.push([url, JSON.parse(options.body)]);
     return replies.shift();
   });
   const done = closeCourseNoRenew({
-    course: { id: 42, subject: '英文', PackageID: 81 }, studentName: '學生',
+    course: { id: 42, subject: '英文', PackageID }, studentName: '學生',
     getRemainingSessions: () => 0, getSubjectLabel: (s) => s, isCourseSettled: () => true,
+    owns,
     onClosed: (info) => seen.closed.push(info),
     reloadCourses: async () => { seen.reloads += 1; },
     confirmImpl: (message) => { seen.confirms.push(message); return answers.shift(); },
@@ -30,7 +32,7 @@ function run(replies, answers) {
   return done.then((result) => ({ result, ...seen }));
 }
 
-beforeEach(() => { authedFetch.mockReset(); });
+beforeEach(() => { authedFetch.mockReset(); getAccessToken.mockReset().mockResolvedValue('tok'); });
 
 describe('ending a shared plan from one of its subjects', () => {
   it('previews, asks once, then ends the whole plan with the preview token; never the single-subject endpoint', async () => {
@@ -90,5 +92,21 @@ describe('ending a shared plan from one of its subjects', () => {
     expect(r.alerts.join()).toContain('已復原');
     expect(r.closed).toEqual([]);
     expect(r.reloads).toBe(1);
+  });
+
+  // The login token is fetched again after the confirm; the page or the account can change while that is pending.
+  it.each([
+    ['the plan close', 81, [reply(preview())], [true], 2, 1],
+    ['the plan undo', 81, [reply(preview()), reply({ eligible: true, refusals: [], correlation_id: 'c1' }), reply({ eligible: true, refusals: [], preview_token: token('b') })], [true, true], 4, 3],
+    ['a single course close', 0, [], [true], 1, 0],
+  ])('never sends %s once its page is gone while the token is pending', async (_, PackageID, replies, answers, tokenCall, sent) => {
+    let here = true;
+    getAccessToken.mockImplementation(async () => {
+      if (getAccessToken.mock.calls.length === tokenCall) { here = false; return 'another-account'; }
+      return 'tok';
+    });
+    const r = await run(replies, answers, { PackageID, owns: () => here });
+    expect(r.requests).toHaveLength(sent);
+    expect(r.alerts).toEqual([]);
   });
 });
