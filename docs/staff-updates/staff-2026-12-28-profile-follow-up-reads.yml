@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-28-profile-follow-up-reads
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 離開個人資料後停止後續查詢
+    summary: 關閉個人資料或切換帳號後，剛才的畫面不會繼續查詢頭像或登入紀錄。
+    items:
+      - category: fixed
+        text: 在個人資料內切換頁籤，原本的查詢仍會繼續。已送出的頭像上傳不會重送。
+    source_refs:
+      - "changelog:2026-12-28:profile-follow-up-reads"
