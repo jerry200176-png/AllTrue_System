@@ -281,6 +281,9 @@
     <BugReportLauncher
       v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
       :reporter-id="getSessionUserId(session)"
+      :teacher-campus-ids="teacherCampusIds"
+      :teacher-scope-loading="teacherScopeLoading"
+      :teacher-scope-failed="teacherScopeFailed"
       :branch-name="currentBranchName"
       :current-page-label="activeReportPageLabel"
       :branch-id="currentBranch"
@@ -548,6 +551,10 @@
       >
         <p class="pin-gate-placeholder-title">此頁需要 PIN 才能查看</p>
         <p class="pin-gate-placeholder-body">薪資與老師管理會先解鎖。請在中央視窗輸入 PIN，或按「暫不啟用，直接進入」。帳務中心可直接進入，不必先解 PIN。</p>
+      </div>
+      <div v-if="!isPasswordChangeLocked && teacherScopeFailed" class="card" role="alert">
+        <p>無法確認任教分校，請檢查網路後重試。</p>
+        <button type="button" data-test="retry-teacher-scope" @click="retryTeacherScope">重新確認任教分校</button>
       </div>
       <div v-if="!isPasswordChangeLocked && isDirector && !directorBranchReady && directorBranchScopedPages.has(active)" class="card" role="status">
         <p>{{ directorBranchStatus === 'failed' ? '無法載入授權分校，請重試或聯繫管理員。' : '正在確認您的分校權限…' }}</p>
@@ -887,6 +894,7 @@ import {
   branches,
   loadBranches,
   loadBranchesForDirector,
+  restorePublicBranchDirectory,
   getDefaultBranchId,
   resolveSavedBranchChoice,
 } from './lib/useBranches';
@@ -1101,6 +1109,7 @@ async function clearLocalIdentity(revision, { clearAuthStorage = false } = {}) {
   if (!isCurrentAuth(revision)) return;
   directorBranchAuthorization.reset();
   resetTrueFitBackendFlag();
+  pendingTeacherPreference = null;
   const hadInMemorySession = session.value != null;
   session.value = null;
   userProfile.value = null;
@@ -1779,7 +1788,8 @@ function applyDeepLinkFromUrl() {
   try {
     const { page, section, workflowId, branchId } = parseInboxDeepLinkSearch(window.location.search);
     if (branchId) {
-      const safe = resolveAuthorizedBranchId(branchId, branches.value.map((b) => b.id), { allowAny: role.value === 'super_admin' });
+      const choices = isTeacher.value ? teacherBranches.value : branches.value;
+    const safe = resolveAuthorizedBranchId(branchId, choices.map((b) => b.id), { allowAny: role.value === 'super_admin' });
       if (safe) currentBranch.value = safe;
     }
     const authorizedPages = authorizedNavigationPages();
@@ -2008,6 +2018,7 @@ let skipNavSfxOnce = false;
 
 function onNavigateLearningFromTeacherHome(payload = {}) {
   const targetBranchId = Number(payload?.branchId || 0);
+  if (isTeacher.value && targetBranchId > 0 && !teacherBranches.value.some(b => b.id === targetBranchId)) return;
   if (targetBranchId > 0) {
     currentBranch.value = targetBranchId;
   }
@@ -2050,6 +2061,7 @@ function clearBugNavigationContext() {
 function onNavigateExamFromTeacherHome(payload = {}) {
   const roundId = payload?.examRoundId ?? payload?.exam_round_id ?? null;
   const campusId = Number(payload?.campusId ?? payload?.campus_id ?? 0);
+  if (isTeacher.value && campusId > 0 && !teacherBranches.value.some(b => b.id === campusId)) return;
   examFocusRoundId.value = roundId || null;
   if (campusId > 0 && Number(currentBranch.value) !== campusId) {
     try { localStorage.setItem('app_branch', String(campusId)); } catch { /* ignore */ }
@@ -2215,10 +2227,11 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
   resetTrueFitBackendFlag();
   if (session.value?.user) {
     session.value.user.role = normalized;
+    if (normalized === 'teacher') session.value.user.campuses = [];
     localStorage.setItem('alltrue_session', JSON.stringify(session.value));
   }
   if (userProfile.value) {
-    userProfile.value = { ...userProfile.value, role: normalized };
+    userProfile.value = { ...userProfile.value, role: normalized, branch_ids: null };
   }
   const home = normalized === 'teacher' ? 'teacher-home' : 'director';
   // The synchronous role watcher discarded the previous visit. Resolve only the
@@ -2626,27 +2639,36 @@ function getMoreSheetItemBadgeCount(item) {
   return getItemBadgeCount(item);
 }
 
-const teacherBranches = computed(() => {
+// Only the current /me can authorize the teacher. The public directory supplies names, never membership.
+const teacherScopeLoading = computed(() => isTeacher.value && !Array.isArray(userProfile.value?.branch_ids));
+const teacherProfileError = ref(false);
+const teacherScopeFailed = computed(() => teacherScopeLoading.value && teacherProfileError.value);
+function retryTeacherScope() {
+  if (!teacherScopeFailed.value || !sessionCurrent()) return;
+  void fetchProfile(getSessionUserId(session.value));
+}
+
+const teacherCampusIds = computed(() => {
+  if (!isTeacher.value) return null;
   const ids = userProfile.value?.branch_ids;
-  if (!ids || ids.length === 0) return [];
-  const idSet = new Set(ids.map(Number));
-  return branches.value.filter(b => idSet.has(b.id));
+  if (teacherScopeLoading.value) return [];
+  return ids.filter(id => typeof id === 'number' || (typeof id === 'string' && /^[1-9]\d*$/.test(id)))
+    .map(Number).filter(id => Number.isSafeInteger(id) && id > 0);
 });
 
-function ensureTeacherBranch() {
+const teacherBranches = computed(() => {
+  const allowed = new Set(teacherCampusIds.value);
+  return branches.value.filter(b => allowed.has(b.id));
+});
+
+function ensureTeacherBranch(preferred = currentBranch.value) {
   if (!isTeacher.value) return;
+  restorePublicBranchDirectory();
   const allowed = teacherBranches.value;
-  if (allowed.length > 0) {
-    const allowedIds = new Set(allowed.map(b => b.id));
-    if (currentBranch.value != null && allowedIds.has(currentBranch.value)) return;
-    const preferred = allowed[0].id;
-    currentBranch.value = preferred;
-    localStorage.setItem('app_branch', String(preferred));
-  } else if (branches.value.length > 0) {
-    if (currentBranch.value != null && branches.value.some(b => b.id === currentBranch.value)) return;
-    currentBranch.value = branches.value[0].id;
-    localStorage.setItem('app_branch', String(branches.value[0].id));
-  }
+  const next = allowed.find(b => b.id === preferred) ?? allowed[0];
+  currentBranch.value = next?.id ?? null;
+  if (next) localStorage.setItem('app_branch', String(next.id));
+  else localStorage.removeItem('app_branch');
 }
 
 // When director/super_admin: load branches from authenticated /api/v1/campuses and set currentBranch
@@ -2809,6 +2831,7 @@ onMounted(async () => {
             if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             triggerBrandIntroOncePerSessionToken();
         } else {
+            pendingTeacherPreference = null;
             resetTrueFitBackendFlag();
             userProfile.value = null;
             localStorage.removeItem('alltrue_session');
@@ -2840,9 +2863,24 @@ onMounted(async () => {
     scheduleBrandIdleOverlay();
 });
 
+let teacherScopeRequest = 0;
+let pendingTeacherPreference = null;
 const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
     if (!token) return;
+    // SIGNED_IN and login-success can overlap. Keep only a preference for the same
+    // teacher in memory. It never authorizes a branch before /me has confirmed it.
+    const preferred = currentBranch.value ?? (pendingTeacherPreference?.user === _uid
+      ? pendingTeacherPreference.branch : null);
+    // A lost /me must leave a way back without letting a previous campus authorize a report.
+    const scopeRequest = teacherScopeLoading.value ? ++teacherScopeRequest : null;
+    pendingTeacherPreference = scopeRequest ? { user: _uid, branch: preferred } : null;
+    const controller = scopeRequest ? new AbortController() : null;
+    const timeout = controller && setTimeout(() => controller.abort(), 15000);
+    if (scopeRequest) {
+      teacherProfileError.value = false;
+      currentBranch.value = null;
+    }
     // A same-user credential rotation keeps edits, but the discarded /me may
     // have been the only source of the user's role, capabilities and campuses.
     const reloadIfRotated = () => {
@@ -2854,6 +2892,7 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
 
     try {
         const res = await fetch('/api/v1/me', {
+            ...(controller && { signal: controller.signal }),
             headers: {
                 Authorization: `Bearer ${token}`,
                 Accept: 'application/json',
@@ -2877,6 +2916,7 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
         if (!isCurrentAuth(revision) || getSessionUserId(session.value) !== _uid) return;
         if (!sessionCurrent()) return;
         if (readStoredSession()?.access_token !== token) return reloadIfRotated();
+        pendingTeacherPreference = null;
         const mustChangePassword = Boolean(me?.must_change_password);
         const caps = Array.isArray(me?.capabilities) ? me.capabilities : [];
         staffCapabilities.value = caps;
@@ -2901,7 +2941,8 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
         if (session.value?.user) {
           session.value.user.must_change_password = mustChangePassword;
           session.value.user.role = me.role;
-          if (Array.isArray(me.campuses)) session.value.user.campuses = me.campuses;
+          if (me.role === 'teacher') session.value.user.campuses = teacherCampusIds.value;
+          else if (Array.isArray(me.campuses)) session.value.user.campuses = me.campuses;
           localStorage.setItem('alltrue_session', JSON.stringify(session.value));
         }
 
@@ -2914,12 +2955,12 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
           currentActive: active.value,
         });
         if (nextActive !== active.value) active.value = nextActive;
+        if (me.role === 'teacher') ensureTeacherBranch(preferred);
         if (mustChangePassword) {
             resetTrueFitBackendFlag();
             return;
         }
         if (me.role === 'teacher') {
-            ensureTeacherBranch();
             await loadTrueFitBackendFlag(token);
             if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             applyDeepLinkFromUrl();
@@ -2930,6 +2971,13 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
             resetTrueFitBackendFlag();
         }
     } catch { return reloadIfRotated(); }
+    finally {
+        if (controller) clearTimeout(timeout);
+        if (scopeRequest && scopeRequest === teacherScopeRequest && isCurrentAuth(revision)
+            && teacherScopeLoading.value && sessionCurrent() && getSessionUserId(session.value) === _uid) {
+            teacherProfileError.value = true;
+        }
+    }
 };
 
 const handleLoginSuccess = async ({ user, profile }) => {
@@ -2946,7 +2994,7 @@ const handleLoginSuccess = async ({ user, profile }) => {
       resetTrueFitBackendFlag();
     }
     session.value = data.session;
-    userProfile.value = profile ?? null;
+    userProfile.value = data.session.user?.role === 'teacher' ? { ...profile, branch_ids: null } : profile ?? null;
 
     const mustChangePassword = Boolean(profile?.must_change_password ?? session.value?.user?.must_change_password);
     if (session.value?.user) {
@@ -3047,7 +3095,8 @@ watch(showSidebarMore, (open) => {
 
 watch(currentBranch, (value, previous) => {
   if (!sessionCurrent()) return;
-  localStorage.setItem('app_branch', value);
+  if (value == null) localStorage.removeItem('app_branch');
+  else localStorage.setItem('app_branch', value);
   if (previous != null && value !== previous) {
     unreadNotificationCount.value = 0;
     urgentNotificationCount.value = 0;
@@ -3055,6 +3104,7 @@ watch(currentBranch, (value, previous) => {
     inboxUrgentTotal.value = 0;
     inboxCountScopeKey.value = '';
 
+    if (value == null) return;
     const branchList = Array.isArray(branches.value) && branches.value.length ? branches.value : (teacherBranches.value || []);
     const targetBranch = branchList.find((b) => Number(b.id) === Number(value));
     const branchName = targetBranch ? targetBranch.name.split('(')[0].trim() : `分校 #${value}`;
