@@ -7,6 +7,8 @@ asks:
   - "課程結束要按哪裡"
   - "還有課沒上要怎麼結案"
   - "不續報，還有剩堂要怎麼結束課程"
+  - "想放棄剩下的堂數，要如何結案"
+  - "只想結束課程，該按哪裡"
 audiences: [director]
 screen: course-mgmt
 evidence:
