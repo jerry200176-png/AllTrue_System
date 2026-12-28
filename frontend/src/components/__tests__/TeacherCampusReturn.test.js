@@ -49,9 +49,12 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn());
 });
 
-afterEach(() => {
+afterEach(async () => {
   app?.unmount();
   app = null;
+  // A shallow-mounted async route can still be importing TeacherHomePage at unmount.
+  // Drain nested imports before restoring the fixtures or tearing down this worker.
+  await vi.dynamicImportSettled();
   restorePublicBranchDirectory();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
