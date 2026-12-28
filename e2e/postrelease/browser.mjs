@@ -12,6 +12,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const PHONE = { width: 390, height: 844 }; // 老師和家長多半用手機
 const DESKTOP = { width: 1280, height: 1000 };
 const EXE = '/opt/pw-browsers/chromium';
+// 上方列的紅點數字，每個登入後的畫面都會問；只有在看外框（shell）時才算少了東西
+const BADGES = ['/api/v1/bugs/unread-badge', '/api/v1/chat/unread-count', '/api/v1/me/unread-feedback-count'];
 
 // 在預覽版把 window.fetch 換成假 API 時再包一層，記下哪些資料沒有假資料可用。
 function recordMissingMocks() {
@@ -37,7 +39,8 @@ export async function openPreview() {
   const { preview } = await load('vite');
   const { chromium } = await load('playwright');
   const server = await preview({ configFile: path.join(FRONTEND, 'vite.preview.config.js'), logLevel: 'error', preview: { host: '127.0.0.1', port: PORT, strictPort: true } });
-  const browser = await chromium.launch(existsSync(EXE) ? { executablePath: EXE } : {});
+  // 瀏覽器開不起來時要先關掉預覽伺服器，否則指令會一直掛著不結束
+  const browser = await chromium.launch(existsSync(EXE) ? { executablePath: EXE } : {}).catch(async (e) => { await server.close(); throw e; });
   return { browser, close: async () => { await browser.close(); await server.close(); } };
 }
 
@@ -54,7 +57,7 @@ export async function visit(browser, { page: key, url, role, texts = [], tabs = 
   const missing = new Set();
   const seen = new Set();
   const shots = [];
-  let partial = false; // 有區塊因為沒有假資料而顯示載入失敗
+  let partial = false; // 有區塊沒有假資料：畫面寫了載入失敗，或安靜地少一塊（看 missing）
   try {
     const page = await ctx.newPage();
     await page.addInitScript(recordMissingMocks);
@@ -111,17 +114,19 @@ export async function visit(browser, { page: key, url, role, texts = [], tabs = 
   } finally {
     await ctx.close();
   }
-  return { page: key, role, problems: [...new Set(problems)], partial, missing: [...missing], seen: [...seen], shots };
+  return { page: key, role, problems: [...new Set(problems)], partial: partial || [...missing].some((p) => key === 'shell' || !BADGES.includes(p)), missing: [...missing], seen: [...seen], shots };
 }
 
 /** 對照組：已知壞掉的三種情況一定要抓得到，已知正常的一定要過。抓不到就代表這支腳本不能信。 */
 export async function controls(browser, dir) {
   const director = { page: 'control', role: 'director', tabs: false };
-  const [good, nowhere, broken] = await Promise.all([
+  const [good, nowhere, broken, silent] = await Promise.all([
     visit(browser, { ...director, url: '/?app_page=director', texts: ['今日工作台', '這行字不存在'], shot: `${dir}/control-good` }),
     visit(browser, { ...director, url: '/?app_page=no-such-screen', shot: `${dir}/control-nowhere` }),
     visit(browser, { ...director, url: '/?app_page=director', shot: `${dir}/control-broken`,
       inject: () => { new Image().src = 'http://outside.invalid/x.png'; setTimeout(() => { throw new Error('control'); }, 0); } }),
+    visit(browser, { ...director, url: '/?app_page=director', shot: `${dir}/control-silent`,
+      inject: () => { setTimeout(() => window.fetch('/api/v1/walk-control-no-mock'), 500); } }),
   ]);
   const has = (r, word) => r.problems.some((p) => p.startsWith(word));
   return [
@@ -129,6 +134,7 @@ export async function controls(browser, dir) {
     ['畫面上有的字要看得到、沒有的字不能說看到', good.seen.join() === '今日工作台', good.seen.join()],
     ['不存在的畫面要判定打不開', has(nowhere, '打不開'), nowhere.problems.join('；')],
     ['畫面上的程式錯誤要抓到', has(broken, '程式錯誤'), broken.problems.join('；')],
+    ['沒有假資料的請求，畫面沒寫也要記下來', !good.partial === good.missing.every((p) => BADGES.includes(p)) && silent.partial && silent.missing.includes('/api/v1/walk-control-no-mock') && !silent.problems.length, [...silent.missing, ...silent.problems].join('；')],
     ['連到外面的請求要抓到', has(broken, '連到外面'), broken.problems.join('；')],
   ];
 }
