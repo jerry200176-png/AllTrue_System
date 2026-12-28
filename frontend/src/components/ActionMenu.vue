@@ -76,7 +76,7 @@ const trigger = ref(null);
 const menu = ref(null);
 const open = ref(false);
 // A modal dialog (Reka Sheet / Dialog) traps focus and blocks pointer events outside its content, so a menu opened from inside one
-// is teleported into that dialog instead of body. The menu is position:fixed, so the dialog must not be transformed while it is open.
+// is teleported into that sheet instead of body. The menu is position:fixed, so the dialog must not be transformed while it is open.
 const teleportTo = ref('body');
 const pos = ref({});
 let placed = { top: 0, left: 0 }; // trigger position when the menu was placed; the menu is fixed, so it only needs closing once the trigger has moved
@@ -127,9 +127,8 @@ const sheet = useMenuSheet();
 const items = () => [...(menu.value?.querySelectorAll('[role="menuitem"]') || [])];
 
 async function openAt(index) {
-  const dlg = trigger.value?.closest('[role="dialog"]');
-  // a transformed dialog (centred Dialog) would become the containing block of the fixed menu, so only untransformed ones host it
-  teleportTo.value = dlg && ['', 'none'].includes(getComputedStyle(dlg).transform) ? dlg : 'body';
+  // Only a side Sheet hosts it: a centred Dialog is translated, which would make it the containing block of the fixed menu.
+  teleportTo.value = trigger.value?.closest('[role="dialog"][data-slot="sheet-content"]') || 'body';
   place();
   if (!open.value) listenOutside();
   open.value = true;

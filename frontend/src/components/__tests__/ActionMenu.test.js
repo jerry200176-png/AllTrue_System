@@ -22,6 +22,7 @@ describe('ActionMenu', () => {
   it('opens inside the enclosing modal dialog, so its focus trap and pointer lock do not block the menu', async () => {
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('data-slot', 'sheet-content');
     document.body.appendChild(dialog);
     wrapper = mount(ActionMenu, { props: { groups, label: '數學 的更多操作' }, attachTo: dialog });
     await wrapper.get('.am__trigger').trigger('click');
