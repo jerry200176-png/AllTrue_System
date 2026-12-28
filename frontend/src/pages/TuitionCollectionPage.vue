@@ -1207,7 +1207,7 @@ function openBillReport(bill) {
   });
 }
 
-// #6779: a count plan ends here through the existing whole-plan close; what the server refuses (and a monthly member, which
+// Issue 6779: a count plan ends here through the existing whole-plan close; what the server refuses (and a monthly member, which
 // has no plan id in the ledger) can still go to HQ.
 function endCoursePackage(course) {
   if (!canVoid.value) return;
@@ -1813,7 +1813,7 @@ async function checkReviewed(row) {
 // F-5a1: 改成不收 / 撤銷收款 / 結案 on the drawer's contract cards. The page decides who may see them (the rules the old
 // table used) and answers a click with its existing dialog and request; nothing about the money path is new.
 const ledgerModal = ref(null);
-// #6779: closing the ledger, moving it to another student, course, report or campus, or leaving the page drops the request,
+// Issue 6779: closing the ledger, moving it to another student, course, report or campus, or leaving the page drops the request,
 // so a slow reply cannot ask about the previous plan.
 const beginPackageClose = useScopedConfirm(() => [ledgerOpen.value, props.branchId, ledgerNavStudentId.value, ledgerStudentId.value, ledgerStudentClassId.value, ledgerReportId.value]);
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
