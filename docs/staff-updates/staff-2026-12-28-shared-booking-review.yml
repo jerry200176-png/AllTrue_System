@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-shared-booking-review
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案排滿時，先查原本的課
+    summary: 排課畫面會分開顯示剩餘堂數和已排堂數。要調課或換老師，可以先找到原本那堂課。
+    items:
+      - category: improved
+        text: 在排課視窗點選科目就能查看堂次。若只看到一科，請回課程管理查這位學生的其他科目。
+      - category: improved
+        text: 查看堂次不會更動排課。若要多上一堂，再確認是否需要續課。
+    source_refs:
+      - "changelog:2026-12-28:shared-booking-review"

@@ -532,6 +532,82 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   expect(submissions[0].auto_approve).toBe(false);
 });
 
+for (const [width, deepLink] of [[360, false], [1280, false], [360, true]]) {
+  test('#6781 shared booking reads only available subjects @' + width + (deepLink ? ' pinned' : ' list'), async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL).origin;
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const first = { ...course, PackageID: 7020, status: 'active', Stop: 0, closed_reason: null,
+      is_active_course: true, package_remaining_sessions: 2, package_future_planned_sessions: 2 };
+    const sibling = { ...first, id: course.id + 1, subject: '歷史', subject_name: '歷史' };
+    const unrelated = { ...first, id: course.id + 2, PackageID: 7040, subject: '地理', subject_name: '地理' };
+    const attempted = [];
+    await page.setViewportSize({ width, height: 820 });
+    await page.clock.install({ time: new Date('2026-08-20T20:00:00+08:00') });
+    await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'));
+    await installLocalClassSessionReads(context, origin);
+    await context.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/') && !isKnownStatefulRead(origin, 'GET', url), route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (req.method() === 'POST' && path === '/api/v1/student-classes/' + course.id + '/manual-sessions/check') {
+        return route.fulfill({ status: 422, json: { can_add: false, error_code: 'PACKAGE_LIMIT', remaining_sessions: 2,
+          future_planned_sessions: 2, available_sessions: 0, projected_future_planned_sessions: 3, renewal_warning: true,
+          message: '共用方案剩餘堂數已排滿，請先續課再排課', start_time: '17:00', end_time: '19:00', duration_minutes: 120 } });
+      }
+      if (req.method() !== 'GET') {
+        if (/student-classes|course-packages|class-sessions|schedules/.test(path)) attempted.push(path);
+        return route.abort('blockedbyclient');
+      }
+      if (path === '/api/v1/me') return route.fulfill({ json: { id: 9001, role: 'director', name: 'Synthetic Director', campuses: [1] } });
+      if (path === '/api/v1/campuses' || path === '/api/v1/branches') return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+      const pinned = new URL(req.url()).searchParams.get('course_id');
+      const data = path === '/api/v1/student-classes' ? (pinned ? [first] : [first, sibling, unrelated]) : [];
+      return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+    });
+    await installCoursePlanningRead(page, origin, {
+      branchId: 1, courseId: course.id, readWindow: () => ({ materialized: [], projected: [] }),
+    });
+    const manager = page.getByTestId('course-manager');
+    if (deepLink) {
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=' + course.student_id + '&course_id=' + course.id);
+      await dismissOverlays(page);
+      await manager.getByRole('tab', { name: '堂次', exact: true }).click();
+      await manager.getByTestId('course-manager-schedule-cta').click();
+    } else {
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await dismissOverlays(page);
+      const group = page.locator('.student-group-card').filter({ hasText: course.student_name });
+      const toggle = group.locator('.student-group-toggle');
+      await expect(toggle).toBeVisible();
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+      const row = group.locator('.course-row[data-contract-id="' + first.id + '"]');
+      const primary = row.getByTestId('course-row-primary');
+      if (await primary.getAttribute('data-action') === 'manual-session') await primary.click();
+      else {
+        await row.getByRole('button', { name: /更多課程操作/ }).click();
+        await page.getByRole('menuitem', { name: '排課', exact: true }).click();
+      }
+    }
+    const modal = page.getByRole('dialog', { name: '排課', exact: true });
+    await expect(modal).toContainText('還有 2 堂，已排 2 堂');
+    await expect(modal).not.toContainText('先續課');
+    await expect(modal).not.toContainText('地理');
+    await expect(modal.getByRole('button', { name: '建立這一堂' })).toBeDisabled();
+    expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(modal.getByTestId('review-shared-lesson')).toHaveCount(deepLink ? 1 : 2);
+    if (deepLink) await expect(modal).toContainText('目前只顯示一科');
+    const subject = deepLink ? '數學' : '歷史';
+    await modal.getByRole('button', { name: new RegExp('查看' + subject + '堂次') }).click();
+    await expect(modal).toHaveCount(0);
+    if (deepLink || await manager.isVisible()) {
+      await expect(manager.locator('#cm-title')).toContainText(subject);
+      await expect(manager.getByTestId('course-manager-sessions')).toBeVisible();
+    } else {
+      await expect(page.locator('#course-usage-session-heading-' + sibling.id)).toBeVisible();
+    }
+    expect(attempted).toEqual([]);
+  });
+}
+
 for (const width of [375, 1280]) {
   test('shared pool rebalance checks the shortfall and the exact version @' + width, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;
