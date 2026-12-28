@@ -362,7 +362,7 @@ class ManualSessionBookingService
         ], $slots);
         usort($normalized, static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
 
-        return array_values($normalized);
+        return $normalized;
     }
 
     /**

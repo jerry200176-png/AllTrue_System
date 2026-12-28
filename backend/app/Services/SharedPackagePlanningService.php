@@ -181,6 +181,8 @@ class SharedPackagePlanningService
             && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
                 && !isset($manualIds[(int) $s->id])
                 && !str_contains(trim((string) ($s->Note ?? '')), '手動排課')
+                // Placed by a person through calendar 補排 (StudentClassController::systemMayMoveSession's markers, #6442).
+                && !str_contains((string) $s->Note, '系統加課') && !str_contains((string) $s->Note, '系統調整堂次')
                 // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
                 && ClassSession::where('StudentClassID', $s->StudentClassID)->whereNotIn('id', $slot->pluck('id'))->exists()));
     }

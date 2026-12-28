@@ -290,6 +290,9 @@ class ManualSessionBookingTest extends TestCase
             'Note' => '逐堂手動排課',
             'IsContractException' => 0,
         ]);
+        // Calendar 補排 marks its lessons in the note (StudentClassController::addSession).
+        $addedOnCalendar = ClassSession::create(['StudentClassID' => $weekly->ID, 'SessionDate' => today()->addDays(35)->toDateString(),
+            'StartTime' => '18:00:00', 'EndTime' => '19:00:00', 'Status' => 'scheduled', 'Note' => '系統加課', 'IsContractException' => 0]);
         $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
         $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '10:00'];
 
@@ -299,6 +302,7 @@ class ManualSessionBookingTest extends TestCase
         $this->postJson($url, $payload + ['expected_gives_up' => $preview->json('gives_up_slots')])->assertCreated();
 
         $this->assertNotNull($manualOnWeekly->fresh(), 'a manually booked row on a weekly subject must never be deleted');
+        $this->assertNotNull($addedOnCalendar->fresh(), 'a lesson a person placed on the calendar must never be deleted');
         $this->assertNotNull($near->fresh());
         $this->assertNull($mid->fresh());
     }
