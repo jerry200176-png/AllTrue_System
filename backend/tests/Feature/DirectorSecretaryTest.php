@@ -262,6 +262,44 @@ final class DirectorSecretaryTest extends TestCase
         $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
     }
 
+    public function test_a_reversed_payment_no_longer_answers_the_question(): void
+    {
+        $bill = $this->bill($this->course);
+        Carbon::setTestNow(now()->addHours(3));
+        $this->message('這期學費多少', ['sent_at' => now()->subHour()]);
+        $this->pay($bill);
+        $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
+
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => -4000, 'PaidAt' => '2027-01-06', 'Method' => 'void', 'Note' => '']);
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+    }
+
+    public function test_an_estimate_answers_the_question_once_it_becomes_a_bill(): void
+    {
+        $estimate = $this->bill($this->course, Invoice::STATUS_ESTIMATE);
+        $estimate->forceFill(['ScheduleModeAtIssue' => 'date'])->save();
+        Carbon::setTestNow(now()->addHour());
+        $this->message('這期學費多少');
+        Carbon::setTestNow(Carbon::parse('2027-01-07 09:00', 'Asia/Taipei'));
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+
+        // What billing:finalize-monthly-estimates writes at 01:30.
+        $estimate->forceFill(['Status' => 'unpaid', 'IssueDate' => '2027-01-07', 'DueDate' => '2027-01-14'])->save();
+        $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
+    }
+
+    public function test_taking_a_leave_back_counts_as_dealing_with_it(): void
+    {
+        $lesson = $this->lesson($this->course, '2027-01-08', 'leave');
+        Carbon::setTestNow(now()->addMinutes(30));
+        $this->message('想銷假', ['sent_at' => now()->subMinutes(10)]);
+        $this->actAs($this->director);
+        $this->assertSame(1, $this->ask()['asked_not_scheduled']['total']);
+
+        $lesson->update(['Status' => 'scheduled']);
+        $this->assertSame(0, $this->ask()['asked_not_scheduled']['total']);
+    }
+
     public function test_a_refund_or_a_dispute_is_not_waiting_for_a_bill(): void
     {
         $this->message('學費算錯了吧');

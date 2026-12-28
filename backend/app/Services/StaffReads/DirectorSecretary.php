@@ -8,6 +8,7 @@ use App\Models\LineParentMessage;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Services\Billing\TuitionListCounts;
+use App\Services\BillingPayableResolver;
 use App\Services\DirectorTodaySessions;
 use App\Services\Line\ParentIntent;
 use App\Services\Line\ParentMessageInbox;
@@ -50,6 +51,7 @@ final class DirectorSecretary implements ReadOperation
         private readonly TuitionListCounts $tuition,
         private readonly ParentMessageInbox $inbox,
         private readonly ParentMessageLog $messages,
+        private readonly BillingPayableResolver $payables,
     ) {}
 
     public function read(Request $actor, array $input): array
@@ -180,7 +182,7 @@ final class DirectorSecretary implements ReadOperation
             self::stillOpen($arrange, self::lessonsChanged($arrange, $branch), $now, $unbound['arrange'], '/calendar',
                 static fn (string $subjects): string => "家長提到{$subjects}，之後課表還沒有變動。",
                 static fn (int $n): string => $n === 0 ? "最近 {$days} 天沒有查到家長提過、課表還沒變動的事。" : "最近 {$days} 天有 {$n} 件家長提過、課表還沒變動的事，可能還沒處理。"),
-            self::stillOpen($bill, self::billedOrPaid($bill), $now, $unbound['bill'], '/tuition-collection',
+            self::stillOpen($bill, self::billedOrPaid($bill, $this->payables), $now, $unbound['bill'], '/tuition-collection',
                 static fn (string $subjects): string => "家長提到{$subjects}，之後還沒有新的繳費單或收款。",
                 static fn (int $n): string => $n === 0 ? "最近 {$days} 天沒有查到家長提過費用、還沒開單或收款的事。" : "最近 {$days} 天有 {$n} 件家長提過費用、還沒開單或收款的事，可能還沒處理。"),
         ];
@@ -273,30 +275,42 @@ final class DirectorSecretary implements ReadOperation
             substr((string) ($row['StartTime'] ?? ''), 0, 5), substr((string) ($row['EndTime'] ?? ''), 0, 5)];
 
         return $slot($old) !== $slot($new) || ($before !== $after && (SessionStatus::isLeaveLike($after)
-            || (in_array($before, self::PLANNED, true) && in_array($after, self::PLANNED, true))));
+            || (in_array($after, self::PLANNED, true) && (in_array($before, self::PLANNED, true) || SessionStatus::isLeaveLike($before)))));
     }
 
     /**
-     * The last bill or payment of each child. A receipt follows a payment, and an 預估 is not a bill yet.
+     * The last bill or payment of each child. A receipt follows a payment that was not reversed (the resolver's ledger).
+     * An 預估 is not a bill yet; the nightly finalizer makes the same row one and only its issue date tells when.
      *
      * @param list<Asked> $asked
      * @return array<int, CarbonInterface>
      */
-    private static function billedOrPaid(array $asked): array
+    private static function billedOrPaid(array $asked, BillingPayableResolver $resolver): array
     {
         if ($asked === []) {
             return [];
         }
-        $live = static fn () => DB::table('Invoice as inv')->whereIn('inv.StudentID', self::childIds($asked))
-            ->whereNotIn('inv.Status', ['void', Invoice::STATUS_ESTIMATE])->groupBy('inv.StudentID');
-        $billed = $live()->selectRaw('inv.StudentID as student, MAX(inv.created_at) as latest')->pluck('latest', 'student');
-        $paid = $live()->join('Payment as pay', 'pay.InvoiceID', '=', 'inv.id')->where('pay.Amount', '>', 0)->where('pay.Method', '!=', 'void')
-            ->selectRaw('inv.StudentID as student, MAX(pay.created_at) as latest')->pluck('latest', 'student');
+        $bills = Invoice::query()->whereIn('StudentID', self::childIds($asked))->whereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE])
+            ->get(['id', 'StudentID', 'IssueDate', 'ScheduleModeAtIssue', 'created_at']);
+        // The ledger orders receipts by PaidAt, a day staff type in, and returns its first 10 characters. Here it gets the
+        // moment the payment was entered, as a 10-digit timestamp, so a payment earlier the same day is told apart.
+        $payments = DB::table('Payment as pay')->leftJoin('payment_reports as report', 'report.id', '=', 'pay.payment_report_id')
+            ->whereIn('pay.InvoiceID', $bills->pluck('id'))
+            ->get(['pay.id', 'pay.InvoiceID', 'pay.Amount', 'pay.Method', 'pay.created_at', 'pay.payment_report_id', 'report.payment_id as report_payment_id'])
+            ->each(static function (object $row): void {
+                $row->PaidAt = $row->created_at === null ? '' : (string) Carbon::parse($row->created_at)->getTimestamp();
+            })->groupBy('InvoiceID');
+        $today = Carbon::today('Asia/Taipei')->toDateString();
         $last = [];
-        foreach (self::childIds($asked) as $id) {
-            $at = max((string) ($billed[$id] ?? ''), (string) ($paid[$id] ?? ''));
-            if ($at !== '') {
-                $last[$id] = Carbon::parse($at);
+        foreach ($bills as $bill) {
+            $created = (string) $bill->created_at;
+            $issued = substr((string) $bill->IssueDate, 0, 10);
+            $finalized = $bill->ScheduleModeAtIssue === 'date' && $issued > substr($created, 0, 10) && $issued <= $today ? "{$issued} 00:00:00" : '';
+            $receipt = isset($payments[$bill->id]) ? $resolver->latestStandingReceipt($payments[$bill->id]) : null;
+            $paid = $receipt === null ? '' : Carbon::createFromTimestamp((int) $receipt['paid_at'], 'Asia/Taipei')->toDateTimeString();
+            $at = max($created, $finalized, $paid);
+            if ($at !== '' && (!isset($last[$bill->StudentID]) || $last[$bill->StudentID]->lt($at))) {
+                $last[$bill->StudentID] = Carbon::parse($at);
             }
         }
 
