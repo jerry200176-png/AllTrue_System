@@ -971,7 +971,12 @@ class McpConnectorTest extends TestCase
         $this->assertSame([], $ask($director, '預排課能不能寄放腳踏車？'));
         $this->assertSame([], $ask($director, '點名點名點名點名？'));
         $this->assertSame([], $ask($director, 'XYZ_404預排課會算進點名進度嗎？'));
-        $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
+        $shared = $ask($director, '各科輪流排')[0]['text'];
+        $this->assertStringContainsString('依日期輪流', $shared);
+        $this->assertStringContainsString('「預覽各科排課」', $shared);
+        $this->assertStringContainsString('「重排未來課程」', $shared);
+        $this->assertStringNotContainsString('按「各科輪流排」', $shared);
+        $this->assertStringContainsString('新批次另排課', $shared);
     }
 
     public function test_director_help_distinguishes_course_procedures_from_live_requests(): void
