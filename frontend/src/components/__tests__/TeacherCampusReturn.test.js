@@ -81,9 +81,16 @@ afterEach(async () => {
   history.replaceState({}, '', '/');
 });
 
-async function openTeacherProfile() {
-  app = shallowMount(App);
+async function mountWithReportLauncher() {
+  // Shallow stubs of async components see the wrapper, which has no declared props.
+  // Mount just the real launcher so role changes exercise the actual campus binding.
+  app = shallowMount(App, { global: { stubs: { BugReportLauncher: false } } });
   await vi.waitFor(() => expect(state().loading).toBe(false));
+  await vi.waitFor(() => expect(launcher().branchId).toBe(15));
+}
+
+async function openTeacherProfile() {
+  await mountWithReportLauncher();
   await flushPromises();
   expect(state().role).toBe('director');
   expect(branches.value.map(b => b.id)).toEqual(directorIds);
@@ -162,8 +169,7 @@ it.each([[[]], [[null, false, true, -1, 0, 9.5, '9.0', '9e0', [9], {}, 'NaN']]])
 
 it.each([[[9, 15], 15], [[9], 9], [[], null]])(
   'overlapping SIGNED_IN and login callbacks keep only an authorized preference for %j (#6189)', async (ids, expected) => {
-    app = shallowMount(App);
-    await vi.waitFor(() => expect(state().loading).toBe(false));
+    await mountWithReportLauncher();
     await flushPromises();
     expect(state().currentBranch).toBe(15);
     history.replaceState({}, '', '/?app_page=teacher-home');
@@ -215,8 +221,7 @@ it('ignores old director notification targets in teacher mode', async () => {
 it('does not reuse the director scope while the teacher profile is pending', async () => {
   let release;
   waitForTeacher = new Promise(resolve => { release = resolve; });
-  app = shallowMount(App);
-  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await mountWithReportLauncher();
   const switching = state().switchStaffMode('teacher');
   try {
     await flushPromises();
@@ -231,8 +236,7 @@ it('does not reuse the director scope while the teacher profile is pending', asy
 });
 
 it.each(['network', 'unavailable', 'timeout'])('lets a teacher recover from a %s error without guessing a campus', async failure => {
-  app = shallowMount(App);
-  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await mountWithReportLauncher();
   await flushPromises();
   teacherFetch = vi.fn().mockImplementationOnce(async init => {
     if (failure === 'network') throw new TypeError('offline');
@@ -277,8 +281,7 @@ it.each(['network', 'unavailable', 'timeout'])('lets a teacher recover from a %s
 });
 
 it('keeps retry available through repeated failures and removes it for a confirmed empty scope', async () => {
-  app = shallowMount(App);
-  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await mountWithReportLauncher();
   teacherFetch = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   teacherIds = [];
@@ -297,8 +300,7 @@ it('keeps retry available through repeated failures and removes it for a confirm
 });
 
 it('does not display a late teacher profile error over the restored director scope', async () => {
-  app = shallowMount(App);
-  await vi.waitFor(() => expect(state().loading).toBe(false));
+  await mountWithReportLauncher();
   let reject;
   waitForTeacher = new Promise((_, fail) => { reject = fail; });
   const switching = state().switchStaffMode('teacher');
