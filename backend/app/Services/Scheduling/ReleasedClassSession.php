@@ -64,9 +64,9 @@ final class ReleasedClassSession
         if ($group ? self::otherLessons($members, $lesson) !== [] : $movedFrom !== null) return;
         $origin = $movedFrom !== null ? self::slot($movedFrom) : null;
         $open = self::releasedRows($members)->where('notHeld', true);
-        // Rejoining the original group slot already covers its matching release.
-        if ($group && $lesson->Status === 'cancelled'
-            && $open->contains(static fn (ClassSession $row): bool => self::slot($row) === self::slot($lesson))) return;
+        // inPool() counts this slot as occupied for a new row as well as a restore.
+        // Linking another release to this lesson would spend two slots for one booking.
+        if ($group && $open->contains(static fn (ClassSession $row): bool => self::slot($row) === self::slot($lesson))) return;
         $oldest = $open->sortBy('releaseMark')
             ->filter(static fn (ClassSession $row): bool => $origin === null
                 || (self::slot($row) === $origin && (int) $row->getKey() !== (int) $lesson->getKey()))

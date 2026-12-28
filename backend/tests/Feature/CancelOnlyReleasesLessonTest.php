@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{ClassSession, CoursePackage, ScheduleAuditLog, StudentClass};
-use App\Services\Scheduling\{ContractSessionSchedule, LessonNotHeld};
+use App\Services\Scheduling\{CancelledLessonCapacity, ContractSessionSchedule, LessonNotHeld};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -83,6 +83,39 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(0, LessonNotHeld::inPool($plan));
         $this->fillPool($plan, $members, 5);
         $this->assertCount(5, $this->groupSlots($members));
+    }
+
+    #[TestWith(['2027-01-01'])]
+    #[TestWith(['2027-01-08'])]
+    public function test_booking_a_new_subject_in_a_released_group_slot_leaves_the_other_slot_free(string $date): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(4);
+        $this->cancelLessons(...$rows['2027-01-01'], ...$rows['2027-01-08']);
+        $this->assertSame(2, LessonNotHeld::inPool($plan));
+
+        $third = $this->course(['PackageID' => $plan->id, 'ClassType' => 'one_on_three', 'SubjectID' => 3,
+            'SessionCount' => 4, 'RemainingSessions' => 4, 'StartDate' => '2026-12-28']);
+        $this->book($third, $date);
+        $this->assertSame(1, LessonNotHeld::inPool($plan->fresh()));
+        $this->fillPool($plan, [...$members, $third], 4);
+        $this->assertCount(3, $this->groupSlots([...$members, $third]));
+
+        $this->cancelLessons(ClassSession::where('StudentClassID', $third->ID)->whereDate('SessionDate', $date)->sole());
+        $this->assertSame(2, LessonNotHeld::inPool($plan->fresh()));
+    }
+
+    public function test_new_attendance_in_a_released_group_slot_does_not_claim_a_second_slot(): void
+    {
+        [$plan, , $rows] = $this->groupPlan(4);
+        $this->cancelLessons(...$rows['2027-01-01'], ...$rows['2027-01-08']);
+        $third = $this->course(['PackageID' => $plan->id, 'ClassType' => 'one_on_three', 'SubjectID' => 3,
+            'SessionCount' => 4, 'RemainingSessions' => 4, 'StartDate' => '2026-12-28']);
+        $fits = CancelledLessonCapacity::fitsAttendance($third, $plan, '2027-01-08', '20:00');
+        $this->assertTrue($fits);
+        $lesson = ClassSession::create(['StudentClassID' => $third->ID, 'SessionDate' => '2027-01-08',
+            'StartTime' => '20:00:00', 'EndTime' => '21:00:00', 'Status' => 'attended']);
+        CancelledLessonCapacity::takeAttendance($third, $lesson, $fits);
+        $this->assertSame(1, LessonNotHeld::inPool($plan->fresh()));
     }
 
     #[TestWith([4, 0])]
