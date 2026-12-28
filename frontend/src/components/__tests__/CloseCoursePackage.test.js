@@ -109,4 +109,11 @@ describe('ending a shared plan from one of its subjects', () => {
     expect(r.requests).toHaveLength(sent);
     expect(r.alerts).toEqual([]);
   });
+
+  it('a connection lost while ending never claims the plan was not ended, and refreshes', async () => {
+    const r = await run([reply(preview()), Promise.reject(new TypeError('Failed to fetch'))], [true]);
+    expect(r.alerts.join()).toContain('無法確認方案是否已結束');
+    expect(r.alerts.join()).not.toContain('沒有結束方案');
+    expect(r.reloads).toBe(1);
+  });
 });

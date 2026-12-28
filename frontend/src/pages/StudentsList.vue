@@ -1743,7 +1743,8 @@ const canCloseCourse = (course) => {
     && course?.closed_reason !== 'settled_pending';
 };
 
-const beginCloseCourse = useScopedConfirm(() => [props.branchId, props.userRole]);
+// Opening another student or picking another course drops a pending 結案, also when the director comes back to the first one.
+const beginCloseCourse = useScopedConfirm(() => [props.branchId, props.userRole, expandedId.value, selectedCourseIdByStudent.value]);
 async function closeCourseNoRenew(course, studentName) {
   const { ask, owns } = beginCloseCourse();
   return runCloseCourseNoRenew({

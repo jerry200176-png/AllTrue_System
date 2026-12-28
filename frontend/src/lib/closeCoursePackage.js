@@ -27,7 +27,7 @@ export async function closeCoursePackage({
     if (!token) throw new Error('請重新登入');
     const res = await authedFetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-    }, token);
+    }, token).catch(() => { throw Object.assign(new Error('連線中斷，請稍後再試'), { noAnswer: true }); });
     const json = await res.json().catch(() => ({}));
     if (res.status === 403) throw new Error('只有這個分校的主任可以結束共用方案。');
     if (!res.ok && !json.refusals?.length) throw new Error(json.message || `操作失敗（${res.status}）`);
@@ -40,7 +40,9 @@ export async function closeCoursePackage({
       { title: '還不能結束整個方案', confirmLabel: '回報給總部', cancelLabel: '先不用' })) onReport();
   };
 
+  const reload = () => Promise.resolve().then(reloadCourses).then((r) => r?.ok !== false, () => false);
   let closed;
+  let sending = false;
   try {
     const preview = await post(base, { dry_run: true });
     if (!preview.eligible) { await refused(preview.refusals); return false; }
@@ -51,9 +53,15 @@ export async function closeCoursePackage({
       `確定要結束「${studentName || '學生'}」的整個共用方案嗎？方案共 ${preview.members.length} 門課會一起結束，買的 ${preview.package.before.purchased_sessions} 堂都已用完。${unpaid}\n\n上課紀錄與帳款都不變。`,
       { title: '結束整個方案？', confirmLabel: '結束整個方案', danger: true },
     )) return false;
+    sending = true;
     closed = await post(base, { dry_run: false, preview_token: preview.preview_token });
     if (!closed.eligible) { await refused(closed.refusals); return false; }
   } catch (error) {
+    if (sending && error?.noAnswer) { // the server may have committed: never claim it did not
+      alertImpl('連線中斷，無法確認方案是否已結束。列表會重新整理，請再確認一次。');
+      await reload();
+      return false;
+    }
     alertImpl(`沒有結束方案：${error?.message || '請稍後再試'}`);
     return false;
   }
@@ -76,7 +84,6 @@ export async function closeCoursePackage({
     onClosed?.({ pendingReconciliation: own?.after?.closed_reason === 'settled_pending' });
   }
   // Committed either way; a failed refresh must not read as a failed end.
-  const reloaded = await Promise.resolve().then(reloadCourses).then((r) => r?.ok !== false, () => false);
-  if (!reloaded) alertImpl('資料已更新，但列表重新整理失敗，請重新整理頁面');
+  if (!await reload()) alertImpl('資料已更新，但列表重新整理失敗，請重新整理頁面');
   return ended;
 }
