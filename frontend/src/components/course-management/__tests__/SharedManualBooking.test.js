@@ -78,6 +78,18 @@ describe('#6781 scoped review links', () => {
     expect(bookingReviewLinks({ ...args, source: { ...source, student_id: null } })).toEqual([]);
     expect(bookingReviewLinks({ ...args, courses: [other] })).toEqual([]);
   });
+  it('uses the student campus when a same-site room belongs to a different campus', () => {
+    const borrowed = { ...source, branch_id: 3, student: { id: 9, CampusID: 2 } };
+    const sister = { ...other, branch_id: 4, student: { id: 9, CampusID: '2' } };
+    const scope = { ...args, source: borrowed, courses: [borrowed, sister] };
+    expect(bookingReviewLinks(scope).map(x => x.courseId)).toEqual([62, 61]);
+    for (const patch of [{ student: { id: 9, CampusID: 8 } }, { student: { id: 7, CampusID: 2 } },
+      { student: { id: 9, CampusID: 0 } }, { student_campus_id: 4 }, { campus_id: 4 }]) {
+      const alien = { ...borrowed, branch_id: 2, ...patch };
+      expect(bookingReviewLinks({ ...scope, source: alien, courses: [alien, sister] })).toEqual([]);
+      expect(bookingReviewLinks({ ...scope, courses: [borrowed, { ...alien, id: 62 }] }).map(x => x.courseId)).toEqual([61]);
+    }
+  });
   it('rejects ambiguous IDs and stale or mismatched course scopes', () => {
     for (const value of [true, [9], '9e0', 0, -1, null, {}]) {
       const bad = { ...source, student_id: value };

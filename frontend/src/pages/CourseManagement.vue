@@ -1896,10 +1896,10 @@ watch(focusedStudentKey, syncScrollLock);
 // An explicit jump (student, teacher, dashboard drill-down) replaces the kept-alive page's old filters and focus,
 // as a fresh mount did; ordinary page switches keep them (Codex P2s on #4894).
 function applyExplicitNav(patch) {
-  restoreAfterSharedReview = false;
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
   trustStudentId.value = 0;
+  restoreAfterSharedReview = false;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -3109,8 +3109,10 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   courseManagerSessionFocusId.value = options.sessionId ?? null;
   sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) {
-    const pendingDates = toggleDatesAndMakeups(c);
+  const expanded = expandedDates.value.has(c.id);
+  // List refreshes replace the cache but keep expansion state, including off-list siblings.
+  if (!expanded || !Array.isArray(classSessionsByCourse.value[c.id])) {
+    const pendingDates = expanded ? ensureCompletedSessionDatesLoaded(c) : toggleDatesAndMakeups(c);
     if (courseManagerSessionFocusId.value && pendingDates) {
       sessionFocusLoad.value = pendingDates;
       await pendingDates;
@@ -5009,9 +5011,9 @@ function onCourseWaived() {
   reloadCoursesQuietly();
 }
 const loadCourses = async (page = 1) => {
-  restoreAfterSharedReview = false; // This refresh or a new destination supersedes pending restoration.
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
+  restoreAfterSharedReview = false; // A new list request supersedes the pending restoration.
   courseNavigationError.value = '';
   courseReportIds = null; // A quiet refresh also invalidates the old selection.
   const quiet = quietRefreshNext;

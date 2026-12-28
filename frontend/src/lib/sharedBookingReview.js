@@ -6,7 +6,15 @@ const positive = value => (typeof value === 'number' || (typeof value === 'strin
 const numberId = value => positive(value) ? Number(value) : null;
 const student = row => numberId(row?.student_id ?? row?.StudentID);
 const pool = row => numberId(row?.PackageID ?? row?.package_id);
-const inBranch = (row, branch) => [row.branch_id, row.campus_id].every(id => id == null || numberId(id) === branch);
+// In the authorized student-classes list, branch_id describes the room. A shared site
+// can lend a room to a student whose billing campus (student.CampusID) is different.
+function inBranch(row, branch) {
+  if (row.student?.id != null && numberId(row.student.id) !== student(row)) return false;
+  const owners = [row.student?.CampusID, row.student?.campus_id, row.student_campus_id, row.campus_id]
+    .filter(id => id != null);
+  if (owners.length) return owners.every(id => numberId(id) === branch);
+  return row.branch_id == null || numberId(row.branch_id) === branch;
+}
 const active = row => positive(row?.id) && !row._noncanonical && row.is_active_course === true
   && (row.Stop == null || row.Stop === false || row.Stop === 0 || row.Stop === '0')
   && row.status !== 'inactive' && !row.closed_reason;
