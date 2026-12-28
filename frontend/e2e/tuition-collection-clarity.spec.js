@@ -1110,9 +1110,10 @@ for (const width of [375, 1536]) for (const size of ['standard', 'large']) for (
 
 // #5494 and in-app #578: actual ledger and report form, synthetic package only.
 for (const width of [375, 1280]) {
-  test(`5494 package close explains the boundary and preserves single close @${width}`, async ({ page }, info) => {
+  test(`5494 package close ends the whole plan or says why, and preserves single close @${width}`, async ({ page }, info) => {
     const writes = []; const errors = [];
     let packageRetired = false;
+    let planReply = { eligible: false, refusals: [{ code: 'remaining_sessions_nonzero', message: '方案尚餘 2 堂，須為 0 才能整包結束' }] };
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
       if (new URL(request.url()).pathname.startsWith('/api/v1/') && request.method() !== 'GET') writes.push(request.method() + ' ' + new URL(request.url()).pathname);
@@ -1139,6 +1140,11 @@ for (const width of [375, 1280]) {
       invoices: [], receipts: [], payments: [], reports: [], anomalies: [],
     } }));
     await page.route('**/api/v1/accounting/contracts/*/sessions', route => route.fulfill({ json: { sessions: [] } }));
+    const planPosts = [];
+    await page.route('**/api/v1/course-packages/81/close', route => {
+      planPosts.push(route.request().postDataJSON());
+      return route.fulfill({ json: planReply });
+    });
     await page.goto('/tuition-collection-pilot-mount.html?with-report-form');
     await page.getByTestId('bill-search').fill('合成結案學生');
     const report = page.getByRole('dialog', { name: '意見與建議' });
@@ -1163,7 +1169,8 @@ for (const width of [375, 1280]) {
     await page.getByTestId('bill-documents-c42').click();
     const card = page.getByTestId('contract-card-42');
     const reason = page.getByTestId('ledger-shared-package-close');
-    const support = card.getByRole('button', { name: '回報給總部' });
+    const support = card.getByRole('button', { name: '結束整個方案' });
+    const refused = page.getByRole('alertdialog', { name: '還不能結束整個方案' });
     await expect(reason).toHaveCount(1);
     await expect(reason).toHaveText('共用方案須整包核對，目前不能只結束其中一門課。');
     await expect(page.getByTestId('contract-package-close')).toHaveCount(0);
@@ -1186,19 +1193,23 @@ for (const width of [375, 1280]) {
     const shot = info.outputPath(`package-close-${width}.png`);
     await reason.screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });
     await support.click();
+    await expect(refused).toContainText('方案尚餘 2 堂');
+    await refused.getByRole('button', { name: '回報給總部' }).click();
     await expect(report.getByLabel('相關資料')).toHaveValue(/app_page=course-mgmt&branch_id=1&student_id=99&course_id=42 共用方案編號 81$/);
-    await expect(report.getByLabel('請告訴我們發生了什麼')).toHaveValue(/請總部一併核對/);
+    await expect(report.getByLabel('請告訴我們發生了什麼')).toHaveValue(/請總部核對/);
     const formShot = info.outputPath(`package-close-form-${width}.png`);
     await report.screenshot({ path: formShot });
     await info.attach('package-close-report-form', { path: formShot, contentType: 'image/png' });
-    await expect(writes).toEqual([]);
+    expect(planPosts).toEqual([{ dry_run: true }]);
     await discardReportDraft();
     await expect(report).toBeHidden();
     for (const id of [43, 45]) {
       const member = page.getByTestId(`contract-card-${id}`);
-      const memberSupport = member.getByRole('button', { name: '回報給總部' });
+      // A monthly member has no plan id in the ledger, so it still goes straight to HQ.
+      const memberSupport = member.getByRole('button', { name: id === 43 ? '結束整個方案' : '回報給總部' });
       await expect(memberSupport).toHaveAttribute('aria-describedby', reasonId);
       await memberSupport.click();
+      if (id === 43) await refused.getByRole('button', { name: '回報給總部' }).click();
       const [url, ...context] = (await report.getByLabel('相關資料').inputValue()).split(' ');
       expect(Object.fromEntries(new URL(url).searchParams)).toEqual({
         app_page: 'course-mgmt', branch_id: '1', student_id: '99', course_id: String(id),
@@ -1207,8 +1218,22 @@ for (const width of [375, 1280]) {
       await discardReportDraft();
       await expect(report).toBeHidden();
     }
+    // #6779: when the server allows it, one confirm ends the plan with the preview token.
+    planReply = { eligible: true, refusals: [], preview_token: 'a'.repeat(64), correlation_id: 'c1', package: { before: { purchased_sessions: 6 } },
+      members: [42, 43].map(id => ({ student_class_id: id, will_change: true, after: { closed_reason: 'completed' } })) };
+    planPosts.length = 0;
+    await support.click();
+    const ending = page.getByRole('alertdialog', { name: '結束整個方案？' });
+    await expect(ending).toContainText('2 門課會一起結束');
+    const endShot = info.outputPath(`package-end-confirm-${width}.png`);
+    await page.screenshot({ path: endShot }); await info.attach('package-end-confirm', { path: endShot, contentType: 'image/png' });
+    await ending.getByRole('button', { name: '結束整個方案' }).click();
+    await page.getByRole('alertdialog', { name: '方案已結束' }).getByRole('button', { name: '完成' }).click();
+    expect(planPosts).toEqual([{ dry_run: true }, { dry_run: false, preview_token: 'a'.repeat(64) }]);
+    expect(new Set(writes)).toEqual(new Set(['POST /api/v1/course-packages/81/close']));
+    writes.length = 0;
     const single = page.getByTestId('contract-card-44');
-    await expect(single.getByRole('button', { name: '回報給總部' })).toHaveCount(0);
+    await expect(single.getByRole('button', { name: /回報給總部|結束整個方案/ })).toHaveCount(0);
     await single.getByRole('button', { name: '合成單科 的更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: '結案（不續報）', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('合成單科');

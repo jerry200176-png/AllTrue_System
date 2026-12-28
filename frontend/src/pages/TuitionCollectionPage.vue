@@ -610,7 +610,7 @@
       @step="stepLedger"
       @changed="onLedgerChanged"
       @row-action="onLedgerRowAction"
-      @report-package-close="openPackageCloseReport"
+      @report-package-close="endCoursePackage"
     />
 
     <PaymentSlipModal :show="slipOpen" :student-class-id="slipClassId" :invoice-id="slipInvoiceId" :return-focus-to="pageEl" @close="slipOpen = false" />
@@ -770,7 +770,9 @@ import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import RefundDialog from '../components/tuition/RefundDialog.vue';
 import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
+import { closeCoursePackage } from '../lib/closeCoursePackage.js';
+import { PACKAGE_CLOSE_REPORT } from '../lib/closeCourseNoRenew.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import ActionMenu from '../components/ActionMenu.vue';
 import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
@@ -1205,10 +1207,21 @@ function openBillReport(bill) {
   });
 }
 
-function openPackageCloseReport(course) {
-  openCourseReport({
-    ...course,
-    description: '想處理共用方案中的課程結案，請總部一併核對方案其他課程、已排堂次及剩餘堂數。',
+// Issue 6779: a count plan ends here through the existing whole-plan close; what the server refuses (and a monthly member, which
+// has no plan id in the ledger) can still go to HQ.
+function endCoursePackage(course) {
+  if (!canVoid.value) return;
+  const report = () => openCourseReport({ ...course, description: PACKAGE_CLOSE_REPORT });
+  if (!course.packageId) { report(); return; }
+  const { ask, owns } = beginPackageClose();
+  return closeCoursePackage({
+    packageId: course.packageId,
+    studentName: rows.value.find((r) => Number(r.student_id) === Number(course.studentId))?.student_name,
+    reloadCourses: () => Promise.all([ledgerModal.value?.reload?.(), onLedgerChanged()]),
+    onReport: report,
+    owns,
+    confirmImpl: (message, opts) => ask({ message, ...opts }),
+    alertImpl: (message) => showToast(message, 'warning'),
   });
 }
 
@@ -1800,6 +1813,9 @@ async function checkReviewed(row) {
 // F-5a1: 改成不收 / 撤銷收款 / 結案 on the drawer's contract cards. The page decides who may see them (the rules the old
 // table used) and answers a click with its existing dialog and request; nothing about the money path is new.
 const ledgerModal = ref(null);
+// Issue 6779: closing the ledger, moving it to another student, course, report or campus, or leaving the page drops the request,
+// so a slow reply cannot ask about the previous plan.
+const beginPackageClose = useScopedConfirm(() => [ledgerOpen.value, props.branchId, ledgerNavStudentId.value, ledgerStudentId.value, ledgerStudentClassId.value, ledgerReportId.value]);
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
   const paidGroup = ['paid', 'renew_needed', 'monthly_due_soon'].includes(r.payment_status);
   return [Number(r.id), {
