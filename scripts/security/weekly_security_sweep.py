@@ -12,6 +12,8 @@ import json
 import math
 import os
 import re
+import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -133,12 +135,20 @@ def read_lockfiles(files, res):
     return out
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None  # a redirect becomes an error, so only the fixed host is ever contacted
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def osv_post(payload):
     req = urllib.request.Request(OSV_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json", "User-Agent": "weekly-sweep"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as reply:
+            with OPENER.open(req, timeout=30) as reply:
                 return json.loads(reply.read())
         except (OSError, ValueError):
             if attempt == 2:
@@ -649,6 +659,37 @@ def refuse_public_path(target, roots):
     return real
 
 
+def refuse_shared_file(path):
+    """A baseline must be a plain file with one name: a second hard link could sit in the public repo."""
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SafeError("拒絕：基準檔要是一般檔案，不能是連結")
+    return path
+
+
+def write_private(out, text, roots):
+    """Write a new owner-only file and swap it in. An existing file is never opened, so a hard link to it keeps its content."""
+    folder, name = os.path.split(out)
+    where = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temp = f".{name}.{secrets.token_hex(8)}"
+    try:
+        # The sweep takes a while: check again, and check the very folder that is now held open.
+        if refuse_public_path(out, roots) != out or not os.path.samestat(os.fstat(where), os.stat(folder)):
+            raise SafeError("拒絕：明細位置在掃描途中變了")
+        if name in os.listdir(where) and not stat.S_ISREG(os.stat(name, dir_fd=where, follow_symlinks=False).st_mode):
+            raise SafeError("拒絕：明細位置不是一般檔案")
+        handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=where)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(temp, name, src_dir_fd=where, dst_dir_fd=where)
+        except BaseException:
+            os.unlink(temp, dir_fd=where)
+            raise
+    finally:
+        os.close(where)
+
+
 # ── command line ────────────────────────────────────────────────────────────
 
 def run_checks(files, post):
@@ -719,7 +760,7 @@ def main(argv=None, post=osv_post):
     try:
         roots = [args.repo, here]
         out = refuse_public_path(args.details_out, roots) if args.details_out else None
-        known = load_baseline(refuse_public_path(args.baseline, roots)) if args.baseline else None
+        known = load_baseline(refuse_shared_file(refuse_public_path(args.baseline, roots))) if args.baseline else None
         sha, files = load_tree(args.repo, args.rev)
         results = run_checks(files, post)
         text, code = report(sha, results, known)
@@ -731,11 +772,8 @@ def main(argv=None, post=osv_post):
                     rows.append({**f, **{k: old[k] for k in ("verdict", "note") if k in old}})
             body = {"commit": sha, "complete": {n: not r.reasons for n, r in results.items()},
                     "stats": {n: r.stats for n, r in results.items()}}
-            handle = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            os.fchmod(handle, 0o600)  # the mode above only applies to a new file
-            with os.fdopen(handle, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(body, ensure_ascii=False)[:-1] + ', "findings": [\n')
-                fh.write(",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]}\n")
+            write_private(out, json.dumps(body, ensure_ascii=False)[:-1] + ', "findings": [\n'
+                          + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]}\n", roots)
         print(text)
         return code
     except SafeError as error:

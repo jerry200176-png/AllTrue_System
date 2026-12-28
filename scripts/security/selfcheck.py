@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 
@@ -298,6 +299,48 @@ def test_cli(tmp):
         check(f"path: refuses details {label}", code == 2 and "拒絕" in text and not os.path.exists(full) and tmp not in text)
     check("path: refuses details beside this script", run_cli(osv_stub, "--repo", public, "--details-out",
           os.path.join(os.path.dirname(os.path.abspath(__file__)), "x.json"))[0] == 2)
+    tracked, linked = os.path.join(public, "readme.txt"), os.path.join(private, "linked.json")
+    with open(tracked, "w", encoding="utf-8") as fh:
+        fh.write("public text")
+    os.link(tracked, linked)
+    twin = os.path.join(private, "twin.json")
+    os.link(details, twin)
+    code, text = run_cli(osv_stub, "--repo", public, "--baseline", twin)
+    check("path: refuses a baseline that has a second name", code == 2 and "拒絕" in text)
+    os.unlink(twin)
+    code, _ = run_cli(osv_stub, "--repo", public, "--details-out", linked)
+    with open(tracked, encoding="utf-8") as fh:
+        check("write: a hard-linked public file keeps its content", code == 1 and fh.read() == "public text" and not os.path.samefile(tracked, linked))
+
+    def swapped(change):  # runs change() after the first path check, while the sweep is under way
+        def post(payload):
+            if not done:
+                done.append(change())
+            return osv_stub(payload)
+        done = []
+        return post
+    late, moved = os.path.join(private, "late.json"), os.path.join(private, "sub")
+    os.mkdir(moved)
+    code, _ = run_cli(swapped(lambda: os.symlink(tracked, late)), "--repo", public, "--details-out", late)
+    with open(tracked, encoding="utf-8") as fh:
+        check("write: refuses a target swapped for a link", code == 2 and fh.read() == "public text")
+    code, _ = run_cli(swapped(lambda: (os.rmdir(moved), os.symlink(public, moved))), "--repo", public, "--details-out", os.path.join(moved, "x.json"))
+    check("write: refuses a folder swapped for a link", code == 2 and not os.path.exists(os.path.join(public, "x.json")))
+    upper = os.path.join(tmp, "upper")
+    os.makedirs(os.path.join(upper, "sub"))
+    os.mkdir(os.path.join(public, "sub"))
+    code, _ = run_cli(swapped(lambda: (os.rename(upper, upper + "-old"), os.symlink(public, upper))), "--repo", public,
+                      "--details-out", os.path.join(upper, "sub", "x.json"))
+    check("write: refuses a higher folder swapped for a link", code == 2 and not os.listdir(os.path.join(public, "sub")))
+    pipe = os.path.join(private, "pipe.json")
+    code, _ = run_cli(swapped(lambda: os.mkfifo(pipe)), "--repo", public, "--details-out", pipe)
+    check("write: refuses a target that is not a plain file", code == 2 and stat.S_ISFIFO(os.lstat(pipe).st_mode))
+    real, sweep.os.replace = sweep.os.replace, lambda *_a, **_k: int("x")
+    code, _ = run_cli(osv_stub, "--repo", public, "--details-out", details)
+    sweep.os.replace = real
+    check("write: a failed write leaves no temporary file", code == 2 and not [n for n in os.listdir(private) if n.startswith(".d.json.")])
+    check("network: redirects are not followed", sweep.NoRedirect().redirect_request(None, None, 302, "", {}, "https://x.test/") is None
+          and any(isinstance(h, sweep.NoRedirect) for h in sweep.OPENER.handlers))
     with open(os.path.join(public, "base.json"), "w", encoding="utf-8") as fh:
         fh.write(raw)
     check("path: refuses a baseline kept in the public repo", run_cli(osv_stub, "--repo", public, "--baseline", os.path.join(public, "base.json"))[0] == 2)
@@ -306,7 +349,7 @@ def test_cli(tmp):
 def run():
     def no_network(*_args, **_kwargs):
         raise AssertionError("the self-check must stay offline")
-    sweep.urllib.request.urlopen = no_network
+    sweep.OPENER.open = no_network
     for test in (test_dependency, test_secret, test_campus, test_route):
         try:
             test()
