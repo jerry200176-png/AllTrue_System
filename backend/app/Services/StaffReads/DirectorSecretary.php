@@ -6,6 +6,7 @@ use App\Models\ClassSession;
 use App\Models\Invoice;
 use App\Models\LineParentMessage;
 use App\Models\ScheduleAuditLog;
+use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Services\Billing\TuitionListCounts;
 use App\Services\BillingPayableResolver;
@@ -287,7 +288,7 @@ final class DirectorSecretary implements ReadOperation
 
     /**
      * The last bill or payment of each child. A receipt follows a payment that was not reversed (the resolver's ledger).
-     * An 預估 is not a bill yet; the nightly finalizer makes the same row one and only its issue date tells when.
+     * Monthly estimates become formal bills in place. Older bills may carry only their issue date.
      *
      * @param list<Asked> $asked
      * @return array<int, CarbonInterface>
@@ -307,12 +308,19 @@ final class DirectorSecretary implements ReadOperation
             ->each(static function (object $row): void {
                 $row->PaidAt = $row->created_at === null ? '' : (string) Carbon::parse($row->created_at)->getTimestamp();
             })->groupBy('InvoiceID');
+        $invoiceRefs = $bills->where('ScheduleModeAtIssue', 'date')->mapWithKeys(static fn (Invoice $bill): array =>
+            [(int) $bill->getKey() => SecurityAuditEvent::ref('invoice', $bill->getKey())]);
+        $issuedAt = DB::table('security_audit_events')->where('event_type', Invoice::ESTIMATE_ISSUED_EVENT)
+            ->where('occurred_at', '>=', $asked[0]['at']->copy()->startOfDay())
+            ->whereIn('subject_ref', $invoiceRefs->values())->where('outcome', 'success')
+            ->selectRaw('subject_ref, MAX(occurred_at) AS issued_at')->groupBy('subject_ref')->pluck('issued_at', 'subject_ref');
         $today = Carbon::today('Asia/Taipei')->toDateString();
         $last = [];
         foreach ($bills as $bill) {
             $created = (string) $bill->created_at;
             $issued = substr((string) $bill->IssueDate, 0, 10);
             $finalized = $bill->ScheduleModeAtIssue === 'date' && $issued > substr($created, 0, 10) && $issued <= $today ? "{$issued} 00:00:00" : '';
+            $finalized = $issuedAt->get($invoiceRefs->get($bill->id)) ?? $finalized;
             $receipt = isset($payments[$bill->id]) ? $resolver->latestStandingReceipt($payments[$bill->id]) : null;
             $paid = $receipt === null ? '' : Carbon::createFromTimestamp((int) $receipt['paid_at'], 'Asia/Taipei')->toDateTimeString();
             $at = max($created, $finalized, $paid);

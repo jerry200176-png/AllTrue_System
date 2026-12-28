@@ -72,6 +72,60 @@ final class DirectorSecretaryTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_request_between_midnight_and_issue_time(): void
+    {
+        $estimate = $this->bill($this->course, Invoice::STATUS_ESTIMATE);
+        $estimate->forceFill(['ScheduleModeAtIssue' => 'date'])->save();
+        Carbon::setTestNow(Carbon::parse('2027-01-07 00:30', 'Asia/Taipei'));
+        $this->message('這期學費多少');
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+        Carbon::setTestNow(Carbon::parse('2027-01-07 01:30', 'Asia/Taipei'));
+        $estimate->forceFill(['Status' => 'unpaid', 'IssueDate' => '2027-01-07', 'DueDate' => '2027-01-14'])->save();
+        $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
+    }
+
+    public function test_request_between_midnight_and_issue_time_using_real_finalizer(): void
+    {
+        $monthly = $this->course(['ScheduleMode' => 'date', 'EndDate' => '2026-12-31', 'SessionCount' => 0,
+            'RemainingSessions' => 0, 'monthly_sessions' => 4, 'Rate' => 1650, 'Charge' => 6600, 'week' => 5, 'time' => '18:00:00']);
+        $this->lesson($monthly, '2026-12-18', 'attended');
+        $estimate = $this->bill($monthly, Invoice::STATUS_ESTIMATE);
+        $estimate->forceFill(['ScheduleModeAtIssue' => 'date', 'billing_period' => '2026-12'])->save();
+        Carbon::setTestNow(Carbon::parse('2027-01-07 00:30', 'Asia/Taipei'));
+        $this->message('這期學費多少');
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+        Carbon::setTestNow(Carbon::parse('2027-01-07 01:30', 'Asia/Taipei'));
+        $result = app(\App\Services\Billing\MonthlyEstimateFinalizer::class)->finalize($estimate->id, now()->startOfDay());
+        $this->assertSame('finalized', $result);
+        $this->assertSame('unpaid', $estimate->fresh()->Status);
+        $this->assertSame(0, $this->ask()['asked_not_billed']['total']);
+    }
+
+    public function test_an_earlier_issue_and_a_later_note_do_not_answer_a_new_question(): void
+    {
+        $estimate = $this->bill($this->course, Invoice::STATUS_ESTIMATE);
+        $estimate->forceFill(['ScheduleModeAtIssue' => 'date'])->save();
+        Carbon::setTestNow(Carbon::parse('2027-01-07 01:30', 'Asia/Taipei'));
+        $estimate->forceFill(['Status' => 'unpaid', 'IssueDate' => '2027-01-07'])->save();
+        Carbon::setTestNow(now()->addHour());
+        $this->message('這期學費多少');
+        Carbon::setTestNow(now()->addHour());
+        $estimate->update(['Note' => '已核對']);
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+    }
+
+    public function test_a_legacy_issue_date_alone_does_not_answer_a_same_day_question(): void
+    {
+        $estimate = $this->bill($this->course, Invoice::STATUS_ESTIMATE);
+        Carbon::setTestNow(Carbon::parse('2027-01-07 00:30', 'Asia/Taipei'));
+        $this->message('這期學費多少');
+        Carbon::setTestNow(now()->addHour());
+        // A formal bill created before transition auditing existed carries only its issue date.
+        DB::table('Invoice')->where('id', $estimate->id)->update(['Status' => 'unpaid',
+            'IssueDate' => '2027-01-07', 'ScheduleModeAtIssue' => 'date', 'updated_at' => now()]);
+        $this->assertSame(1, $this->ask()['asked_not_billed']['total']);
+    }
+
     public function test_todays_lessons_say_the_time_and_the_roll_call(): void
     {
         $this->lesson($this->course, '2027-01-06', 'scheduled', '18:00', '19:00');

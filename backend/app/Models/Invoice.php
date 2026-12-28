@@ -49,6 +49,8 @@ class Invoice extends Model
      */
     public const STATUS_ESTIMATE = 'estimate';
 
+    public const ESTIMATE_ISSUED_EVENT = 'invoice.estimate_issued';
+
     public const ESTIMATE_REFUSAL = '這是預估學費帳單，月底依實際上課結算後才會開正式繳費單，目前不能收款。沒有登記任何款項。';
 
     public function isEstimate(): bool
@@ -75,6 +77,15 @@ class Invoice extends Model
 
     protected static function booted(): void
     {
+        static::updated(function (Invoice $invoice): void {
+            if ($invoice->wasChanged('Status') && $invoice->getRawOriginal('Status') === self::STATUS_ESTIMATE
+                && $invoice->Status === 'unpaid' && $invoice->ScheduleModeAtIssue === 'date') {
+                SecurityAuditEvent::append(self::ESTIMATE_ISSUED_EVENT, 'success', [
+                    'subject_type' => 'invoice', 'subject_id' => $invoice->getKey(),
+                ]);
+            }
+        });
+
         // A waived (確認不收) contract is terminal: no new billing line may point at it.
         static::creating(function (Invoice $row): void {
             if ($closure = StudentClass::terminalClosureInDb((int) $row->getAttribute('StudentClassID'))) {
