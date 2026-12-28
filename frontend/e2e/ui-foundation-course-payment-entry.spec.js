@@ -123,7 +123,7 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   const revertPreviews = [];
   await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
     revertPreviews.push(route.request().method());
-    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+    return route.fulfill({ json: { student_class_id: 7001, current_session_count: 8, restored_session_count: 10,
       current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
       restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
   });
