@@ -4588,21 +4588,27 @@ class StudentClassController extends Controller
         $data = $request->validate([
             'session_date' => 'required|date',
             'start_time' => 'required|date_format:H:i',
+            'expected_gives_up' => 'nullable|array',
+            'expected_gives_up.*.id' => 'required|integer|min:1',
+            'expected_gives_up.*.session_date' => 'required|date_format:Y-m-d',
+            'expected_gives_up.*.start_time' => 'required|date_format:H:i',
         ]);
 
         $authUser = $request->attributes->get('auth_user');
         $operatorId = is_object($authUser) ? (int) ($authUser->id ?? 0) : null;
+        $expectedGivesUp = $request->has('expected_gives_up') ? ($data['expected_gives_up'] ?? []) : null;
         $result = app(ManualSessionBookingService::class)->create(
             $studentClass,
             Carbon::parse($data['session_date'])->toDateString(),
             $data['start_time'],
             null,
             $operatorId ?: null,
-            $request->header('Idempotency-Key')
+            $request->header('Idempotency-Key'),
+            $expectedGivesUp
         );
 
         if (!$result['can_add']) {
-            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict'], true)
+            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict', 'gives_up_changed'], true)
                 ? 409
                 : 422;
             return response()->json($result, $status);
