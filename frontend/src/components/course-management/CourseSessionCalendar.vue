@@ -1,10 +1,10 @@
 <template>
   <section class="course-session-calendar tw:rounded-2xl tw:border tw:border-border tw:bg-card tw:p-3 tw:shadow-tpl-card tw:sm:p-5" data-testid="course-session-calendar" aria-label="課程排課行事曆">
-    <div class="tw:flex tw:items-center tw:gap-2">
+    <div class="csc-toolbar tw:flex tw:flex-wrap tw:items-center tw:gap-2">
       <Button variant="secondary" size="icon" class="tw:size-14" data-testid="csc-prev-month" aria-label="上個月" @click="shiftMonth(-1)"><ChevronLeft :size="26" aria-hidden="true" /></Button>
       <strong ref="monthHeading" tabindex="-1" aria-live="polite" class="csc-month tw:flex-1 tw:whitespace-nowrap tw:text-center tw:text-[length:var(--tpl-text-list)] tw:font-bold">{{ monthLabel }}</strong>
       <Button variant="secondary" size="icon" class="tw:size-14" data-testid="csc-next-month" aria-label="下個月" @click="shiftMonth(1)"><ChevronRight :size="26" aria-hidden="true" /></Button>
-      <Button variant="secondary" class="tw:h-14 tw:px-5 tw:text-[length:var(--tpl-text-body)]" data-testid="csc-today" @click="goToday">今天</Button>
+      <Button variant="secondary" class="csc-today tw:h-14 tw:px-5 tw:text-[length:var(--tpl-text-body)]" data-testid="csc-today" @click="goToday">今天</Button>
     </div>
     <p class="csc-hint tw:mt-3 tw:text-[length:var(--tpl-text-caption)] tw:text-tpl-secondary" data-testid="csc-scope-hint">
       點空白的未來日期可新增堂次。
@@ -47,7 +47,9 @@
           <component :is="cell.offset < 0 ? ChevronLeft : ChevronRight" :size="18" aria-hidden="true" />
         </template>
         <span v-else class="csc-day-num">{{ cell.day }}</span>
-        <small v-if="cell.hasMaterialized" class="csc-label csc-label--mat" :data-testid="`csc-time-${cell.date}`">{{ timeLabel(cell) }}</small>
+        <small v-if="cell.hasMaterialized" class="csc-label csc-label--mat" :data-testid="`csc-time-${cell.date}`">
+          <template v-for="(part, i) in timeLabel(cell).split(':')" :key="i"><template v-if="i">:<wbr></template>{{ part }}</template>
+        </small>
         <small v-else-if="cell.hasProjected" class="csc-label csc-label--proj">{{ projectedSessionLabel(cell.date, todayYmd) }}{{ timeLabel(cell) === '已排' ? '' : ` ${timeLabel(cell)}` }}</small>
         <small v-else-if="cell.canCreate && createEnabled" class="csc-label csc-label--add">＋</small>
         <small v-if="stateWord(cell)" class="csc-label csc-label--warn">{{ stateWord(cell) }}</small>
@@ -194,6 +196,7 @@ function onCellClick(cell) {
 
 <style scoped>
 /* Same look as the class calendar (SmartCalendar): colored blocks carry the start time; today is an ink dot. */
+.course-session-calendar { container-type: inline-size; }
 .csc-weekdays, .csc-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .csc-weekdays { text-align: center; }
 .csc-cell { min-height: 72px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding: 6px 2px; border: 1px solid transparent; border-radius: 12px; background: var(--ds-canvas-soft); color: var(--ds-ink); cursor: default; font-size: var(--tpl-text-body); }
@@ -210,6 +213,13 @@ function onCellClick(cell) {
 .csc-day-num { display: grid; place-items: center; min-width: 2rem; height: 2rem; border-radius: 999px; font-weight: 700; line-height: 1; }
 .csc-cell--today .csc-day-num { background: var(--ds-ink); color: var(--ds-canvas); }
 .csc-label { font-size: .8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ds-ink); }
+.csc-label--mat { white-space: normal; overflow: visible; font-variant-numeric: tabular-nums; }
+@container (max-width: 22rem) {
+  .csc-toolbar .csc-today { flex-basis: 100%; min-height: 44px; height: auto; }
+  .csc-grid, .csc-weekdays { gap: 2px; }
+  .csc-cell { min-width: 0; padding-inline: 0; }
+  .csc-day-num { min-width: min(100%, 2rem); }
+}
 .csc-label--proj { max-width: calc(100% + 4px); margin: 0 -2px; white-space: normal; } /* uses the cell padding: 未點名 fits a phone cell */
 .csc-label--warn { color: var(--ds-warning); }
 .csc-label--add { color: var(--ds-ink-secondary); font-size: 1.25rem; }
