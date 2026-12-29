@@ -60,6 +60,7 @@ final readonly class TelegramBillingRoute
             if (trim($id) === '' || isset($telegram[$id]) || isset($line[$id])) continue;
             // Keep verified legacy LINE bindings. A known guardian must still have this student's permission.
             $guardian = $guardians->get(strtolower($id));
+            /** @var \App\Models\StudentGuardian|null $link */
             $link = $guardian?->studentGuardians->first();
             if ($guardian && ($guardian->line_user_id !== $id || !$link || !$link->isAccessGranted() || $link->revoked_at
                 || !$link->notify_tuition || (int) $link->campus_id !== $campusId
