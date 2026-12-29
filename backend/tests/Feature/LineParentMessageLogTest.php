@@ -206,6 +206,33 @@ class LineParentMessageLogTest extends TestCase
         $this->assertStringNotContainsString('line_parent_messages', json_encode(DB::getQueryLog()));
     }
 
+    public function test_copied_binding_commands_are_answered_and_excluded_from_chat_history(): void
+    {
+        $this->deliver($this->campus,
+            $this->event("\u{FEFF}\u{200B}　綁定 無此學生 0912345678　", ['message' => ['id' => 'z1']]),
+            $this->event("\u{2060}綁定碼 ABCD1234EFGH5678\u{00a0}", ['message' => ['id' => 'z2']])
+        );
+
+        Http::assertSentCount(2);
+        $this->assertSame(0, LineParentMessage::count());
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'line.reply.binding', 'outcome' => 'accepted']);
+    }
+
+    public function test_incomplete_command_gets_one_specific_hint_but_general_chat_stays_silent(): void
+    {
+        $this->deliver($this->campus, $this->event('綁定'), $this->event('謝謝老師', ['message' => ['id' => 'z3']]));
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => str_contains($request['messages'][0]['text'] ?? '', '各欄之間留一個空格'));
+    }
+
+    public function test_missing_reply_token_has_a_distinct_outcome_without_sending_or_persisting_the_command(): void
+    {
+        $this->deliver($this->campus, $this->event('綁定 未登記 0912345678', ['replyToken' => null]));
+        Http::assertNothingSent();
+        $this->assertSame(0, LineParentMessage::count());
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'line.reply.binding', 'outcome' => 'missing_reply']);
+    }
+
     public function test_binding_commands_are_answered_as_before_and_never_kept(): void
     {
         $this->deliver(
