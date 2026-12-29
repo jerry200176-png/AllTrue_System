@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-29-teacher-card-release
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 停用老師的打卡卡片可先退卡
+    summary: 停用老師不會自動退卡。重新配發前，請先收回卡片並核對持卡人與分校。
+    items:
+      - category: improved
+        text: 在老師管理選「停用」，找到原老師，點「退卡」。核對卡號，按「解除綁定」再儲存。
+      - category: improved
+        text: 確認退卡後，在新老師名下選「綁定」。於該分校刷卡，五分鐘內點「讀取暫存」，核對後儲存。
+    source_refs:
+      - "changelog:2026-12-29:teacher-card-release"

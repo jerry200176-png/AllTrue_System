@@ -293,14 +293,17 @@ final class PopOperationService
             if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException("{$operation} review no longer eligible.");
         }
 
-        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation, $answerProof): array {
+        $firstReply = Inapp\FirstAnswerReview::required($request, $parameters);
+        if ($firstReply) Inapp\FirstAnswerReview::check($request, $approverRole, $approverId, $byStandingPolicy,
+            fn () => $this->safePlan($entry, $parameters, $requestId));
+        return Inapp\FirstAnswerReview::transaction($firstReply, function () use ($firstReply, $requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation, $answerProof): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
             }
             // Withdrawn by its requester or revoked: no approval path may bring it back.
             if ((string) $locked->status === 'cancelled') throw new RuntimeException('POP request already cancelled; create a new draft.');
-            if ($byStandingPolicy && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
+            if (($byStandingPolicy || $firstReply) && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);

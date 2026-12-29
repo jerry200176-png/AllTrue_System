@@ -10,6 +10,7 @@ use App\Models\StudentClass;
 use App\Models\SiblingContractTransfer;
 use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractAmendmentService;
 use App\Services\LessonBalance;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
@@ -230,13 +231,13 @@ final class ContractRenewal
                 }
             }
 
-            $periodReview = app(\App\Services\MonthlyRenewalPeriodService::class)->inspect($studentClass, $newEnd);
+            $periodSvc = app(\App\Services\MonthlyRenewalPeriodService::class);
+            $periodReview = $periodSvc->inspect($studentClass, $newEnd);
             $blockers = array_merge($blockers, $periodReview['blockers']);
             $billingPeriod = $periodReview['billing_period'];
             $dueDate = $periodReview['due_date'];
-            if ($periodReview['adoptable']) {
-                $adoptCharge = (int) $studentClass->Charge - (int) round((float) $studentClass->Rate * count($periodReview['adoptable']));
-                $warnings[] = ['code' => 'adopt_outside_lesson', 'message' => '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。', 'adopted_session_ids' => $periodReview['adoptable'], 'source_new_charge' => $adoptCharge];
+            if ($adoptWarning = $periodSvc->previewWarning($studentClass, $periodReview)) {
+                $warnings[] = $adoptWarning;
             }
             $previewRate = (float) ($studentClass->Rate ?? 0);
             $previewRateUnit = strtolower(trim((string) ($studentClass->rate_unit ?? 'session')));
@@ -392,9 +393,9 @@ final class ContractRenewal
             'billing' => $stateBilling,
             'schedule' => $schedule,
             'blockers' => $blockers,
-            // An adoption changes the old invoice, so a lesson newly attended after the preview must force a fresh preview.
+            // An adoption moves sessions (and may adjust the old invoice), so a lesson newly attended after the preview must force a fresh preview.
             'adoption' => ($adopt = collect($warnings)->firstWhere('code', 'adopt_outside_lesson'))
-                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge']] : null,
+                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge'], 'mode' => $adopt['adopt_mode'] ?? 'adjust_source'] : null,
         ];
         $stateJson = json_encode($stateSource, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $stateHash = hash('sha256', $stateJson ?: '');
@@ -897,9 +898,11 @@ final class ContractRenewal
         $today = Carbon::today()->toDateString();
         // #6779: resume only brings back lessons that can still be taught (not yet ended) or that the pause cancelled after they started (#6778);
         // a lesson that ended unstarted would become an overdue unmarked lesson and block refund / transfer.
-        $candidates = ClassSession::query()->where('StudentClassID', $id)
+        $cancelled = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
-            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")))
+            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
+        app(ContractAmendmentService::class)->excludeSelectedLessonCancellations($studentClass, $cancelled);
+        $candidates = $cancelled
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
             ->reject(fn (ClassSession $s) => !$s->pausedAfterItStarted() && ($d = substr((string) $s->SessionDate, 0, 10)) <= $today
                 && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));

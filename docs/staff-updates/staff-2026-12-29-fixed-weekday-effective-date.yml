@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-29-fixed-weekday-effective-date
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 新增固定星期從當天開始
+    summary: 在進行中的課程新增固定星期後，較早的日期維持原時段，可繼續補登原本漏點的課。
+    items:
+      - category: fixed
+        text: 例如原本週一上課，今天加週三，上週三不會多出一堂未點名課。
+    source_refs:
+      - "changelog:2026-12-29:fixed-weekday-effective-date"
