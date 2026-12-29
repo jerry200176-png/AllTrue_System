@@ -273,6 +273,16 @@ final class PopInappProgressReplyTest extends TestCase
         self::assertSame([], $strategy->plan($this->params($bug, ['template' => 'in_progress']))['errors']);
     }
 
+    public function test_internal_intake_receipt_does_not_count_as_a_public_received_reply(): void
+    {
+        $bug = $this->bug('triaged');
+        BugReportComment::create(['bug_report_id' => $bug, 'author_user_id' => $this->admin,
+            'body' => BugAutoIntakeCommand::INTAKE_NOTE_TEXT, 'is_internal_note' => true, 'created_at' => now()]);
+
+        $plan = $this->app->make(InappReportProgressReplyStrategy::class)->plan($this->params($bug));
+        self::assertNotContains('already_acknowledged', $plan['errors']);
+    }
+
     public function test_a_retired_wording_still_counts_for_idempotency_and_the_cap(): void
     {
         $bug = $this->bug('triaged');

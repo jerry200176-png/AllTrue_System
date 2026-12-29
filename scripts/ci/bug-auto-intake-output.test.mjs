@@ -15,7 +15,7 @@ const step = name => {
     .split('\n').map(line => line.replace(/^          /, '')).join('\n');
 };
 const list = step('List new reports');
-const ack = step('Triage and acknowledge');
+const ack = step('Record intake and safety acknowledgement');
 const project = 'owner/team.app';
 const url = 'https://github.com/' + project + '/issues/809';
 const pairs = [{ bug_id: 9, url }];
@@ -23,7 +23,9 @@ const person = 'synthprivate';
 const row = { bug_id: 9, campus_id: 1, severity: 'high', family: 'attendance', safety_reasons: [] };
 const reopened = { bug_id: 2, log_id: 7, at: '2026-10-30T09:00:00+08:00' };
 const envelope = (fields = {}, changes = {}) => ({ candidates: [{ ...row, ...fields }], reopened: [reopened], ...changes });
-const receipt = { bug_id: 9, status: 'new', ack: 'posted', issue: url };
+const receipt = { bug_id: 9, status: 'new', ack: 'recorded', visibility: 'internal', issue: url };
+const legacyPublic = { bug_id: 9, status: 'new', ack: 'posted', issue: url };
+const publicReceipt = { bug_id: 9, status: 'new', ack: 'posted', visibility: 'public', issue: url };
 function run(script, data, items = pairs, exit = 0, expected = String(items?.length ?? 0)) {
   const dir = mkdtempSync(join(tmpdir(), 'safe-intake-'));
   try {
@@ -110,10 +112,10 @@ test('the whole batch is checked before the first acknowledgement on the product
   }
 });
 test('receipt is bound to the report and the issue and preserves both idempotent outcomes', () => {
-  for (const data of [receipt, {bug_id:9,ack:'skipped',issue:url}, ...['triaged', 'in_progress', 'resolved', 'closed'].map(s => ({bug_id:9,skipped:'status_' + s}))])
+  for (const data of [receipt, legacyPublic, publicReceipt, {bug_id:9,ack:'skipped',issue:url}, ...['triaged', 'in_progress', 'resolved', 'closed'].map(s => ({bug_id:9,skipped:'status_' + s}))])
     assert.deepEqual(run(ack,data), { ok:true,output:'',calls:1 });
   for (const data of [null, 'invalid ' + person, {...receipt,bug_id:12}, {...receipt,issue:url+'7'},
-    {...receipt,extra:person}, {...receipt,ack:'unknown'}, {bug_id:9,skipped:'status_new'}])
+    {...receipt,extra:person}, {...receipt,ack:'unknown'}, {...legacyPublic,ack:'recorded'}, {...legacyPublic,status:'closed'}, {...receipt, visibility:'public'}, {...publicReceipt, visibility:'internal'}, {bug_id:9,skipped:'status_new'}])
     assert.deepEqual(run(ack,data), { ok:false,output:'',calls:1 });
   assert.deepEqual(run(ack,receipt,pairs,1), {ok:false,output:'',calls:1});
 });
