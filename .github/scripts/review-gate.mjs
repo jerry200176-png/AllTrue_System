@@ -21,7 +21,7 @@ export const REVIEW_CHECK = 'review/final-head';
 export const CODEX_LOGIN = 'chatgpt-codex-connector[bot]';
 // A pass marker counts only when GitHub itself recorded that the comment was posted through another vendor's
 // connector app (`performed_via_github_app.slug`, set by GitHub, not by the author). A marker typed with the shared
-// owner token (gh CLI: no app) or through Claude's own app is the author reviewing itself and never passes.
+// owner token (gh CLI: no app) cannot pass. Claude has a separate, exact-head path below.
 // Fail markers keep counting from any owner comment (blocking is always safe).
 const CODEX_APP = 'chatgpt-codex-connector';
 export const REVIEWER_APPS = [CODEX_APP, 'meta-muse-ai'];
@@ -74,22 +74,22 @@ export const gateMarker = (role, sha, verdict = 'pass') => `<!-- gate:${role}:v1
 // samePatch(oldSha, notRun) => true only when the PR's own diff at oldSha is byte-identical to head's and every SHA in
 // notRun (Codex could-not-run states, see codexGate) is oldSha or its ancestor (I/O layer; fails closed).
 // A carried verdict also names the reviewed SHA in full: {ok: true, via: '<kind>-carried:<sha7>', from: <sha40>}.
-export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null) {
-  const g = codexGate(comments, head, owner, samePatch, authorApp);
+export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null, lane = null) {
+  const g = codexGate(comments, head, owner, samePatch, authorApp, scope, lane);
   if (!Array.isArray(comments) || !owner || !SHA40.test(head || '')) return g;
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
   if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
-  if (!g.ok || scope === 'lower') return g;
+  if (!g.ok || scope === 'lower' || g.via === 'claude-independent') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
   const old = carried(mine, head, r3Pass, samePatch);
   if (old) return { ok: true, via: `r3-carried:${old.slice(0, 7)}`, from: old };
   return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
 }
 
-function codexGate(comments, head, owner, samePatch = () => false, authorApp = null) {
+function codexGate(comments, head, owner, samePatch, authorApp, scope, lane) {
   if (!SHA40.test(head || '')) return { ok: false, why: 'PR head SHA unknown' };
   if (!Array.isArray(comments) || !owner) return { ok: false, why: 'PR comments unreadable' };
   const short = head.slice(0, 7);
@@ -148,6 +148,13 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
+  // No implicit approval, carry, or quota exception for the Claude lane.
+  if (ownPr && lane && owner === 'jerry200176-png' && !codexVeto
+      && records.every((r) => r.cr.status === 'completed' && r.cr.has_unresolved_findings === false)
+      && !mine.some((b) => failOf(head).test(b))
+      && claudeReview(lane.n, head, scope, lane.issue, comments, lane.nodes, lane.load)) {
+    return { ok: true, via: 'claude-independent' };
+  }
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
   // One exception (#5210): a usage-limited Codex writes {status:'failed', has_unresolved_findings:true} without
@@ -189,8 +196,12 @@ function prScope(n, head) {
   try {
     const before = api(`pulls/${n}`);
     const files = JSON.parse(gh('api', `/repos/${REPO}/pulls/${n}/files?per_page=100`, '--paginate', '--slurp')).flat();
-    return classifyScope(head, before, files, api(`pulls/${n}`));
-  } catch { return 'r3'; }
+    const after = api(`pulls/${n}`);
+    if (before?.head?.sha !== head || after?.head?.sha !== head || !Array.isArray(files)
+        || !Number.isSafeInteger(before.changed_files) || before.changed_files !== files.length
+        || after.changed_files !== files.length || before.body !== after.body) return 'unknown';
+    return classifyScope(head, before, files, after);
+  } catch { return 'unknown'; }
 }
 
 // --- TRIVIAL_REBASE core (pure; unit-tested) ---
@@ -315,10 +326,121 @@ export function bindEdits(comments, nodes) {
 function editNodes(n) {
   try {
     const [owner, name] = REPO.split('/');
-    const query = 'query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){comments(first:100,after:$endCursor){nodes{databaseId body lastEditedAt includesCreatedEdit} pageInfo{hasNextPage endCursor}}}}}';
+    const query = 'query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){comments(first:100,after:$endCursor){nodes{databaseId body lastEditedAt includesCreatedEdit isMinimized} pageInfo{hasNextPage endCursor}}}}}';
     const pages = JSON.parse(gh('api', 'graphql', '--paginate', '--slurp', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${n}`));
+    if (pages.some((p) => p.errors)) return [];
     return pages.flatMap((p) => p.data.repository.pullRequest.comments.nodes);
   } catch { return []; }
+}
+
+// A narrow, non-carrying exception. Never put Claude in REVIEWER_APPS. PR #6745 itself must
+// land through the *old* trust path. A shared owner login or a commit author alone proves nothing.
+const ORIGIN = 'jerry200176-png/AllTrue_System';
+const PROJECT = 1152281113, POLICY = 6745;
+const ENDPOINT = 'https://api.github.com/repos/' + ORIGIN;
+const DECLARE = 'Codex authorship v1. Claude did not write any part of the listed versions.';
+const policyChecks = ['Control Plane Contract Lint', 'Docs Integrity Check', 'Golden scenarios report',
+  'PHPStan Advisory (php)', 'PHPUnit Feature & Unit Tests', 'Presubmit Checks', 'Vite Frontend Build',
+  'gitleaks scan', REVIEW_CHECK];
+
+function policyReady(pr, checks) {
+  const merged = isoMs(pr?.merged_at);
+  if (pr?.number !== POLICY || !pr.merged || pr.state !== 'closed' || pr.base?.ref !== 'main'
+      || pr.base?.repo?.id !== PROJECT || pr.head?.repo?.id !== PROJECT || !SHA40.test(pr.head?.sha || '')
+      || !(merged > isoMs('2026-12-27T15:26:16Z')) || checks?.total_count !== checks?.check_runs?.length
+      || !Array.isArray(checks?.check_runs)) return false;
+  return policyChecks.every((key) => {
+    const runs = checks.check_runs.filter((r) => r.name === key && r.head_sha === pr.head.sha && r.app?.id === 15368)
+      .sort((a, b) => b.id - a.id);
+    return runs.length && runs[0].status === 'completed' && runs[0].conclusion === 'success'
+      && isoMs(runs[0].completed_at) <= merged;
+  });
+}
+
+function official(v, codex) {
+  const app = v?.performed_via_github_app;
+  return v?.author_association === 'OWNER' && v.user?.id === 259058503 && v.user.login === 'jerry200176-png'
+    && app?.id === (codex ? 1144995 : 1236702) && app.slug === (codex ? CODEX_APP : 'claude')
+    && app.owner?.id === (codex ? 14957082 : 76263028);
+}
+
+function receipt(c, nodes, n, codex) {
+  if (!official(c, codex) || c.issue_url !== ENDPOINT + '/issues/' + n || !Number.isSafeInteger(c.id) || c.id <= 0
+      || c.url !== ENDPOINT + '/issues/comments/' + c.id || !Number.isFinite(isoMs(c.created_at))
+      || c.updated_at !== c.created_at || typeof c.body !== 'string') return false;
+  const m = nodes.filter((x) => x.databaseId === c.id);
+  return m.length === 1 && m[0].body === c.body && m[0].isMinimized === false
+    && m[0].lastEditedAt === null && m[0].includesCreatedEdit === false;
+}
+
+export function claudeMarker(n, head, scope) {
+  const proof = scope === 'lower' ? reviewMarker(head) : gateMarker('security-data-reviewer', head);
+  return 'Claude independent review v1 for PR ' + n + '. I did not author any part of this version. Approved.\n' + proof;
+}
+
+const allNodes = (x) => x?.pageInfo?.hasNextPage === false && Array.isArray(x.nodes) && x.nodes.length === x.totalCount;
+// Compare every comment, including vetoes added or edited between reads. Order is immaterial.
+function sameDiscussion(comments, nodes) {
+  if (!Array.isArray(nodes) || nodes.length !== comments.length) return false;
+  const bodies = new Map(nodes.map((v) => [v.databaseId, v.body]));
+  return bodies.size === nodes.length && comments.every((c) => Number.isSafeInteger(c.id) && c.id > 0
+    && typeof c.body === 'string' && bodies.get(c.id) === c.body && bodies.delete(c.id));
+}
+
+function cleanDiscussion(pr, n, head) {
+  if (pr?.number !== n || pr.baseRefName !== 'main' || pr.state !== 'OPEN' || pr.isDraft !== false
+      || pr.isCrossRepository !== false || pr.headRefOid !== head || ![null, 'APPROVED'].includes(pr.reviewDecision)
+      || !allNodes(pr.reviewThreads) || !pr.reviewThreads.nodes.every((t) => t.isResolved === true
+        && Number.isSafeInteger(t.comments?.totalCount) && t.comments.totalCount >= 2)
+      || !allNodes(pr.latestReviews) || !pr.latestReviews.nodes.every((r) => ['COMMENTED', 'APPROVED'].includes(r.state))
+      || !allNodes(pr.commits) || pr.commits.nodes.at(-1)?.commit?.oid !== head) return false;
+  // This is only a veto. Both parties must still attest to the work history.
+  return pr.commits.nodes.every(({ commit: c }) => SHA40.test(c?.oid || '') && allNodes(c.authors)
+    && c.authors.nodes.length > 0 && c.authors.nodes.every((a) => typeof a.name === 'string' && a.name.trim()
+      && typeof a.email === 'string' && !/claude|anthropic/i.test([a.name, a.email, a.user?.login].join(' '))));
+}
+
+function claudeReview(n, head, scope, issue, comments, nodes, load) {
+  try {
+    if (!Number.isSafeInteger(n) || n <= 0 || n === POLICY || !SHA40.test(head || '') || !official(issue, true)
+        || issue.number !== n || issue.state !== 'open' || issue.url !== ENDPOINT + '/issues/' + n
+        || issue.pull_request?.url !== ENDPOINT + '/pulls/' + n || !['lower', 'r3'].includes(scope)) return false;
+    const reviews = comments.filter((c) => c?.body === claudeMarker(n, head, scope) && receipt(c, nodes, n, false));
+    if (!reviews.length || !sameDiscussion(comments, nodes)) return false; // No additional requests on normal reads.
+    const { policy, checks, declarations, repo } = load(n);
+    if (!policyReady(policy, checks) || repo?.databaseId !== PROJECT || !cleanDiscussion(repo.target, n, head)
+        || repo.policy?.number !== POLICY || !allNodes(repo.policy.comments)
+        || !sameDiscussion(declarations, repo.policy.comments.nodes) || !allNodes(repo.target.comments)
+        || !sameDiscussion(comments, repo.target.comments.nodes)
+        || !reviews.every((c) => receipt(c, repo.target.comments.nodes, n, false))) return false;
+    const line = 'PR ' + n + ' ' + head;
+    const trusted = declarations.filter((d) => {
+      if (!receipt(d, repo.policy.comments.nodes, POLICY, true) || !(isoMs(d.created_at) > isoMs(policy.merged_at))) return false;
+      const [title, ...rows] = d.body.split('\n');
+      return title === DECLARE && rows.length <= 32 && rows.every((r) => /^PR [1-9]\d* [0-9a-f]{40}$/.test(r))
+        && new Set(rows.map((r) => r.split(' ')[1])).size === rows.length && rows.includes(line);
+    });
+    return trusted.some((d) => reviews.some((r) => isoMs(r.created_at) > isoMs(d.created_at)));
+  } catch { return false; }
+}
+
+const list = 'totalCount pageInfo{hasNextPage}';
+const edits = 'databaseId body isMinimized lastEditedAt includesCreatedEdit';
+function claudeInputs(n) {
+  if (REPO !== ORIGIN) throw new Error('unexpected repository');
+  const policy = api('pulls/' + POLICY);
+  if (!policy?.merged || !SHA40.test(policy.head?.sha || '')) throw new Error('policy inactive');
+  const checks = api('commits/' + policy.head.sha + '/check-runs?filter=latest&per_page=100');
+  const declarations = api('issues/' + POLICY + '/comments?per_page=100');
+  const query = `query($n:Int!) {repository(owner:"jerry200176-png",name:"AllTrue_System"){
+    databaseId policy:pullRequest(number:6745){number comments(first:100){${list} nodes{${edits}}}}
+    target:pullRequest(number:$n){number state baseRefName headRefOid isDraft isCrossRepository reviewDecision
+      comments(first:100){${list} nodes{${edits}}}
+      latestReviews(first:100){${list} nodes{state}} reviewThreads(first:100){${list} nodes{isResolved comments{totalCount}}}
+      commits(first:100){${list} nodes{commit{oid authors(first:10){${list} nodes{name email user{login}}}}}}}}}`;
+  const result = JSON.parse(gh('api', 'graphql', '-f', 'query=' + query, '-F', 'n=' + n));
+  if (result.errors) throw new Error('partial review metadata');
+  return { policy, checks, declarations, repo: result.data.repository };
 }
 
 // Reads the PR's comments and evaluates the head; any read failure is unknown (never passes).
@@ -326,10 +448,13 @@ export function readReview(n, head) {
   try {
     const scope = prScope(n, head);
     const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat();
-    const authorApp = api(`issues/${n}`).performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
+    const issue = api(`issues/${n}`);
+    const authorApp = issue.performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
     // REST first, edit record second: an edit after the REST read cannot add a marker to what was read; one before
     // the GraphQL read shows up there as edited or as a different body.
-    return reviewGate(bindEdits(comments, editNodes(n)), head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
+    const nodes = editNodes(n);
+    return reviewGate(bindEdits(comments, nodes), head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp,
+      { n, issue, nodes, load: claudeInputs });
   } catch (e) { return { ok: false, why: `PR comments unreadable (${e.message.split('\n')[0]})` }; }
 }
 

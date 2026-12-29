@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
-import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
+import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, kickChecksIfMissing, lateBatchMember, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -444,7 +444,7 @@ test('guardedSquash: re-reads threads right before squash; only a known 0 merges
   const run = (reading) => {
     const calls = [];
     const logs = [];
-    const did = guardedSquash(7, 'abc', (n) => { calls.push(['read', n]); return reading; }, () => ({ ok: true }), (n, sha) => calls.push(['squash', n, sha]), (m) => logs.push(m));
+    const did = guardedSquash(7, 'abc', (n) => { calls.push(['read', n]); return reading; }, () => ({ ok: true }), (n, sha) => calls.push(['squash', n, sha]), (m) => logs.push(m), () => true);
     return { did, calls, logs };
   };
   const ok = run(0);
@@ -633,7 +633,7 @@ test('review gate: ambiguous current summaries and unknown timestamps fail close
 test('guardedSquash: re-reads the final-head review for the exact SHA before squash (serial and batch)', () => {
   for (const [review, did] of [[{ ok: true }, true], [{ ok: false, why: 'Codex review running' }, false], [null, false], [undefined, false]]) {
     const calls = [];
-    const r = guardedSquash(7, H, () => 0, (n, sha) => { calls.push(['review', n, sha]); return review; }, (n, sha) => calls.push(['squash', n, sha]), () => {});
+    const r = guardedSquash(7, H, () => 0, (n, sha) => { calls.push(['review', n, sha]); return review; }, (n, sha) => calls.push(['squash', n, sha]), () => {}, () => true);
     assert.equal(r, did);
     assert.deepEqual(calls, did ? [['review', 7, H], ['squash', 7, H]] : [['review', 7, H]]);
   }
@@ -1288,5 +1288,224 @@ test('review gate: the edit record is bound to the comment body (two reads are n
   // missing node, missing fields, wrong id, unreadable record: all fail closed
   for (const nodes of [[], null, undefined, [node({ databaseId: 8 })], [node({ lastEditedAt: undefined })], [node({ includesCreatedEdit: undefined })], [node({ body: undefined })], [null]]) {
     assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], nodes), false);
+  }
+});
+
+const livePR = (o = {}) => ({
+  state: 'open', draft: false, base: { ref: 'main', repo: { id: 9 } },
+  head: { sha: H, repo: { id: 9 } }, labels: [{ name: 'queue' }], changed_files: 1, ...o,
+});
+const liveLabels = (...names) => names.map((name) => ({ name }));
+
+function missingCheckDispatch(isBatch, intercept = () => undefined) {
+  const base = 'b'.repeat(40);
+  const sha = isBatch ? 'c'.repeat(40) : H;
+  const other = 'd'.repeat(40);
+  const headRefName = isBatch ? 'chore/land-queue-batch-1' : 'fix/example';
+  const member = { n: 7, sha: H };
+  const batch = isBatch ? { base, members: [member, { n: 8, sha: other }] } : undefined;
+  const prs = {
+    7: livePR({ author_association: 'MEMBER', head: { ref: headRefName, sha: H, repo: { id: 9 } } }),
+    8: livePR({ head: { sha: other, repo: { id: 9 } }, author_association: 'OWNER' }),
+  };
+  const refs = { main: base, [headRefName]: sha };
+  const posts = [];
+  kickChecksIfMissing(isBatch ? undefined : 7, { sha, headRefName }, batch, {
+    log: () => {},
+    request: (...args) => posts.push(args),
+    filesFor: () => [{ filename: 'backend/database/migrations/change.php', status: 'added' }],
+    read: (path) => {
+      const response = intercept({ path, prs, refs, headRefName });
+      if (response !== undefined) return response;
+      if (path.startsWith('actions/workflows/')) {
+        assert.ok(path.endsWith(`/runs?head_sha=${sha}&per_page=1`));
+        return { total_count: 0, workflow_runs: [] };
+      }
+      if (path.startsWith('pulls/')) return prs[path.slice(6)];
+      const branch = path.slice('git/ref/heads/'.length);
+      return { ref: `refs/heads/${branch}`, object: { sha: refs[branch] } };
+    },
+  });
+  return posts;
+}
+
+test('a workflow lookup can invalidate serial PR intent, head or dispatch ref', () => {
+  for (const change of [
+    ({ prs }) => prs[7].labels = liveLabels('queue', 'hold'),
+    ({ prs }) => prs[7].labels = [],
+    ({ prs }) => prs[7].labels = liveLabels('queue', 'autoland'),
+    ({ prs }) => prs[7].head.sha = 'f'.repeat(40),
+    ({ prs }) => prs[7].head.ref = 'fix/renamed',
+    ({ refs, headRefName }) => refs[headRefName] = 'f'.repeat(40),
+    ({ prs }) => delete prs[7],
+  ]) {
+    assert.deepEqual(missingCheckDispatch(false, (state) => {
+      if (state.path.includes('/ci.yml/runs')) change(state);
+    }), []);
+  }
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.includes('/ci.yml/runs')
+    ? { total_count: 1, workflow_runs: [{ id: 19 }] } : undefined),
+  ['presubmit.yml', 'docs-integrity.yml', 'secret-scan.yml'].map((wf) => [wf, 'fix/example', 7]));
+});
+
+test('every missing batch workflow revalidates all members and both refs', () => {
+  for (const change of [
+    ({ prs }) => prs[8].labels = liveLabels('queue', 'do-not-touch'),
+    ({ prs }) => prs[8].labels = [],
+    ({ prs }) => prs[8].head.sha = 'f'.repeat(40),
+    ({ prs }) => prs[8].author_association = 'CONTRIBUTOR',
+    ({ refs }) => refs.main = 'f'.repeat(40),
+    ({ refs, headRefName }) => delete refs[headRefName],
+  ]) {
+    for (const wf of ['ci.yml', 'presubmit.yml']) {
+      assert.deepEqual(missingCheckDispatch(true, (state) => {
+        if (state.path.includes(`/${wf}/runs`)) change(state);
+      }), wf === 'ci.yml' ? [] : [['ci.yml', 'chore/land-queue-batch-1', undefined]]);
+    }
+  }
+  assert.deepEqual(missingCheckDispatch(true),
+    ['ci.yml', 'presubmit.yml', 'docs-integrity.yml', 'secret-scan.yml', 'codeql.yml']
+      .map((wf) => [wf, 'chore/land-queue-batch-1', undefined]));
+});
+
+test('missing-check dispatch stops on an unknown lookup or ref', () => {
+  for (const incomplete of [null, {}, { total_count: 0 }, { total_count: -1, workflow_runs: [] },
+    { total_count: 0, workflow_runs: [], incomplete_results: true }, { total_count: 0, workflow_runs: [{ id: 1 }] }]) {
+    assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.includes('/ci.yml/runs') ? incomplete : undefined), []);
+  }
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => {
+    if (path.startsWith('git/ref/heads/')) throw new Error('ref unavailable');
+  }), []);
+  assert.deepEqual(missingCheckDispatch(false, ({ path }) => path.startsWith('git/ref/heads/')
+    ? { ref: 'refs/heads/fix/another', object: { sha: H } } : undefined), []);
+});
+
+test('a hold takes precedence over update, conflict, retry, batch and serial merge', () => {
+  for (const veto of ['hold', 'HOLD', 'do-not-touch', 'needs-founder', 'status:blocked']) {
+    for (const status of ['CLEAN', 'BEHIND', 'DIRTY', 'UNSTABLE']) {
+      const p = pr({ mergeStateStatus: status, labels: ['queue', veto] });
+      for (const d of [decide(p, req), serialDecision(p, req, true), decide(neutral(p), req)]) {
+        assert.deepEqual(d, { action: 'wait', reason: 'hold' });
+      }
+    }
+    assert.equal(queuedAtHead(livePR({ labels: liveLabels('queue', veto) }), H), false);
+  }
+});
+
+test('the live queue snapshot rejects missing, partial or malformed intent before starting work', () => {
+  const labels = { nodes: liveLabels('queue'), pageInfo: { hasNextPage: false } };
+  const p = { state: 'OPEN', isDraft: false, baseRefName: 'main', isCrossRepository: false, labels };
+  assert.deepEqual(queueSnapshot(p, 'queue'), { labels: ['queue'], queueBlock: null });
+  for (const delta of [{ state: 'CLOSED' }, { isDraft: true }, { baseRefName: 'dev' }, { isCrossRepository: true },
+    { labels: null }, { labels: { ...labels, nodes: [null] } }, { labels: { ...labels, nodes: [] } },
+    { labels: { ...labels, pageInfo: null } }, { labels: { ...labels, pageInfo: { hasNextPage: true } } }]) {
+    const snapshot = queueSnapshot({ ...p, ...delta }, 'queue');
+    assert.equal(decide(pr(snapshot), req).action, 'wait');
+  }
+  assert.equal(queueSnapshot(p, 'autoland').queueBlock, 'intent-changed');
+  assert.equal(queueSnapshot({ ...p, labels: { ...labels, nodes: liveLabels('queue', 'hold') } }, 'queue').queueBlock, 'hold');
+});
+
+test('a head becoming batch-ready on the serial read can join this run without a third scan', () => {
+  const waiting = new Map([[19, H]]);
+  const fresh = pr({ sha: H, behindBy: 1, authorAssociation: 'OWNER', labels: ['queue'] });
+  const ready = (p, strict = false, serial = false) => serialDecision(p, req, !strict && !batchSerial(p, serial));
+  const member = (p, ...args) => lateBatchMember(waiting, 19, p, ready(p, ...args));
+  assert.equal(ready({ ...fresh, mergeStateStatus: 'UNKNOWN' }).action, 'wait');
+  assert.deepEqual(member(fresh), { n: 19, pr: fresh, serial: false });
+  assert.equal(member(fresh, true), null);
+  assert.equal(member(fresh, false, true), null);
+  for (const delta of [{ labels: ['queue', 'hold'] }, { labels: ['queue', 'intentional-revert'] },
+    { authorAssociation: 'NONE' }, { queueBlock: 'intent-changed' }, { sha: 'b'.repeat(40) },
+    { sha: null }, { review: { ok: false } }, { unresolvedThreads: 1 }, { unresolvedThreads: null },
+    { rollup: [] }, { behindBy: 0 }, { mergeStateStatus: 'UNKNOWN' }, { mergeStateStatus: 'DIRTY' }]) {
+    assert.equal(member({ ...fresh, ...delta }), null);
+  }
+  assert.equal(lateBatchMember(waiting, 18, fresh, ready(fresh)), null);
+  waiting.clear(); // first pass had an eligible candidate, including a serial-only one
+  assert.equal(member(fresh), null);
+});
+
+test('serial and batch squash require live intent after threads and final review', () => {
+  for (const ok of [true, false, null, undefined, 'yes']) {
+    const calls = [];
+    const landed = guardedSquash(72, H, () => (calls.push('threads'), 0),
+      () => (calls.push('review'), { ok: true }), () => calls.push('merge'), () => {},
+      (n, sha) => (calls.push([n, sha]), ok));
+    assert.equal(landed, ok === true);
+    assert.deepEqual(calls, ['threads', 'review', [72, H], ...(ok === true ? ['merge'] : [])]);
+  }
+});
+
+test('a dropped queue request, changed head/base, fork, hold or read failure stops the last write', () => {
+  const check = (read) => queueClearance(7, H, 'queue', read, () => assert.fail('manual queue needs no file scan'));
+  assert.equal(check((path) => { assert.equal(path, 'pulls/7'); return livePR(); }), true);
+  for (const o of [{ labels: [] }, { labels: [null, { name: 'queue' }] }, { labels: liveLabels('queue', 'hold') },
+    { head: { sha: H, repo: { id: 44 } } }, { head: { sha: H, repo: null } },
+    { head: { sha: 'b'.repeat(40), repo: { id: 9 } } }, { state: 'closed' }, { draft: true },
+    { base: { ref: 'dev', repo: { id: 9 } } }]) assert.equal(check(() => livePR(o)), false);
+  assert.equal(check(() => { throw new Error('offline'); }), false);
+});
+
+test('broad autoland cannot opt migrations or control-plane changes in, even when already queued', () => {
+  const file = { filename: 'frontend/src/view.js', status: 'modified' };
+  for (const intent of ['autoland', 'queue']) {
+    const labels = intent === 'queue' ? liveLabels('queue', 'autoland') : liveLabels('autoland');
+    const p = livePR({ labels });
+    const eligible = (files, after = p) => {
+      let reads = 0;
+      return queueClearance(7, H, intent, () => ++reads === 1 ? p : after, () => files);
+    };
+    assert.equal(eligible([file]), true);
+    for (const filename of ['backend/database/migrations/change.php', '.github/scripts/review-gate.mjs',
+      '.github/workflows/ship.yml', '.github/labels.yml', 'scripts/governance/autonomy_gate.py', 'AGENTS.md',
+      'scripts/production-deploy/release.sh', 'scripts/ops/recover.py', '.claude/hooks/guard.py',
+      'backend/app/Console/Commands/RepairCourse.php', 'backend/app/Http/Middleware/Campus.php']) {
+      assert.equal(eligible([{ ...file, filename }]), false);
+      assert.equal(eligible([{ ...file, status: 'renamed', previous_filename: filename }]), false);
+    }
+    for (const incomplete of [null, [], [file, { ...file, filename: 'another.js' }], [file, file], [null], [{}], [{ ...file, status: 'renamed' }]]) {
+      assert.equal(eligible(incomplete), false);
+    }
+    for (const after of [{ ...p, changed_files: 2 }, { ...p, labels: [...labels, { name: 'hold' }] },
+      { ...p, head: { sha: 'b'.repeat(40), repo: { id: 9 } } }, { ...p, labels: [] }]) {
+      assert.equal(eligible([file], after), false);
+    }
+  }
+  assert.equal(queueClearance(7, H, 'autoland', () => livePR(), () => [file]), false);
+  assert.equal(queueClearance(7, H, 'autoland', () => livePR({ labels: liveLabels('autoland', 'queue') }), () => [file]), false);
+});
+
+test('malformed label, file count and truncated path metadata never opt a PR in', () => {
+  const labels = liveLabels('autoland');
+  const auto = (p, files) => queueClearance(77, H, 'autoland', () => livePR({ labels, ...p }), () => files);
+  const f = { status: 'added', filename: 'backend/app/Service.php' };
+  for (const changed_files of [undefined, 0, -1, 0.1, '1', 301]) assert.equal(auto({ changed_files }, [f]), false);
+  assert.equal(auto({ changed_files: 2 }, [f, f]), false);
+  for (const path of ['backend\\database\\migrations\\test.php', '.github\\actions\\trust\\action.yml', 'governance/x.yml']) {
+    assert.equal(auto({}, [{ ...f, filename: path }]), false);
+  }
+  for (const bad of [{ status: 'renamed' }, { status: 'copied', previous_filename: '' }, { status: 'unknown' },
+    { filename: {} }, { previous_filename: null }, { filename: '' }]) assert.equal(auto({}, [{ ...f, ...bad }]), false);
+  assert.equal(auto({}, [{ ...f, status: 'renamed', previous_filename: 'backend/app/Old.php' }]), true);
+  for (const bad of [{ labels: undefined }, { labels: [...labels, { name: 5 }] }, { draft: true }, { state: 'closed' },
+    { head: { sha: 'b'.repeat(40), repo: { id: 9 } } }, { base: { ref: 'release', repo: { id: 9 } } }]) {
+    assert.equal(auto(bad, [f]), false);
+  }
+  assert.equal(queueClearance(7, H, 'unexpected', () => livePR({ labels }), () => [f]), false);
+});
+
+test('already enrolled automatic candidates must still qualify before batch CI is scheduled', () => {
+  const labels = { nodes: liveLabels('queue', 'autoland'), pageInfo: { hasNextPage: false } };
+  const p = { number: 7, headRefOid: H, state: 'OPEN', isDraft: false, baseRefName: 'main', isCrossRepository: false, labels };
+  for (const result of [true, false, null]) {
+    const snap = queueSnapshot(p, 'queue', (...args) => {
+      assert.deepEqual(args, [7, H, 'queue']);
+      return result;
+    });
+    assert.equal(decide(pr(snap), req).action, result === true ? 'merge' : 'wait');
+  }
+  for (const [n, head] of [[undefined, H], [7, undefined], [0, H], [7, 'abc']]) {
+    assert.equal(queueClearance(n, head, 'queue', () => assert.fail('invalid intent')), false);
   }
 });

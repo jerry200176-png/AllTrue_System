@@ -3,30 +3,37 @@
 // Read-only: only GET requests to the GitHub REST API. Never prints the token.
 //
 // Usage:
-//   node scripts/ci/pr-digest.mjs [--repo owner/name] [--pr N] [--json] [--max-lines N]
+//   node scripts/ci/pr-digest.mjs [--repo owner/name] [--pr N] [--json] [--max-lines N] [--triage]
+//   --triage groups open PRs once per number by next action. Two reads per PR, no comments, patches or compare.
 //   Token: GH_TOKEN or GITHUB_TOKEN. Repo: --repo or GITHUB_REPOSITORY.
 //
-// Line: #N sha8 [draft] ms:<mergeable_state> req:ok/total [fail:a,b] [pend:c] [miss:d] [adv:x] rv:<review> mk:<markers>
+// Line: #N sha8 [draft] ms:<mergeable_state> req:ok/total [fail:a,b] [pend:c] [miss:d] [adv:x] fh:<review> by:<opener> [reviewer:<vendor>] [mk:<markers>]
 //       thr:<n|?> behind:<n> [wait:<reason>] L:<labels>
 //   - req counts REQUIRED checks only (the ruleset list from land-queue's requiredChecks(); newest run per name wins;
 //     success/neutral/skipped = ok; failure/cancelled/timed_out/... = fail; absent from the head = miss).
-//   - rv: review-gate's verdict for the exact head (scope not evaluated, so R3's extra marker is NOT checked);
-//     review/final-head check state is shown as fh:<state>. mk: owner markers naming the exact head only.
+//   - fh: published GitHub Actions review/final-head state for this head. mk: owner markers naming this head (diagnostic only).
+//   - by: GitHub-recorded opening connector or ?. reviewer: independent vendor for a verified opener awaiting review.
 //   - thr: unresolved review threads. REST cannot read resolution state, so this is `?` (unknown), never a guess.
-//   - wait: only for `autoland` PRs not yet labelled `queue`: wait:checks|review|threads|conflict, or wait:? if unknown.
-// Exit: non-zero only on API/auth/usage errors. An API error is printed as ERROR and never rendered as green.
+//   - wait:hold wins over queue membership. Otherwise unqueued autoland shows checks, review, threads, conflict or ?.
+// Exit: non-zero on API/auth/usage errors other than the optional opener lookup, which displays ? when unavailable.
 //
 // Reused (not re-implemented): requiredChecks / checkStates (.github/scripts/land-queue.mjs),
-// reviewGate / REVIEW_CHECK / reviewMarker / gateMarker (.github/scripts/review-gate.mjs).
+// REVIEW_CHECK / reviewMarker (.github/scripts/review-gate.mjs).
 // Limit: required checks are matched by name only (land-queue additionally pins the reporting app).
 // land-queue / review-gate read REPO once at import time (only their `gh` helpers use it), so set it from --repo first.
 const repoArg = process.argv.indexOf('--repo');
 if (repoArg > 0 && process.argv[repoArg + 1]) process.env.REPO = process.argv[repoArg + 1];
-const { checkStates, unresolvedCount, requiredChecks, decide, neutral } = await import('../../.github/scripts/land-queue.mjs');
-const { REVIEW_CHECK, reviewGate, reviewMarker } = await import('../../.github/scripts/review-gate.mjs');
+const { ACTIONS_APP_ID, checkStates, unresolvedCount, requiredChecks, decide, neutral, queueHold } = await import('../../.github/scripts/land-queue.mjs');
+const { REVIEW_CHECK, reviewMarker } = await import('../../.github/scripts/review-gate.mjs');
 
-const WATCH_LABELS = ['queue', 'autoland', 'do-not-touch', 'needs-founder'];
+const WATCH_LABELS = ['queue', 'autoland', 'do-not-touch', 'needs-founder', 'hold', 'status:blocked'];
 const SHA40 = /^[0-9a-f]{40}$/;
+const REVIEW_ROUTE = new Map([
+  // Route to a connector that can actually attest. A technical review alone cannot unlock a pending head.
+  ['chatgpt-codex-connector', { opener: 'codex', reviewer: 'meta-muse-ai' }],
+  ['meta-muse-ai', { opener: 'meta-muse-ai', reviewer: 'codex' }],
+  ['claude', { opener: 'claude', reviewer: 'codex' }],
+]);
 
 // REST check runs + commit statuses -> the rollup node shape checkStates() reads.
 export function toRollup(checkRuns, statuses) {
@@ -60,10 +67,21 @@ export const clean = (v, max = 60) => {
 };
 export const ADVISORY = 'advisory digest: land-queue and review/final-head decide; thr:? = thread state not readable via REST; required checks matched by name only';
 
+function publishedReview(checkRuns, head) {
+  // The publisher creates a new check run per verdict. The ID orders runs even when timestamps tie.
+  const latest = (checkRuns || [])
+    .filter((run) => run.name === REVIEW_CHECK && run.head_sha === head && run.app?.id === ACTIONS_APP_ID)
+    .sort((a, b) => b.id - a.id)[0];
+  if (!latest) return 'none';
+  if (latest.status !== 'completed') return 'pending';
+  return latest.conclusion === 'success' ? 'pass' : 'fail';
+}
+
 // Why an `autoland` PR is not in the queue yet, from land-queue's own decide() (no second rule set). BEHIND is the
 // queue's job (neutral()). REST cannot read thread resolution: with threads unknown we assume 0, so a PR that is
 // otherwise mergeable is `wait:?` (threads or a gate decide() cannot see), never a guessed green.
 export function autolandWait(labels, p) {
+  if (queueHold(labels)) return 'wait:hold';
   if (!labels.includes('autoland') || labels.includes('queue')) return null;
   const known = Number.isInteger(p.threads);
   const d = decide(neutral({ ...p, unresolvedThreads: known ? p.threads : 0 }), p.required);
@@ -77,7 +95,7 @@ export function autolandWait(labels, p) {
 
 // Pure: API payloads in, one digest row out.
 // in: {pr (pulls/N), checkRuns, statuses, comments (null = unreadable), behindBy (null = unknown), threads (GraphQL-shaped conn or null),
-//      required: [names], owner}
+//      required: [names], owner, authorApp (GitHub's issues/N performed_via_github_app slug)}
 export function summarizePr(i) {
   const head = i.pr.head?.sha || '';
   const rollup = toRollup(i.checkRuns, i.statuses);
@@ -92,25 +110,22 @@ export function summarizePr(i) {
   const others = [...present].filter((n) => !req.includes(n) && n !== REVIEW_CHECK);
   const ast = checkStates(rollup, others);
   const advisoryFail = others.filter((n) => ast[n] === 'fail');
-  const fh = checkStates(rollup, [REVIEW_CHECK]);
-  const finalHead = present.has(REVIEW_CHECK) ? fh[REVIEW_CHECK] : 'none';
-  // ponytail: this digest reads comments without GitHub's edit record, so owner-marker passes show as 'no' here; the
-  // authoritative verdict is the review/final-head check (readReview). Add the edit record if the digest must match.
-  const rg = Array.isArray(i.comments)
-    ? reviewGate(i.comments, head, i.owner, 'lower')
-    : { ok: false, why: 'PR comments unreadable' };
-  const labels = (i.pr.labels || []).map((l) => l.name).filter((n) => WATCH_LABELS.includes(n));
+  const finalHead = publishedReview(i.checkRuns, head);
+  const review = { ok: finalHead === 'pass' };
+  const route = REVIEW_ROUTE.get(i.authorApp);
+  const labels = (i.pr.labels || []).map((l) => String(l.name).toLowerCase()).filter((n) => WATCH_LABELS.includes(n));
   const cl = (a) => a.map((x) => clean(x));
   const allLabels = (i.pr.labels || []).map((l) => l.name);
   const threads = unresolvedCount(i.threads); // null = unknown
   const wait = autolandWait(allLabels, { mergeStateStatus: String(i.pr.mergeable_state || '').toUpperCase(), behindBy: 0,
-    rollup, review: rg, sha: head, threads, required: req, pending: pending.length > 0, missing: missing.length > 0 });
+    rollup, review, sha: head, threads, required: req, pending: pending.length > 0, missing: missing.length > 0 });
   return {
     n: i.pr.number, sha: head.slice(0, 8), draft: !!i.pr.draft, labels,
     mergeable: clean(i.pr.mergeable_state || 'unknown', 20),
     req: { ok: okCount, total: req.length, fail: cl(fail), pending: cl(pending), missing: cl(missing) },
     advisoryFail: cl(advisoryFail), finalHead,
-    review: rg.ok ? rg.via : `no(${clean(rg.why, 60)})`,
+    review: finalHead === 'none' ? '?' : finalHead,
+    opener: route?.opener ?? '?', reviewer: review.ok ? null : route?.reviewer ?? null,
     markers: markersOn(i.comments, head, i.owner),
     threads, wait,
     behind: Number.isInteger(i.behindBy) ? i.behindBy : null,
@@ -128,7 +143,8 @@ export function formatRow(r, verbose = false) {
   if (r.req.pending.length) p.push(`pend:${list(r.req.pending)}`);
   if (r.req.missing.length) p.push(`miss:${list(r.req.missing)}`);
   if (r.advisoryFail.length) p.push(`adv:${list(r.advisoryFail, 3)}`);
-  p.push(`fh:${r.finalHead}`, `rv:${r.review}`);
+  p.push(`fh:${r.finalHead}`, `by:${r.opener}`);
+  if (r.reviewer) p.push(`reviewer:${r.reviewer}`);
   if (r.markers.length) p.push(`mk:${r.markers.join(',')}`);
   p.push(`thr:${r.threads ?? '?'}`, `behind:${r.behind ?? '?'}`);
   if (r.wait) p.push(r.wait);
@@ -149,6 +165,7 @@ export function parseArgs(argv) {
     const a = argv[k];
     const val = () => { const v = argv[++k]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
     if (a === '--json') o.json = true;
+    else if (a === '--triage') o.triage = true;
     else if (a === '--pr') { o.pr = Number(val()); if (!Number.isInteger(o.pr) || o.pr < 1) throw new Error('--pr needs a PR number'); }
     else if (a === '--repo') o.repo = val();
     else if (a === '--max-lines') { o.maxLines = Number(val()); if (!Number.isInteger(o.maxLines) || o.maxLines < 1) throw new Error('--max-lines needs a positive integer'); }
@@ -188,18 +205,56 @@ export function makeClient(repo, token, fetchImpl = globalThis.fetch, maxPages =
   };
 }
 
+// A single owner/action for each PR. This is a snapshot for dispatch, never merge evidence.
+export function nextAction(r) {
+  if (r.error) return 'unreadable';
+  if (r.draft || r.wait === 'wait:hold') return 'hold';
+  if (r.req.fail.length || r.mergeable === 'dirty' || r.threads > 0) return 'fix';
+  if (r.req.pending.length || r.req.missing.length) return 'checks';
+  if (r.finalHead !== 'pass') return 'review/' + (r.reviewer || 'unassigned');
+  return r.labels.includes('queue') ? 'in-queue' : 'verify';
+}
+
+async function triageOne(api, pr, ctx) {
+  const full = pr.head ? pr : await api.one('pulls/' + pr.number);
+  if (!SHA40.test(full.head?.sha || '') || full.number !== pr.number) throw new Error('missing head');
+  const head = full.head.sha;
+  const [runs, issue] = await Promise.all([
+    api.all('commits/' + head + '/check-runs?per_page=100', 'check_runs'),
+    api.one('issues/' + pr.number),
+  ]);
+  if (issue?.number !== pr.number || issue.state !== 'open' || !Array.isArray(issue.labels)) throw new Error('PR changed or unreadable');
+  // Ignore foreign/mismatched runs. No inferred success from text, names of statuses or comments.
+  const checks = runs.filter((r) => r.head_sha === head && r.app?.id === ACTIONS_APP_ID);
+  return summarizePr({ pr: { ...full, labels: issue.labels }, checkRuns: checks,
+    required: ctx.required, owner: ctx.owner, authorApp: issue.performed_via_github_app?.slug });
+}
+
+export function triageGroups(rows) {
+  const grouped = new Map();
+  for (const r of rows) {
+    const action = nextAction(r);
+    if (!grouped.has(action)) grouped.set(action, []);
+    grouped.get(action).push(r.n);
+  }
+  return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([action, ids]) => action + ' (' + ids.length + ') ' + ids.sort((a, b) => a - b).join(','));
+}
+
 async function digestOne(api, pr, ctx) {
   const n = pr.number;
   const full = await api.one(`pulls/${n}`);
   const head = full.head.sha;
-  const [checkRuns, statuses, comments, cmp] = await Promise.all([
+  const [checkRuns, statuses, comments, cmp, issue] = await Promise.all([
     api.all(`commits/${head}/check-runs?per_page=100`, 'check_runs'),
     api.all(`commits/${head}/status?per_page=100`, 'statuses'),
     api.all(`issues/${n}/comments?per_page=100`),
     api.one(`compare/${encodeURIComponent(full.base?.ref || 'main')}...${head}?per_page=1`),
+    api.one(`issues/${n}`).catch(() => null),
   ]);
   return summarizePr({ pr: full, checkRuns, statuses, comments,
-    behindBy: cmp?.behind_by, threads: null, required: ctx.required, owner: ctx.owner });
+    behindBy: cmp?.behind_by, threads: null, required: ctx.required, owner: ctx.owner,
+    authorApp: issue?.performed_via_github_app?.slug });
 }
 
 // deps: {api, requiredChecks} injectable for tests. Returns {code, stdout, stderr}; never throws.
@@ -219,11 +274,18 @@ export async function run(argv, env = process.env, deps = {}) {
     const ctx = { required, owner: repo.split('/')[0] };
     const prs = o.pr ? [{ number: o.pr }] : await api.all('pulls?state=open&base=main&per_page=100');
     const rows = [];
+    const digest = o.triage ? triageOne : digestOne;
+    const seen = new Set();
     let failed = false;
     for (const pr of prs) {
-      try { rows.push(await digestOne(api, pr, ctx)); } catch (e) { failed = true; rows.push({ n: pr.number, error: String(e.message).split('\n')[0] }); }
+      if (seen.has(pr.number)) continue;
+      seen.add(pr.number);
+      try { rows.push(await digest(api, pr, ctx)); } catch (e) { failed = true; rows.push({ n: pr.number, error: String(e.message).split('\n')[0] }); }
     }
-    if (o.json) out.push(JSON.stringify({ advisory: ADVISORY, rows }));
+    if (o.triage && o.json) out.push(JSON.stringify({ advisory: ADVISORY,
+      rows: rows.map((r) => ({ n: r.n, sha: r.sha, by: r.opener, action: nextAction(r) })) }));
+    else if (o.triage) out.push(...triageGroups(rows), ADVISORY);
+    else if (o.json) out.push(JSON.stringify({ advisory: ADVISORY, rows }));
     else {
       const shown = rows.slice(0, o.maxLines);
       for (const r of shown) out.push(formatRow(r, o.pr !== null));
