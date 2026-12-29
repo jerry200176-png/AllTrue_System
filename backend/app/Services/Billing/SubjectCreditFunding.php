@@ -2,7 +2,7 @@
 
 namespace App\Services\Billing;
 
-use App\Models\{Invoice, InvoiceItem, Payment, Student, StudentClass, SubjectCreditTransfer};
+use App\Models\{Invoice, InvoiceItem, Payment, PaymentReport, Student, StudentClass, SubjectCreditTransfer};
 use Brick\Math\BigRational;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\{DB, Schema};
@@ -222,16 +222,31 @@ final class SubjectCreditFunding
                 return null;
             }
         }
-        // Pass 1: report-bound voids MUST match an unused positive receipt of the exact same payment_report_id
-        // and amount; never fall back to another report's same-amount receipt.
+        $reportIds = $voids->pluck('payment_report_id')->map(fn ($id) => (int) ($id ?? 0))->filter(fn ($id) => $id > 0)->unique()->sort()->values()->all();
+        $reportPaymentIds = $reportIds === []
+            ? []
+            : PaymentReport::query()->whereIn('id', $reportIds)->orderBy('id')->lockForUpdate()->pluck('payment_id', 'id')
+                ->map(fn ($pid) => (int) ($pid ?? 0))->all();
+
+        // Pass 1: report-bound voids MUST match an unused positive receipt linked to the exact same report
+        // (either Payment.payment_report_id == reportId, or legacy-backfilled PaymentReport.payment_id == Payment.id
+        // when Payment.payment_report_id is null) and exact same amount; never fall back to another report's receipt.
         foreach ($voids as $v) {
             $reportId = (int) ($v->payment_report_id ?? 0);
             if ($reportId <= 0) {
                 continue;
             }
             $abs = abs((int) $v->Amount);
-            $match = $receipts->first(fn (Payment $r) => !isset($usedReceiptIds[(int) $r->id])
-                && (int) ($r->payment_report_id ?? 0) === $reportId && (int) $r->Amount === $abs);
+            $linkedPaymentId = $reportPaymentIds[$reportId] ?? 0;
+            $match = $receipts->first(function (Payment $r) use ($usedReceiptIds, $reportId, $linkedPaymentId, $abs): bool {
+                if (isset($usedReceiptIds[(int) $r->id]) || (int) $r->Amount !== $abs) {
+                    return false;
+                }
+                $rReportId = (int) ($r->payment_report_id ?? 0);
+
+                return $rReportId === $reportId
+                    || ($rReportId === 0 && $linkedPaymentId > 0 && (int) $r->id === $linkedPaymentId);
+            });
             if (!$match) {
                 return null;
             }

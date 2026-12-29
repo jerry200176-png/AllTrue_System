@@ -328,6 +328,34 @@ final class SubjectCreditCleanPaidTest extends TestCase
         $this->assertSame($before2, $this->businessSnapshot());
     }
 
+
+    public function test_legacy_backfilled_receipt_linked_via_report_payment_id_pairs_with_void_and_allows_transfer(): void
+    {
+        [$token, $source, $target, $invoice] = $this->fixture();
+        // Legacy backfill creates Payment with payment_report_id = null, linked from PaymentReport.payment_id.
+        $legacyReceipt = Payment::create([
+            'InvoiceID' => $invoice->id, 'Amount' => 10000, 'PaidAt' => '2026-08-28',
+            'Method' => 'cash', 'payment_report_id' => null,
+        ]);
+        $report = PaymentReport::create([
+            'StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'InvoiceID' => $invoice->id,
+            'payment_id' => $legacyReceipt->id, 'reported_by_name' => 'legacy payer',
+            'payment_date' => '2026-08-28', 'payment_method' => 'cash', 'reported_amount' => 10000,
+            'status' => 'voided', 'report_token_hash' => hash('sha256', 'legacy-link'), 'token_expires_at' => now()->addDay(),
+        ]);
+        Payment::create([
+            'InvoiceID' => $invoice->id, 'Amount' => -10000, 'PaidAt' => '2026-08-29',
+            'Method' => 'void', 'payment_report_id' => $report->id,
+        ]);
+
+        $preview = $this->postPreview($token, $source, $target, 2)->assertOk()->assertJsonPath('plan.amount', 3000);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", [
+            'target_course_id' => $target->ID, 'sessions' => 2,
+            'state_hash' => $preview->json('state_hash'), 'reason' => 'legacy backfilled void pair',
+            'idempotency_key' => 'legacy-link-void-001',
+        ])->assertCreated();
+    }
+
     private function postPreview(string $token, StudentClass $source, StudentClass $target, int $sessions = 2)
     {
         return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview", [
