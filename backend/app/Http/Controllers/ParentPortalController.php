@@ -1782,7 +1782,7 @@ class ParentPortalController extends Controller
                 && !(($resolved['source'] ?? null) === 'invoice' && in_array($state, ['unpaid', 'partial'], true))) {
                 abort(response()->json([
                     'code' => 'slip_not_confirmed',
-                    'message' => '這位學生的共用課程還有金額待確認。請到帳務中心核對各科帳單，從正式帳單傳送。',
+                    'message' => '這位學生有共用課還不能產生繳費單。請到帳務中心核對各科帳單，從正式帳單傳送。',
                 ], 422));
             }
             if (!in_array($state, ['unpaid', 'partial', 'unbilled'], true)) {

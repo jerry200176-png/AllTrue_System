@@ -39,7 +39,7 @@
       <Alert v-if="doc && (sharedEstimate || notBound)" tone="warning" class="tw:mx-4 tw:mb-3 tw:w-auto tw:sm:mx-6"
         :data-testid="sharedEstimate ? 'slip-estimate' : 'slip-not-bound'">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <p v-if="sharedEstimate" class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">共用課金額待確認。請到帳務中心核對並傳送正式帳單。</p>
+          <p v-if="sharedEstimate" class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">這筆共用課還沒開帳單。請到帳務中心核對並傳送正式帳單。</p>
           <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">尚未查到已驗證的家長。若還沒綁定本校 LINE，請先綁定。</p>
           <Button v-if="sharedEstimate && reviewBilling" type="button" :class="control.row" data-testid="slip-review-billing" @click="reviewBilling()">帳務中心</Button>
           <Button type="button" variant="outline" :class="control.row" data-testid="slip-refresh"

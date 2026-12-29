@@ -93,6 +93,7 @@ describe('#6814 payment notice eligibility', () => {
   it('shows the next step before sending a shared estimate, and rechecks a newly issued bill without posting it', async () => {
     const w = await open(shared);
     expect(w.text()).toContain('帳務中心');
+    expect(w.text()).toContain('這筆共用課還沒開帳單');
     await click(w);
     expect(askConfirm).not.toHaveBeenCalled();
     global.fetch.mockResolvedValueOnce(ok({ ...shared, payable_invoice_id: 12, payable_status: 'invoiced', payable_amount: 3000 }));
