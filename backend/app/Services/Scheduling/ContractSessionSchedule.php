@@ -163,6 +163,7 @@ class ContractSessionSchedule
     public static function movedAwayDatesByClass(iterable $classes, array $scheduledByClass): array
     {
         $slotsById = []; // course id => contract weekday => fixed times
+        $individualCount = [];
         foreach ($classes as $class) {
             $slots = [];
             foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
@@ -172,6 +173,7 @@ class ContractSessionSchedule
                     $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
                 }
             }
+            $individualCount[(int) $class->ID] = $class->ScheduleMode === 'count' && (int) $class->PackageID === 0;
             $slotsById[(int) $class->ID] = $slots;
         }
         if ($slotsById === []) {
@@ -182,20 +184,24 @@ class ContractSessionSchedule
             ->whereNotNull('OriginalSessionDate')
             ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
             ->toBase()
-            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
+            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status', 'IsContractException']);
 
         $movedTimes = [];
+        $singleException = [];
         $newDays = [];
         foreach ($rows as $row) {
             if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
                 continue;
             }
             $classId = (int) $row->StudentClassID;
+            $original = substr((string) $row->OriginalSessionDate, 0, 10);
+            // An earlier exception may only have a date. Two moves from it are never unambiguous.
+            $singleException[$classId][$original] = !isset($singleException[$classId][$original])
+                && $individualCount[$classId] && $row->IsContractException && $row->OriginalStartTimeHM === null;
             $newDay = substr((string) $row->SessionDate, 0, 10);
             if (isset($slotsById[$classId][Carbon::parse($newDay)->dayOfWeekIso])) {
                 continue;
             }
-            $original = substr((string) $row->OriginalSessionDate, 0, 10);
             $movedTimes[$classId][$original][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
             // Two lessons can share one original day, which stands for one of them. Pair it with a new day no
             // schedules row plans, so the walk still counts the other one.
@@ -209,6 +215,10 @@ class ContractSessionSchedule
             foreach ($dates as $date => $times) {
                 $slots = $slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [];
                 if ($slots !== [] && array_diff_key($slots, $times) === [] && !isset($scheduledByClass[$classId][$date])) {
+                    $out[$classId][$date] = $newDays[$classId][$date];
+                } elseif (count($slots) === 1 && $singleException[$classId][$date] && !isset($scheduledByClass[$classId][$date])) {
+                    // A single exception with only a date accounts for this day's only slot.
+                    // This is a display rule. Never persist an inferred minute or use it to move a lesson.
                     $out[$classId][$date] = $newDays[$classId][$date];
                 }
             }

@@ -53,7 +53,7 @@ class MovedLessonOriginProjectionTest extends TestCase
         ]);
     }
 
-    private function lesson(StudentClass $course, string $date, ?string $original, string $status = 'attended', string $originalTime = '10:00'): ClassSession
+    private function lesson(StudentClass $course, string $date, ?string $original, string $status = 'attended', ?string $originalTime = '10:00'): ClassSession
     {
         return ClassSession::create([
             'StudentClassID' => $course->ID, 'SubjectID' => 1, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00',
@@ -139,6 +139,50 @@ class MovedLessonOriginProjectionTest extends TestCase
         $early = $this->course('count');
         $this->lesson($early, '2026-04-07', '2026-04-20');
         $this->assertSame(['2026-04-27'], $this->posted($early, 'projected', '2026-04-14'));
+    }
+
+    public function test_one_exception_with_only_its_original_date_still_counts_once(): void
+    {
+        $course = $this->course('count');
+        $this->lesson($course, '2026-04-06', '2026-04-06');
+        $moved = $this->lesson($course, '2026-04-15', '2026-04-13', 'attended', null);
+        $moved->update(['IsContractException' => true]);
+        $this->assertSame(['2026-04-13' => '2026-04-15'], ContractSessionSchedule::movedAwayDatesByClass([$course], [])[$course->ID] ?? []);
+        foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $dates) {
+            $this->assertSame(['2026-04-20', '2026-04-27'], $dates);
+        }
+        $this->assertNull($moved->fresh()->OriginalStartTimeHM);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['two slots'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['two origins'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['not exception'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['different time'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['schedule'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['changed weekday'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['monthly'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['package'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['cancelled'])]
+    public function test_uncertain_original_minute_cannot_remove_a_replacement(string $case): void
+    {
+        $course = $this->course($case === 'monthly' ? 'date' : 'count', match ($case) {
+            'two slots' => ['week1' => 1, 'time1' => '14:00:00'],
+            'package' => ['PackageID' => 6582],
+            default => [],
+        });
+        $day = '2026-04-13';
+        $target = $case === 'changed weekday' ? '2026-04-20' : '2026-04-15';
+        $originalTime = $case === 'different time' ? '14:00' : null;
+        $this->lesson($course, $target, $day, $case === 'cancelled' ? 'cancelled' : 'scheduled', $originalTime)
+            ->update(['IsContractException' => $case !== 'not exception']);
+        if ($case === 'two origins') {
+            $this->lesson($course, '2026-04-17', $day, 'attended', null)->update(['IsContractException' => true]);
+        }
+        if ($case === 'schedule') {
+            $this->scheduleRow($course, $day, 'scheduled');
+        }
+        $this->assertContains($day, $this->listed($course));
+        $this->assertContains($day, $this->posted($course));
     }
 
     public function test_cancelled_or_same_day_changes_keep_the_date(): void
