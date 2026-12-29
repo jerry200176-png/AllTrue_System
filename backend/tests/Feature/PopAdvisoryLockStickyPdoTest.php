@@ -40,6 +40,8 @@ final class PopAdvisoryLockStickyPdoTest extends TestCase
     private InappStandingPolicy $policy;
     private int $admin;
     private int $reporter;
+    /** @var list<string> */
+    private array $createdRequestIds = [];
 
     protected function setUp(): void
     {
@@ -91,6 +93,12 @@ final class PopAdvisoryLockStickyPdoTest extends TestCase
         while (DB::transactionLevel() > 0) {
             DB::rollBack();
         }
+        if ($this->createdRequestIds !== []) {
+            DB::table('pop_execution_records')->whereIn('operation_id', $this->createdRequestIds)->delete();
+            DB::table('pop_approval_events')->whereIn('operation_id', $this->createdRequestIds)->delete();
+            DB::table('pop_operation_requests')->whereIn('id', $this->createdRequestIds)->delete();
+            $this->createdRequestIds = [];
+        }
         DB::disconnect(self::PEER);
         Carbon::setTestNow();
         File::deleteDirectory($this->dir);
@@ -132,6 +140,7 @@ final class PopAdvisoryLockStickyPdoTest extends TestCase
             'super_admin'
         );
         $requestId = (string) $draft['id'];
+        $this->createdRequestIds[] = $requestId;
         $this->service->runDryRun($requestId, 'api-client:7', null, 'super_admin');
 
         // 1. Fresh request connection ($recordsModified = false): approvePending writes approval + audit rows.
