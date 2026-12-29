@@ -14,5 +14,7 @@ updates:
         text: 主任首頁傳整份通知前，可核對合計金額與家長人數。收件人改變時會先停止傳送。
       - category: fixed
         text: 共用課還沒開帳單時，請到帳務中心核對各科帳單，再從正式帳單傳送。
+      - category: fixed
+        text: 啟用 Telegram 通知後，確認畫面會列出各管道的人數。已驗證的家長優先收 Telegram，其他家長沿用已綁定的 LINE。
     source_refs:
       - "changelog:2026-12-29:payment-slip-delivery"

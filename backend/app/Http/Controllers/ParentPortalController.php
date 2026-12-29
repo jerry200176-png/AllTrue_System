@@ -1658,13 +1658,16 @@ class ParentPortalController extends Controller
         if ($request->boolean('for_delivery')) {
             $campusId = (int) $student->CampusID;
             $parents = app(ParentLinePush::class);
-            $bindings = $parents->bindings($studentId, $campusId);
+            $route = $parents->billingRoute($studentId, $campusId);
+            $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
             $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-            if ($block = $parents->paymentDeliveryBlock($bindings, $token)) {
+            $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
+            if ($block !== null) {
                 return response()->json($block, 422);
             }
-            $delivery = ['parent_line_bound' => $bindings->count(),
-                'delivery_snapshot' => $parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message'])];
+            $delivery = ['parent_line_bound' => $route->channels['line'] ?? $bindings->count(),
+                'recipient_count' => $route->total ?? $bindings->count(), 'delivery_channels' => $route?->channels,
+                'delivery_snapshot' => $parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message'], $route?->digest)];
         }
 
         return response()->json($delivery + [
@@ -1677,7 +1680,7 @@ class ParentPortalController extends Controller
 
     /**
      * Director taps "傳給家長": push the same server-built bill wording to the student's verified
-     * same-campus LINE bindings. The text is never taken from the client. A repeat of the same
+     * same-campus recipients. The text is never taken from the client. A repeat of the same
      * wording within 10 minutes is refused so a double tap cannot message parents twice.
      */
     public function sendPaymentMessage(Request $request, int $studentId)
@@ -1700,15 +1703,16 @@ class ParentPortalController extends Controller
         }
 
         $parents = app(ParentLinePush::class);
-        $bindings = $parents->bindings((int) $student->getKey(), $campusId);
+        $route = $parents->billingRoute($studentId, $campusId);
+        $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
         $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        $block = $parents->paymentDeliveryBlock($bindings, $token);
+        $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
         if ($block !== null) {
             return response()->json($block, 422);
         }
 
-        if ($request->has('snapshot') && (!is_string($request->input('snapshot'))
-            || !hash_equals($parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message']), $request->input('snapshot')))) {
+        if (($route || $request->has('snapshot')) && (!is_string($request->input('snapshot'))
+            || !hash_equals($parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message'], $route?->digest), $request->input('snapshot')))) {
             return response()->json(['code' => 'notice_changed', 'message' => '繳費通知或收件人已變動，沒有傳送。請重新核對。'], 409);
         }
         $key = 'payment_msg_sent:' . $student->getKey() . ':' . md5($built['message']);
@@ -1716,22 +1720,28 @@ class ParentPortalController extends Controller
             return response()->json(['message' => '剛剛已傳送過相同的繳費通知'], 409);
         }
 
-        $sent = $parents->deliver(
-            $bindings,
-            (int) $student->getKey(),
-            $campusId,
-            'payment_notice_manual',
-            function ($binding) use ($token, $built) {
-                try {
-                    return app(LinePush::class)->send($token, (string) $binding->line_user_id, [['type' => 'text', 'text' => $built['message']]])->successful();
-                } catch (\Throwable $e) {
-                    Log::error('payment_notice_manual_line_push: ' . $e->getMessage());
+        $uncertain = false;
+        if ($route) {
+            ['sent' => $sent, 'uncertain' => $uncertain] = $route->deliver('payment_notice_manual',
+                [['type' => 'text', 'text' => $built['message']]]);
+        } else {
+            $sent = $parents->deliver(
+                $bindings,
+                (int) $student->getKey(),
+                $campusId,
+                'payment_notice_manual',
+                function ($binding) use ($token, $built) {
+                    try {
+                        return app(LinePush::class)->send($token, (string) $binding->line_user_id, [['type' => 'text', 'text' => $built['message']]])->successful();
+                    } catch (\Throwable $e) {
+                        Log::error('payment_notice_manual_line_push', ['error' => class_basename($e)]);
 
-                    return false;
+                        return false;
+                    }
                 }
-            }
-        );
+            );
 
+        }
         SecurityAuditEvent::append('payment_notice.manual_send', $sent > 0 ? 'success' : 'failure', [
             'campus_id' => $campusId,
             'subject_type' => 'student',
@@ -1742,13 +1752,16 @@ class ParentPortalController extends Controller
             'row_count' => $sent,
         ]);
 
+        if ($uncertain) {
+            return response()->json(['code' => 'delivery_unknown', 'message' => '部分傳送結果未確認。請先核對，勿重複傳送。'], 502);
+        }
         if ($sent === 0) {
             Cache::forget($key);
 
             return response()->json(['message' => '傳送失敗，請稍後再試或改用複製通知'], 502);
         }
 
-        return response()->json(['sent' => $sent, 'bound' => $bindings->count()]);
+        return response()->json(['sent' => $sent, 'bound' => $route->total ?? $bindings->count()]);
     }
 
     /** @return array{message: string, total_amount: int|float, items: list<array<string,mixed>>}|null null = nothing owed */

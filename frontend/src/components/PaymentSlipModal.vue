@@ -40,7 +40,7 @@
         :data-testid="sharedEstimate ? 'slip-estimate' : 'slip-not-bound'">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <p v-if="sharedEstimate" class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">這筆共用課還沒開帳單。請到帳務中心核對並傳送正式帳單。</p>
-          <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">尚未查到已驗證的家長。若還沒綁定本校 LINE，請先綁定。</p>
+          <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">尚未查到已驗證的家長。請核對本校的家長綁定與通知設定。</p>
           <Button v-if="sharedEstimate && reviewBilling" type="button" :class="control.row" data-testid="slip-review-billing" @click="reviewBilling()">帳務中心</Button>
           <Button type="button" variant="outline" :class="control.row" data-testid="slip-refresh"
             :disabled="sending || exporting || copying" @click="refreshEligibility">重新查詢</Button>
@@ -90,7 +90,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
-import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
+import { loadSlipData, sendSlipToParents, recipientCount, deliveryChannels } from '../lib/slipData.js';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { captureRequestScope } from '../lib/requestScope.js';
 
@@ -156,7 +156,7 @@ async function renderLineImage() {
     const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
     if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
   }
-  throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
+  throw new Error('繳費單圖片太大，無法直接傳送。請改用下載圖片。');
 }
 
 async function warmUp() {
@@ -247,9 +247,9 @@ async function downloadPng() {
 
 const SLIP_MONEY_FIELDS = ['status', 'total_amount', 'paid_amount', 'remaining'];
 function showRecipientCount(slip) {
-  notBound.value = slip.parent_line_bound === 0;
-  recipientNote.value = slip.parent_line_bound > 0
-    ? `本校已驗證家長有 ${slip.parent_line_bound} 位。請核對繳費單，尚未傳送。`
+  notBound.value = recipientCount(slip) === 0;
+  recipientNote.value = recipientCount(slip) > 0
+    ? `本校已驗證家長有 ${recipientCount(slip)} 位。請核對繳費單，尚未傳送。`
     : '';
 }
 
@@ -276,7 +276,7 @@ function checkPreview(slip, fresh, recipientsChanged = false) {
     return false;
   }
   if (recipientsChanged || fresh?.recipient_snapshot !== slip.recipient_snapshot
-    || fresh?.parent_line_bound !== slip.parent_line_bound || fresh?.parent_line_bound === 0) {
+    || recipientCount(fresh) !== recipientCount(slip) || recipientCount(fresh) === 0) {
     showChanged(fresh, '');
     showRecipientCount(fresh);
     return false;
@@ -294,11 +294,11 @@ async function sendToParents() {
   }
   // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
   if (sharedEstimate.value) return;
-  notBound.value = slip.parent_line_bound === 0;
+  notBound.value = recipientCount(slip) === 0;
   if (notBound.value) return;
-  const recipients = slip.parent_line_bound > 0 ? `${slip.parent_line_bound} 位已驗證的家長` : '已綁定的家長';
+  const recipients = recipientCount(slip) > 0 ? `${recipientCount(slip)} 位已驗證的家長` : '已綁定的家長';
   const { ask } = confirmForSlip();
-  if (!await ask({ title: '傳給家長？', message: `會用本校 LINE 把這張繳費單的圖片和金額傳給${recipients}，傳出後收不回。`, confirmLabel: '傳送' })) return;
+  if (!await ask({ title: '傳給家長？', message: `會把這張繳費單傳給${recipients}（${deliveryChannels(slip)}）。傳出後收不回。`, confirmLabel: '傳送' })) return;
   if (raw.value !== slip || sending.value || exporting.value || !currentScope()) return;
   sending.value = true;
   actionError.value = '';
@@ -321,8 +321,13 @@ async function sendToParents() {
     if (raw.value !== slip || !currentScope()) return;
     const body = await sendSlipToParents(slip, image);
     if (raw.value !== slip || !currentScope()) return;
+    if ((recipientCount(slip) != null && body.total !== recipientCount(slip)) || !Number.isInteger(body.sent)
+      || !Number.isInteger(body.total) || body.sent < 0 || body.sent > body.total) {
+      actionError.value = '無法確認傳送結果，請先核對，避免重複傳送。';
+      return;
+    }
     sentNotice.value = body.sent < body.total
-      ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
+      ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位未確認，請先核對。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
     if (raw.value !== slip || !currentScope()) return;

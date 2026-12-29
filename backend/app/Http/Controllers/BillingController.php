@@ -814,7 +814,7 @@ class BillingController extends Controller
      */
     public static function slipSnapshot(array $payload): string
     {
-        unset($payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot']);
+        unset($payload['delivery_channels'], $payload['recipient_count'], $payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot']);
 
         return md5(json_encode(json_decode(json_encode($payload), true))); // as the client receives it: models and dates flattened
     }
@@ -909,9 +909,11 @@ class BillingController extends Controller
     public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId, array $replayKeys)
     {
         $parents = app(\App\Services\Line\ParentLinePush::class);
-        $bindings = $parents->bindings($studentId, $campusId);
+        $route = $parents->billingRoute($studentId, $campusId);
+        $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
+        $total = $route->total ?? $bindings->count();
         $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        $block = $parents->paymentDeliveryBlock($bindings, $token);
+        $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
         if ($block !== null) {
             return response()->json($block, 422);
         }
@@ -921,8 +923,9 @@ class BillingController extends Controller
             'expected_parent_count' => 'sometimes|integer|min:1',
             'recipient_snapshot' => 'sometimes|string|size:64',
         ]);
-        if ((isset($expected['expected_parent_count']) && (int) $expected['expected_parent_count'] !== $bindings->count())
-            || (isset($expected['recipient_snapshot']) && !hash_equals($parents->recipientSnapshot($bindings), $expected['recipient_snapshot']))) {
+        if (($route && !isset($expected['expected_parent_count'], $expected['recipient_snapshot']))
+            || (isset($expected['expected_parent_count']) && (int) $expected['expected_parent_count'] !== $total)
+            || (isset($expected['recipient_snapshot']) && !hash_equals($route->digest ?? $parents->recipientSnapshot($bindings), $expected['recipient_snapshot']))) {
             return response()->json(['code' => 'slip_recipients_changed', 'message' => '收件人有變動，請重新查詢後再確認。'], 409);
         }
 
@@ -940,7 +943,7 @@ class BillingController extends Controller
         $release = fn () => array_map(fn ($k) => \Illuminate\Support\Facades\Cache::forget($k), $taken);
 
         $messages = [['type' => 'text', 'text' => $text]];
-        if ($request->hasFile('image')) {
+        if ($request->hasFile('image') && (!$route || $route->channels['line'])) {
             // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it).
             // Pruned here too: a campus with no card reader never uploads a swipe photo.
             $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
@@ -961,29 +964,38 @@ class BillingController extends Controller
             array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
         }
 
-        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
-            try {
-                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
-            } catch (\Throwable $e) {
-                Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
-                return false;
-            }
-        });
+        $uncertain = false;
+        if ($route) {
+            ['sent' => $sent, 'uncertain' => $uncertain] = $route->deliver('tuition_bill_manual', $messages, $request->file('image'));
+        } else {
+            $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
+                try {
+                    return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
+                } catch (\Throwable $e) {
+                    Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
+                    return false;
+                }
+            });
+        }
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $total, 'sent' => $sent]);
         // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
         \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
             'campus_id' => $campusId, 'subject_type' => $subjectType, 'subject_id' => $subjectId,
             'actor_type' => 'user', 'actor_id' => $actorId,
         ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
 
+        if ($uncertain) {
+            return response()->json(['code' => 'delivery_unknown', 'message' => '部分傳送結果未確認。請先核對，勿重複傳送。',
+                'sent' => $sent, 'total' => $total], 502);
+        }
         if ($sent === 0) {
             $release();
 
-            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
+            return response()->json(['message' => '傳送失敗。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $total], 502);
         }
 
-        return response()->json(['sent' => $sent, 'total' => $bindings->count()]);
+        return response()->json(['sent' => $sent, 'total' => $total]);
     }
 
     /**

@@ -2,6 +2,13 @@
 import { trackedFetch } from './loadingBar';
 import { AMOUNT_PENDING_REASON } from './billingDocState.js';
 
+export const recipientCount = (preview) => preview?.recipient_count ?? preview?.parent_line_bound;
+export function deliveryChannels(preview) {
+  const channels = preview?.delivery_channels;
+  if (!channels?.telegram) return '本校 LINE';
+  return [`Telegram ${channels.telegram} 位`, channels.line ? `LINE ${channels.line} 位` : ''].filter(Boolean).join('、');
+}
+
 function getToken() {
   const session = JSON.parse(localStorage.getItem('alltrue_session') || 'null');
   return session?.access_token;
@@ -33,7 +40,8 @@ export async function loadSlipData({ invoiceId = null, studentClassId = null } =
 export async function sendSlipToParents(slip, image) {
   const form = new FormData();
   form.append('image', image, 'slip.jpg');
-  if (Number.isInteger(slip.parent_line_bound) && slip.parent_line_bound > 0) form.append('expected_parent_count', String(slip.parent_line_bound));
+  const count = recipientCount(slip);
+  if (Number.isInteger(count) && count > 0) form.append('expected_parent_count', String(count));
   if (slip.recipient_snapshot) form.append('recipient_snapshot', slip.recipient_snapshot);
   if (slip.send_snapshot) form.append('snapshot', slip.send_snapshot); // the server refuses a slip that changed since it was drawn
   const path = slip.invoice_id ? `invoices/${slip.invoice_id}` : `alerts/tuition-slip/${slip.student_class_id}`;

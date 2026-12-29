@@ -41,6 +41,20 @@ describe('#6814 payment notice eligibility', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('counts Telegram parents even without a LINE recipient and confirms the channel before posting', async () => {
+    const receipt = { ...bill, recipient_snapshot: 'telegram', recipient_count: 1, parent_line_bound: 0,
+      delivery_channels: { telegram: 1, line: 0 } };
+    const view = await open(receipt);
+    global.fetch.mockResolvedValueOnce(ok(receipt)).mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    await click(view);
+    expect(askConfirm.mock.calls[0][0].message).toContain('Telegram 1 位');
+    expect(askConfirm.mock.calls[0][0].message).not.toContain('LINE');
+    expect(posts()[0][1].body.get('expected_parent_count')).toBe('1');
+    expect(posts()[0][1].body.get('recipient_snapshot')).toBe('telegram');
+    expect(view.text()).toContain('已傳給 1 位');
+    view.unmount();
+  });
+
   it.each([true, false])('invalidates the cached dialog and reloads only an open slip on return (owner closes: %s)', async (closes) => {
     let finish;
     global.fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

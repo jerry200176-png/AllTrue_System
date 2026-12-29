@@ -247,6 +247,42 @@ class PaymentMessageTemplateTest extends TestCase
         Http::assertSent(fn ($request) => $request['to'] === 'Unew');
     }
 
+    public function test_notice_switching_from_line_requires_confirmation_even_for_the_same_number_of_parents(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake();
+        $campus = Campus::factory()->create(['messaging_channel_token' => 'stub']);
+        $this->withToken($this->createDirectorToken([$campus->id], 'switch@example.invalid'));
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Ubefore');
+        $url = "/api/v1/parent/payment-message/{$student->id}";
+        $read = $url . '?for_delivery=1';
+        $old = $this->getJson($read)->assertOk()->json('delivery_snapshot');
+        $route = new class {
+            public array $channels = ['telegram' => 1, 'line' => 0];
+            public int $total = 1;
+            public ?array $block = null;
+            public string $digest = 'telegram';
+            public array $kinds = [];
+
+            public function deliver(string $kind, array $messages): array
+            {
+                $this->kinds[] = $kind;
+                return ['sent' => 1, 'uncertain' => false];
+            }
+        };
+        $this->app->instance('billing.telegram', fn () => $route);
+        $this->postJson($url . '/send')->assertConflict();
+        $this->postJson($url . '/send', ['snapshot' => $old])->assertConflict();
+        $new = $this->getJson($read)->assertOk()->assertJsonPath('recipient_count', 1)
+            ->assertJsonPath('parent_line_bound', 0)->assertJsonPath('delivery_channels.telegram', 1);
+        $body = ['snapshot' => $new->json('delivery_snapshot')];
+        $this->postJson($url . '/send', $body)->assertOk()->assertJson(['sent' => 1, 'bound' => 1]);
+        $this->postJson($url . '/send', $body)->assertConflict();
+        $this->assertSame(['payment_notice_manual'], $route->kinds);
+        Http::assertNothingSent();
+    }
+
     public function test_payment_message_rejects_cross_campus_access_for_director(): void
     {
         $token = $this->createDirectorToken([2], 'director-campus2@example.com');

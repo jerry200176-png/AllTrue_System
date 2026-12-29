@@ -173,6 +173,39 @@ class InvoiceSlipReplayGuardTest extends TestCase
         Http::assertSent(fn ($request) => $request['to'] === 'Ureplaced');
     }
 
+    public function test_telegram_only_requires_confirmed_route_and_holds_a_replay_if_the_delivery_is_unknown(): void
+    {
+        $route = new class {
+            public array $channels = ['telegram' => 1, 'line' => 0];
+            public int $total = 1;
+            public ?array $block = null;
+            public string $digest = '';
+            public array $kinds = [];
+
+            public function deliver(string $kind, array $messages, $image): array
+            {
+                $this->kinds[] = $kind;
+                return ['sent' => 0, 'uncertain' => true];
+            }
+        };
+        $send = $this->issueBill('2026-12-01');
+        $read = str_replace('/send-to-parents', '/slip-data', $send);
+        $old = $this->getJson($read)->assertOk();
+        $route->digest = str_repeat('d', 64);
+        $this->app->instance('billing.telegram', fn () => $route);
+        $this->postJson($send, ['snapshot' => $old->json('send_snapshot')])->assertConflict();
+        $now = $this->getJson($read)->assertOk()->assertJsonPath('delivery_channels.telegram', 1)
+            ->assertJsonPath('recipient_count', 1)->assertJsonPath('parent_line_bound', 0);
+        $this->assertSame($old->json('send_snapshot'), $now->json('send_snapshot'));
+        $body = ['snapshot' => $now->json('send_snapshot'), 'expected_parent_count' => 1];
+        $this->postJson($send, $body + ['recipient_snapshot' => $old->json('recipient_snapshot')])->assertConflict();
+        $body['recipient_snapshot'] = $now->json('recipient_snapshot');
+        $this->postJson($send, $body)->assertStatus(502)->assertJsonPath('code', 'delivery_unknown');
+        $this->postJson($send, $body)->assertConflict();
+        $this->assertSame(['tuition_bill_manual'], $route->kinds);
+        Http::assertNothingSent();
+    }
+
     private function issueBill(string $issued, ?int $courseId = null): string
     {
         $invoice = Invoice::create([

@@ -421,6 +421,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
+import { deliveryChannels, recipientCount } from '../lib/slipData.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { isPaymentNoticeStatus, paymentCenterIntentFor } from '../lib/paymentStatus.js';
 import { getBranchName } from '../lib/useBranches';
@@ -1597,12 +1598,12 @@ const sendPaymentMessageToParents = async (student) => {
     const preview = await trackedFetch(`${url}?for_delivery=1`, { headers });
     const summary = await preview.json();
     if (!owns() || !current()) return;
-    if (!preview.ok || !summary.delivery_snapshot || !(summary.parent_line_bound > 0) || !(summary.total_amount > 0)) {
+    if (!preview.ok || !summary.delivery_snapshot || !(recipientCount(summary) > 0) || !(summary.total_amount > 0)) {
       showDelivery(student, !preview.ok || summary.total_amount == null ? summary.message || '目前無法傳送，請重新核對。' : '資料已更新，請重整後再核對通知。');
       return;
     }
     const amount = Number(summary.total_amount).toLocaleString('zh-TW');
-    const message = `${summary.student_name} 整份繳費通知合計 NT$ ${amount}，會傳給本校 ${summary.parent_line_bound} 位已驗證家長。傳出後收不回。`;
+    const message = `${summary.student_name} 整份繳費通知合計 NT$ ${amount}，會傳給本校 ${recipientCount(summary)} 位已驗證家長（${deliveryChannels(summary)}）。傳出後收不回。`;
     if (!await ask({ title: '傳給家長？', message, confirmLabel: '傳送' }) || !owns() || !current()) return;
     submitted = true;
     const res = await trackedFetch(`${url}/send`, {
@@ -1612,7 +1613,7 @@ const sendPaymentMessageToParents = async (student) => {
     const data = await res.json();
     if (!owns() || !current()) return;
     if (!res.ok) return showDelivery(student, data.message || '未確認傳送結果，請先核對。');
-    if (data.bound !== summary.parent_line_bound || !Number.isInteger(data.sent) || data.sent < 0 || data.sent > data.bound) {
+    if (data.bound !== recipientCount(summary) || !Number.isInteger(data.sent) || data.sent < 0 || data.sent > data.bound) {
       return showDelivery(student, '無法確認傳送結果，請先核對，避免重複傳送。');
     }
     showDelivery(student, data.sent < data.bound ? `已傳給 ${data.sent} 位，另有 ${data.bound - data.sent} 位未確認，請先核對。` : `已傳給 ${data.sent} 位家長`, data.sent === data.bound);

@@ -243,7 +243,7 @@ describe('PaymentSlipModal', () => {
     askConfirm.mockClear();
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="slip-not-bound"]').text()).toContain('還沒綁定本校 LINE');
+    expect(wrapper.find('[data-testid="slip-not-bound"]').text()).toContain('核對本校的家長綁定與通知設定');
     expect(askConfirm).not.toHaveBeenCalled();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });

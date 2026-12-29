@@ -138,6 +138,18 @@ describe('director payment notice review', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
+  it('shows both routes and counts each guardian once before sending a notice', async () => {
+    const routes = { ...preview, parent_line_bound: 1, recipient_count: 2,
+      delivery_channels: { telegram: 1, line: 1 } };
+    await open({ tuition, 91: () => reply(routes), send: () => reply({ sent: 2, bound: 2 }) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('2 位已驗證家長（Telegram 1 位、LINE 1 位）');
+    settleConfirm(true);
+    await flushPromises();
+    expect(view.text()).toContain('已傳給 2 位家長');
+  });
+
   it('reviews the full notice and eligible recipients, posting only its opaque version', async () => {
     vi.stubGlobal('alert', vi.fn());
     await open({ tuition, 91: () => reply(preview), send: () => reply({ sent: 2, bound: 2 }) });

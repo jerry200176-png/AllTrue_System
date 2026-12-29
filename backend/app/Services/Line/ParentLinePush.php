@@ -22,9 +22,18 @@ class ParentLinePush
             ->get();
     }
 
+    public function billingRoute(int $studentId, int $campusId): ?object
+    {
+        return app()->bound('billing.telegram') ? app('billing.telegram')($studentId, $campusId) : null;
+    }
+
     /** Any binding change, even a one-for-one replacement, requires a fresh confirmation. */
     public function slipRecipients(int $studentId, int $campusId): array
     {
+        if ($route = $this->billingRoute($studentId, $campusId)) {
+            return ['parent_line_bound' => $route->channels['line'], 'recipient_count' => $route->total,
+                'delivery_channels' => $route->channels, 'recipient_snapshot' => $route->digest];
+        }
         $bindings = $this->bindings($studentId, $campusId);
 
         return [
@@ -41,10 +50,10 @@ class ParentLinePush
     }
 
     /** The home page sends the full student's notice rather than a single document. */
-    public function noticeSnapshot(int $studentId, int $campusId, Collection $bindings, string $message): string
+    public function noticeSnapshot(int $studentId, int $campusId, Collection $bindings, string $message, ?string $digest = null): string
     {
         return hash_hmac('sha256', json_encode([
-            'tuition-notice', $studentId, $campusId, $this->recipientSnapshot($bindings), $message,
+            'tuition-notice', $studentId, $campusId, $digest ?? $this->recipientSnapshot($bindings), $message,
         ], JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
