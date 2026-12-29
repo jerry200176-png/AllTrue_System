@@ -51,9 +51,9 @@ final class BillingRefundService
             $paid += (int) $row['net_applied'];
         }
         $unmarked = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '<', Carbon::today()->toDateString())
+            ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('StudentSingIn')->whereColumn('StudentSingIn.ClassSessionID', 'ClassSession.id')->whereNull('StudentSingIn.VoidedAt'))
-            ->exists();
+            ->get()->contains(fn (ClassSession $s) => $s->hasEnded());
         if ($unmarked) {
             throw ValidationException::withMessages(['course' => '這門課還有過去的課沒點名，請先點名再退費。']);
         }

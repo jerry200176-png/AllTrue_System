@@ -143,7 +143,7 @@ final class SiblingContractTransferService
             $this->refuse('sibling_transfer_source_would_be_empty', '這份合約還沒上過課，不能把堂數全部轉走；請改走取消合約／退費。');
         }
         if (ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '<', Carbon::today()->toDateString())->exists()) {
+            ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())->get()->contains(fn (ClassSession $s) => $s->hasEnded())) {
             $this->refuse('sibling_transfer_unmarked_sessions', '這份合約有已過期但還沒點名的堂次，請先點名或取消後再轉讓。');
         }
         ['kept' => $kept, 'moved' => $amount] = self::split($paid, $purchased, $moving);

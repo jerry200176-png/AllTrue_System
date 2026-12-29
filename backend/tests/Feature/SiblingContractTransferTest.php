@@ -156,6 +156,24 @@ class SiblingContractTransferTest extends TestCase
         $this->transfer($token, $src, $sibling)->assertCreated();
     }
 
+    public function test_a_lesson_that_ended_today_stays_unknown_through_resume_until_marked(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        Carbon::setTestNow(Carbon::parse('2026-09-30 23:59:30', 'Asia/Taipei'));
+        $this->pause($token, $src, 'pause')->assertOk();
+        $this->pause($token, $src, 'resume')->assertOk();
+        $today = DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30');
+        $this->assertSame('scheduled', $today->value('Status'));
+
+        foreach ([['preview' => true], []] as $extra) {
+            $this->transfer($token, $src, $sibling, $extra)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_unmarked_sessions');
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+
+        $today->update(['Status' => 'cancelled', 'Note' => '']);
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
     private function pause(string $token, StudentClass $src, string $action)
     {
         return $this->withHeaders(['Authorization' => "Bearer {$token}"])
