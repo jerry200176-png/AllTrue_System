@@ -329,7 +329,10 @@ final class SubjectCreditCleanPaidTest extends TestCase
     }
 
 
-    public function test_legacy_backfilled_receipt_linked_via_report_payment_id_pairs_with_void_and_allows_transfer(): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['reverse'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['reverse_without_invoice'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['both'])]
+    public function test_legacy_backfilled_receipt_linked_via_report_payment_id_pairs_with_void_and_allows_transfer(string $case): void
     {
         [$token, $source, $target, $invoice] = $this->fixture();
         // Legacy backfill creates Payment with payment_report_id = null, linked from PaymentReport.payment_id.
@@ -343,6 +346,11 @@ final class SubjectCreditCleanPaidTest extends TestCase
             'payment_date' => '2026-08-28', 'payment_method' => 'cash', 'reported_amount' => 10000,
             'status' => 'voided', 'report_token_hash' => hash('sha256', 'legacy-link'), 'token_expires_at' => now()->addDay(),
         ]);
+        if ($case === 'reverse_without_invoice') {
+            $report->update(['InvoiceID' => null]);
+        } elseif ($case === 'both') {
+            $legacyReceipt->update(['payment_report_id' => $report->id]);
+        }
         Payment::create([
             'InvoiceID' => $invoice->id, 'Amount' => -10000, 'PaidAt' => '2026-08-29',
             'Method' => 'void', 'payment_report_id' => $report->id,
@@ -354,6 +362,53 @@ final class SubjectCreditCleanPaidTest extends TestCase
             'state_hash' => $preview->json('state_hash'), 'reason' => 'legacy backfilled void pair',
             'idempotency_key' => 'legacy-link-void-001',
         ])->assertCreated();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['reused_report'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['student'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['invoice'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['class'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['contradiction'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['two_forward_links'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['amount'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['legacy_wrong_class'])]
+    public function test_inconsistent_void_reports_stop_before_preview_and_commit(string $case): void
+    {
+        [$token, $source, $target, $invoice] = $this->fixture();
+        $report = PaymentReport::create([
+            'StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'InvoiceID' => $invoice->id,
+            'payment_date' => '2026-08-30', 'payment_method' => 'cash', 'reported_by_name' => 'test',
+            'reported_amount' => 10000, 'status' => 'voided', 'report_token_hash' => hash('sha256', 'invalid-report'),
+            'token_expires_at' => now()->addDay(),
+        ]);
+        $paid = Payment::where('InvoiceID', $invoice->id)->sole();
+        $receipt = ['InvoiceID' => $invoice->id, 'PaidAt' => '2026-08-30', 'payment_report_id' => $report->id];
+        Payment::create($receipt + ['Amount' => 10000, 'Method' => 'cash']);
+        Payment::create($receipt + ['Amount' => -10000, 'Method' => 'void']);
+        match ($case) {
+            'amount' => $report->update(['reported_amount' => 9900]),
+            'legacy_wrong_class' => $report->update(['StudentClassID' => $target->ID, 'InvoiceID' => null]),
+            'student' => $report->update(['StudentID' => $source->StudentID + 990]),
+            'invoice' => $report->update(['InvoiceID' => Invoice::where('StudentClassID', $target->ID)->sole()->id]),
+            'class' => $report->update(['StudentClassID' => $target->ID]),
+            'contradiction' => $report->update(['payment_id' => $paid->id]),
+            'two_forward_links' => $paid->update(['payment_report_id' => $report->id]),
+            'reused_report' => [
+                Payment::create($receipt + ['Amount' => 10000, 'Method' => 'cash']),
+                Payment::create($receipt + ['Amount' => -10000, 'Method' => 'void']),
+            ],
+        };
+
+        $before = $this->businessSnapshot();
+        $preview = $this->postPreview($token, $source, $target, 2);
+        $attempt = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", [
+            'target_course_id' => $target->ID, 'sessions' => 2,
+            'state_hash' => $preview->json('state_hash') ?? str_repeat('f', 64),
+            'reason' => 'test', 'idempotency_key' => 'bad-offset-'.$case,
+        ]);
+        $preview->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        $attempt->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        self::assertSame($before, $this->businessSnapshot());
     }
 
     private function postPreview(string $token, StudentClass $source, StudentClass $target, int $sessions = 2)

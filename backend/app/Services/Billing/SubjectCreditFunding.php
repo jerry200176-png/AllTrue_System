@@ -90,7 +90,7 @@ final class SubjectCreditFunding
 
         $activeItems = $allItems->get($invoice->id, collect())->values();
         $activePayments = $allPayments->get($invoice->id, collect())->values();
-        $offsetVoidIds = $strictSingleInvoice ? [] : $this->verifiedOffsetVoidIds($activePayments);
+        $offsetVoidIds = $strictSingleInvoice ? [] : $this->verifiedOffsetVoidIds($invoice, $activePayments);
         if ($offsetVoidIds === null) {
             return ['error' => '這張帳單有未完全抵銷的撤銷收款紀錄，請先在帳務核對後再轉用。'];
         }
@@ -207,7 +207,7 @@ final class SubjectCreditFunding
      * @param Collection<int, Payment> $payments
      * @return array<int, true>|null verified void payment IDs (null if any void row is unmatched or non-negative)
      */
-    private function verifiedOffsetVoidIds(Collection $payments): ?array
+    private function verifiedOffsetVoidIds(Invoice $invoice, Collection $payments): ?array
     {
         $voids = $payments->filter(fn (Payment $p) => strtolower((string) $p->Method) === 'void')->values();
         if ($voids->isEmpty()) {
@@ -222,32 +222,37 @@ final class SubjectCreditFunding
                 return null;
             }
         }
-        $reportIds = $voids->pluck('payment_report_id')->map(fn ($id) => (int) ($id ?? 0))->filter(fn ($id) => $id > 0)->unique()->sort()->values()->all();
-        $reportPaymentIds = $reportIds === []
-            ? []
-            : PaymentReport::query()->whereIn('id', $reportIds)->orderBy('id')->lockForUpdate()->pluck('payment_id', 'id')
-                ->map(fn ($pid) => (int) ($pid ?? 0))->all();
-
-        // Pass 1: report-bound voids MUST match an unused positive receipt linked to the exact same report
-        // (either Payment.payment_report_id == reportId, or legacy-backfilled PaymentReport.payment_id == Payment.id
-        // when Payment.payment_report_id is null) and exact same amount; never fall back to another report's receipt.
-        foreach ($voids as $v) {
-            $reportId = (int) ($v->payment_report_id ?? 0);
-            if ($reportId <= 0) {
-                continue;
+        $bound = $voids->filter(fn (Payment $v) => $v->payment_report_id !== null);
+        $reportIds = $bound->pluck('payment_report_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        // A report represents a single entry, even if multiple positive rows point at it.
+        if (count($reportIds) !== $bound->count()) {
+            return null;
+        }
+        $reports = $reportIds === [] ? collect() : PaymentReport::query()
+            ->whereIn('id', $reportIds)->orderBy('id')->lockForUpdate()
+            ->get(['id', 'StudentID', 'StudentClassID', 'InvoiceID', 'payment_id', 'reported_amount'])->keyBy('id');
+        $byReport = $receipts->whereNotNull('payment_report_id')->groupBy('payment_report_id');
+        $byId = $receipts->keyBy('id');
+        foreach ($bound as $v) {
+            $reportId = (int) $v->payment_report_id;
+            $report = $reports->get($reportId);
+            $amount = abs((int) $v->Amount);
+            // Old headers without an invoice are valid only when the course identifies this exact student.
+            if (!$report || $reportId <= 0 || (int) $report->StudentID !== (int) $invoice->StudentID
+                || ($report->InvoiceID !== null && (int) $report->InvoiceID !== (int) $invoice->id)
+                || (int) $report->StudentClassID !== (int) $invoice->StudentClassID
+                || $report->reported_amount === null || !BigRational::of((string) $report->reported_amount)->isEqualTo($amount)) {
+                return null;
             }
-            $abs = abs((int) $v->Amount);
-            $linkedPaymentId = $reportPaymentIds[$reportId] ?? 0;
-            $match = $receipts->first(function (Payment $r) use ($usedReceiptIds, $reportId, $linkedPaymentId, $abs): bool {
-                if (isset($usedReceiptIds[(int) $r->id]) || (int) $r->Amount !== $abs) {
-                    return false;
-                }
-                $rReportId = (int) ($r->payment_report_id ?? 0);
-
-                return $rReportId === $reportId
-                    || ($rReportId === 0 && $linkedPaymentId > 0 && (int) $r->id === $linkedPaymentId);
-            });
-            if (!$match) {
+            // Either direction alone may identify a legacy receipt. When both exist they must agree.
+            $forward = $byReport->get($reportId);
+            if ($forward && $forward->count() !== 1) {
+                return null;
+            }
+            $match = $forward?->first() ?? $byId->get((int) $report->payment_id);
+            if (!$match || isset($usedReceiptIds[(int) $match->id]) || (int) $match->Amount !== $amount
+                || ($report->payment_id !== null && (int) $report->payment_id !== (int) $match->id)
+                || ($match->payment_report_id !== null && (int) $match->payment_report_id !== $reportId)) {
                 return null;
             }
             $usedReceiptIds[(int) $match->id] = true;
