@@ -15,7 +15,7 @@ it('names non-cash movements and explains the retained original receipt', async 
   vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: String(url).startsWith('/api/v1/accounting/ledger'),
     status: 200, json: async () => payload })));
   const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 },
-    global: { stubs: { Transition: false, BillingNotesPanel: true } } });
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, BillingNotesPanel: true } } });
   try {
     await flushPromises();
     expect(w.text()).toContain('已轉出 NT$ 3,000；原收據保留');

@@ -22,7 +22,7 @@ describe('學生帳務 · 操作失敗後保留畫面', () => {
       ? { ok: false, status: 422, json: async () => ({ message: '這筆收款已不能撤銷' }) }
       : { ok: true, status: 200, json: async () => ledger }));
     vi.stubGlobal('fetch', fetchMock);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     const gets = fetchMock.mock.calls.filter(([, o]) => !o || !o.method || o.method === 'GET').length;
     await withReason(w, () => w.vm.voidReport(9), '重複登記');
@@ -42,7 +42,7 @@ describe('學生帳務 · 操作失敗後保留畫面', () => {
     vi.stubGlobal('fetch', fetchMock);
     const prompt = vi.fn();
     vi.stubGlobal('prompt', prompt);
-    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     const posts = () => fetchMock.mock.calls.filter(([, o]) => o?.method === 'POST').length;
     const submit = () => w.get('[data-testid="ledger-reason-submit"]');

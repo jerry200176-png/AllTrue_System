@@ -663,8 +663,17 @@ class ContractAmendmentTest extends TestCase
         $this->withToken($token)->patchJson("/api/v1/class-sessions/{$ordinary->id}", [
             'status' => 'cancelled', 'start_time' => '17:00', 'end_time' => '19:00',
         ])->assertOk();
+        // Pause before the lesson starts. A pause recorded after it starts is restored for attendance.
+        $ended = $this->travelTo(now()->subDays(2), function () use ($course) {
+            $lesson = $this->createClassSession($course->ID, now()->addDay()->toDateString(), 'cancelled');
+            $lesson->update(['Note' => '[暫停取消]']);
+
+            return $lesson;
+        });
+        $this->assertFalse($ended->fresh()->pausedAfterItStarted());
         $resumed = $this->withToken($token)->postJson("$url/pause", ['action' => 'resume'])->assertOk();
 
+        $this->assertSame('cancelled', $ended->fresh()->Status);
         $this->assertSame('cancelled', $reduced->fresh()->Status);
         $this->assertSame('cancelled', $calendar->fresh()->status);
         $resumed->assertJsonPath('restored_count', 1);
@@ -672,7 +681,7 @@ class ContractAmendmentTest extends TestCase
         $this->assertSame('17:00', substr($ordinary->fresh()->StartTime, 0, 5));
         $this->assertSame('attended', $held->fresh()->Status);
         $this->assertSame(1, SessionDeductionLedger::where('student_class_id', $course->ID)->count());
-        $this->assertSame(3, ClassSession::where('StudentClassID', $course->ID)->count());
+        $this->assertSame(4, ClassSession::where('StudentClassID', $course->ID)->count());
         $current = $course->fresh();
         $this->assertSame($endDate, $current->EndDate);
         $this->assertSame([7, 6, 1, 7700], array_map('intval', [

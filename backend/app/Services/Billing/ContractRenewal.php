@@ -892,25 +892,32 @@ final class ContractRenewal
     public function restorePauseCancelledSessions(StudentClass $studentClass): array
     {
         $id = (int) $studentClass->getKey();
+        $today = Carbon::today()->toDateString();
+        // #6779: resume only brings back lessons that can still be taught (not yet ended) or that the pause cancelled after they started (#6778);
+        // a lesson that ended unstarted would become an overdue unmarked lesson and block refund / transfer.
         $cancelled = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
             ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
         app(ContractAmendmentService::class)->excludeSelectedLessonCancellations($studentClass, $cancelled);
+        $candidates = $cancelled
+            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
+            ->reject(fn (ClassSession $s) => !$s->pausedAfterItStarted() && ($d = substr((string) $s->SessionDate, 0, 10)) <= $today
+                && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));
         $withheld = 0;
+        $ids = $candidates->pluck('id');
         if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
-            $today = Carbon::today()->toDateString();
             $holding = ClassSession::query()->where('StudentClassID', $id)->lockForUpdate()->get(['id', 'SessionDate', 'Status'])
                 ->filter(fn (ClassSession $s) => !in_array(strtolower((string) $s->Status), SessionStatus::futureReservationExclusionStatuses(), true)
                     // A lesson already taught is counted as used, not as remaining.
                     && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
                 ->count();
-            $ids = (clone $cancelled)->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
-                ->sortBy(fn (ClassSession $s) => $s->pausedAfterItStarted() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
+            $ids = $candidates->sortBy(fn (ClassSession $s) => $s->pausedAfterItStarted() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
             // An unknown count restores nothing.
             $keep = $ids->take(max(0, (LessonBalance::lockedContractCounts($id)['remaining'] ?? 0) - $holding));
             $withheld = $ids->count() - $keep->count();
-            $cancelled->whereIn('id', $keep->all());
+            $ids = $keep;
         }
+        $cancelled = ClassSession::query()->whereIn('id', $ids->all());
         $restored = $cancelled->update([
             'Status' => 'scheduled',
             'Note' => DB::raw("TRIM(REPLACE(REPLACE(REPLACE(COALESCE(Note,''), ' [暫停取消]', ''), ' [結案取消]', ''), ' [孤兒停用取消]', ''))"),

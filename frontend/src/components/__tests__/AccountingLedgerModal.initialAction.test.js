@@ -34,7 +34,7 @@ function mountLedger({ courses, invoices = [], receipts = [], props = {}, role =
   return portalMount(AccountingLedgerModal, {
     attachTo: document.body,
     props: { show: true, studentClassId: 11, branchId: 1, ...props },
-    global: { stubs: { Transition: false, PaymentEntryModal: realEntry ? false : EntryStub, ReceiptModal: ReceiptStub, PaymentSlipModal: SlipStub, ContractCard: false } },
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, PaymentEntryModal: realEntry ? false : EntryStub, ReceiptModal: ReceiptStub, PaymentSlipModal: SlipStub, ContractCard: false } },
   });
 }
 
@@ -100,7 +100,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
     const w = mountLedger({ courses: [course(11, terms)], invoices, role, props: { initialAction: 'record-unbilled', sheetEntry: true } });
     await flushPromises();
     expect(w.find('[data-testid="entry-stub"]').exists()).toBe(false);
-    expect(w.get('.ledger-overlay').isVisible()).toBe(true);
+    expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(true);
     expect(w.get('[data-testid="ledger-initial-action-note"]').text()).toContain('請先核對');
     w.unmount();
   });
@@ -109,7 +109,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
     const w = mountLedger({ courses: [course(11)], invoices: [inv(1, 11)], props: { initialAction: 'record', sheetEntry: true } });
     await flushPromises();
     expect(w.getComponent(EntryStub).props('placement')).toBe('right');
-    expect(w.get('.ledger-overlay').isVisible()).toBe(false);
+    expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(false);
     w.getComponent(EntryStub).vm.$emit('confirmed', { report_id: 5, status: 'pending' });
     await flushPromises();
     expect(w.emitted('changed')).toHaveLength(1);
@@ -140,7 +140,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
     await w.setProps({ studentClassId: 12 });
     await flushPromises();
     expect(w.get('[data-testid="entry-stub"]').text()).toBe('12');
-    expect(w.get('.ledger-overlay').isVisible()).toBe(false);
+    expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(false);
     w.unmount();
   });
 
@@ -154,7 +154,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
     w.getComponent(EntryStub).vm.$emit('conflict');
     await flushPromises();
     expect(w.find('[data-testid="entry-stub"]').exists()).toBe(false);
-    expect(w.get('.ledger-overlay').isVisible()).toBe(true);
+    expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(true);
     expect(w.get('[data-testid="ledger-initial-action-note"]').exists()).toBe(true);
     w.unmount();
   });
@@ -167,7 +167,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
       await w.setProps({ studentClassId: 12 });
       expect(document.body.querySelector('[data-testid="ledger-sheet-loading"]')).not.toBeNull();
       await vi.advanceTimersByTimeAsync(10_100);
-      expect(w.get('.ledger-overlay').isVisible()).toBe(true);
+      expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(true);
       expect(document.body.querySelector('[data-testid="ledger-sheet-loading"]')).toBeNull();
       w.unmount();
     } finally { vi.useRealTimers(); }
@@ -177,7 +177,7 @@ describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => 
     const w = mountLedger({ courses: [course(11, { class_type: 'tutoring' })], invoices: [inv(1, 11)], props: { initialAction: 'record', sheetEntry: true } });
     await flushPromises();
     expect(w.find('[data-testid="entry-stub"]').exists()).toBe(false);
-    expect(w.get('.ledger-overlay').isVisible()).toBe(true);
+    expect(w.get('[data-testid="ledger-sheet"]').isVisible()).toBe(true);
     expect(w.get('[data-testid="ledger-initial-action-note"]').text()).toContain('輔導課不用繳費');
     w.unmount();
   });
