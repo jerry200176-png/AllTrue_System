@@ -232,11 +232,12 @@ export function parseTeacherLeave(text, ctx) {
   const r = { ...words, when: words.when.filter(({ type }) => type !== 'leave') };
   const days = r.when.filter(({ type }) => type === 'day' || type === 'week');
   const range = days.length === 2 && days.every(({ type }) => type === 'day') && DAY_RANGE.test(r.marked);
+  const span = range ? days.map(({ raw }) => raw).join('到') : undefined; // every button keeps the 「到」
   // Stricter than the other two: a question (「請假嗎」) or a second request must not open the window.
   const unread = letters((range ? r.rest.replace(/[到~]/, ' ') : r.rest).replace(LEAVE_WORDS, ' ').replace(FILLER, ''));
   if (unread) return no(`看不懂「${unread}」，請拿掉或換個寫法。代課老師在視窗裡選。`);
   const spoken = (name) => (name.endsWith('老師') ? name : `${name}老師`);
-  const pick = (names) => names.slice(0, 6).map((name) => ({ name, sentence: sentenceFor(r, ending, { teacher: name }) }));
+  const pick = (names) => names.slice(0, 6).map((name) => ({ name, sentence: sentenceFor(r, ending, { teacher: name, when: span }) }));
   const names = unique(r.matches.map(({ name }) => name));
   if (names.length > 1) return no('一次一位老師，是哪一位要請假？', pick(names), true);
   if (r.matches.length > 1) return no(`有兩位以上的老師叫${names[0]}。請打「課表」，按「老師請假」自己選。`, [], true);
@@ -245,11 +246,16 @@ export function parseTeacherLeave(text, ctx) {
   }
   if (r.subject || days.length < r.when.length) {
     return no('老師請假是整天一起處理。只請其中幾堂，請打「課表」，點那堂課換老師。', [
-      ...(r.teacher && days.length === 1 ? [{ name: '整天都請假', sentence: sentenceFor(r, ending, { when: days[0].raw, subject: '' }) }] : []),
+      ...(r.teacher && (range || days.length === 1) ? [{ name: '整天都請假', sentence: sentenceFor(r, ending, { when: span || days[0].raw, subject: '' }) }] : []),
       { name: '課表', sentence: '課表' },
     ], true);
   }
   const ask = readWhen(r, ending);
+  if (ask.ok === false && range) { // one end was swapped for another day; 「下週」 is a week, not an end
+    const [from, to] = days.map(({ raw }) => raw);
+    const joined = (sentence) => (sentence.includes(` ${to} `) ? sentence.replace(` ${to} `, `到${to} `) : sentence.replace(`${from} `, `${from}到`));
+    return { ...ask, choices: ask.choices.filter(({ name }) => !/週$/.test(name)).map((one) => ({ ...one, sentence: joined(one.sentence) })) };
+  }
   if (ask.ok === false) return ask;
   const { dates } = ask;
   const [start, end] = dates ? [dates[0], dates[dates.length - 1]] : [];
@@ -268,12 +274,12 @@ export function parseTeacherLeave(text, ctx) {
       : no(`${who}這五週沒有要上的課，不用找代課。`, [], true);
   }
   if (days.length > 1 && !(range && start < end)) return no('一次請一天，或連續幾天。是哪一天？', dates.slice(0, 6).map(onDay), true);
-  const span = start === end ? spokenDate(start) : `${spokenDate(start)}到${spokenDate(end)}`;
-  if (!mine.length) return no(`${who} ${span}沒有要上的課，不用找代課。`, [], true);
+  const spoke = start === end ? spokenDate(start) : `${spokenDate(start)}到${spokenDate(end)}`;
+  if (!mine.length) return no(`${who} ${spoke}沒有要上的課，不用找代課。`, [], true);
   const listed = mine.filter((lesson) => lesson.id && Number(lesson.contractTeacherId || lesson.teacherId) === id).length;
   const left = mine.length - listed;
-  if (!listed) return no(`${who} ${span}的 ${left} 堂課要一堂一堂換。請打「課表」，點那堂課換老師。`, [], true);
-  const answer = `帶你去處理${who} ${span}的 ${listed} 堂課，選好代課老師、按確認才會存。${left ? `另外 ${left} 堂不在那個視窗，要在課表上換老師。` : ''}`;
+  if (!listed) return no(`${who} ${spoke}的 ${left} 堂課要一堂一堂換。請打「課表」，點那堂課換老師。`, [], true);
+  const answer = `帶你去處理${who} ${spoke}的 ${listed} 堂課，選好代課老師、按確認才會存。${left ? `另外 ${left} 堂不在那個視窗，要在課表上換老師。` : ''}`;
   return { ok: true, intent: 'teacher-leave', teacherId: id, start, end, answer };
 }
 

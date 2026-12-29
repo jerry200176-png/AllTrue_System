@@ -333,6 +333,14 @@ describe('老師請假 (#6468)', () => {
     expect(leave(leave('陳老師 下週三 下午 請假').choices[0].sentence)).toMatchObject({ ok: true, start: '2026-12-30' });
   });
 
+  it.each([
+    ['林老師 下週一到下週三 請假', '林美玉', '2026-12-28', '2026-12-30'], ['老師 下週一到週三 請假', '陳大文', '2026-12-28', '2026-12-30'],
+    ['陳老師 下週一到下週三 下午 請假', '整天都請假', '2026-12-28', '2026-12-30'], ['陳老師 週一到下週三 請假', '下週一', '2026-12-28', '2026-12-30'], ['陳老師 12/20到12/30 請假', '明天', '2026-12-25', '2026-12-30'],
+  ])('a button keeps every day of the range: %s', (text, name, start, end) => {
+    const { choices } = leave(text);
+    expect(leave(choices.find((one) => one.name === name).sentence)).toMatchObject({ ok: true, start, end });
+  });
+
   it.each(['陳老師 下週三 不請假', '陳老師 下週三 沒有請假', '陳老師 下週三 取消請假', '陳老師 每週三 請假', '陳老師 下週三 請假嗎', '陳老師 下週三 有沒有請假', '陳老師 以後 請假', '陳老師 下週三 請假 改 週五', '陳老師 下週三 請假 代課找黃老師', '跟陳大文老師 下週三 請假'])('never opens the window for: %s', (text) => {
     expect(leave(text)).toMatchObject({ ok: false, choices: [], understood: false });
   });
