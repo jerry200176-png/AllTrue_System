@@ -28,6 +28,7 @@ final class TelegramBillingRouteTest extends TestCase
         parent::setUp();
         Http::preventStrayRequests();
         $this->campus = Campus::factory()->create(['TelegramToken' => 'stub-tg', 'messaging_channel_token' => 'stub-line']);
+        config(['feature_flags.values.FEATURE_BILLING_TELEGRAM_CAMPUS_' . $this->campus->id => true]);
         $this->student = Student::create(['CampusID' => $this->campus->id, 'name' => '合成學生', 'ClassID' => 1, 'enable' => 1, 'TelegramID' => '781']);
         $owner = Guardian::create(['line_user_id' => self::OWNER]);
         StudentGuardian::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id,
@@ -52,6 +53,43 @@ final class TelegramBillingRouteTest extends TestCase
         $codes = app(TelegramBindCodeService::class);
         $codes->redeemAndBind($codes->issueForSession($this->session)['code'], $this->campus->id, $chat);
         return $this->route();
+    }
+
+    public function test_telegram_requires_an_explicit_campus_opt_in_even_for_a_verified_parent(): void
+    {
+        Http::fake();
+        $route = $this->bind();
+        $id = $this->campus->id;
+        $flag = 'feature_flags.values.FEATURE_BILLING_TELEGRAM_CAMPUS_';
+        config(['feature_flags.values' => []]);
+        $this->assertNull($this->route());
+        config(['feature_flags.values.FEATURE_BILLING_TELEGRAM' => true, $flag . ($id + 1) => true]);
+        $this->assertNull($this->route());
+        config([$flag . $id => true]);
+        $this->assertSame(['telegram' => 1, 'line' => 0], $this->route()->channels);
+        config([$flag . $id => false]);
+        $this->assertNull($this->route());
+        $this->assertSame(0, $route->deliver('receipt_manual', self::BILL)['attempted']);
+        Http::assertNothingSent();
+    }
+
+    public function test_an_opt_out_cannot_fall_back_to_line_when_the_last_telegram_recipient_disappears(): void
+    {
+        Http::fake();
+        $before = $this->bind();
+        $link = StudentGuardian::where('student_id', $this->student->id)->sole();
+        $link->update(['notify_tuition' => false]);
+        $this->assertSame(0, $before->deliver('receipt_manual', self::BILL)['attempted']);
+        $this->assertSame('no_eligible_billing_parent', $this->route()?->block['code']);
+        $this->assertSame(0, $this->route()->total);
+        config(['feature_flags.values' => []]);
+        $this->assertSame('no_eligible_billing_parent', $this->route()?->block['code']);
+        $this->line(self::OTHER);
+        $route = $this->route();
+        $this->assertSame(['telegram' => 0, 'line' => 1], $route->channels);
+        $this->assertSame(1, $route->deliver('receipt_manual', self::BILL)['sent']);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($r) => $r->url() === LinePush::ENDPOINT && $r['to'] === self::OTHER);
     }
 
     public function test_verified_parent_uses_only_telegram_and_the_other_parent_keeps_line(): void

@@ -28,7 +28,8 @@ final readonly class TelegramBillingRoute
         $this->channels = array_map('count', $targets);
         $this->total = array_sum($this->channels);
         $this->block = match (true) {
-            $tokens['telegram'] === '' => ['code' => 'campus_telegram_unavailable', 'message' => '請先確認分校的 Telegram 發送設定，再傳給家長。'],
+            $this->total === 0 => ['code' => 'no_eligible_billing_parent', 'message' => '本校已綁定的家長目前沒有可接收學費通知的有效授權，請確認通知意願與監護關係。'],
+            $this->channels['telegram'] && $tokens['telegram'] === '' => ['code' => 'campus_telegram_unavailable', 'message' => '請先確認分校的 Telegram 發送設定，再傳給家長。'],
             $this->channels['line'] && $tokens['line'] === '' => ['code' => 'campus_line_unavailable', 'message' => '部分家長使用 LINE，請先確認分校的 LINE 發送設定。'],
             default => null,
         };
@@ -41,16 +42,20 @@ final readonly class TelegramBillingRoute
     {
         $telegram = [];
         $seen = [];
-        foreach (app(VerifiedTelegramRecipients::class)->forStudent($studentId, $campusId) as $row) {
+        // Financial notices require an explicit campus opt-in. A global flag must never switch every school.
+        $enabled = $campusId > 0 && config('feature_flags.values.FEATURE_BILLING_TELEGRAM_CAMPUS_' . $campusId) === true;
+        $verified = $enabled ? app(VerifiedTelegramRecipients::class)->forStudent($studentId, $campusId) : [];
+        foreach ($verified as $row) {
             $line = $row['line_user_id'];
             // The first verified slot wins if one parent has more than one private chat.
             if (isset($telegram[$line]) || isset($seen[$row['chat_id']])) continue;
             $seen[$row['chat_id']] = true;
             $telegram[$line] = ['to' => $row['chat_id'], 'binding' => 'telegram:' . $row['link_id'], 'guardian' => $row['guardian_id']];
         }
-        if (!$telegram) return null;
+
 
         $bindings = app(ParentLinePush::class)->bindings($studentId, $campusId);
+        if (!$telegram && $bindings->isEmpty()) return null;
         $guardians = Guardian::whereIn('line_user_id', $bindings->pluck('line_user_id'))
             ->with(['studentGuardians' => fn ($q) => $q->where('student_id', $studentId)])
             ->get()->keyBy(fn ($g) => strtolower($g->line_user_id));
@@ -68,12 +73,14 @@ final readonly class TelegramBillingRoute
             $line[$id] = ['to' => $id, 'binding' => $binding->getKey(), 'verified' => $binding->getRawOriginal('verified_at'),
                 'guardian' => $guardian?->getKey(), 'link' => $link?->getKey()];
         }
+        // A null route delegates to the original LINE sender. Never give it a filtered-out binding.
+        if (!$telegram && count($line) === $bindings->count()) return null;
         ksort($telegram, SORT_STRING);
         ksort($line, SORT_STRING);
         $campus = Campus::query()->find($campusId, ['TelegramToken', 'messaging_channel_token']);
 
         return new self($studentId, $campusId, ['telegram' => $telegram, 'line' => $line], [
-            'telegram' => trim((string) $campus?->TelegramToken),
+            'telegram' => $telegram ? trim((string) $campus?->TelegramToken) : '',
             'line' => $line ? trim((string) $campus?->messaging_channel_token) : '',
         ]);
     }
@@ -84,11 +91,11 @@ final readonly class TelegramBillingRoute
         $result = ['sent' => 0, 'total' => $this->total, 'attempted' => 0, 'uncertain' => false];
         if ($this->block) return $result;
         try {
-            $payload = self::telegramPayload($lineMessages, $image);
+            $payload = $this->channels['telegram'] ? self::telegramPayload($lineMessages, $image) : [];
         } catch (Throwable) {
             return $result;
         }
-        if (!$payload) return $result;
+        if ($payload === null) return $result;
 
         foreach ($this->targets as $channel => $rows) {
             foreach ($rows as $target) {
