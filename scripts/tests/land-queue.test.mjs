@@ -1380,7 +1380,10 @@ test('claude lane: the cited run must be a successful default-branch review of t
   }
   // the review job itself must have succeeded: a run that decided to skip is green but proves nothing
   for (const jobs of [okJobs({ conclusion: 'skipped' }), okJobs({ conclusion: 'failure' }), okJobs({ status: 'in_progress', conclusion: null }), okJobs({ status: 'in_progress' }), okJobs({ name: 'other' }),
-    [...okJobs(), ...okJobs()], [], null, undefined, [null]]) assert.equal(reviewRunOk(okRun(), jobs, RUN, 77, H, REPO_NAME), false, JSON.stringify(jobs));
+    [...okJobs({ conclusion: 'failure' }), ...okJobs({ conclusion: 'skipped' })], [], null, undefined, [null]]) assert.equal(reviewRunOk(okRun(), jobs, RUN, 77, H, REPO_NAME), false, JSON.stringify(jobs));
+  // jobs span all attempts: "Re-run all jobs" on a reviewed head skips the verdict job; the earlier success still counts
+  assert.equal(ok(okRun(), [...okJobs(), ...okJobs({ conclusion: 'skipped' })]), true);
+  assert.equal(ok(okRun(), [...okJobs({ conclusion: 'failure' }), ...okJobs()]), true); // an infra failure, then a real pass
   assert.equal(ok(null), false);
   assert.equal(reviewRunOk(okRun(), okJobs(), RUN, 77, H, 'x/y'), false);
   assert.equal(reviewRunOk(okRun({ head_branch: 'dev' }), okJobs(), RUN, 77, H, REPO_NAME, 'dev'), true);
@@ -1433,12 +1436,23 @@ test('claude review workflow: runs only when decided, never on PR code, as the C
   assert.doesNotMatch(wf, /^  pull_request(_target)?:/m); // never a PR-event trigger: those can run PR-branch workflow text
   assert.ok(wf.includes('run-name: claude-review pr=${{ inputs.pr_number || github.event.workflow_run.pull_requests[0].number }} sha=${{ inputs.head_sha || github.event.workflow_run.head_sha }}'));
   assert.equal(claudeRunTitle(77, H), `claude-review pr=77 sha=${H}`);
-  assert.ok(wf.includes(`    name: ${CLAUDE_REVIEW_JOB}\n`));
-  assert.match(wf, /    needs: decide\n    if: \$\{\{ needs\.decide\.outputs\.run == 'true' \}\}\n/);
+  // three jobs: decide, the reviewer, and the verdict job the gate reads. The verdict job has its own fresh checkout
+  // and no Claude step, so nothing the reviewer did in its workspace can change the script that checks its verdict.
+  const job = (id) => wf.split(`\n  ${id}:\n`)[1]?.split(/\n  [a-z]+:\n/)[0];
+  assert.match(job('review'), /    needs: decide\n    if: \$\{\{ needs\.decide\.outputs\.run == 'true' \}\}\n/);
+  assert.ok(job('verdict').startsWith(`    name: ${CLAUDE_REVIEW_JOB}\n    needs: [decide, review]\n    if: \${{ needs.decide.outputs.run == 'true' }}\n`));
+  assert.doesNotMatch(job('verdict'), /claude-code-action|id-token|secrets\./);
+  assert.match(job('verdict'), /uses: actions\/checkout@/);
+  assert.match(job('verdict'), /run: node \.github\/scripts\/claude-review\.mjs verify/);
+  assert.doesNotMatch(job('review'), /claude-review\.mjs/);
+  assert.equal(wf.match(new RegExp(`name: ${CLAUDE_REVIEW_JOB}\n`, 'g')).length, 1);
+  // the reviewer cannot use any tool outside the allow list: unlisted tools are denied, not auto-approved
+  assert.match(job('review'), /--permission-mode dontAsk\n/);
+  assert.match(job('review'), /--disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task"\n/);
   // default-branch checkout only, in both jobs; nothing from the PR head is checked out or executed
-  assert.equal(wf.match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 2);
-  assert.equal(wf.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 2);
-  assert.equal(wf.match(/persist-credentials: false/g)?.length, 2);
+  assert.equal(wf.match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 3);
+  assert.equal(wf.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 3);
+  assert.equal(wf.match(/persist-credentials: false/g)?.length, 3);
   assert.doesNotMatch(wf, /head\.ref|pull_request\.head|refs\/pull|ref: \$\{\{ (inputs|github\.event\.workflow_run)/);
   // the official action, pinned to a full commit, authenticating as the Claude App (no github_token input)
   assert.match(wf, /uses: anthropics\/claude-code-action@[0-9a-f]{40} # v1\.\d+\.\d+\n/);
@@ -1451,7 +1465,7 @@ test('claude review workflow: runs only when decided, never on PR code, as the C
   const keyStep = wf.split('      - name: Require a Claude credential\n')[1]?.split('      - name:')[0];
   assert.match(keyStep, /exit 1/);
   assert.ok(wf.indexOf('Require a Claude credential') < wf.indexOf('anthropics/claude-code-action@'));
-  assert.ok(wf.indexOf('anthropics/claude-code-action@') < wf.indexOf('node .github/scripts/claude-review.mjs verify'));
+ 
   // read-only reviewer tools: no shell beyond the listed gh subcommands, no edits
   const tools = wf.match(/--allowedTools "([^"]+)"/)?.[1].split(',');
   assert.deepEqual(tools, ['Read', 'Grep', 'Glob', 'Bash(gh pr view:*)', 'Bash(gh pr diff:*)', 'Bash(gh pr checks:*)', 'Bash(gh pr comment:*)']);

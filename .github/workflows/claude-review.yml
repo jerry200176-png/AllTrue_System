@@ -64,7 +64,7 @@ jobs:
         run: node .github/scripts/claude-review.mjs decide
 
   review:
-    name: Claude independent review
+    name: Run the reviewer
     needs: decide
     if: ${{ needs.decide.outputs.run == 'true' }}
     runs-on: ubuntu-latest
@@ -74,6 +74,8 @@ jobs:
       pull-requests: read
       issues: read
       id-token: write       # the action exchanges it for a Claude GitHub App token (comments as claude[bot])
+    outputs:
+      structured: ${{ steps.claude.outputs.structured_output }}
     steps:
       - name: Checkout default branch only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,8 +98,11 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # dontAsk: a tool that is not on the allow list is denied (the action's default mode would auto-approve it).
           claude_args: |
             --max-turns 60
+            --permission-mode dontAsk
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task"
             --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail"]},"summary":{"type":"string"}},"required":["verdict","summary"]}'
           prompt: |
@@ -129,8 +134,27 @@ jobs:
 
             Post no other comment and do not edit it. Your structured output must carry the same verdict.
 
+  # The job review-gate.mjs reads. Its own fresh default-branch checkout: nothing the reviewer did in its workspace can
+  # change the script that checks its verdict. Green only for a pass whose claude[bot] comment matches.
+  verdict:
+    name: Claude independent review
+    needs: [decide, review]
+    if: ${{ needs.decide.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Checkout default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Verify the posted verdict
         env:
           GH_TOKEN: ${{ github.token }}
-          STRUCTURED_OUTPUT: ${{ steps.claude.outputs.structured_output }}
+          STRUCTURED_OUTPUT: ${{ needs.review.outputs.structured }}
         run: node .github/scripts/claude-review.mjs verify

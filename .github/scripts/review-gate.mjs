@@ -45,7 +45,8 @@ export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verd
 // That is not REVIEWER_APPS: cloud sessions post as the owner account through the Claude connector (also app `claude`),
 // so the app slug alone cannot tell reviewer from implementer; such a comment never passes. Only the Bot account does. Any workflow that runs the action can make claude[bot] post text, so the comment alone is
 // not enough: it must cite one run of CLAUDE_REVIEW_WORKFLOW (default branch, this repo, titled for this PR and head)
-// whose review job succeeded; that job succeeds only for a pass verdict (claude-review.mjs verify).
+// whose verdict job succeeded; that job runs from its own fresh default-branch checkout, apart from the reviewer's
+// workspace, and succeeds only for a pass verdict (claude-review.mjs verify).
 export const CLAUDE_APP = 'claude';
 export const CLAUDE_LOGIN = 'claude[bot]';
 export const CLAUDE_REVIEW_WORKFLOW = '.github/workflows/claude-review.yml';
@@ -53,14 +54,15 @@ export const CLAUDE_REVIEW_JOB = 'Claude independent review';
 export const claudeRunTitle = (n, sha) => `claude-review pr=${n} sha=${sha}`;
 export const claudeRunMarker = (id) => `<!-- claude-review-run:v1 run=${id} -->`;
 export const byClaude = (c) => c?.user?.login === CLAUDE_LOGIN && c.user.type === 'Bot' && c.performed_via_github_app?.slug === CLAUDE_APP;
-// run: actions/runs/<id>; jobs: its latest-attempt jobs. Pure; anything missing or unexpected is false.
+// run: actions/runs/<id>; jobs: its jobs over ALL attempts. Pure; anything missing or unexpected is false.
+// The verdict job must have succeeded in some attempt: a "Re-run all jobs" of a reviewed head skips it (the verdict
+// comment already exists), and that later skip must not withdraw the evidence the earlier attempt produced.
 export function reviewRunOk(run, jobs, id, n, head, repo, base = 'main') {
   if (!run || run.id !== id || String(run.path || '').split('@')[0] !== CLAUDE_REVIEW_WORKFLOW) return false;
   if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo || run.head_branch !== base) return false;
   if (!['workflow_run', 'workflow_dispatch'].includes(run.event) || run.display_title !== claudeRunTitle(n, head)) return false;
   if (run.status !== 'completed' || run.conclusion !== 'success' || !Array.isArray(jobs)) return false;
-  const review = jobs.filter((j) => j?.name === CLAUDE_REVIEW_JOB);
-  return review.length === 1 && review[0].status === 'completed' && review[0].conclusion === 'success';
+  return jobs.some((j) => j?.name === CLAUDE_REVIEW_JOB && j.status === 'completed' && j.conclusion === 'success');
 }
 // Sets `reviewRun` on every comment: true only for a claude[bot] pass marker on head citing exactly one run that
 // reviewRunOk accepts. readRun(id) -> {run, jobs}; a throw, a missing run or a second citation means false.
@@ -392,7 +394,7 @@ function claudeEvidence(n, head, comments) {
     const pr = api(`pulls/${n}`);
     const implementers = implementersOf(pr, pages(`pulls/${n}/commits?per_page=100`),
       pages(`activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}&per_page=100`), REPO);
-    const readRun = (id) => ({ run: api(`actions/runs/${id}`), jobs: pages(`actions/runs/${id}/jobs?filter=latest&per_page=100`).flatMap((p) => p.jobs) });
+    const readRun = (id) => ({ run: api(`actions/runs/${id}`), jobs: pages(`actions/runs/${id}/jobs?filter=all&per_page=100`).flatMap((p) => p.jobs) });
     return { comments: bindRuns(comments, n, head, REPO, readRun), implementers };
   } catch { return shut; }
 }
