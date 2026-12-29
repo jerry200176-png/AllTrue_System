@@ -459,6 +459,61 @@ class BillingRefundTest extends TestCase
         $this->assertSame(0, (int) $c->fresh()->Stop);
     }
 
+    public function test_estimate_and_non_formal_invoices_are_refused_without_mutating_status_or_items(): void
+    {
+        foreach ([Invoice::STATUS_ESTIMATE, 'cancelled'] as $nonFormalStatus) {
+            $c = $this->course(rate: 500, charge: 4000);
+            $estimate = Invoice::create([
+                'StudentID' => $c->StudentID,
+                'StudentClassID' => $c->ID,
+                'IssueDate' => '2026-10-15',
+                'TotalAmount' => 3000,
+                'PaidAmount' => 0,
+                'Status' => $nonFormalStatus,
+            ]);
+            InvoiceItem::create([
+                'InvoiceID' => $estimate->id,
+                'StudentClassID' => $c->ID,
+                'Description' => '預估單',
+                'Amount' => 3000,
+            ]);
+
+            $token = $this->token();
+            $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422);
+            $this->send($token, $c, $this->body(1000))->assertStatus(422);
+
+            // Estimate / non-formal bill must stay untouched — never turned into Status='paid' or given refund items.
+            $this->assertSame([3000, 0, $nonFormalStatus], [
+                (int) $estimate->fresh()->TotalAmount,
+                (int) $estimate->fresh()->PaidAmount,
+                $estimate->fresh()->Status,
+            ]);
+            $this->assertSame(1, InvoiceItem::where('InvoiceID', $estimate->id)->count());
+            $this->assertSame(0, Payment::where('InvoiceID', $estimate->id)->count());
+            $this->assertNull($c->fresh()->closed_reason);
+        }
+    }
+
+    public function test_mismatched_student_invoice_is_refused_without_mutation(): void
+    {
+        $c = $this->course(rate: 500, charge: 4000);
+        $otherStudent = Student::create(['name' => 'Other Student', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $foreign = Invoice::create([
+            'StudentID' => $otherStudent->id,
+            'StudentClassID' => $c->ID,
+            'IssueDate' => '2026-10-15',
+            'TotalAmount' => 1000,
+            'PaidAmount' => 0,
+            'Status' => 'unpaid',
+        ]);
+
+        $token = $this->token();
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422);
+        $this->send($token, $c, $this->body(1000))->assertStatus(422);
+        $this->assertSame([1000, 0, 'unpaid'], [(int) $foreign->fresh()->TotalAmount, (int) $foreign->fresh()->PaidAmount, $foreign->fresh()->Status]);
+        $this->assertNull($c->fresh()->closed_reason);
+    }
+
     public function test_signed_in_scheduled_lesson_is_not_cancelled(): void
     {
         $c = $this->course();

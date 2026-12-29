@@ -56,6 +56,13 @@ final class BillingRefundService
         $totalOverpaid = 0;
         $rows = [];
         foreach ($invoices as $invoice) {
+            if ((int) $invoice->StudentID !== (int) $course->StudentID) {
+                throw ValidationException::withMessages(['course' => '這張帳單與課程的學生不一致，不能在這裡退費，請走帳務流程。']);
+            }
+            $status = strtolower(trim((string) ($invoice->Status ?? '')));
+            if ($status === Invoice::STATUS_ESTIMATE || ($status !== '' && !in_array($status, ['unpaid', 'partial', 'paid', 'overdue'], true))) {
+                throw ValidationException::withMessages(['course' => '這門課含有預估或非正式帳單，不能在這裡退費，請先確認正式帳單再處理。']);
+            }
             if (InvoiceItem::query()->where('InvoiceID', $invoice->getKey())->where('StudentClassID', '!=', $course->getKey())->exists()) {
                 throw ValidationException::withMessages(['course' => '這張帳單還包含別的課程，不能在這裡退費，請走帳務流程。']);
             }
