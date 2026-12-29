@@ -186,7 +186,8 @@ class ClassSessionObserver
             'operator_id' => $this->operatorId(),
             'branch_id'   => $this->branchId($session),
             'old_data'    => $old,
-            'new_data'    => $this->sessionSnapshot($session),
+            'new_data'    => $this->sessionSnapshot($session) + ($session->cancelledByContractLessonReduction
+                ? ['source' => ScheduleAuditLog::SOURCE_CONTRACT_LESSON_REDUCTION] : []),
         ]);
     }
 
