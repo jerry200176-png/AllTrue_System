@@ -290,6 +290,24 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
   });
 }
 
+test('6468: a teacher away for a day opens the leave window filled in, and lists that day', async ({ page, context }, info) => {
+  await openDemoHome(page, context, '2026-12-24');
+  const box = page.getByTestId('director-assistant').getByRole('textbox');
+  await box.fill('測試老師 下週三 不請假');
+  await box.press('Enter');
+  await expect(page.getByTestId('director-assistant').getByRole('log')).toContainText('看不懂「不」');
+  await box.fill('測試老師 下週三 請假');
+  await box.press('Enter');
+  const leave = page.getByRole('dialog', { name: '老師請假批次代課' });
+  await expect(leave.locator('select')).toHaveValue('3000');
+  await expect(leave.locator('input[type="date"]').first()).toHaveValue('2026-12-30');
+  await expect(leave.locator('input[type="date"]').last()).toHaveValue('2026-12-30');
+  await page.screenshot({ path: info.outputPath('teacher-leave.png') });
+  await leave.getByRole('button', { name: '查看受影響堂次' }).click();
+  await expect(leave).toContainText('2026-12-30 · 16:00~18:00');
+  await expect(leave).toContainText('王小明');
+});
+
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
   await page.setViewportSize({ width: 1528, height: 900 });
   const { cutLine } = await openDemoHome(page, context, '2026-12-24');

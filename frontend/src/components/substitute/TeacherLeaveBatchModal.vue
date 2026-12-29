@@ -163,6 +163,8 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   teachers: { type: Array, default: () => [] },
+  // { teacherId, dateStart, dateEnd } to start with, or null
+  prefill: { type: Object, default: null },
   // async ({ teacher_id, date_start, date_end }) => { sessions: [{ class_session_id, student_name, session_date, start_time, end_time, subject_name, class_type, student_class_id, campus_id }], truncated }
   fetchPreview: { type: Function, required: true },
   // async ({ assignments: [{ class_session_id, substitute_teacher_id, reason }] }) => { summary, results }
@@ -216,12 +218,15 @@ function close() {
 }
 
 watch(
-  () => props.modelValue,
-  (v) => {
-    if (!v) return;
+  [() => props.modelValue, () => props.prefill],
+  ([v]) => {
+    if (!v || submitting.value) return; // a save on its way keeps its own form
     step.value = 1;
+    confirmingOpen.value = false;
     step1Error.value = '';
-    leaveTeacherId.value = null;
+    const { teacherId, dateStart: from, dateEnd: to } = props.prefill || {};
+    leaveTeacherId.value = props.teachers.some((t) => Number(t.id) === teacherId) ? teacherId : null;
+    if (from) [dateStart.value, dateEnd.value] = [from, to];
     sessions.value = [];
     assignments.value = [];
     rowConflict.value = [];
@@ -310,6 +315,8 @@ async function submit() {
   confirmingOpen.value = false;
   if (!canSubmit.value) return;
   submitting.value = true;
+  const saved = { teacher_id: leaveTeacherId.value, date_start: dateStart.value, date_end: dateEnd.value };
+  const { prefill } = props;
   try {
     const payloads = sessions.value.map((s, idx) => ({
       class_session_id: s.class_session_id,
@@ -317,7 +324,7 @@ async function submit() {
       reason: '老師請假批次代課',
     }));
     const r = await props.submitBatch({ assignments: payloads });
-    emit('submitted', r);
+    emit('submitted', r, saved, prefill);
     emit('update:modelValue', false);
   } catch (e) {
     step1Error.value = e?.message || '批次送出失敗';
