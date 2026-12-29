@@ -1,0 +1,88 @@
+// ABOUTME: Decides whether claude-review.yml should spend a Claude review on a PR head, and checks the outcome afterwards.
+// ABOUTME: Runs from the default branch only; reads the GitHub API and never checks out or executes PR code.
+// decide: open, non-draft, same-repository PR to main whose head is the given SHA, every required check green on it,
+// and no Claude App verdict on that head yet (one review per head). Anything unreadable means no review.
+// verify: the review job may end green only when the structured verdict is `pass` and claude[bot] (the Claude App
+// identity GitHub recorded, not the job token) left exactly one comment for this run carrying the matching marker.
+// review-gate.mjs trusts a claude[bot] pass marker only when the run it cites ended this way (#6858).
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { checkStates, requiredChecks, rollupFor } from './land-queue.mjs';
+import { CLAUDE_LOGIN, byClaude, claudeRunMarker } from './review-gate.mjs';
+
+const SHA40 = /^[0-9a-f]{40}$/;
+const verdictMarker = (sha, verdict) => `<!-- independent-review:v1 sha=${sha} verdict=${verdict} -->`;
+
+// states: checkStates() of the required contexts on head. -> {run, why}
+export function decideReview({ pr, head, repo, states, comments }) {
+  const skip = (why) => ({ run: false, why });
+  if (!SHA40.test(head || '')) return skip('head SHA missing or malformed');
+  if (!pr || typeof pr !== 'object') return skip('PR unreadable');
+  if (pr.state !== 'open') return skip('PR is not open');
+  if (pr.base?.ref !== 'main') return skip('base is not main');
+  if (pr.draft !== false) return skip('draft PR');
+  if (pr.head?.repo?.full_name !== repo) return skip('fork PR: secrets are never given to outside code');
+  if (pr.head.sha !== head) return skip(`PR head is ${pr.head.sha}, not ${head}`);
+  if (!Array.isArray(comments)) return skip('PR comments unreadable');
+  const verdictOnHead = new RegExp(`<!-- independent-review:v1 sha=${head} verdict=(pass|fail) -->`);
+  if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && verdictOnHead.test(c.body || ''))) return skip('already reviewed on this head');
+  const names = states && typeof states === 'object' ? Object.keys(states) : [];
+  if (!names.length) return skip('required checks unreadable');
+  const notGreen = names.filter((k) => states[k] !== 'pass');
+  if (notGreen.length) return skip(`required checks not green: ${notGreen.map((k) => `${k}=${states[k]}`).join(', ')}`);
+  return { run: true, why: 'required checks green; no Claude review on this head yet' };
+}
+
+// structured: the action's structured_output JSON string. -> {ok, why}; ok only for a consistent pass.
+export function verifyOutcome({ structured, comments, pr, head, runId }) {
+  const no = (why) => ({ ok: false, why });
+  let verdict;
+  try { verdict = JSON.parse(structured)?.verdict; } catch { verdict = undefined; }
+  if (verdict !== 'pass' && verdict !== 'fail') return no('no structured verdict from the reviewer (expected {"verdict":"pass"|"fail"})');
+  const cited = (Array.isArray(comments) ? comments : []).filter((c) => (c?.body || '').includes(claudeRunMarker(runId)));
+  if (!cited.length) return no(`no comment cites this run (${claudeRunMarker(runId)}); the reviewer did not post its verdict`);
+  if (cited.length !== 1) return no(`${cited.length} comments cite this run; expected exactly one`);
+  const [c] = cited;
+  if (!byClaude(c)) return no(`comment identity is ${c.user?.login} (${c.user?.type}) via app ${c.performed_via_github_app?.slug ?? 'none'}; expected ${CLAUDE_LOGIN} via the Claude GitHub App`);
+  const other = verdict === 'pass' ? 'fail' : 'pass';
+  if (!c.body.includes(verdictMarker(head, verdict)) || c.body.includes(`verdict=${other} -->`)) return no('posted marker does not match the structured verdict');
+  if (pr?.head?.sha !== head) return no('head moved during the review');
+  return verdict === 'pass' ? { ok: true, why: 'pass' } : no('review verdict: fail (see the comment on the PR)');
+}
+
+const REPO = process.env.REPO || process.env.GITHUB_REPOSITORY;
+const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 << 20 });
+const api = (path) => JSON.parse(gh('api', `/repos/${REPO}/${path}`));
+const readComments = (n) => JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat();
+const firstLine = (e) => String(e?.message).split('\n')[0];
+
+function decide(n, head) {
+  if (!/^[1-9]\d{0,9}$/.test(n)) return { run: false, why: 'no pull request for this run (fork, or a branch without a PR)' };
+  try {
+    const pr = api(`pulls/${n}`);
+    const { required } = requiredChecks();
+    return decideReview({ pr, head, repo: REPO, states: checkStates(rollupFor(head), required), comments: readComments(n) });
+  } catch (e) { return { run: false, why: `unreadable (${firstLine(e)})` }; }
+}
+
+function verify(n, head) {
+  try {
+    return verifyOutcome({ structured: process.env.STRUCTURED_OUTPUT, comments: readComments(n), pr: api(`pulls/${n}`), head, runId: Number(process.env.GITHUB_RUN_ID) });
+  } catch (e) { return { ok: false, why: `unreadable (${firstLine(e)})` }; }
+}
+
+function main(mode) {
+  const n = process.env.PR_NUMBER || '';
+  const head = process.env.HEAD_SHA || '';
+  if (mode === 'decide') {
+    const d = decide(n, head);
+    console.log(`claude-review #${n || '?'} ${head}: ${d.run ? 'review' : 'skip'} (${d.why})`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `run=${d.run}\n`);
+  } else if (mode === 'verify') {
+    const v = verify(n, head);
+    console.log(`claude-review #${n} ${head}: ${v.why}`);
+    if (!v.ok) { console.log(`::error::Claude review did not pass: ${v.why}`); process.exitCode = 1; }
+  } else throw new Error('usage: claude-review.mjs decide|verify');
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main(process.argv[2]);
