@@ -84,21 +84,42 @@ final class BillingRefundService
             if ($amount <= 0 || $amount > $p['refundable']) {
                 throw ValidationException::withMessages(['amount' => '退費金額不能超過可退金額 ' . $p['refundable'] . ' 元。']);
             }
-            $left = $amount;
-            $ids = [];
-            foreach ($this->invoices($locked, true)->sortByDesc('id') as $invoice) {
+            $invoices = $this->invoices($locked, true)->sortByDesc('id')->values();
+            $rows = [];
+            $totalOverpaid = 0;
+            foreach ($invoices as $invoice) {
                 $row = $this->amounts->resolve($invoice, $locked);
                 $netBefore = (int) $row['net_applied'];
                 $totalBefore = (int) $row['total_amount'];
                 $outstanding = (int) $row['outstanding_amount'];
-                $take = min($left, $netBefore);
+                $overpaid = max(0, $netBefore - $totalBefore);
+                $totalOverpaid += $overpaid;
+                $rows[] = compact('invoice', 'netBefore', 'totalBefore', 'outstanding', 'overpaid');
+            }
+            if ($totalOverpaid > 0 && $amount < $totalOverpaid) {
+                throw ValidationException::withMessages([
+                    'amount' => '本課程有多收款項 ' . $totalOverpaid . ' 元，退費金額至少需 ' . $totalOverpaid . ' 元才能一併結清溢收。',
+                ]);
+            }
+            // Pass 1: refund each invoice's overpayment first so closing never leaves any invoice overpaid.
+            // Pass 2: allocate the remaining general refund across invoices (newest first) up to each invoice's kept cash.
+            $left = $amount - $totalOverpaid;
+            $ids = [];
+            foreach ($rows as $entry) {
+                $invoice = $entry['invoice'];
+                $netBefore = $entry['netBefore'];
+                $totalBefore = $entry['totalBefore'];
+                $outstanding = $entry['outstanding'];
+                $overpaid = $entry['overpaid'];
+                $regularTake = min($left, max(0, $netBefore - $overpaid));
+                $left -= $regularTake;
+                $take = $overpaid + $regularTake;
                 $netAfter = $netBefore - $take;
                 if ($take > 0) {
                     // Method 'refund' tells readers this money-out row is not a receipt void; the way paid back is kept in the note.
                     $payment = Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -$take, 'PaidAt' => $date, 'Method' => 'refund',
                         'Note' => mb_substr('退費：' . ($method === 'cash' ? '現金' : '匯款') . '，' . $reason, 0, 255)]);
                     $ids[] = (int) $payment->id;
-                    $left -= $take;
                 }
                 // Balance the invoice down to the kept cash (cancelling any unpaid remainder and absorbing overpaid cash into the refund).
                 $newTotal = min($totalBefore, $netAfter);

@@ -379,6 +379,44 @@ class BillingRefundTest extends TestCase
         $this->assertSame([], collect($ledger->json('anomalies'))->where('code', 'overpayment_pending_review')->all());
     }
 
+    public function test_overpaid_refund_below_overpayment_minimum_is_refused_without_ledger_write(): void
+    {
+        $c = $this->course(rate: 500, charge: 4000);
+        // Billed 4000, paid 4500 (500 overpaid), 2 lessons used (1000).
+        Payment::query()->update(['Amount' => 4500]);
+        Invoice::query()->update(['PaidAmount' => 4500]);
+
+        $token = $this->token();
+        $res = $this->send($token, $c, $this->body(100))->assertStatus(422);
+        $this->assertStringContainsString('500', (string) ($res->json('errors.amount.0') ?? $res->json('message')));
+        $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
+        $this->assertNull($c->fresh()->closed_reason);
+        $this->assertSame([4000, 4500], [(int) Invoice::query()->first()->TotalAmount, (int) Invoice::query()->first()->PaidAmount]);
+    }
+
+    public function test_multi_invoice_refund_clears_older_invoice_overpayment_first(): void
+    {
+        $c = $this->course(rate: 500, charge: 4000);
+        // Old invoice: billed 400, paid 500 (100 overpaid). New invoice: billed 3600, paid 3600. Total paid 4100, used 2x500=1000 => refundable 3100.
+        $oldInv = Invoice::query()->first();
+        $oldInv->update(['TotalAmount' => 400, 'PaidAmount' => 500, 'Status' => 'paid']);
+        InvoiceItem::where('InvoiceID', $oldInv->id)->update(['Amount' => 400]);
+        Payment::where('InvoiceID', $oldInv->id)->update(['Amount' => 500]);
+
+        $newInv = Invoice::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'IssueDate' => '2026-10-15',
+            'TotalAmount' => 3600, 'PaidAmount' => 3600, 'Status' => 'paid']);
+        InvoiceItem::create(['InvoiceID' => $newInv->id, 'StudentClassID' => $c->ID, 'Description' => '續費', 'Amount' => 3600]);
+        Payment::create(['InvoiceID' => $newInv->id, 'Amount' => 3600, 'PaidAt' => '2026-10-15', 'Method' => 'cash']);
+
+        $token = $this->token();
+        $this->send($token, $c, $this->body(3100))->assertOk();
+        $this->assertSame([400, 400, 'paid'], [(int) $oldInv->fresh()->TotalAmount, (int) $oldInv->fresh()->PaidAmount, $oldInv->fresh()->Status]);
+        $this->assertSame([600, 600, 'paid'], [(int) $newInv->fresh()->TotalAmount, (int) $newInv->fresh()->PaidAmount, $newInv->fresh()->Status]);
+        $this->assertSame(0, $this->state($c)['outstanding']);
+        $ledger = $this->withToken($token)->getJson("/api/v1/accounting/ledger?branch_id=1&student_class_id={$c->ID}")->assertOk();
+        $this->assertSame([], collect($ledger->json('anomalies'))->where('code', 'overpayment_pending_review')->all());
+    }
+
     public function test_signed_in_scheduled_lesson_is_not_cancelled(): void
     {
         $c = $this->course();
