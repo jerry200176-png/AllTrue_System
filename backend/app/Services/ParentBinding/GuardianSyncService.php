@@ -280,6 +280,7 @@ final class GuardianSyncService
                     ->lockForUpdate()
                     ->first();
 
+                app(VerifiedTelegramRecipients::class)->revokeLink($currentLink);
                 if ($existingLink) {
                     $currentLink->status = StudentGuardian::STATUS_REVOKED;
                     $currentLink->is_primary = false;
@@ -384,6 +385,8 @@ final class GuardianSyncService
             $link->revoked_at = now();
             $link->save();
 
+            // A later upsert can reuse the same link id. Never resurrect that guardian’s previous chat.
+            app(VerifiedTelegramRecipients::class)->revokeLink($link);
             // PB-04: revoke → immediate ParentSession invalidate for this relationship.
             app(ParentGuardianAccessService::class)->invalidateSessionsForLink($link);
             // Canonical cutover: strip verified SLB so legacy path cannot re-grant access.
