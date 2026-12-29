@@ -372,11 +372,13 @@ final class ContractAmendmentService
         [$future, $past] = $lessons->partition(static fn (ClassSession $lesson): bool => $date($lesson) >= $today);
         $futureCalendar = $scheduledCalendar->filter(static fn (Schedule $row): bool => substr((string) $row->schedule_date, 0, 10) >= $today);
 
-        // Apply the existing scheduled-row evidence check to today's moved and absent lessons as well.
-        $todayForQuota = $future->filter(static fn (ClassSession $lesson): bool =>
-            $date($lesson) === $today && in_array($status($lesson), self::STATUSES_WITH_LINKED_DEBITS, true))
-            ->map(static fn (ClassSession $lesson): ClassSession => (clone $lesson)->forceFill(['Status' => SessionStatus::SCHEDULED]));
-        $quota = ContractScheduleQuota::split($past->concat($todayForQuota));
+        // Moving a lesson does not debit it. Check the same sign-in and ledger evidence
+        // on both sides of midnight, without changing the status on the original rows.
+        $forQuota = $lessons->filter(static fn (ClassSession $lesson): bool =>
+            $date($lesson) <= $today && in_array($status($lesson), self::STATUSES_WITH_LINKED_DEBITS, true))
+            ->map(static fn (ClassSession $lesson): ClassSession => $status($lesson) === SessionStatus::SCHEDULED
+                ? $lesson : (clone $lesson)->forceFill(['Status' => SessionStatus::SCHEDULED]));
+        $quota = ContractScheduleQuota::split($forQuota);
         $pastReserved = $quota['unrecorded']->filter(static fn (ClassSession $lesson): bool => $date($lesson) < $today)->count()
             + $past->filter(static fn (ClassSession $lesson): bool => SessionStatus::isPendingLeave($lesson->Status))->count();
         $released = $quota['recorded']->filter(static fn (ClassSession $lesson): bool => $date($lesson) === $today)

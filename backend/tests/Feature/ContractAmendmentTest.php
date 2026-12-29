@@ -934,6 +934,28 @@ class ContractAmendmentTest extends TestCase
         });
     }
 
+    public function test_unmarked_reschedule_still_reserves_one_place_after_midnight(): void
+    {
+        $evening = now()->setTime(23, 55);
+        $this->travelTo($evening, function () use ($evening): void {
+            [$token] = $this->director();
+            $course = $this->course($this->student()->id, ['SessionCount' => 2, 'RemainingSessions' => 2, 'Charge' => 2200]);
+            $moved = $this->createClassSession($course->ID, $evening->toDateString(), 'rescheduled');
+            $target = $this->createClassSession($course->ID, $evening->copy()->addDays(2)->toDateString(), 'scheduled');
+            $other = $this->scheduleOnly($course, $evening->copy()->addDays(3)->toDateString());
+            $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+            $input = ['class_session_id' => $target->id];
+            $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable();
+            $this->travelTo($evening->copy()->addDay()->setTime(0, 5));
+            $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable();
+            $other->update(['status' => 'cancelled']);
+            $this->applySelectedLesson($token, $url, $target);
+            $this->withToken($token)->postJson("$url/revert/preview")->assertOk()->assertJsonPath('unscheduled_remaining_sessions', 0);
+            $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk()->assertJsonPath('unscheduled_remaining_sessions', 0);
+            $this->assertSame('rescheduled', $moved->fresh()->Status);
+        });
+    }
+
     public static function debitedStatusToday(): array
     {
         return ['scheduled' => ['scheduled'], 'rescheduled' => ['rescheduled'], 'attended' => ['attended'], 'absent' => ['absent']];
