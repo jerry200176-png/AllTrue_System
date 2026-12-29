@@ -90,7 +90,20 @@ export function calendarCourseAcceptanceApi() {
         if (url.pathname === '/api/v1/schedules') return send([orphan]);
         if (url.pathname === '/api/v1/accounting/ledger') {
           const courseId = Number(url.searchParams.get('student_class_id'));
-          return send({ invoices: billingCourses.some((item) => item.id === courseId) ? billingInvoices : [] });
+          if (billingCourses.some((item) => item.id === courseId)) return send({ invoices: billingInvoices });
+          // In-app 396 opens the billing panel from a paid course row: the panel is titled with the student and shows that course's card.
+          const opened = [course, liveCourse].find((item) => item.id === courseId);
+          if (!opened) return send({ invoices: [] });
+          return send({
+            student: { id: opened.student_id, name: opened.student_name }, summary: {}, scope: { student_class_id: opened.id },
+            // A sibling contract that still owes is listed first, so the opened card has to be scrolled to.
+            receipts: [], anomalies: [],
+            invoices: [{ id: 9303, student_class_id: 9013, status: 'unpaid', outstanding_amount: 4400, total_amount: 4400, payments: [] }],
+            courses: [
+              { id: 9013, subject: '英文', schedule_mode: 'count', charge: 0, paid: false, stop: false, package_id: null },
+              { id: opened.id, subject: opened.subject, schedule_mode: 'count', charge: 0, paid: true, stop: false, package_id: null },
+            ],
+          });
         }
         const invoiceCourseId = /^\/api\/v1\/student-classes\/(\d+)\/invoices$/.exec(url.pathname)?.[1];
         if (invoiceCourseId) {

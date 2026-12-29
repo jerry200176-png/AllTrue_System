@@ -58,7 +58,7 @@ const expectedTests = (branchId, scope = 'all') => {
     calendar: tests.filter(([file]) => file === 'calendar-course-consistency.spec.js'),
     // This inventory validates the Playwright fixture's selection independently.
     'calendar-synthetic': tests.filter(([file, , , title]) => file === 'calendar-course-consistency.spec.js'
-      && /calendar and course management agree|contracted four-session|in-app 390|in-app 395\/403|in-app 400|in-app 404|in-app 417/.test(title)),
+      && /calendar and course management agree|contracted four-session|in-app 390|in-app 395\/403|in-app 396|in-app 400|in-app 404|in-app 417/.test(title)),
     print: tests.filter(([file]) => file === 'calendar-print-production.spec.js'),
     tutoring: tests.filter(([file]) => file === 'tutoring-free-production.spec.js'),
     feedback: tests.filter(([file]) => file === 'feedback-launcher-production.spec.js'),
