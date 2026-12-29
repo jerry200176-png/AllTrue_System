@@ -52,7 +52,10 @@ export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry 
   // Let the parent remount only this control. A page reload would lose unsaved work.
   return defineAsyncComponent({
     loader: load,
-    errorComponent: () => h('div', { role: 'alert', class: 'tw:flex tw:items-center tw:gap-3 tw:p-3' }, [
+    errorComponent: () => h('div', {
+      role: 'alert',
+      class: 'tw:mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-card tw:p-4 tw:text-tpl-body tw:text-foreground tw:shadow-tpl-card',
+    }, [
       h('span', `${retryLabel}載入失敗，請檢查網路。`),
       h(Button, { size: 'lg', class: 'tw:min-h-11', onClick: onRetry }, () => '重新載入工具'),
     ]),

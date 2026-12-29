@@ -277,23 +277,6 @@
       </section>
     </div>
 
-    <!-- Bug Report Launcher (floating button, all staff pages) -->
-    <BugReportLauncher
-      :key="reportAttempt"
-      v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
-      :reporter-id="getSessionUserId(session)"
-      :teacher-campus-ids="teacherCampusIds"
-      :teacher-scope-loading="teacherScopeLoading"
-      :teacher-scope-failed="teacherScopeFailed"
-      :branch-name="currentBranchName"
-      :current-page-label="activeReportPageLabel"
-      :branch-id="currentBranch"
-      :current-page-key="active"
-      @open-bugs="openSubmittedBug"
-      @ready="heldReport.launcherReady"
-      @gone="heldReport.launcherGone"
-    />
-
     <!-- Mobile Bottom Nav (5 tabs + More) -->
     <nav class="mobile-bottom-nav" v-if="session && !isStandaloneParent">
       <button
@@ -537,6 +520,23 @@
         </select>
         <span v-else class="mobile-branch-label">{{ teacherBranches[0]?.name?.split('(')[0]?.trim() }}</span>
       </div>
+      <!-- Bug Report Launcher (floating button, all staff pages) -->
+      <BugReportLauncher
+        :key="reportAttempt"
+        v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
+        :reporter-id="getSessionUserId(session)"
+        :teacher-campus-ids="teacherCampusIds"
+        :teacher-scope-loading="teacherScopeLoading"
+        :teacher-scope-failed="teacherScopeFailed"
+        :branch-name="currentBranchName"
+        :current-page-label="activeReportPageLabel"
+        :branch-id="currentBranch"
+        :current-page-key="active"
+        @open-bugs="openSubmittedBug"
+        @ready="heldReport.launcherReady"
+        @gone="heldReport.launcherGone"
+      />
+
       <div v-if="isPasswordChangeLocked" class="card password-lock-card">
         為了帳號安全，請先到「右上角帳號選單 > 個人管理 > 安全性」完成初始密碼修改後再繼續使用系統。
       </div>
@@ -557,11 +557,11 @@
       </div>
       <div v-if="!isPasswordChangeLocked && teacherScopeFailed" class="card" role="alert">
         <p>無法確認任教分校，請檢查網路後重試。</p>
-        <button type="button" data-test="retry-teacher-scope" @click="retryTeacherScope">重新確認任教分校</button>
+        <button type="button" data-test="retry-teacher-scope" :class="buttonVariants({ variant: 'outline', class: 'tw:mt-3 tw:min-h-11 tw:text-tpl-body' })" @click="retryTeacherScope">重新確認任教分校</button>
       </div>
       <div v-if="!isPasswordChangeLocked && isDirector && !directorBranchReady && directorBranchScopedPages.has(active)" class="card" role="status">
         <p>{{ directorBranchStatus === 'failed' ? '無法載入授權分校，請重試或聯繫管理員。' : '正在確認您的分校權限…' }}</p>
-        <button v-if="directorBranchStatus === 'failed'" type="button" @click="retryDirectorBranches">重試載入分校</button>
+        <button v-if="directorBranchStatus === 'failed'" type="button" :class="buttonVariants({ variant: 'outline', class: 'tw:mt-3 tw:min-h-11 tw:text-tpl-body' })" @click="retryDirectorBranches">重試載入分校</button>
       </div>
       <HubTabBar
         v-if="activeHub"

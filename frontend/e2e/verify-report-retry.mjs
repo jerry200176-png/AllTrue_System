@@ -69,6 +69,19 @@ async function checkRetry(ext) {
   const retry = page.getByRole('button', { name: '重新載入工具' });
   const area = page.locator('#bug-report-description');
   await retry.waitFor();
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    // A clickable button can still be partly hidden under the desktop sidebar.
+    const exposed = await retry.evaluate(async button => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const label = button.closest('[role="alert"]').querySelector('span');
+      return button.getBoundingClientRect().height >= 44 &&
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
+        [label, button].every(el => Array.from(el.getClientRects()).every(rect =>
+          [rect.left + 5, rect.right - 5].every(x => el.contains(document.elementFromPoint(x, rect.top + rect.height / 2)))));
+    });
+    assert.ok(exposed, 'Retry notice or action obscured at ' + width + 'px');
+  }
   if (ext === 'css') {
     // Failing twice catches Vite's cached preload even if the JS is available.
     await Promise.all([nextDownload(), retry.click()]);
