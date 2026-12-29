@@ -98,6 +98,8 @@
       "id": "dynamic-import-offline-retry",
       "domain": "frontend+release",
       "rule": "On-demand staff controls must stay out of parent startup bundles and recover from offline JS/CSS failures in real Chromium (bypassing module-map negative cache only on the verified preloaded chunk).",
+      "unit_test_scope": "AppLazyControls.test.js covers Vitest lazy mount/render only; it does NOT verify post-build JS/CSS offline retry in a real browser.",
+      "browser_harness_status": "Real Chromium retry harness is not yet on main (pending PR #6803). Do not treat check_knowledge_map.py or Vitest as real-browser proof; add the versioned harness path and command here after #6803 merges.",
       "tests": [
         "frontend/src/components/__tests__/AppLazyControls.test.js"
       ]
