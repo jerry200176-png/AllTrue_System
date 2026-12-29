@@ -275,3 +275,29 @@ describe('SubstituteTeacherPickerModal lesson switch (P1 #3828)', () => {
     expect(wrapper.get('.stp-btn--primary').attributes('disabled')).toBeDefined();
   });
 });
+
+describe('teacher availability is required even after a drag (#6698)', () => {
+  it.each(['offline', 'partial', 'occupied'])('never treats a %s reply as a free teacher', async kind => {
+    const fetchAvailability = vi.fn(async () => {
+      if (kind === 'offline') throw new Error('offline');
+      if (kind === 'partial') return {};
+      return { busy_slots: [{ start_time: '17:00', end_time: '19:00', campus_id: 1, class_type: 'one_on_one' }] };
+    });
+    const modal = mount(SubstituteTeacherPickerModal, { props: {
+      modelValue: false, teachers: [{ id: 2, name: '合成老師' }], fetchAvailability,
+      context: { student_id: 1, session_date: '2099-04-13', start_time: '17:00', end_time: '19:00',
+        class_type: 'one_on_one', original_teacher_id: 1, prefill_substitute_teacher_id: 2 },
+    } });
+    await modal.setProps({ modelValue: true });
+    await flushPromises();
+    expect(modal.text()).not.toContain('有空 ✓');
+    expect(modal.get('button.stp-btn--primary').element.disabled).toBe(true);
+    if (kind !== 'occupied') {
+      fetchAvailability.mockResolvedValue({ busy_slots: [] });
+      await modal.get('[data-testid="retry-teacher-lookup"]').trigger('click');
+      await flushPromises();
+      expect(modal.get('button.stp-btn--primary').element.disabled).toBe(false);
+    }
+    modal.unmount();
+  });
+});

@@ -296,6 +296,13 @@ final class ParentIntentTest extends TestCase
         ];
     }
 
+    public function test_unclear_is_everything_without_one_certain_reading(): void
+    {
+        foreach (['課表' => false, '剩幾堂' => false, '早安' => true, '明天請假還要補課' => true, '我要退費' => true] as $text => $unclear) {
+            $this->assertSame($unclear, ParentIntent::unclear(ParentIntent::classify($text)), $text);
+        }
+    }
+
     public function test_return_shape_and_allowed_intent_invariant(): void
     {
         $samples = [

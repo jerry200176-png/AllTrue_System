@@ -3,13 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Services\DuplicateSessionManualResolveService;
+use App\Services\Scheduling\ClassSessionCancelledDebit;
 use App\Services\Scheduling\ClassSessionHqCorrection;
 use App\Services\Scheduling\ClassSessionWaivedMove;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-/** #6665: head-office corrections of held lessons (super_admin routes). Each is a preview unless dry_run is an explicit false. */
+/** #6665: head-office corrections of held lessons, and of a debit a cancelled one kept (super_admin routes). Each is a preview unless dry_run is an explicit false. */
 class ClassSessionHqCorrectionController extends Controller
 {
     public function keepOne(Request $request, DuplicateSessionManualResolveService $resolver): JsonResponse
@@ -36,13 +37,27 @@ class ClassSessionHqCorrectionController extends Controller
         return $this->answer($mover->undo($id, (int) $input['reassignment_id'], $this->basis($input), ...$this->run($request, $input)));
     }
 
+    public function returnCancelledDebit(Request $request, int $id, ClassSessionCancelledDebit $debits): JsonResponse
+    {
+        $input = $this->input($request, $this->basisRules(true));
+
+        return $this->answer($debits->giveBack($id, $this->reportedBasis($input), ...$this->run($request, $input)));
+    }
+
+    public function undoReturnCancelledDebit(Request $request, int $id, ClassSessionCancelledDebit $debits): JsonResponse
+    {
+        $input = $this->input($request, ['correlation_id' => ['required', 'uuid']] + $this->basisRules(true));
+
+        return $this->answer($debits->undo($id, (string) $input['correlation_id'], $this->reportedBasis($input), ...$this->run($request, $input)));
+    }
+
     /** @return array<string, list<mixed>> */
-    private function basisRules(): array
+    private function basisRules(bool $reportRequired = false): array
     {
         return [
             'basis' => ['required', 'string', Rule::in(ClassSessionHqCorrection::BASES)],
             'basis_note' => ['required', 'string', 'max:180'],
-            'bug_report_id' => ['nullable', 'required_if:basis,director_statement', 'integer', Rule::exists('bug_reports', 'id')],
+            'bug_report_id' => [...($reportRequired ? ['required'] : ['nullable', 'required_if:basis,director_statement']), 'integer', Rule::exists('bug_reports', 'id')],
         ];
     }
 
@@ -63,6 +78,15 @@ class ClassSessionHqCorrectionController extends Controller
     {
         return ['basis' => (string) $input['basis'], 'basis_note' => trim((string) $input['basis_note']),
             'bug_report_id' => isset($input['bug_report_id']) ? (int) $input['bug_report_id'] : null];
+    }
+
+    /**
+     * @param array<string, mixed> $input validated with basisRules(true)
+     * @return array{basis: string, basis_note: string, bug_report_id: int}
+     */
+    private function reportedBasis(array $input): array
+    {
+        return ['bug_report_id' => (int) $input['bug_report_id']] + $this->basis($input);
     }
 
     /**

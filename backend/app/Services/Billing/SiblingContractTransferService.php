@@ -12,9 +12,11 @@ use App\Models\SiblingContractTransfer;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentGuardian;
+use App\Services\FrontendSubjectIdResolver;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\SessionDeductionService;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -30,6 +32,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Shrinking the source SessionCount after deduction history is a named exception to {@see \App\Services\Scheduling\BillingContractLockGuard}
  * (as 轉課 split-contract is): the sessions leave together with their price, so nothing used is re-interpreted.
+ * The sibling may take another subject / teacher (#6738): only those two columns of the new contract change, never the money.
  * v1 refuses anything that is not a plain paid contract, with a code and a reason.
  */
 final class SiblingContractTransferService
@@ -58,7 +61,7 @@ final class SiblingContractTransferService
     }
 
     /**
-     * @param array{target_student_id:int, sessions?:int|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
+     * @param array{target_student_id:int, sessions?:int|null, target_subject_id?:int|null, target_teacher_id?:int|null, preview_token?:string|null, reason:string, idempotency_key:string, acknowledge_no_family_link?:bool} $in
      * @return array{status:int, body:array<string, mixed>}
      */
     public function run(StudentClass $course, array $in, int $actorId, bool $preview): array
@@ -85,7 +88,12 @@ final class SiblingContractTransferService
         Student::query()->whereIn('id', [$sourceStudentId, (int) $in['target_student_id']])->orderBy('id')->lockForUpdate()->get(['id']);
         $source = StudentClass::query()->where('ID', $courseId)->lockForUpdate()->first() ?? abort(404);
         // The stored key is scoped to the source contract: the same client key on two contracts can never collide.
-        $key = hash('sha256', $courseId . '|' . $in['idempotency_key']);
+        // A picked subject / teacher is part of the key, as requested: the same request replays even if the new contract is
+        // edited later, and a different pick is never answered with the old transfer (it stops at already_done below).
+        $pick = [(int) ($in['target_subject_id'] ?? 0), (int) ($in['target_teacher_id'] ?? 0)];
+        $key = hash('sha256', $courseId . '|' . $in['idempotency_key'] . ($pick === [0, 0] ? '' : '|pick:' . implode(',', $pick))
+            // A confirm that carries what it was shown is bound to the whole request, as sent (blank lessons = "all remaining").
+            . (empty($in['preview_token']) ? '' : '|preview:' . $in['preview_token'] . '|sessions:' . ($in['sessions'] ?? 'all') . '|reason:' . $in['reason']));
 
         $prior = SiblingContractTransfer::query()->where('idempotency_key', $key)->first();
         if ($prior) {
@@ -107,6 +115,15 @@ final class SiblingContractTransferService
 
         [$invoice, $paid] = $this->assertSimplePaidContract($source);
         $purchased = (int) $source->getAttribute('SessionCount');
+        // #6779: same rule as 跨科轉用 — a lesson the pause cancelled after it started is unknown, not remaining.
+        // Read under the contract lock, so preview and confirm both see it.
+        $unsettled = ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'cancelled')->lockForUpdate()->get()
+            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted());
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            $this->refuse('sibling_transfer_unmarked_sessions', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再轉讓。');
+        }
         // Same canonical usage as the counters; a makeup deducted by real minutes, or usage artifacts to reconcile,
         // cannot be turned into whole transferable sessions here.
         $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$courseId])[$courseId] ?? null;
@@ -126,7 +143,7 @@ final class SiblingContractTransferService
             $this->refuse('sibling_transfer_source_would_be_empty', '這份合約還沒上過課，不能把堂數全部轉走；請改走取消合約／退費。');
         }
         if (ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '<', Carbon::today()->toDateString())->exists()) {
+            ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())->get()->contains(fn (ClassSession $s) => $s->hasEnded())) {
             $this->refuse('sibling_transfer_unmarked_sessions', '這份合約有已過期但還沒點名的堂次，請先點名或取消後再轉讓。');
         }
         ['kept' => $kept, 'moved' => $amount] = self::split($paid, $purchased, $moving);
@@ -134,13 +151,24 @@ final class SiblingContractTransferService
             $this->refuse('sibling_transfer_nothing_to_move', '依已繳金額換算，這次轉出的金額為 0。');
         }
 
+        $lesson = $this->targetLesson($source, $target, $in);
         $plan = [
             'purchased_sessions' => $purchased, 'used_sessions' => $used, 'remaining_sessions' => $remaining,
             'moved_sessions' => $moving, 'paid_amount' => $paid, 'amount' => $amount, 'source_keeps_amount' => $kept,
             'family_link' => $familyLink,
-        ];
+        ] + $lesson;
+        // Fingerprint of what the director was shown. Recomputed under the locks: an attendance mark or an edit of the source
+        // between preview and confirm must not move lessons, money, a subject or a teacher nobody saw.
+        $token = hash('sha256', (string) json_encode([$courseId, (int) $target->id, $plan]));
         if ($preview) {
-            return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan]];
+            return ['status' => 200, 'body' => ['preview' => true, 'plan' => $plan + ['preview_token' => $token]]];
+        }
+        if ($pick !== [0, 0] && empty($in['preview_token'])) {
+            // The pick is new, so no older caller sends it without a preview. Calls without a pick keep their contract.
+            $this->refuse('sibling_transfer_preview_required', '換科目或老師前要先看過金額。沒有轉出任何堂數，請先看金額再確認。');
+        }
+        if (!empty($in['preview_token']) && !hash_equals($token, (string) $in['preview_token'])) {
+            $this->refuse('sibling_transfer_preview_stale', '看過金額之後，這份合約的堂數、金額、科目或老師有變動。沒有轉出任何堂數，請重新看一次金額。', 409);
         }
 
         $transfer = $this->write($source, $target, $invoice, $plan, $in, $actorId, $key);
@@ -151,6 +179,8 @@ final class SiblingContractTransferService
             'source_course_id' => $courseId, 'target_course_id' => (int) $transfer->target_student_class_id,
             'target_student_id' => (int) $target->id, 'transfer_id' => (int) $transfer->id,
             'moved_sessions' => $moving, 'paid_amount' => $paid, 'amount' => $amount,
+            'subject_before' => (int) $source->SubjectID, 'subject_after' => $lesson['subject_id'],
+            'teacher_before' => (int) $source->TeacherID, 'teacher_after' => $lesson['teacher_id'],
             'family_link' => $familyLink, 'reason_hash' => hash('sha256', (string) $in['reason']),
         ]);
 
@@ -169,6 +199,33 @@ final class SiblingContractTransferService
         }
 
         return $target;
+    }
+
+    /**
+     * Subject and teacher of the sibling's contract: the source's own unless the director picked another. A picked subject
+     * must be shared or of this campus, a picked teacher active and bound to it. No slot check: the contract has no fixed slot.
+     *
+     * @return array{subject_id:int, subject_name:string, teacher_id:int, teacher_name:string}
+     */
+    private function targetLesson(StudentClass $source, Student $target, array $in): array
+    {
+        $campusId = (int) $target->CampusID;
+        $subjectId = (int) ($in['target_subject_id'] ?? 0);
+        if ($subjectId > 0 && !DB::table('Subject')->where('id', $subjectId)
+            ->where(fn ($q) => $q->whereNull('CampusID')->orWhere('CampusID', $campusId))->exists()) {
+            $this->refuse('sibling_transfer_bad_subject', '這個分校沒有這個科目，請重新選擇。沒有變更任何資料。');
+        }
+        $teacherId = (int) ($in['target_teacher_id'] ?? 0);
+        if ($teacherId > 0 && ($refusal = TeachingCampus::teacherRefusal($teacherId, $campusId, true)) !== null) {
+            $this->refuse('sibling_transfer_bad_teacher', $refusal);
+        }
+        $subjectId = $subjectId ?: (int) $source->SubjectID;
+        $teacherId = $teacherId ?: (int) $source->TeacherID;
+
+        return [
+            'subject_id' => $subjectId, 'subject_name' => FrontendSubjectIdResolver::resolveName($subjectId, ''),
+            'teacher_id' => $teacherId, 'teacher_name' => (string) (DB::table('User')->where('id', $teacherId)->value('Name') ?? ''),
+        ];
     }
 
     private function hasFamilyLink(StudentClass $source, Student $target): bool
@@ -202,8 +259,8 @@ final class SiblingContractTransferService
         if ((string) ($c->deduction_basis ?? DeductionBasis::FIXED_SESSION) !== DeductionBasis::FIXED_SESSION) {
             $this->refuse('sibling_transfer_actual_duration', '依實際時數扣堂的合約可能剩下零碎堂數，暫不支援轉讓。');
         }
-        if ((int) ($c->Stop ?? 0) === 1 || (string) ($c->closed_reason ?? '') !== '') {
-            $this->refuse('sibling_transfer_source_closed', '這份合約已停課或已結案，不能轉讓。');
+        if ((string) ($c->closed_reason ?? '') !== '') {
+            $this->refuse('sibling_transfer_source_closed', '這份合約已結案，不能轉讓。');
         }
         if (PaymentReport::query()->where('StudentClassID', $id)->where('status', 'pending')->exists()) {
             $this->refuse('sibling_transfer_paid_locked', '這份合約有待處理的繳費回報，請先完成或作廢該筆回報。', 409);
@@ -257,7 +314,7 @@ final class SiblingContractTransferService
 
         $new = $this->renewal->createCourseRecord([
             'StudentID' => (int) $target->id, 'GradeID' => (int) ($target->ClassID ?: 1),
-            'SubjectID' => (int) $source->SubjectID, 'TeacherID' => (int) $source->TeacherID,
+            'SubjectID' => (int) $plan['subject_id'], 'TeacherID' => (int) $plan['teacher_id'],
             'by1' => (int) ($source->by1 ?? 1), 'Period' => (int) ($source->Period ?? 4),
             'StartDate' => $today, 'EndDate' => null, 'TotalHours' => (int) round(($moving * $duration) / 60),
             'Charge' => $amount, 'Pay' => $amount, 'PayDate' => $paidAt, 'Paid' => 1, 'Disconunt' => 0,
@@ -281,6 +338,10 @@ final class SiblingContractTransferService
         $source->save();
         $this->schedule->cancelExcessScheduledSessions($srcId, $remainingAfter);
         SessionDeductionService::recomputeCounters($srcId);
+        if ((int) ($source->Stop ?? 0) === 1) {
+            // A paused source stays paused: a recount of a zero-lesson count contract would otherwise reopen it.
+            StudentClass::query()->where('ID', $srcId)->update(['Stop' => 1]);
+        }
         SessionDeductionService::recomputeCounters($newId);
 
         return SiblingContractTransfer::create([

@@ -129,6 +129,7 @@
         <p class="tw:border-t tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">這份資料只協助總部找出要先看的分校，不代表分校品質保證，也不會自動修改任何資料。</p>
       </section>
     </div>
+    <ParentMessageWeeksCard :token="token" :refreshing="refreshing" />
   </main>
 </template>
 
@@ -142,10 +143,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import ParentMessageWeeksCard from '../components/ParentMessageWeeksCard.vue';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const props = defineProps({ token: { type: String, default: '' } });
 const rows = ref([]); const selected = ref(null); const loading = ref(true); const error = ref(''); const updatedAt = ref('');
+const refreshing = computed(() => loading.value && updatedAt.value !== ''); // not the first load: the card reads by itself then
 const { showSkeleton, busy } = useRefetchView(loading, computed(() => rows.value.length > 0));
 // Presentation only: status pills use status text on its own wash; table heads override the global `th` rule.
 const PILL_TONE = {

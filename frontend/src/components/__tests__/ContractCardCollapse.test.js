@@ -210,7 +210,7 @@ describe('AccountingLedgerModal sections', () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     authedFetch.mockResolvedValue(respond(SESSIONS));
     vi.stubGlobal('fetch', vi.fn(async (url) => respond(String(url).includes('monthly-drafts') ? { data: [] } : ledger)));
-    wrapper = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } } });
+    wrapper = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     return wrapper;
   };

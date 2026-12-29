@@ -69,6 +69,9 @@
 | POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
 | POST | `api/v1/admin/lessons/{id}/move-from-waived` | `ClassSessionHqCorrectionController@moveFromWaived` | role |
 | POST | `api/v1/admin/lessons/{id}/move-from-waived/undo` | `ClassSessionHqCorrectionController@undoMoveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit` | `ClassSessionHqCorrectionController@returnCancelledDebit` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit/undo` | `ClassSessionHqCorrectionController@undoReturnCancelledDebit` | role |
+| GET | `api/v1/admin/parent-message-weeks` | `ParentMessageWeeksController` | role |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |
@@ -638,6 +641,14 @@
 | POST | `api/v1/parent-feedback/{id}/read` | `ParentFeedbackController@markReadByTeacher` | role+campus |
 | GET | `api/v1/parent-feedback/{id}/replies` | `ParentFeedbackController@replies` | role+campus |
 | POST | `api/v1/parent-feedback/{id}/reply` | `ParentFeedbackController@reply` | role+campus |
+
+## /api/v1/parent-messages
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/parent-messages` | `ParentMessageController@index` | role+campus |
+| POST | `api/v1/parent-messages/{id}/close` | `ParentMessageController@close` | role+campus |
+| POST | `api/v1/parent-messages/{id}/reply` | `ParentMessageController@reply` | role+campus |
 
 ## /api/v1/parent
 

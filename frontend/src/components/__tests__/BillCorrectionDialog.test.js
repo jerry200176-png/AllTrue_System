@@ -258,7 +258,7 @@ describe('更正帳單 buttons', () => {
   async function ledger(invoices) {
     const body = { summary: {}, scope: { student_class_id: 1 }, student: { name: '合成學生' }, invoices, receipts: [], anomalies: [] };
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/correction/') ? res(200, PLAN) : res(200, body))));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } }, attachTo: document.body });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
     wrappers.push(w);
     await flushPromises();
     return w;

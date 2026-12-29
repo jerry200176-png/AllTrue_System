@@ -35,6 +35,7 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\ContractScheduleMatcher;
 use App\Services\Scheduling\BillingContractLockGuard;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
@@ -610,6 +611,7 @@ class StudentClassController extends Controller
                 : null;
             if ($pkg !== null) {
                 $planning = $packagePlanningMap[(int) $class->PackageID] ?? [];
+                $class->setAttribute('package_can_rebalance', $planning['can_rebalance'] ?? false);
                 $class->setAttribute('package_remaining_sessions', $planning['remaining_sessions'] ?? max(0, (int) $pkg->remaining_sessions));
                 $class->setAttribute('package_total_sessions', (int) $pkg->total_sessions);
                 $class->setAttribute('package_used_sessions', $planning['actual_consumed'] ?? (int) $pkg->used_sessions);
@@ -4587,21 +4589,27 @@ class StudentClassController extends Controller
         $data = $request->validate([
             'session_date' => 'required|date',
             'start_time' => 'required|date_format:H:i',
+            'expected_gives_up' => 'nullable|array',
+            'expected_gives_up.*.id' => 'required|integer|min:1',
+            'expected_gives_up.*.session_date' => 'required|date_format:Y-m-d',
+            'expected_gives_up.*.start_time' => 'required|date_format:H:i',
         ]);
 
         $authUser = $request->attributes->get('auth_user');
         $operatorId = is_object($authUser) ? (int) ($authUser->id ?? 0) : null;
+        $expectedGivesUp = $request->has('expected_gives_up') ? ($data['expected_gives_up'] ?? []) : null;
         $result = app(ManualSessionBookingService::class)->create(
             $studentClass,
             Carbon::parse($data['session_date'])->toDateString(),
             $data['start_time'],
             null,
             $operatorId ?: null,
-            $request->header('Idempotency-Key')
+            $request->header('Idempotency-Key'),
+            $expectedGivesUp
         );
 
         if (!$result['can_add']) {
-            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict'], true)
+            $status = in_array($result['conflict_type'] ?? null, ['student_conflict', 'schedule_conflict', 'gives_up_changed'], true)
                 ? 409
                 : 422;
             return response()->json($result, $status);
@@ -4814,10 +4822,20 @@ class StudentClassController extends Controller
                 }
             }
 
+            // A projected date fills a vacancy first. Moving an existing lesson instead would
+            // leave the course one short and project the date we just moved away from (#6790, #6791).
+            $standaloneFull = false;
+            if ($isSessionMode && $packageId <= 0 && $sessionCount > 0) {
+                // Approved leave does not hold a slot. A deducted sign-in without a lesson does.
+                $rows = ClassSession::where('StudentClassID', $classId)->get();
+                $standaloneFull = !$studentClass
+                    || (ContractScheduleQuota::roomForNewLessons([$studentClass], $rows)[$classId] ?? 0) <= 0;
+                if (!$standaloneFull) {
+                    $movableSession = null;
+                }
+            }
+
             if ($isSessionMode && !$movableSession) {
-                $activeSessionCount = (int) ClassSession::where('StudentClassID', $classId)
-                    ->where('Status', '!=', 'cancelled')
-                    ->count();
                 // Only set false above when the course belongs to a package.
                 if (!$packageHasCapacity) {
                     return [
@@ -4829,10 +4847,7 @@ class StudentClassController extends Controller
                         '_movable_session' => null,
                     ];
                 }
-                if ($sessionCount > 0
-                    && $activeSessionCount >= $sessionCount
-                    && !($studentClass && $packageId > 0)
-                ) {
+                if ($standaloneFull) {
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
@@ -7594,7 +7609,7 @@ class StudentClassController extends Controller
                 $sc->closed_reason = null;
                 $sc->save();
 
-                $restored = $this->restorePauseCancelledSessions($sc);
+                ['restored' => $restored, 'withheld' => $withheld] = app(ContractRenewal::class)->restorePauseCancelledSessions($sc);
                 // 2026-12-05 (course 5197): the close pulled EndDate back to its own day. A reopened count course ends on its
                 // last live lesson again (what creation stores), or the restored lessons would sit after the contract end.
                 if ($closeToReopen && (string) ($sc->ScheduleMode ?? 'count') === 'count' && !empty($sc->EndDate)) {
@@ -7607,10 +7622,12 @@ class StudentClassController extends Controller
 
                 DB::commit();
                 return response()->json([
-                    'message' => $restored > 0
+                    'message' => ($restored > 0
                         ? "課程已恢復，可重新排課。已恢復 {$restored} 堂先前暫停時取消的堂次。"
-                        : '課程已恢復，可重新排課。',
+                        : '課程已恢復，可重新排課。')
+                        . ($withheld > 0 ? "另有 {$withheld} 堂沒有恢復，因為這門課有堂數已經轉出。" : ''),
                     'restored_count' => $restored,
+                    'withheld_count' => $withheld,
                 ]);
             }
         } catch (\Throwable $e) {
@@ -7662,28 +7679,5 @@ class StudentClassController extends Controller
     private function cancelFutureScheduledSessions(StudentClass $studentClass, ?string $reason): int
     {
         return app(ContractRenewal::class)->cancelFutureScheduledSessions($studentClass, $reason);
-    }
-
-    /**
-     * Undo exactly what cancelFutureScheduledSessions() (or the FixOrphanScheduledSessions
-     * companion job, tag [孤兒停用取消]) did on pause: restore sessions it cancelled back to
-     * scheduled, scoped to our own note tags so a director's unrelated manual cancellation is
-     * never touched (in-app #219: resume only reset Stop/closed_reason, never the sessions the
-     * pause itself cancelled, so they silently stayed invisible on the calendar).
-     */
-    private function restorePauseCancelledSessions(StudentClass $studentClass): int
-    {
-        return ClassSession::where('StudentClassID', $studentClass->ID)
-            ->where('Status', 'cancelled')
-            ->where(function ($q) {
-                $q->where('Note', 'like', '%[暫停取消]%')
-                    ->orWhere('Note', 'like', '%[結案取消]%')
-                    ->orWhere('Note', 'like', '%[孤兒停用取消]%');
-            })
-            ->update([
-                'Status' => 'scheduled',
-                'Note' => DB::raw("TRIM(REPLACE(REPLACE(REPLACE(COALESCE(Note,''), ' [暫停取消]', ''), ' [結案取消]', ''), ' [孤兒停用取消]', ''))"),
-                'updated_at' => now(),
-            ]);
     }
 }

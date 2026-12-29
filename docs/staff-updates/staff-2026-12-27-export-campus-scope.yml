@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-export-campus-scope
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 匯出範圍
+    summary: 帳單與學生課程的匯出檔，只含您管理的分校。
+    items:
+      - category: fixed
+        text: 匯出檔依您的分校範圍產生；總管理者不受影響。
+    source_refs:
+      - "changelog:2026-12-27:export-campus-scope"

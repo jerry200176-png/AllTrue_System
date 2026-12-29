@@ -21,7 +21,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
         show: true, studentClassId: 91, branchId: 1, canReportPackageClose: true,
         rowActions: { 93: { settleBlockedReason: '這個方案有另一項核對條件。' } },
       },
-      global: { stubs: { Transition: false } },
+      global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } },
     });
     try {
       await flushPromises();
@@ -56,7 +56,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const sent = [];
     const onReport = (e) => sent.push(e.detail);
     window.addEventListener('alltrue-open-bug-report', onReport);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       await flushPromises();
       expect(w.get('[data-testid="ledger-historical-8"]').text()).toContain('原課程已移除');
@@ -88,7 +88,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
       anomalies: ['receipt_without_payment', 'confirmed_receipt_without_payment'].map(code => ({ code, message: '已確認收據缺少收款紀錄。',
         invoice_id: paymentLink ? 999 : 8, student_class_id: 1, report_id: 9, action: { type: 'void_report', report_id: 9 } })) };
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ledger })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       await flushPromises();
       expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
@@ -111,7 +111,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const sent = [];
     const onReport = (e) => sent.push(e.detail);
     window.addEventListener('alltrue-open-bug-report', onReport);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       await flushPromises();
       expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
@@ -139,7 +139,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const sent = [];
     const onReport = (e) => sent.push(e.detail);
     window.addEventListener('alltrue-open-bug-report', onReport);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       await flushPromises();
       expect(w.find('[data-testid="ledger-exception-hint"]').text()).toContain('按「回報給總部」');
@@ -201,7 +201,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const sent = [];
     const onReport = (e) => sent.push(e.detail);
     window.addEventListener('alltrue-open-bug-report', onReport);
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       await flushPromises();
       expect(w.text()).not.toContain('撤銷或轉到其他帳單');

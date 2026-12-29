@@ -13,6 +13,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\BillingPayableResolver;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -152,6 +153,57 @@ class BillingRefundTest extends TestCase
         $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
         $this->assertSame(4000, (int) Invoice::query()->value('TotalAmount'));
         $this->assertSame(0, (int) $c->fresh()->Stop);
+    }
+
+    public function test_paused_contract_can_be_refunded_but_a_closed_one_cannot(): void
+    {
+        $token = $this->token();
+        $c = $this->course();
+        $c->forceFill(['Stop' => 1])->save();
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()->assertJsonPath('refundable', 3000);
+        $this->send($token, $c, $this->body(3000))->assertOk();
+        $this->assertSame('refunded', $c->fresh()->closed_reason);
+
+        $d = $this->course();
+        $d->forceFill(['Stop' => 1, 'closed_reason' => 'completed'])->save();
+        $this->send($token, $d, $this->body(3000))->assertStatus(422);
+        $this->assertSame(1, Payment::where('Amount', '<', 0)->count());
+    }
+
+    public function test_a_lesson_paused_after_it_started_blocks_the_refund_until_resolved(): void
+    {
+        $token = $this->token();
+        $c = $this->course();
+        $today = now()->toDateString();
+        ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => $today, 'StartTime' => '00:00', 'EndTime' => '00:01', 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'pause'])->assertOk();
+
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422);
+        $this->send($token, $c, $this->body(3000))->assertStatus(422);
+        $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
+
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'resume'])->assertOk();
+        ClassSession::where('StudentClassID', $c->ID)->where('SessionDate', $today)->update(['Status' => 'cancelled']);
+        $this->send($token, $c, $this->body(3000))->assertOk();
+    }
+
+    public function test_a_lesson_that_ended_today_stays_unknown_through_resume_until_marked(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-02 12:00:00'));
+        $token = $this->token();
+        $c = $this->course();
+        $lesson = ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => '2026-11-02', 'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'pause'])->assertOk();
+        $this->send($token, $c, $this->body(2500))->assertStatus(422);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'resume'])->assertOk();
+        $this->assertSame('scheduled', $lesson->fresh()->Status);
+
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422);
+        $this->send($token, $c, $this->body(2500))->assertStatus(422);
+        $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
+
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'attended']);
+        $this->send($token, $c, $this->body(2500))->assertOk();
     }
 
     public function test_absence_without_deduction_is_not_used(): void

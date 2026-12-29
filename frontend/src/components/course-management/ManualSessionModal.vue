@@ -2,7 +2,7 @@
   <PackageBatchDialog v-if="show && batchOpen && batchPackage"
     :key="course.id" :plan="batchPackage" :course-id="Number(course.id)" :first-date="form.session_date"
     @back="batchOpen = false" @booked="$emit('booked', $event)" />
-  <div v-else-if="show" class="modal-overlay" @click.self="$emit('close')">
+  <div v-else-if="show" class="modal-overlay" @click.self="submitting || $emit('close')">
     <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true" aria-label="排課">
       <h3 class="modal-title">排課</h3>
       <Button v-if="batchPackage" type="button" variant="outline" class="tw:my-2 tw:min-h-11 tw:w-full" :disabled="submitting" @click="batchOpen = true">
@@ -35,6 +35,7 @@
         <strong>{{ result.can_add ? '可以預約' : (result.message || '無法預約') }}</strong>
         <span>預計時段 {{ result.start_time }}–{{ result.end_time }}（{{ result.duration_minutes }} 分鐘）；{{ isMonthly ? '月結會依實際上課計費' : `可預約額度 ${result.available_sessions ?? 0} 堂` }}</span>
         <span v-if="result.renewal_warning" class="manual-session-warning">⚠️ {{ result.renewal_message }}</span>
+        <span v-if="result.can_add && result.gives_up" class="manual-session-warning">堂數已排滿，這堂會換掉最遠的一堂：{{ result.gives_up }}</span>
         <template v-if="result.conflict_detail">
           <span v-if="!blockers.length">衝堂詳情：{{ result.conflict_detail.message || result.conflict_detail.type || '已有其他排課' }}</span>
           <ul v-else class="manual-session-blockers" aria-label="衝堂的課">

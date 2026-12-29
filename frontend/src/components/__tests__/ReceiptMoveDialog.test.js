@@ -238,7 +238,7 @@ describe('收據移到正確帳單 · ledger entry points', () => {
     const body = { summary: {}, scope: { student_class_id: 1 }, student: { id: 10, name: '合成學生', campus_id: 1 }, courses: [{ id: 1, subject: '數學' }], invoices: [],
       receipts: [receipt()], anomalies: [{ code: 'receipt_without_invoice', severity: 'warning', message: 'x', report_id: 7, action: { type: 'void_report', report_id: 7 } }], ...extra };
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/reassign') ? res(200, TARGETS) : res(200, body))));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } }, attachTo: document.body });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
     wrappers.push(w);
     await flushPromises();
     return w;

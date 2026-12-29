@@ -20,7 +20,7 @@ const mountWith = (component, options) => { const wrapper = mount(component, { a
 const mountLedger = async (receipts, options = {}) => {
   const body = { scope: {}, student: { id: 1, name: 'Fixture' }, courses: [course], invoices: [], receipts, anomalies: [], ...options.body };
   fetch.mockImplementation(async (url) => response(String(url).includes('monthly-drafts') ? { data: [] } : body));
-  const wrapper = mountWith(AccountingLedgerModal, { props: { show: true, studentClassId: 2, ...options.props } });
+  const wrapper = mountWith(AccountingLedgerModal, { props: { show: true, studentClassId: 2, ...options.props }, global: { renderStubDefaultSlot: true, stubs: { teleport: true } } });
   await flushPromises();
   await openAll(wrapper);
   return wrapper;

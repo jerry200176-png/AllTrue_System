@@ -51,11 +51,19 @@ final class BillingRefundService
             $paid += (int) $row['net_applied'];
         }
         $unmarked = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '<', Carbon::today()->toDateString())
+            ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('StudentSingIn')->whereColumn('StudentSingIn.ClassSessionID', 'ClassSession.id')->whereNull('StudentSingIn.VoidedAt'))
-            ->exists();
+            ->get()->contains(fn (ClassSession $s) => $s->hasEnded());
         if ($unmarked) {
             throw ValidationException::withMessages(['course' => '這門課還有過去的課沒點名，請先點名再退費。']);
+        }
+        // #6779: same rule as 跨科轉用 — a lesson the pause cancelled after it started was maybe taught, so it is not refundable money yet.
+        $unsettled = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'cancelled')->get()
+            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted());
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            throw ValidationException::withMessages(['course' => "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再退費。']);
         }
         // Same lesson count the app deducts (attendance + ledger evidence); an absence without deduction is not used.
         $diag = SessionDeductionService::batchExpectedUsedSessionDiagnostics([(int) $course->getKey()])[(int) $course->getKey()] ?? [];
@@ -149,8 +157,9 @@ final class BillingRefundService
         if ((string) $course->getAttribute('closed_reason') === self::CLOSED_REASON) {
             abort(409, '這門課已經退過費。');
         }
-        if ((int) ($course->Stop ?? 0) === 1) {
-            throw ValidationException::withMessages(['course' => '這門課已結束或暫停，不能退費。']);
+        // 暫停中的課可以退費（退費本來就會取消未來的課並結束課程）；已結案的才擋。
+        if ((string) ($course->getAttribute('closed_reason') ?? '') !== '') {
+            throw ValidationException::withMessages(['course' => '這門課已結案，不能退費。']);
         }
     }
 

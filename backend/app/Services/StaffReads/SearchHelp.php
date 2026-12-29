@@ -29,7 +29,7 @@ final class SearchHelp implements ReadOperation
                 continue;
             }
             $visible[] = $note;
-            $haystack = mb_strtolower($note['title'] . ' ' . $note['text']);
+            $haystack = self::searchText($note);
             $score = count(array_filter($terms, fn (string $t) => str_contains($haystack, $t)));
             $allMatched = $allMatched || $score === count($terms);
             if ($score > 0) {
@@ -73,11 +73,11 @@ final class SearchHelp implements ReadOperation
 
     /**
      * A complete Chinese question often has no spaces. Only fall back without a complete literal match, and
-     * only on text we can actually return. Distinct neighbouring pairs give recall, longer phrases
+     * only on text we can actually return or the reviewed phrasings of that same answer. Distinct neighbouring pairs give recall, longer phrases
      * add weight to wording like 點名進度. Cap suggestions to bound the reply.
      *
-     * @param list<array{title:string, date:string, text:string, audiences:array}> $cards
-     * @return list<array{int, array{title:string, date:string, text:string, audiences:array}}>
+     * @param list<array{title:string, date:string, text:string, audiences:array, asks?:list<string>}> $cards
+     * @return list<array{int, array{title:string, date:string, text:string, audiences:array, asks?:list<string>}}>
      */
     private static function questionHits(array $cards, string $question): array
     {
@@ -95,7 +95,7 @@ final class SearchHelp implements ReadOperation
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
         $hits = [];
         foreach ($cards as $card) {
-            $text = mb_strtolower($card['title'].' '.mb_substr($card['text'], 0, 300));
+            $text = self::searchText($card, 300);
             $has = static fn (string $s): bool => str_contains($text, $s);
             $matches = count(array_filter($terms, $has));
             if ($matches < $minimum || !array_filter($subject, $has) || count(array_filter($literal[0], $has)) !== count($literal[0])) {
@@ -105,6 +105,12 @@ final class SearchHelp implements ReadOperation
         }
 
         return $hits;
+    }
+
+    /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */
+    private static function searchText(array $card, ?int $length = null): string
+    {
+        return mb_strtolower($card['title'].' '.mb_substr($card['text'], 0, $length)."\n".implode("\n", $card['asks'] ?? []));
     }
 
     /** The app's rule (frontend/src/lib/staffReleasePolicy.js roleMatchesNoteAudience): no audience = everyone staff; elevated roles also see director/teacher/super_admin cards. */
@@ -121,8 +127,10 @@ final class SearchHelp implements ReadOperation
     /**
      * Staff-facing release-note cards only (docs/staff-updates/*.yml plus the frozen docs/STAFF_UPDATES.yml): the user-visible
      * docs/changes fragments point at these cards, so fragment text is not searched. Silent-ship notes and engineering docs never appear.
+     * docs/director-qa/*.md adds one reviewed answer per file (#6697). A ready answer may name
+     * one obsolete staff update for help search only. Release history and read status are untouched.
      *
-     * @return list<array{title: string, date: string, text: string, audiences: list<string>}>
+     * @return list<array{title: string, date: string, text: string, audiences: list<string>, asks?: list<string>}>
      */
     private function notes(): array
     {
@@ -140,8 +148,17 @@ final class SearchHelp implements ReadOperation
             $sources[] = $raw;
         }
 
+        $answers = [];
+        foreach (glob(base_path('../docs/director-qa/*.md')) ?: [] as $file) {
+            $raw = file_get_contents($file);
+            if ($raw === false) {
+                throw new \RuntimeException('Staff help source unavailable.');
+            }
+            $answers[] = $raw;
+        }
+
         // Check the exact bytes, including file boundaries and order. A release can preserve file size and mtime.
-        $revision = hash('sha256', serialize($sources));
+        $revision = hash('sha256', serialize(['current-answers-v1', $sources, $answers]));
         try {
             $entry = Cache::get(self::CATALOG_CACHE);
             if (($entry['revision'] ?? null) === $revision && is_array($entry['cards'] ?? null)
@@ -153,6 +170,7 @@ final class SearchHelp implements ReadOperation
         }
 
         $notes = [];
+        $updateIndexes = [];
         foreach ($sources as $source) {
             $entries = Yaml::parse($source)['updates'] ?? null;
             if (!is_array($entries) || !$entries || !array_is_list($entries)) {
@@ -176,9 +194,34 @@ final class SearchHelp implements ReadOperation
                     }
                     $text[] = $item['text'];
                 }
+                if (is_string($card['id'] ?? null) && $card['id'] !== '') {
+                    $updateIndexes[$card['id']][] = count($notes);
+                }
                 $notes[] = ['title' => $card['title'], 'date' => $card['published_at'], 'text' => implode(' ', $text), 'audiences' => $audiences];
             }
         }
+
+        foreach ($answers as $answer) {
+            $card = self::answerCard($answer);
+            if ($card === null) {
+                continue;
+            }
+            // Only retire an older update if every original reader can see this replacement.
+            // Do not copy old prose or audiences into the answer. Current aliases live in its asks.
+            foreach ($updateIndexes[$card['supersedes_update'] ?? ''] ?? [] as $index) {
+                $old = $notes[$index] ?? null;
+                if ($old === null || $old['date'] >= $card['date']) {
+                    continue;
+                }
+                $uncovered = array_filter($old['audiences'], static fn (string $role) => !self::visibleTo($card['audiences'], $role));
+                if (!$uncovered) {
+                    unset($notes[$index]);
+                }
+            }
+            unset($card['supersedes_update']);
+            $notes[] = $card;
+        }
+        $notes = array_values($notes);
 
         try {
             // One shared set of validated staff cards. Role checks and search always run on this request.
@@ -188,6 +231,35 @@ final class SearchHelp implements ReadOperation
         }
 
         return $notes;
+    }
+
+    /**
+     * YAML front matter, then the answer. A draft is null; a file we cannot read as ready or draft is an error.
+     * audiences takes director and teacher; visibleTo() decides who reads the card.
+     *
+     * @return array{title: string, date: string, text: string, audiences: list<string>, asks: list<string>, supersedes_update: ?string}|null
+     */
+    private static function answerCard(string $raw): ?array
+    {
+        $meta = preg_match('/\A---\R(.+?)\R---\R(.*)\z/su', $raw, $parts) ? Yaml::parse($parts[1]) : null;
+        $status = is_array($meta) ? ($meta['status'] ?? null) : null;
+        if ($status === 'draft') {
+            return null;
+        }
+        $filled = static fn ($v): bool => is_string($v) && trim($v) !== '';
+        $list = static fn ($v): bool => is_array($v) && $v && array_is_list($v) && array_filter($v, $filled) === $v;
+        $text = trim($parts[2] ?? '');
+        if ($status !== 'ready' || !$filled($meta['question'] ?? null) || !$list($meta['asks'] ?? null)
+            || !$list($meta['audiences'] ?? null) || array_diff($meta['audiences'], ['director', 'teacher']) || !$filled($meta['screen'] ?? null)
+            || (array_key_exists('supersedes_update', $meta) && !$filled($meta['supersedes_update']))
+            || !$list($meta['evidence'] ?? null) || !is_string($meta['verified_at'] ?? null)
+            || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $meta['verified_at'])
+            || $text === '' || mb_strlen($text) > 300) {
+            throw new \RuntimeException('Invalid director answer.');
+        }
+
+        return ['title' => $meta['question'], 'date' => $meta['verified_at'], 'text' => $text, 'audiences' => $meta['audiences'],
+            'asks' => $meta['asks'], 'supersedes_update' => $meta['supersedes_update'] ?? null];
     }
 
     public function input(JsonSchema $schema): array

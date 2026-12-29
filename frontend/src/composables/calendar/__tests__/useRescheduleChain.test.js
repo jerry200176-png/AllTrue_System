@@ -32,6 +32,16 @@ async function setup(answers = {}) {
 }
 
 describe('useRescheduleChain', () => {
+  it('plans with the same minutes as the selected lesson instead of a rounded slot', async () => {
+    const { chain, calls, form } = await setup();
+    Object.assign(form.value, { lesson_change: true, new_start: '17:15', duration_hours: 1.25 });
+    await nextTick();
+    await chain.on.plan();
+    expect(calls.find(([method]) => method === 'POST')).toEqual([
+      'POST', 'schedule-chain/plan', expect.objectContaining({ start_time: '17:15', end_time: '18:30' }),
+    ]);
+  });
+
   it('stays hidden where the campus is not switched on', async () => {
     const { chain } = await setup({ 'GET schedule-chain': ok({ enabled: false }) });
     expect(chain.visible.value).toBe(false);

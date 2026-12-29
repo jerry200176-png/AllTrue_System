@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-assistant-second-reading
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會先問是不是這個意思
+    summary: 總部開通後，助理看不懂時會列出它猜的意思讓你點。
+    items:
+      - category: added
+        text: 助理看不懂時多一顆按鈕，例如「王小明 12/30 請假」。點了才去找那堂課。
+      - category: added
+        text: 視窗仍要你按確認才會存。總部還沒開通時，和現在一樣。
+    source_refs:
+      - "changelog:2026-12-27:assistant-second-reading"
