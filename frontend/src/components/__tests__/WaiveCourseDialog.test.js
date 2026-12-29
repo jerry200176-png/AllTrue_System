@@ -134,6 +134,8 @@ describe('WaiveCourseDialog (改成不收), shared by 帳務中心 and 課程管
     { label: 'zero', row: { student_class_id: 7, waivable_amount: 0 } },
     { label: 'negative', row: { student_class_id: 7, waivable_amount: -50 } },
     { label: 'string', row: { student_class_id: 7, waivable_amount: '4400' } },
+    { label: 'missing course id', row: { waivable_amount: 4400 } },
+    { label: 'string course id', row: { student_class_id: '7', waivable_amount: 4400 } },
     { label: 'wrong course', row: { student_class_id: 99, waivable_amount: 4400 } },
   ])('fails closed when settled-courses returns invalid waivable_amount ($label)', async ({ row }) => {
     authedFetch.mockResolvedValueOnce(json(200, { data: [row] }));

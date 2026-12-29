@@ -76,7 +76,7 @@ function current(owner) {
 
 function validAmount(row, expectedId) {
   if (!row || typeof row !== 'object') return null;
-  if (row.student_class_id !== undefined && Number(row.student_class_id) !== expectedId) return null;
+  if (!Number.isSafeInteger(row.student_class_id) || row.student_class_id !== expectedId) return null;
   const val = row.waivable_amount;
   if (!Number.isSafeInteger(val) || val <= 0) return null;
   return val;
@@ -119,7 +119,7 @@ watch([() => props.course, active], async ([course, visible], _, cleanup) => {
     const payload = await resp.json();
     if (!current(owner)) return;
     const rows = Array.isArray(payload?.data) ? payload.data : [];
-    const match = rows.find((r) => r?.student_class_id === undefined || Number(r.student_class_id) === id);
+    const match = rows.find((r) => Number.isSafeInteger(r?.student_class_id) && r.student_class_id === id);
     const parsed = validAmount(match, id);
     if (parsed !== null) amount.value = parsed;
     else failed.value = true;
