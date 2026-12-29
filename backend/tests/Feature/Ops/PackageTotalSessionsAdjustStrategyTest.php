@@ -116,9 +116,12 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
 
     private function params(int $pkg, int $newTotal, ?array $cancel = null, array $over = []): array
     {
-        return $over + ['bug_id' => null, 'campus_id' => 1, 'decision_reference' => 'issue-6850', 'expected_cancel_session_ids' => $cancel ?? $this->tail($pkg, $newTotal),
-            'expected_total' => (int) CoursePackage::find($pkg)->total_sessions, 'github_issue_url' => null, 'new_total' => $newTotal,
+        $p = $over + ['bug_id' => null, 'campus_id' => 1, 'decision_reference' => 'issue-6850', 'expected_cancel_session_ids' => $cancel ?? $this->tail($pkg, $newTotal),
+            'expected_digest' => null, 'expected_total' => (int) CoursePackage::find($pkg)->total_sessions, 'github_issue_url' => null, 'new_total' => $newTotal,
             'package_id' => $pkg, 'request_id' => 'req-001'];
+
+        // As the machine does: a first look answers the digest of what would be cancelled; the request then carries it.
+        return ['expected_digest' => array_key_exists('expected_digest', $over) ? $over['expected_digest'] : (($this->strategy()->plan($p)['digest'] ?? '') ?: null)] + $p;
     }
 
     /** Everything a refused or failed request must leave as it was. */
@@ -166,6 +169,9 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             'clause 4: a listed lesson has a debit' => ['cancel_session_referenced', 'debit'],
             'clause 4: a listed lesson has an assessment' => ['cancel_session_referenced', 'assessment'],
             'clause 4: a listed lesson is not in the future' => ['cancel_session_not_future', 'past'],
+            'clause 4: a listed lesson has a substitute or make-up booking that day' => ['cancel_session_referenced', 'booking'],
+            'clause 4: a listed lesson moved to another time since the review' => ['digest_mismatch', 'moved'],
+            'clause 4: no reviewed digest' => ['digest_mismatch', 'no_digest'],
             'campus scope: package of another campus' => ['package_outside_campus', 'campus'],
             'campus scope: a member student of another campus' => ['package_outside_campus', 'member_campus'],
             'campus scope: the package row itself is of another campus' => ['package_outside_campus', 'package_row_campus'],
@@ -195,6 +201,13 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             'assessment' => DB::table('LearningRecord')->insert(['StudentClassID' => ClassSession::find($last)->StudentClassID, 'ClassSessionID' => $last,
                 'TeacherID' => 1, 'Content' => '']),
             'past' => Carbon::setTestNow(now()->addWeeks(9)),
+            'booking' => DB::table('schedules')->insert(['student_id' => 1, 'teacher_id' => 1, 'subject' => 'Math', 'day_of_week' => 1, 'start_time' => '16:00',
+                'end_time' => '18:00', 'duration_hours' => 2, 'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0, 'branch_id' => 1,
+                'schedule_date' => substr((string) ClassSession::find($last)->SessionDate, 0, 10), 'student_course_id' => ClassSession::find($last)->StudentClassID,
+                'created_at' => now(), 'updated_at' => now()]),
+            // Still the latest lesson, so the id list is unchanged; only the slot the approver saw is different.
+            'moved' => ClassSession::whereKey($last)->update(['StartTime' => '19:00:00', 'EndTime' => '21:00:00']),
+            'no_digest' => $p['expected_digest'] = null,
             'campus' => $p['campus_id'] = 2,
             'package_row_campus' => CoursePackage::whereKey($pkg)->update(['campus_id' => 2]),
             'member_campus' => DB::table('Student')->where('id', CoursePackage::find($pkg)->student_id)->update(['CampusID' => 2]),
@@ -221,7 +234,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
     {
         $pkg = $this->package(12, 2, 10);
         foreach ([['package_id' => '5'], ['new_total' => -1], ['expected_cancel_session_ids' => [3, 3]], ['expected_cancel_session_ids' => [5, 2]],
-            ['request_id' => 'X'], ['bug_id' => 4], ['github_issue_url' => 'https://github.com/acme/school/issues/1'], ['decision_reference' => '']] as $bad) {
+            ['request_id' => 'X'], ['expected_digest' => 'abc'], ['expected_digest' => ''], ['bug_id' => 4], ['github_issue_url' => 'https://github.com/acme/school/issues/1'], ['decision_reference' => '']] as $bad) {
             $plan = $this->strategy()->plan($bad + $this->params($pkg, 8));
             $this->assertSame([false, 'parameters_invalid'], [$plan['ok'], $plan['errors'][0]], json_encode($bad));
         }
@@ -234,16 +247,17 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $p = $this->params($pkg, 8);
         $plan = $this->strategy()->plan($p);
         $taken = (int) $p['expected_cancel_session_ids'][0];
-        ClassSession::whereKey($taken)->update(['Status' => 'attended']);
-        $before = $this->state($pkg);
-
-        try {
-            $this->strategy()->execute($plan, ['operation_id' => 'none']);
-            $this->fail('drift must stop the write');
-        } catch (RuntimeException $e) {
-            $this->assertSame('package_total_adjust_drift', $e->getMessage());
+        foreach ([['StartTime' => '19:00:00'], ['Status' => 'attended']] as $change) {
+            ClassSession::whereKey($taken)->update($change);
+            $before = $this->state($pkg);
+            try {
+                $this->strategy()->execute($plan, ['operation_id' => 'none']);
+                $this->fail('drift must stop the write');
+            } catch (RuntimeException $e) {
+                $this->assertSame('package_total_adjust_drift', $e->getMessage());
+            }
+            $this->assertSame($before, $this->state($pkg));
         }
-        $this->assertSame($before, $this->state($pkg));
     }
 
     /** Clause 5 kept: the cut changes lesson counts and lesson status only. */
@@ -460,13 +474,14 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->flushHeaders();
         // First draft with an empty list: the dry run fails and answers with the lessons it would cancel.
         $probe = $this->withHeaders($machine)->postJson('/api/v1/pop/machine/operations/' . self::OP . '/draft',
-            ['parameters' => $this->params($managed, 8, []), 'idempotency_key' => 'idem-probe'])->assertCreated()->json('data.id');
+            ['parameters' => $this->params($managed, 8, [], ['expected_digest' => null]), 'idempotency_key' => 'idem-probe'])->assertCreated()->json('data.id');
         $this->withHeaders($machine)->postJson("/api/v1/pop/machine/operations/requests/{$probe}/dry-run")->assertStatus(422);
-        $listed = array_column(json_decode((string) DB::table('pop_execution_records')->where('operation_id', $probe)->value('payload'), true)['plan']['cancel_sessions'], 'session_id');
+        $seen = json_decode((string) DB::table('pop_execution_records')->where('operation_id', $probe)->value('payload'), true)['plan'];
+        $listed = array_column($seen['cancel_sessions'], 'session_id');
         $this->assertSame(12, (int) CoursePackage::find($managed)->total_sessions);
 
         $id = $this->withHeaders($machine)->postJson('/api/v1/pop/machine/operations/' . self::OP . '/draft',
-            ['parameters' => $this->params($managed, 8, $listed, ['request_id' => 'req-002']), 'idempotency_key' => 'idem-real'])->assertCreated()->json('data.id');
+            ['parameters' => $this->params($managed, 8, $listed, ['request_id' => 'req-002', 'expected_digest' => $seen['digest']]), 'idempotency_key' => 'idem-real'])->assertCreated()->json('data.id');
         $this->withHeaders($machine)->postJson("/api/v1/pop/machine/operations/requests/{$id}/dry-run")->assertOk();
         $this->flushHeaders();
         $this->withHeaders($login('S', false))->postJson("/api/v1/pop/operations/requests/{$id}/approvals",

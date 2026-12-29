@@ -24,7 +24,8 @@ use RuntimeException;
  * Hard checks (`errors`): a request that breaks one is refused whoever approves it, and nothing is written.
  *   clause 1  lesson-count packages only                     clause 2  the total may only go down
  *   clause 3  never below the lessons already used           clause 5  no invoice, payment, rate or ledger row changes
- *   clause 4  every lesson to cancel is in the future, planned, pointed at by nothing, and the list equals the reviewed one
+ *   clause 4  every lesson to cancel is in the future, planned, pointed at by nothing, and the list (ids, dates, times)
+ *             equals the reviewed dry run, bound by `expected_digest` in the approved parameters
  *   clause 10 cancelled lessons stay as rows; the receipt and the audit row say how the request was approved
  *   campus    the package, its members' students and the cited report all belong to `campus_id`
  * Standing-rule checks (`policy_blockers`): they never refuse a request a person approves; they only tell a standing
@@ -155,6 +156,8 @@ final class PackageTotalSessionsAdjustStrategy
             && is_array($ids) && array_is_list($ids) && $ids === $sorted && array_filter($ids, fn ($id) => !is_int($id) || $id < 1) === []
             && is_string($p['decision_reference'] ?? null) && preg_match('/^[A-Za-z0-9_.:#\/-]{3,128}$/D', $p['decision_reference']) === 1
             && is_string($p['request_id'] ?? null) && preg_match('/^[a-z0-9][a-z0-9-]{2,63}$/D', $p['request_id']) === 1
+            // null on a first look, which then fails and answers the digest to send (the HTTP layer turns an empty string into null).
+            && (($p['expected_digest'] ?? null) === null || (is_string($p['expected_digest']) && preg_match('/^[0-9a-f]{64}$/D', $p['expected_digest']) === 1))
             // The report and its issue come together or not at all.
             && (($bug === null && $url === null) || (is_int($bug) && $bug > 0 && is_string($url) && preg_match($issueUrl, $url) === 1));
     }
@@ -187,7 +190,8 @@ final class PackageTotalSessionsAdjustStrategy
         $ids = array_map('intval', array_column($this->totals->preview($package, $p['new_total'])['cancelled_sessions'], 'session_id'));
         sort($ids);
         $lessons = ClassSession::query()->whereIn('id', $ids)->orderBy('id')->get();
-        $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, $lock);
+        // Rows that point at a lesson by id, plus dated bookings (a substitute, a move, a make-up), which point at it by course and day.
+        $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, $lock) + ClassSessionDeleteGuard::datedScheduleSessionIds($lessons, $lock);
         foreach ($lessons as $s) {
             $out['rows'][] = ['session_id' => (int) $s->id, 'course_id' => (int) $s->StudentClassID, 'date' => substr((string) $s->SessionDate, 0, 10), 'start' => substr((string) $s->StartTime, 0, 5)];
             if ($s->Status !== 'scheduled' || substr((string) $s->SessionDate, 0, 10) <= now()->toDateString()) $out['errors'][] = 'cancel_session_not_future';
@@ -196,6 +200,9 @@ final class PackageTotalSessionsAdjustStrategy
         if ($ids !== $p['expected_cancel_session_ids'] || $lessons->count() !== count($ids)) $out['errors'][] = 'cancel_list_mismatch';
         $out['errors'] = array_values(array_unique($out['errors']));
         $out['digest'] = hash('sha256', json_encode([$p['package_id'], $out['from_total'], $p['new_total'], $out['rows']], JSON_THROW_ON_ERROR));
+        // The approved parameters carry the digest of the dry run the approver saw (ids, dates and times). The service plans
+        // again right before execute, so without this a lesson moved after approval would be cancelled at a slot nobody reviewed.
+        if ($p['expected_digest'] !== $out['digest']) $out['errors'][] = 'digest_mismatch';
 
         return $out;
     }
