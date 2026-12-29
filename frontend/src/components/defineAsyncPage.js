@@ -10,17 +10,39 @@ const errorComponent = () => h('div', { role: 'alert', 'data-testid': 'page-load
   h(Button, { size: 'lg', class: 'tw:min-h-11', onClick: () => window.location.reload() }, () => '重新整理'),
 ]);
 
+// Vite remembers a stylesheet even after its request fails. A second import alone
+// would open an unstyled dialog. Retry only the link already inserted by Vite,
+// in the same cascade position, before allowing the control to mount.
+function retryPreload(error) {
+  const link = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'))
+    .find(item => `Unable to preload CSS for ${item.href}` === error.message);
+  if (!link) throw error;
+  const next = link.cloneNode();
+  if (link.nonce) next.nonce = link.nonce;
+  return new Promise((resolve, reject) => {
+    next.addEventListener('load', resolve, { once: true });
+    next.addEventListener('error', () => reject(error), { once: true });
+    link.replaceWith(next);
+  });
+}
+
 // Several optional controls can share a page. They should not each replace
 // their space with a full-page skeleton while the user is already working.
 export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry } = {}) {
+  let styleError;
   const load = async () => {
     try {
+      if (styleError) {
+        await retryPreload(styleError);
+        styleError = null;
+      }
       const module = await loader();
       return module.default ?? module;
     } catch (error) {
       // Keep the current page and any drafts. Only a failed page navigation
       // should automatically reload the application after a deploy.
       markOptionalAssetFailure(error);
+      if (onRetry && error?.message?.startsWith('Unable to preload CSS for ')) styleError = error;
       throw error;
     }
   };

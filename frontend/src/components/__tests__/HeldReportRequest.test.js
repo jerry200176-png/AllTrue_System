@@ -17,6 +17,7 @@ const ask = (description, target = window) => target.dispatchEvent(
 const openForms = () => [...document.querySelectorAll('textarea')].map((el) => el.value).filter(Boolean);
 
 function start(page = 'tuition-collect', failOnce = false) {
+  const loadError = failOnce instanceof Error ? failOnce : new Error('offline');
   localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 419, campuses: [15, 9] }, access_token: 'offline-fixture' }));
   const state = { user: ref(419), role: ref('director'), branch: ref(15), page: ref(page), shown: ref(true) };
   let load;
@@ -25,7 +26,7 @@ function start(page = 'tuition-collect', failOnce = false) {
   const Launcher = defineAsyncControl(() => {
     if (failOnce) {
       failOnce = false;
-      return Promise.reject(new Error('offline'));
+      return Promise.reject(loadError);
     }
     return loaded;
   }, { retryLabel: '回報工具', onRetry: () => reportAttempt.value++ });
@@ -40,7 +41,7 @@ function start(page = 'tuition-collect', failOnce = false) {
           onReady: held.launcherReady, onGone: held.launcherGone,
         })]);
     },
-  }, { attachTo: document.body, global: { config: { errorHandler(error) { if (error.message !== 'offline') throw error; } } } });
+  }, { attachTo: document.body, global: { config: { errorHandler(error) { if (error.message !== loadError.message) throw error; } } } });
   return { ...state, async finish() { load(); await flushPromises(); await flushPromises(); } };
 }
 
@@ -117,4 +118,41 @@ it('retries the failed download without losing the request or reloading the page
   await app.finish();
   expect(openForms()).toEqual(['網路中斷']);
   expect(document.body.contains(retry)).toBe(false);
+});
+
+it('retries the failed stylesheet in place before opening the latest report', async () => {
+  const path = '/assets/BugReportLauncher-fixture.css';
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = path;
+  link.crossOrigin = 'anonymous';
+  link.nonce = 'fixture';
+  document.head.append(link);
+  const find = () => document.head.querySelector(`link[href="${path}"]`);
+  try {
+    const view = start('calendar', new Error(`Unable to preload CSS for ${link.href}`));
+    ask('第一次');
+    await flushPromises();
+    const retry = () => document.querySelector('[role="alert"] button').click();
+    retry();
+    await view.finish();
+    const second = find();
+    expect(second).not.toBe(link);
+    expect(openForms()).toEqual([]);
+    second.dispatchEvent(new Event('error'));
+    await flushPromises();
+    ask('最後一份');
+    retry();
+    await flushPromises();
+    const third = find();
+    expect(third).not.toBe(second);
+    expect(third.crossOrigin).toBe('anonymous');
+    expect(third.nonce).toBe('fixture');
+    expect(openForms()).toEqual([]);
+    third.dispatchEvent(new Event('load'));
+    await view.finish();
+    expect(openForms()).toEqual(['最後一份']);
+  } finally {
+    find()?.remove();
+  }
 });
