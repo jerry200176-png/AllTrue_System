@@ -11,6 +11,7 @@ use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportMarkAnsweredStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
 use App\Services\BugReportService;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -590,10 +591,8 @@ final class PopOperationService
 
             return $result;
         }, 3); } catch (Throwable $escaped) {
-            // #5236 P1: that transaction is rolled back whole; only now is the failed receipt written, in its own transaction.
-            // #5236 review P2: after a true deadlock MySQL has dropped the transaction with its savepoints, so a nested ROLLBACK TO
-            // SAVEPOINT throws in place of PopPhaseAborted and leaves Laravel's transaction level raised. Whatever escapes once the
-            // phase began ends the same way; a refusal thrown before the phase began (no writer set) is passed on unchanged.
+            // Lost savepoints require the caller to retry the whole transaction before any receipt (#5236).
+            if ($level > 0 && DeadlockRetry::transactionLost($escaped)) throw $escaped;
             $record = $escaped instanceof PopPhaseAborted ? $escaped->recordFailure : $this->phaseFailure;
             if ($record === null) throw $escaped;
             if (DB::transactionLevel() > $level) DB::rollBack($level);
@@ -765,8 +764,9 @@ final class PopOperationService
             return $this->coCommitsWithRecord($strategy, $request)
                 ? DB::transaction($complete, 3) : $complete();
         } catch (Throwable $error) {
-            // Nested lock timeouts must use PopPhaseAborted to undo the savepoint. Only run() at level one can retry (#5236).
-            if ($this->phaseFailure !== null && DB::transactionLevel() === 1 && $this->dbOnlyExactRepair((string) $entry['strategy_class']) && \App\Support\DeadlockRetry::causedBy($error)) throw $error;
+            // Nested timeouts must roll back to the savepoint. A deadlock has already discarded it.
+            if ($this->phaseFailure !== null && $this->dbOnlyExactRepair((string) $entry['strategy_class'])
+                && DeadlockRetry::mustPropagate($error, DB::transactionLevel())) throw $error;
             if ($this->phaseFailure !== null) throw new PopPhaseAborted($failed);
             return $failed();
         }
