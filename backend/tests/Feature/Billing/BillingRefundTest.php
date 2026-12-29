@@ -221,12 +221,40 @@ class BillingRefundTest extends TestCase
         $this->send($this->token(), $c, $this->body(100))->assertStatus(422);
     }
 
-    public function test_contract_with_money_still_owed_is_refused(): void
+    public function test_partially_paid_contract_refunds_net_cash_and_cancels_unpaid_balance(): void
     {
-        $c = $this->course();
-        Invoice::query()->update(['TotalAmount' => 5000]);
-        $this->send($this->token(), $c, $this->body(100))->assertStatus(422);
-        $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
+        $c = $this->course(rate: 500, charge: 5000);
+        // Billed 5000, paid 4000 (1000 still unpaid), 2 lessons used (1000) => refundable 3000.
+        Invoice::query()->update(['TotalAmount' => 5000, 'PaidAmount' => 4000, 'Status' => 'partial']);
+        InvoiceItem::query()->update(['Amount' => 5000]);
+        Payment::query()->update(['Amount' => 4000]);
+
+        $token = $this->token();
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
+            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'kept_remainder' => 0]);
+
+        $this->send($token, $c, $this->body(3000))->assertOk();
+        $inv = Invoice::query()->first();
+        $this->assertSame([1000, 1000, 'paid'], [(int) $inv->TotalAmount, (int) $inv->PaidAmount, $inv->Status]);
+        $this->assertSame(1000, (int) InvoiceItem::where('InvoiceID', $inv->id)->sum('Amount'));
+        $state = $this->state($c);
+        $this->assertSame('paid', $state['status']);
+        $this->assertSame(0, $state['outstanding']);
+        $this->assertSame('refunded', $c->fresh()->closed_reason);
+    }
+
+    public function test_refund_also_cancels_a_second_completely_unpaid_invoice_on_the_same_course(): void
+    {
+        $c = $this->course(rate: 500, charge: 4000);
+        $unpaid = Invoice::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'IssueDate' => '2026-10-15',
+            'TotalAmount' => 2000, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        InvoiceItem::create(['InvoiceID' => $unpaid->id, 'StudentClassID' => $c->ID, 'Description' => 'extra', 'Amount' => 2000]);
+
+        $token = $this->token();
+        $this->send($token, $c, $this->body(3000))->assertOk();
+        $this->assertSame([0, 0, 'paid'], [(int) $unpaid->fresh()->TotalAmount, (int) $unpaid->fresh()->PaidAmount, $unpaid->fresh()->Status]);
+        $this->assertSame(0, (int) InvoiceItem::where('InvoiceID', $unpaid->id)->sum('Amount'));
+        $this->assertSame(0, $this->state($c)['outstanding']);
     }
 
     public function test_invoice_shared_with_another_contract_is_refused(): void
@@ -329,14 +357,26 @@ class BillingRefundTest extends TestCase
         $held->update(['Status' => 'cancelled']);
     }
 
-    public function test_overpaid_contract_is_refused_in_preview_and_refund(): void
+    public function test_overpaid_contract_includes_overpayment_in_refundable_and_clears_anomaly(): void
     {
-        $c = $this->course();
+        $c = $this->course(rate: 500, charge: 4000);
+        // Billed 4000, paid 4500 (500 overpaid), 2 lessons used (1000) => refundable 3500.
         Payment::query()->update(['Amount' => 4500]);
+        Invoice::query()->update(['PaidAmount' => 4500]);
+
         $token = $this->token();
-        $msg = '這門課有多收的錢，請先在帳務處理多收，再退費。';
-        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422)->assertJsonPath('errors.course.0', $msg);
-        $this->send($token, $c, $this->body(100))->assertStatus(422)->assertJsonPath('errors.course.0', $msg);
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
+            ->assertExactJson(['paid' => 4500, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3500, 'kept_remainder' => 0]);
+
+        $this->send($token, $c, $this->body(3500))->assertOk();
+        $inv = Invoice::query()->first();
+        $this->assertSame([1000, 1000, 'paid'], [(int) $inv->TotalAmount, (int) $inv->PaidAmount, $inv->Status]);
+        $this->assertSame(1000, (int) InvoiceItem::where('InvoiceID', $inv->id)->sum('Amount'));
+        $state = $this->state($c);
+        $this->assertSame('paid', $state['status']);
+        $this->assertSame(0, $state['outstanding']);
+        $ledger = $this->withToken($token)->getJson("/api/v1/accounting/ledger?branch_id=1&student_class_id={$c->ID}")->assertOk();
+        $this->assertSame([], collect($ledger->json('anomalies'))->where('code', 'overpayment_pending_review')->all());
     }
 
     public function test_signed_in_scheduled_lesson_is_not_cancelled(): void

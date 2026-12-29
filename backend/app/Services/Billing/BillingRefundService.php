@@ -38,16 +38,11 @@ final class BillingRefundService
         $this->assertRefundable($course);
         $paid = 0;
         foreach ($this->invoices($course, false) as $invoice) {
-            $row = $this->amounts->resolve($invoice, $course);
-            if ($row['outstanding_amount'] > 0) {
-                throw ValidationException::withMessages(['course' => '這門課還有未繳金額，請先在帳務處理完再退費。']);
-            }
             if (InvoiceItem::query()->where('InvoiceID', $invoice->getKey())->where('StudentClassID', '!=', $course->getKey())->exists()) {
                 throw ValidationException::withMessages(['course' => '這張帳單還包含別的課程，不能在這裡退費，請走帳務流程。']);
             }
-            if ($row['overpaid_amount'] > 0) {
-                throw ValidationException::withMessages(['course' => '這門課有多收的錢，請先在帳務處理多收，再退費。']);
-            }
+            // #6779 item #9: partially paid and overpaid invoices are refundable directly from actual net cash received.
+            $row = $this->amounts->resolve($invoice, $course);
             $paid += (int) $row['net_applied'];
         }
         $unmarked = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'scheduled')
@@ -92,20 +87,40 @@ final class BillingRefundService
             $left = $amount;
             $ids = [];
             foreach ($this->invoices($locked, true)->sortByDesc('id') as $invoice) {
-                $take = min($left, (int) $this->amounts->resolve($invoice, $locked)['net_applied']);
-                if ($take <= 0) {
-                    continue;
+                $row = $this->amounts->resolve($invoice, $locked);
+                $netBefore = (int) $row['net_applied'];
+                $totalBefore = (int) $row['total_amount'];
+                $outstanding = (int) $row['outstanding_amount'];
+                $take = min($left, $netBefore);
+                $netAfter = $netBefore - $take;
+                if ($take > 0) {
+                    // Method 'refund' tells readers this money-out row is not a receipt void; the way paid back is kept in the note.
+                    $payment = Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -$take, 'PaidAt' => $date, 'Method' => 'refund',
+                        'Note' => mb_substr('退費：' . ($method === 'cash' ? '現金' : '匯款') . '，' . $reason, 0, 255)]);
+                    $ids[] = (int) $payment->id;
+                    $left -= $take;
                 }
-                // Method 'refund' tells readers this money-out row is not a receipt void; the way paid back is kept in the note.
-                $payment = Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -$take, 'PaidAt' => $date, 'Method' => 'refund',
-                    'Note' => mb_substr('退費：' . ($method === 'cash' ? '現金' : '匯款') . '，' . $reason, 0, 255)]);
-                // Credit line: the lines still add up to the new TotalAmount, and the slip shows the refund.
-                InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $locked->getKey(), 'Description' => '退費', 'Amount' => -$take]);
-                $invoice->TotalAmount = max(0, (int) $invoice->TotalAmount - $take);
-                $invoice->PaidAmount = max(0, (int) $invoice->PaidAmount - $take);
-                $invoice->save();
-                $ids[] = (int) $payment->id;
-                $left -= $take;
+                // Balance the invoice down to the kept cash (cancelling any unpaid remainder and absorbing overpaid cash into the refund).
+                $newTotal = min($totalBefore, $netAfter);
+                $totalDrop = $totalBefore - $newTotal;
+                if ($totalDrop > 0) {
+                    $unpaidDrop = min($outstanding, $totalDrop);
+                    $refundLineDrop = $totalDrop - $unpaidDrop;
+                    if ($refundLineDrop > 0) {
+                        InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $locked->getKey(), 'Description' => '退費', 'Amount' => -$refundLineDrop]);
+                    }
+                    if ($unpaidDrop > 0) {
+                        InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $locked->getKey(), 'Description' => '退費取消未繳', 'Amount' => -$unpaidDrop]);
+                    }
+                }
+                if ($take > 0 || $totalDrop > 0) {
+                    $invoice->TotalAmount = $newTotal;
+                    $invoice->PaidAmount = $netAfter;
+                    if ($netAfter >= $newTotal) {
+                        $invoice->Status = 'paid';
+                    }
+                    $invoice->save();
+                }
             }
             $today = Carbon::today()->toDateString();
             // A lesson already signed in (not voided) is consumed: keep its status and deduction.
