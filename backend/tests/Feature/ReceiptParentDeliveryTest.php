@@ -244,7 +244,19 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_one_count_package_receipt_covers_both_subjects_without_doubling_the_quantity(): void
+    public function test_receipt_cannot_send_a_combined_count_payment_as_only_the_header_course(): void
+    {
+        $before = $this->version();
+        $other = $this->bill($this->report->student, 5300, 'unpaid', 0, ['SubjectID' => 2])['course'];
+        foreach ([[$this->report->StudentClassID, 3200], [$other->ID, 5300]] as [$course, $value]) {
+            $this->report->invoice->items()->create(['StudentClassID' => $course, 'Amount' => $value, 'Description' => '學費']);
+        }
+        $this->getJson($this->url)->assertOk()->assertJsonPath('parent_delivery.code', 'receipt_needs_review');
+        $this->postJson($this->send, $before)->assertStatus(422);
+        Http::assertNothingSent();
+    }
+
+    private function packageForReceipt(): \App\Models\CoursePackage
     {
         $package = $this->package($this->report->student);
         $package->update(['total_sessions' => 3]);
@@ -254,6 +266,27 @@ final class ReceiptParentDeliveryTest extends TestCase
         $this->report->invoice->update(['billing_snapshot' => [
             'source' => 'package_obligation', 'package_id' => $package->id, 'package_price' => 8500,
         ]]);
+        return $package;
+    }
+
+    public function test_group_receipt_reserves_each_minute_once_across_subjects_and_keeps_the_last_lesson(): void
+    {
+        $package = $this->packageForReceipt();
+        $package->update(['class_type' => 'one_on_two']);
+        $peer = $this->bill($this->report->student, 8500, 'unpaid', 0, ['PackageID' => $package->id, 'SubjectID' => 2])['course'];
+        foreach ([['09:10:25', '10:30', 'attended'], ['18:30', '20:00', 'scheduled'], ['20:30', '22:00', 'leave_requested']] as [$start, $end, $status]) {
+            ClassSession::create(['StudentClassID' => $peer->ID, 'Status' => $status, 'SessionDate' => '2026-11-10', 'StartTime' => $start, 'EndTime' => $end]);
+        }
+        $this->getJson($this->url)->assertOk()->assertJsonCount(1, 'attended_dates')->assertJsonCount(3, 'session_dates')
+            ->assertJsonPath('session_dates.0.subject', '英文、國文')->assertJsonPath('session_dates.1.subject', '英文、國文')
+            ->assertJsonPath('session_dates.2.start_time', '20:30')->assertJsonPath('parent_delivery.eligible', true);
+        ClassSession::where('StudentClassID', $peer->ID)->where('Status', 'attended')->update(['EndTime' => '11:00']);
+        $this->getJson($this->url)->assertJsonPath('parent_delivery.code', 'receipt_needs_review');
+    }
+
+    public function test_one_count_package_receipt_covers_both_subjects_without_doubling_the_quantity(): void
+    {
+        $package = $this->packageForReceipt();
         $member = ['PackageID' => $package->id, 'SubjectID' => 2];
         $other = $this->bill($this->report->student, 8500, 'unpaid', 0, $member)['course'];
         $foreign = $this->bill($this->student(2), 8500, 'unpaid', 0, $member)['course'];
@@ -317,23 +350,18 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_unbinding_during_the_first_line_response_stops_the_next_recipient(): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['unbind'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['void'])]
+    public function test_changes_during_the_first_line_response_stop_further_sends(string $change): void
     {
         $this->bindParent('Usecond');
         $snapshot = $this->version();
-        $this->afterFirstPush = fn () => StudentLineBinding::where('student_id', $this->report->StudentID)->delete();
+        $this->afterFirstPush = $change === 'unbind'
+            ? fn () => StudentLineBinding::where('student_id', $this->report->StudentID)->delete()
+            : fn () => $this->report->update(['voided_at' => now()]);
         $this->postJson($this->send, $snapshot)->assertOk()->assertJson(['sent' => 1, 'total' => 2]);
         Http::assertSentCount(1);
         $this->getJson($this->url)->assertJsonPath('parent_delivery.eligible', false);
-    }
-
-    public function test_a_void_during_the_first_line_response_stops_further_sends(): void
-    {
-        $this->bindParent('Usecond');
-        $snapshot = $this->version();
-        $this->afterFirstPush = fn () => $this->report->update(['voided_at' => now()]);
-        $this->postJson($this->send, $snapshot)->assertOk()->assertJson(['sent' => 1, 'total' => 2]);
-        Http::assertSentCount(1);
     }
 
     public function test_mismatched_student_never_exposes_another_students_schedule_or_funds(): void

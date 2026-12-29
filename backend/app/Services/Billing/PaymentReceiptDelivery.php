@@ -57,14 +57,11 @@ final class PaymentReceiptDelivery
             'route' => $route, 'block' => $block, 'messages' => $messages, 'version' => $version] = $check;
         $key = 'receipt_parent_sent:' . $report->id;
         $recent = ['code' => 'receipt_recently_sent', 'message' => '收據正在傳送或剛傳過。請先向家長核對，10 分鐘內不會重複傳送。'];
-        if (!$block && Cache::has($key)) {
-            $block = $recent;
-            $version = null;
-        }
+        if (!$block && Cache::has($key)) $block = $recent;
         if ($confirmed === null) {
             return response()->json($receipt + ['parent_delivery' => [
                 'eligible' => !$block, 'code' => $block['code'] ?? null, 'message' => $block['message'] ?? null,
-                'recipient_count' => $total, 'snapshot' => $version, 'channels' => $route->channels ?? ['telegram' => 0, 'line' => $total],
+                'recipient_count' => $total, 'snapshot' => $block ? null : $version, 'channels' => $route->channels ?? ['telegram' => 0, 'line' => $total],
             ]]);
         }
         if ($block) return response()->json($block, $block === $recent ? 409 : 422);

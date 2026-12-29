@@ -41,7 +41,7 @@ final class CountCourseReceiptCalendar
     }
 
     /** A single package bill buys one pool of lessons, including payments made through a sibling. */
-    public function readShared(CoursePackage $package, StudentClass $course, int $anchorId): ?array
+    public function readShared(CoursePackage $package, StudentClass $course, array $billed): ?array
     {
         $purchased = (int) $package->total_sessions;
         if ($purchased < 1) return null;
@@ -50,17 +50,28 @@ final class CountCourseReceiptCalendar
             ->reject(fn (StudentClass $member) => $member->isTerminalMoneyClosure()
                 || strtolower(trim((string) $member->ClassType)) === 'tutoring')
             ->mapWithKeys(fn (StudentClass $member) => [(int) $member->ID => $member->displaySubjectName()])->all();
-        if (!isset($names[$course->ID], $names[$anchorId])) return null;
+        if (!isset($names[$course->ID]) || array_diff($billed, array_keys($names))) return null;
 
         $lessons = ClassSession::whereIn('StudentClassID', array_keys($names));
         $dates = self::sessionRows((clone $lessons)->whereIn('Status', ClassSession::HELD_STATUSES), false, $names);
-        $attended = array_column($dates, 'date');
-        $needed = $purchased - count($dates);
-        if ($needed > 0) {
-            $upcoming = $lessons->whereIn('Status', ['scheduled', 'rescheduled'])->limit($needed);
-            array_push($dates, ...self::sessionRows($upcoming, true, $names));
+        $upcoming = $lessons->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested']);
+        array_push($dates, ...self::sessionRows($upcoming, true, $names));
+        if (in_array($package->class_type, \App\Services\SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
+            // Same date + minute as group deductions. Held lessons take priority over reservations.
+            $slots = $subjects = [];
+            foreach ($dates as $row) {
+                if (!$row['start_time']) return null;
+                $key = $row['date'].'|'.$row['start_time'];
+                if (isset($slots[$key]) && $slots[$key]['end_time'] !== $row['end_time']) return null;
+                $slots[$key] ??= $row;
+                $subjects[$key][$row['subject']] = true;
+                $slots[$key]['subject'] = implode('、', array_keys($subjects[$key]));
+            }
+            $dates = array_values($slots);
         }
-        $dates = collect($dates)->sortBy(fn ($row) => [$row['date'], $row['start_time'] ?? ''])->values()->all();
+        $attended = array_column(array_filter($dates, fn ($row) => !$row['expected']), 'date');
+        if (count($attended) > $purchased) return null;
+        $dates = collect($dates)->take($purchased)->sortBy(fn ($row) => [$row['date'], $row['start_time'] ?? ''])->values()->all();
         return ['subject' => implode('、', array_unique($names)), 'session_count' => $purchased,
             'attended_dates' => $attended, 'session_dates' => $dates,
             'period_start' => $dates[0]['date'] ?? null, 'period_end' => $dates[count($dates) - 1]['date'] ?? null];

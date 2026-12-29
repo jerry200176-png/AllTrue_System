@@ -16,6 +16,11 @@ const url = '/api/v1/payment-reports/51/receipt';
 const writes = () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
 const click = async (w, selector) => { await w.get(selector).trigger('click'); await flushPromises(); };
 
+async function submitReceipt(w) {
+  await click(w, send);
+  await click(w, confirm);
+}
+
 async function open(delivery = eligible) {
   fetch.mockResolvedValueOnce(json({ ...receipt, parent_delivery: delivery }));
   const w = portalMount(ReceiptModal, { props: { show: true, reportId: 51 } });
@@ -98,8 +103,7 @@ describe('confirmed receipt delivery to parents', () => {
   it('requires a new confirmation and the new snapshot after the receipt changes', async () => {
     const w = await open();
     fetch.mockResolvedValueOnce(json({ code: 'receipt_changed' }, 409));
-    await click(w, send);
-    await click(w, confirm);
+    await submitReceipt(w);
     fetch.mockResolvedValueOnce(json({ ...receipt, amount: 1600, parent_delivery: { ...eligible, recipient_count: 1, snapshot: 'updated' } }));
     await click(w, refresh);
     await click(w, send);
@@ -118,8 +122,7 @@ describe('confirmed receipt delivery to parents', () => {
   ])('blocks a retry after %s %s until a fresh GET', async (status, code, message) => {
     const w = await open();
     fetch.mockResolvedValueOnce(json({ code, message }, status));
-    await click(w, send);
-    await click(w, confirm);
+    await submitReceipt(w);
     expect(w.text()).toContain(message);
     expect(w.get(send).element.disabled).toBe(true);
     expect(w.find(refresh).exists()).toBe(true);
@@ -130,8 +133,7 @@ describe('confirmed receipt delivery to parents', () => {
     const w = await open();
     if (answer) fetch.mockResolvedValueOnce(answer);
     else fetch.mockRejectedValueOnce(new Error('network'));
-    await click(w, send);
-    await click(w, confirm);
+    await submitReceipt(w);
     expect(w.text()).toContain('請勿重複傳送');
     expect(w.get(send).element.disabled).toBe(true);
     expect(writes()).toHaveLength(1);
@@ -145,56 +147,34 @@ describe('confirmed receipt delivery to parents', () => {
     expect(writes()).toHaveLength(0);
   });
 
-  it('does not claim full success if only some messages were sent', async () => {
-    const w = await open();
-    fetch.mockResolvedValueOnce(json({ sent: 1, total: 2, uncertain: 0 }));
-    await click(w, send);
-    await click(w, confirm);
-    expect(w.text()).toContain('已傳給 1 位家長，另有 1 位未送出');
+  it.each([
+    [2, 0, '已傳給 1 位家長，另有 1 位未送出'],
+    [3, 1, '已傳給 1 位家長，另有 1 位未送出、1 位結果不明'],
+  ])('accounts for all %i parents on partial delivery', async (total, uncertain, label) => {
+    const w = await open({ ...eligible, recipient_count: total });
+    fetch.mockResolvedValueOnce(json({ sent: 1, total, uncertain }));
+    await submitReceipt(w);
+    expect(w.text()).toContain(label);
     expect(w.get(send).element.disabled).toBe(true);
   });
 
-  it('accounts for every parent when one was accepted, one rejected and one timed out', async () => {
-    const w = await open({ ...eligible, recipient_count: 3 });
-    fetch.mockResolvedValueOnce(json({ sent: 1, total: 3, uncertain: 1 }));
-    await click(w, send);
-    await click(w, confirm);
-    expect(w.text()).toContain('已傳給 1 位家長，另有 1 位未送出、1 位結果不明');
-    expect(w.get(send).element.disabled).toBe(true);
-  });
-
-  it('locks the same report on reopen until the in-flight result is checked', async () => {
+  it.each([51, 52])('scopes the in-flight result to its own receipt after opening %i', async (reportId) => {
     let resolve;
     const w = await open();
     fetch.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    await click(w, send);
-    await click(w, confirm);
-    await w.setProps({ show: false });
-    fetch.mockResolvedValueOnce(json({ ...receipt, parent_delivery: eligible }));
-    await w.setProps({ show: true });
-    await flushPromises();
+    await submitReceipt(w);
     expect(w.get(send).element.disabled).toBe(true);
+    await w.setProps({ show: false });
+    fetch.mockResolvedValueOnce(json({ ...receipt, receipt_no: 'R-0000' + reportId, parent_delivery: eligible }));
+    await w.setProps({ show: true, reportId });
+    await flushPromises();
+    expect(w.get(send).element.disabled).toBe(reportId === 51);
     resolve(json(ok));
     await flushPromises();
-    expect(w.get(send).element.disabled).toBe(true);
-    expect(w.find(refresh).exists()).toBe(true);
+    expect(w.get(send).element.disabled).toBe(reportId === 51);
+    if (reportId === 51) expect(w.find(refresh).exists()).toBe(true);
+    else expect(w.text()).not.toContain('已傳給');
     expect(writes()).toHaveLength(1);
-  });
-
-  it('does not attach a late result to a different report after reopening', async () => {
-    let resolve;
-    const w = await open();
-    fetch.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    await click(w, send);
-    await click(w, confirm);
-    expect(w.get(send).element.disabled).toBe(true);
-    await w.setProps({ show: false });
-    fetch.mockResolvedValueOnce(json({ ...receipt, receipt_no: 'R-000052', parent_delivery: eligible }));
-    await w.setProps({ show: true, reportId: 52 });
-    resolve(json(ok));
-    await flushPromises();
-    expect(w.text()).not.toContain('已傳給');
-    expect(w.get(send).element.disabled).toBe(false);
   });
 
   it('offers the same explicit action in the guide after confirmation only', async () => {
@@ -209,8 +189,7 @@ describe('confirmed receipt delivery to parents', () => {
     await flushPromises();
     expect(writes()).toHaveLength(0);
     fetch.mockResolvedValueOnce(json(ok));
-    await click(w, send);
-    await click(w, confirm);
+    await submitReceipt(w);
     expect(writes().map(([path]) => path)).toEqual([url + '/send-to-parents']);
     expect(w.text()).toContain('已傳給 2 位家長');
     await w.setProps({ branchId: 2 });

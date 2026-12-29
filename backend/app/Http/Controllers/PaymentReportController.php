@@ -2116,15 +2116,15 @@ class PaymentReportController extends Controller
         $subjects = array_values(array_unique(array_filter(array_column($snapshotSessionRows, 'subject'), 'is_string')));
         $receiptSubject = implode('、', array_filter($subjects)) ?: $subjectName;
         $sourceVerified = $invoice && $sc && (int) $invoice->StudentClassID === (int) $sc->ID;
-        $quantity = $sc?->SessionCount;
         $sharedCalendar = null;
-        if ($invoice && $sc && (!$sourceVerified || in_array($billingSnapshot['source'] ?? null,
+        $billed = $invoice && $sc?->ScheduleMode === 'count' ? BillingController::collectStudentClassIdsFromInvoice($invoice) : [];
+        if ($invoice && $sc && (!$sourceVerified || count($billed) > 1 || in_array($billingSnapshot['source'] ?? null,
             ['package_obligation', PackageMonthBill::SOURCE], true))) {
             $package = $this->receiptPackage($invoice, $sc, $studentCampusId);
             $sourceVerified = $package !== null;
             if ($package && $sc->ScheduleMode !== 'date') {
-                $sharedCalendar = app(CountCourseReceiptCalendar::class)->readShared($package, $sc, (int) $invoice->StudentClassID);
-                $sourceVerified = $sharedCalendar && count($sharedCalendar['attended_dates']) <= $sharedCalendar['session_count'];
+                $sharedCalendar = app(CountCourseReceiptCalendar::class)->readShared($package, $sc, $billed);
+                $sourceVerified = $sharedCalendar !== null;
             }
         }
         // (#554) 收據上課日期：除了已上課（attended）日期外，堂數制再補列「已購但尚未上課」
@@ -2134,7 +2134,6 @@ class PaymentReportController extends Controller
         if ($sc && $sc->ScheduleMode !== 'date') {
             $calendar = $sharedCalendar ?? app(CountCourseReceiptCalendar::class)->read($sc, $report);
             $receiptSubject = $calendar['subject'] ?? $subjectName;
-            $quantity = $calendar['session_count'] ?? $quantity;
             $attendedDates = $calendar['attended_dates']; $sessionDates = $calendar['session_dates'];
             $periodStart = $calendar['period_start']; $periodEnd = $calendar['period_end'];
         } elseif ($sc && $billingSnapshot) {
@@ -2157,10 +2156,8 @@ class PaymentReportController extends Controller
                 }
                 $seen[$sessionId] = true;
             }
-            if (isset($billingSnapshot['period_sessions'])
-                && (int) $billingSnapshot['period_sessions'] !== count($snapshotSessionRows)) {
-                $sourceVerified = false;
-            }
+            $actual = count($snapshotSessionRows);
+            if ((int) ($billingSnapshot['period_sessions'] ?? $actual) !== $actual) $sourceVerified = false;
             // Multi-subject snapshots restart numbering for each subject. Keep each original time and
             // subject while ordering and numbering the receipt once, across the entire paid period.
             $sessionDates = collect($snapshotSessionRows)
@@ -2239,7 +2236,7 @@ class PaymentReportController extends Controller
             'student_name'     => $report->student?->name ?? $report->reported_by_name,
             'campus_name'      => $campusName,
             'subject'          => $receiptSubject,
-            'session_count'    => $quantity,
+            'session_count'    => $sharedCalendar['session_count'] ?? $sc?->SessionCount,
             'period_sessions'  => $billingSnapshot['period_sessions'] ?? ($sc?->ScheduleMode === 'date' ? count($sessionDates) : null),
             'billing_period'   => $billingSnapshot['billing_period'] ?? $invoiceBillingPeriod,
             'period_start'     => $periodStart,
