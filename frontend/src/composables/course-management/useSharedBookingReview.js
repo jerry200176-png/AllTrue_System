@@ -14,8 +14,8 @@ export function useSharedBookingReview({ scope, sessionRows, today, getToken, re
     extra.value = null;
     state.value = '';
     if (!context || inactive) return;
-    const local = sharedCourses(context);
-    if (local.length !== 1) return;
+    // A filtered list can hide the third subject just as easily as the second.
+    if (!sharedCourses(context).length) return;
 
     const controller = new AbortController();
     const { signal } = controller;

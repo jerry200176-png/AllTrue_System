@@ -8,8 +8,8 @@ const sister = { ...source, id: 9, subject: '數學' };
 const good = { ok: true, json: async () => ({ data: [source, sister], last_page: 1 }) };
 const current = () => ({ source, courses: [source], branchId: 2 });
 const mounted = [];
-function render(reply = async () => good) {
-  const context = ref(current());
+function render(reply = async () => good, initial = current()) {
+  const context = ref(initial);
   const request = vi.fn(reply);
   const getToken = vi.fn(async () => 'test');
   let review;
@@ -46,10 +46,23 @@ describe('#6781 single-course links', () => {
     expect(r.find(20)).toBeUndefined();
     r.context.value = { ...current(), courses: [source, sister] };
     await flushPromises();
-    expect(r.request).toHaveBeenCalledTimes(1);
+    expect(r.request).toHaveBeenCalledTimes(2);
     r.context.value = null;
     expect(r.find(9)).toBeUndefined();
     expect(r.links.value).toEqual([]);
+  });
+  it('includes a third subject hidden by a list filter and excludes other campuses', async () => {
+    const third = { ...source, id: 11, subject: '物理' };
+    const other = { ...third, id: 12, student: { CampusID: 4 } };
+    const r = render(async () => ({
+      ok: true, json: async () => ({ data: [source, sister, third, other], last_page: 1 }),
+    }), { ...current(), courses: [source, sister] });
+    await flushPromises();
+    expect(r.request).toHaveBeenCalledTimes(1);
+    expect(r.links.value.map(x => x.courseId)).toEqual([7, 9, 11]);
+    expect(r.find(11)?.subject).toBe('物理');
+    expect(r.find(12)).toBeUndefined();
+    expect(r.context.value.courses).toHaveLength(2);
   });
   it('ignores late responses after closing and reopening even if transport ignores abort', async () => {
     let resolve;
