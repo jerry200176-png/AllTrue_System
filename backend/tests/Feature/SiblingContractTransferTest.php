@@ -42,11 +42,14 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame(['kept' => 3, 'moved' => 2], SiblingContractTransferService::split(5, 2, 1)); // 2.5 -> 3 kept
         foreach ([1, 7, 99, 1000, 12345] as $paid) {
             for ($n = 2; $n <= 12; $n++) {
-                for ($moving = 1; $moving < $n; $moving++) {
+                for ($moving = 1; $moving <= $n; $moving++) {
                     $s = SiblingContractTransferService::split($paid, $n, $moving);
                     $this->assertSame($paid, $s['kept'] + $s['moved']); // never creates or loses value
                     $this->assertSame((int) round($paid * ($n - $moving) / $n, 0, PHP_ROUND_HALF_UP), $s['kept']);
                     $this->assertGreaterThanOrEqual(0, $s['moved']);
+                    if ($moving === $n) {
+                        $this->assertSame(['kept' => 0, 'moved' => $paid], $s);
+                    }
                 }
             }
         }
@@ -128,6 +131,61 @@ class SiblingContractTransferTest extends TestCase
         $src->forceFill(['Stop' => 1])->save();
         $this->transfer($token, $src, $sibling)->assertCreated();
         $this->assertSame(1, (int) $src->fresh()->Stop);
+    }
+
+    public function test_whole_unattended_contract_transfers_all_sessions_and_closes_source(): void
+    {
+        [$token, $src, $sibling, $invoice] = $this->setUpFamily(count: 8, used: 0, charge: 12000, rate: 1500);
+        $this->transfer($token, $src, $sibling, ['preview' => true])->assertOk()
+            ->assertJsonPath('plan.remaining_sessions', 8)
+            ->assertJsonPath('plan.moved_sessions', 8)
+            ->assertJsonPath('plan.paid_amount', 12000)
+            ->assertJsonPath('plan.amount', 12000)
+            ->assertJsonPath('plan.source_keeps_amount', 0);
+
+        $res = $this->transfer($token, $src, $sibling)->assertCreated()
+            ->assertJsonPath('replayed', false)
+            ->assertJsonPath('transfer.moved_sessions', 8)
+            ->assertJsonPath('transfer.amount', 12000);
+        $newId = (int) $res->json('transfer.target_course_id');
+
+        $fresh = $src->fresh();
+        $this->assertSame([0, 0, 0, 1, 'completed'], [
+            (int) $fresh->SessionCount, (int) $fresh->Charge, (int) $fresh->Pay, (int) $fresh->Stop, (string) $fresh->closed_reason,
+        ]);
+        $this->assertSame(0, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
+
+        $srcInv = Invoice::find($invoice->id);
+        $newInv = Invoice::where('StudentClassID', $newId)->first();
+        $this->assertSame([0, 0], [(int) $srcInv->TotalAmount, (int) $srcInv->PaidAmount]);
+        $this->assertSame(0, (int) InvoiceItem::where('InvoiceID', $srcInv->id)->sum('Amount'));
+        $this->assertSame([12000, 12000, 'paid', $sibling->id], [
+            (int) $newInv->TotalAmount, (int) $newInv->PaidAmount, $newInv->Status, (int) $newInv->StudentID,
+        ]);
+        $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
+
+        $new = StudentClass::find($newId);
+        $this->assertSame([$sibling->id, 8, 8, 12000, 1], [
+            (int) $new->StudentID, (int) $new->SessionCount, (int) $new->RemainingSessions, (int) $new->Charge, (int) $new->Paid,
+        ]);
+
+        // Closed emptied source cannot be transferred again.
+        $this->transfer($token, $src, $sibling)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+    }
+
+    public function test_paused_unattended_contract_full_transfer_closes_source_and_withholds_all_lessons(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily(count: 6, used: 0, charge: 9000, rate: 1500);
+        $this->pause($token, $src, 'pause')->assertOk()->assertJsonPath('cancelled_count', 6);
+        $this->transfer($token, $src, $sibling)->assertCreated()
+            ->assertJsonPath('transfer.moved_sessions', 6)
+            ->assertJsonPath('transfer.amount', 9000);
+
+        $fresh = $src->fresh();
+        $this->assertSame([0, 0, 1, 'completed'], [
+            (int) $fresh->SessionCount, (int) $fresh->Charge, (int) $fresh->Stop, (string) $fresh->closed_reason,
+        ]);
+        $this->assertSame(0, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
     }
 
     public function test_resume_after_a_transfer_restores_only_the_lessons_still_owned(): void
