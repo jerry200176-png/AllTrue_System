@@ -531,7 +531,7 @@
                               :title="projectedChipTitle(c, u)"
                               @click="openSessionEdit(c, (u.date || '').slice(0,10), u.id, u)"
                             >
-                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
+                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}<template v-if="isSessionModeCourse(c) && projectedSessionLabel(u.date) === '預排'">・未建課</template></span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
                             </button>
                           </div>
                           <div v-if="showCancelledSessions.has(c.id) && movedOrCancelledUnits(c).length > 0" class="dates-chip-grid cancelled-sessions-grid" style="margin-top:8px">
@@ -7078,15 +7078,23 @@ button.danger:disabled {
 }
 .drift-hint {
   display: inline-block;
-  margin-left: 8px;
-  font-size: 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: 13px;
   color: var(--ds-warning);
   background: var(--ds-warning-wash);
   border-radius: 4px;
   padding: 1px 6px;
   font-weight: 500;
 }
+.drift-hint button {
+  min-height: 44px;
+  white-space: normal;
+}
 .drift-hint.drift-hint-info {
+  padding: 6px 10px;
   color: #1e40af;
   background: #dbeafe;
 }
@@ -7133,13 +7141,13 @@ button.danger:disabled {
 }
 /* Projected chips: dashed affordance + "預排" label (not the same as materialized). */
 .date-chip.date-chip--projected {
-  opacity: 0.85;
+  min-height: 44px;
   border-style: dashed;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink-mute);
 }
 .date-chip.date-chip--projected .chip-date {
-  color: var(--ds-ink-mute);
+  color: var(--ds-ink-secondary);
 }
 .chip-state.chip-state--outside {
   color: var(--ds-ink-secondary);

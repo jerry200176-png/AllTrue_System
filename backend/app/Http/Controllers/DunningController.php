@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ChecksCampusAccess;
 use App\Models\DunningEvent;
 use App\Services\DunningService;
 use Illuminate\Http\JsonResponse;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Schema;
 
 class DunningController extends Controller
 {
+    use ChecksCampusAccess;
+
     public function rules(): JsonResponse
     {
         $rules = [];
@@ -21,22 +24,19 @@ class DunningController extends Controller
 
     public function history(Request $request): JsonResponse
     {
+        $campusIds = $this->selectedCampuses($request);
+        if ($campusIds === []) {
+            return $this->forbidden();
+        }
         if (!Schema::hasTable('dunning_events')) {
             return response()->json(['events' => [], 'summary' => []]);
         }
 
-        $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin'
-            ? []
-            : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-
-        $query = DunningEvent::query()->orderByDesc('sent_at');
-
-        if ($request->filled('branch_id')) {
-            $query->where('campus_id', (int) $request->input('branch_id'));
-        } elseif (!empty($campusIds)) {
-            $query->whereIn('campus_id', $campusIds);
+        $scoped = DunningEvent::query();
+        if ($campusIds !== null) {
+            $scoped->whereIn('campus_id', $campusIds);
         }
+        $query = (clone $scoped)->orderByDesc('sent_at');
 
         if ($request->filled('rule_key')) {
             $query->where('rule_key', $request->input('rule_key'));
@@ -45,9 +45,8 @@ class DunningController extends Controller
         $limit = min(200, max(1, (int) $request->input('limit', 50)));
         $events = $query->limit($limit)->get();
 
-        $summary = DunningEvent::query()
+        $summary = $scoped
             ->selectRaw('rule_key, COUNT(*) as total, MAX(sent_at) as last_sent')
-            ->when(!empty($campusIds), fn ($q) => $q->whereIn('campus_id', $campusIds))
             ->groupBy('rule_key')
             ->get()
             ->keyBy('rule_key');
@@ -68,11 +67,14 @@ class DunningController extends Controller
 
     public function trigger(Request $request): JsonResponse
     {
-        $request->validate([
-            'campus_id' => 'nullable|integer',
-        ]);
-
-        $campusId = $request->filled('campus_id') ? (int) $request->input('campus_id') : null;
+        $campusIds = $this->selectedCampuses($request);
+        if ($campusIds === []) {
+            return $this->forbidden();
+        }
+        if ($campusIds !== null && count($campusIds) > 1) {
+            return response()->json(['message' => '請指定要催繳的分校'], 422);
+        }
+        $campusId = $campusIds[0] ?? null;
         $service = new DunningService();
         $events = $service->evaluateAll($campusId);
 
@@ -80,5 +82,24 @@ class DunningController extends Controller
             'triggered' => count($events),
             'events' => $events,
         ]);
+    }
+
+    /** @return list<int>|null Only headquarters may omit campus for all campuses. */
+    private function selectedCampuses(Request $request): ?array
+    {
+        $request->validate(['campus_id' => 'nullable|integer', 'branch_id' => 'nullable|integer']);
+        $id = $request->input('campus_id') ?? $request->input('branch_id');
+        if ($id !== null) {
+            if ($request->filled('branch_id') && (int) $request->input('branch_id') !== (int) $id) {
+                return [];
+            }
+            return $this->campusAllowed($request, (int) $id) ? [(int) $id] : [];
+        }
+        if ($request->attributes->get('auth_role') === 'super_admin') {
+            return null;
+        }
+
+        $ids = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        return array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
     }
 }

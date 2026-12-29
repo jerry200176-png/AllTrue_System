@@ -632,3 +632,80 @@ for (const width of [375, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });
 }
+
+for (const width of [375, 1280]) {
+  test(`inferred date does not look like the sixth confirmed lesson @${width}`, async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL).origin;
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const active = {
+      ...course, status: 'active', Stop: 0, is_active_course: true, closed_reason: null,
+      sessions_purchased: 6, sessions_used: 1, remaining_sessions: 5, days_of_week: [5],
+      start_date: '2027-01-01', first_class_date: '2027-01-01', end_date: '2027-01-29',
+      start_time: '19:00', end_time: '21:00',
+    };
+    const materialized = ['2026-12-28', '2027-01-02', '2027-01-15', '2027-01-22', '2027-01-29']
+      .map((session_date, i) => ({
+        ...sessions[0], id: 9101 + i, session_date, status: i ? 'scheduled' : 'attended',
+        start_time: ['15:00', '10:00'][i] || '19:00', end_time: ['17:00', '12:00'][i] || '21:00',
+        is_contract_exception: i < 2,
+      }));
+    const projected = [{ student_class_id: active.id, kind: 'projected', status: 'projected',
+      session_date: '2027-01-08', start_time: '19:00', end_time: '21:00' }];
+    await page.setViewportSize({ width, height: 900 });
+    await page.clock.setFixedTime(new Date('2026-12-29T21:30:00+08:00'));
+    const blocked = await installReadOnlyAppGuard(context, origin);
+    await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'));
+    await installLocalClassSessionReads(context, origin);
+    await context.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/')
+      && !isKnownStatefulRead(origin, 'GET', url), route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const data = new URL(route.request().url()).pathname === '/api/v1/student-classes' ? [active] : [];
+      return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+    });
+    const { limits } = await installCoursePlanningRead(page, origin, {
+      branchId: 1, courseId: active.id, readWindow: () => ({ materialized, projected }),
+    });
+
+    await page.goto('/pilot-mount.html?page=course&mode=normal');
+    await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+    await dismissOverlays(page);
+    const group = page.locator('.student-group-card').filter({ hasText: active.student_name });
+    const toggle = group.locator('.student-group-toggle');
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    const row = group.locator(`.course-row[data-contract-id="${active.id}"]`);
+    const manager = row.getByTestId('course-manager-open');
+    const drawer = page.getByTestId('course-manager');
+    const usingDrawer = await manager.isVisible();
+    if (usingDrawer) {
+      await manager.click();
+      await drawer.getByRole('tab', { name: '堂次', exact: true }).click();
+      await drawer.getByTestId('course-manager-view-list').click();
+    } else {
+      await row.getByRole('button', { name: /更多課程操作/ }).click();
+      await page.getByRole('menuitem', { name: '詳情', exact: true }).click();
+    }
+    const root = usingDrawer ? drawer : group;
+    const hint = root.getByText(/01\/08 是預排/);
+    await expect(hint).toContainText('已上 1 堂、已排未上 4 堂');
+    await expect(hint).toContainText('尚有 1 堂未安排');
+    await expect(hint).toBeVisible();
+    expect(await hint.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const inferred = root.getByRole('button', { name: /01\/08.*預排/ });
+    await expect(inferred).toBeVisible();
+    await hint.scrollIntoViewIfNeeded();
+    if (!usingDrawer) {
+      await expect(inferred).toContainText('預排・未建課');
+      expect(await inferred.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    }
+    await expect(inferred).not.toContainText('第6堂');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await inferred.click();
+    await expect(page.getByText(/若已改期，請先核對新日期。確定還要上這堂課，再補排/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '補排此堂' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '補排此堂' })).toHaveCount(0);
+    await expect(hint).toContainText('尚有 1 堂未安排');
+    expect(limits).toEqual([]);
+    expect(blocked).toEqual([]);
+  });
+}

@@ -49,6 +49,73 @@ class LineWebhookBindingTest extends TestCase
         );
     }
 
+    public function test_copy_paste_padding_does_not_silence_binding_or_change_identity_checks(): void
+    {
+        Http::fake();
+        $campus = Campus::factory()->create();
+        $student = Student::factory()->create(['name' => '範例生', 'CampusID' => $campus->id, 'parent_phone' => '0912345678', 'enable' => 1]);
+        $this->postBindingMessage($campus, 'U'.str_repeat('a', 32), "\u{200B}　綁定 範例生 0912345678\u{FEFF}")->assertOk();
+        $this->assertDatabaseHas('student_line_bindings', ['student_id' => $student->id, 'campus_id' => $campus->id]);
+        $this->postBindingMessage($campus, 'U'.str_repeat('b', 32), "\u{200B}綁定 範例生 0912345679　")->assertOk();
+        $this->postBindingMessage($campus, 'U'.str_repeat('c', 32), "綁定 範\u{200B}例生 0912345678")->assertOk();
+        $this->assertSame(1, StudentLineBinding::where('student_id', $student->id)->count());
+        $this->postBindingMessage($campus, 'U'.str_repeat('d', 32), '明天要上課嗎')->assertOk();
+        Http::assertSentCount(3);
+    }
+
+    public function test_binding_reply_http_failure_is_visible_without_logging_the_message_or_retrying(): void
+    {
+        Http::fakeSequence()->push(['message' => 'private-response'], 401)->push([], 503)->push([], 429);
+        $campus = Campus::factory()->create();
+        foreach (['rejected', 'unknown', 'limited'] as $outcome) {
+            $this->postBindingMessage($campus, 'U'.str_repeat('e', 32), '綁定 未登記 0912345678')->assertOk();
+            $event = DB::table('security_audit_events')->where('event_type', 'line.reply.binding')->latest('id')->first();
+            $this->assertSame($outcome, $event?->outcome);
+            $this->assertSame($campus->id, $event->campus_id);
+            foreach (['private-response', '0912345678', '未登記', 'reply-token-1', 'bind-test-token', str_repeat('e', 32)] as $raw) {
+                $this->assertStringNotContainsString($raw, json_encode($event, JSON_UNESCAPED_UNICODE));
+            }
+        }
+        Http::assertSentCount(3);
+    }
+
+    public function test_reply_transport_failure_never_posts_twice_or_reverses_a_successful_binding(): void
+    {
+        $calls = 0;
+        Http::fake(function () use (&$calls) {
+            $calls++;
+            throw new \Illuminate\Http\Client\ConnectionException('timeout');
+        });
+        $campus = Campus::factory()->create();
+        $student = Student::factory()->create(['name' => '範例生', 'CampusID' => $campus->id, 'parent_phone' => '0912345678', 'enable' => 1]);
+        $this->postBindingMessage($campus, 'U'.str_repeat('b', 32), '綁定 範例生 0912345678')->assertOk();
+        $this->assertSame(1, $calls);
+        $this->assertDatabaseHas('student_line_bindings', ['student_id' => $student->id]);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'line.reply.binding', 'outcome' => 'unknown']);
+    }
+
+    public function test_interruption_before_reply_keeps_the_original_error_and_a_campus_only_trace(): void
+    {
+        Http::fake();
+        $campus = Campus::factory()->create();
+        $this->withoutExceptionHandling();
+        $changed = false;
+        DB::listen(function ($query) use (&$changed) {
+            if (!$changed && str_contains($query->sql, 'TRIM(name)')) {
+                $changed = true;
+                throw new \RuntimeException('simulated interruption');
+            }
+        });
+        try {
+            $this->postBindingMessage($campus, 'U'.str_repeat('k', 32), '綁定 測試生 0912345678');
+            $this->fail('expected original interruption');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('simulated interruption', $e->getMessage());
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('security_audit_events', ['campus_id' => $campus->id, 'event_type' => 'line.reply.binding', 'outcome' => 'interrupted']);
+    }
+
     public function test_binding_by_name_and_phone_succeeds_with_parent_phone_only(): void
     {
         Http::fake([
