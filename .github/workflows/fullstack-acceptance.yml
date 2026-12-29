@@ -6,7 +6,7 @@
 #
 # Data: only what backend/tests/Acceptance/fullstack_seed.php makes up, in this job's own MySQL service
 # container, which disappears with the job. No secret, no .env, no staging or production address. Do not add
-# `secrets.*`, a remote host, or a dump/import step to this file.
+# a repository secret, a remote host, or a dump/import step to this file.
 #
 # NOT a required check (adding one needs a ruleset change, which is a separate decision). It runs only when a
 # PR touches the backend or this environment's own files; a frontend-only PR is covered by the fake-backend
