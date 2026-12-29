@@ -1658,10 +1658,7 @@ class ParentPortalController extends Controller
         if ($request->boolean('for_delivery')) {
             $campusId = (int) $student->CampusID;
             $parents = app(ParentLinePush::class);
-            $route = $parents->billingRoute($studentId, $campusId);
-            $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
-            $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-            $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
+            [$route, $bindings, $token, $block] = $parents->paymentPlan($studentId, $campusId);
             if ($block !== null) {
                 return response()->json($block, 422);
             }
@@ -1703,10 +1700,7 @@ class ParentPortalController extends Controller
         }
 
         $parents = app(ParentLinePush::class);
-        $route = $parents->billingRoute($studentId, $campusId);
-        $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
-        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
+        [$route, $bindings, $token, $block] = $parents->paymentPlan($studentId, $campusId);
         if ($block !== null) {
             return response()->json($block, 422);
         }
@@ -1740,7 +1734,6 @@ class ParentPortalController extends Controller
                     }
                 }
             );
-
         }
         SecurityAuditEvent::append('payment_notice.manual_send', $sent > 0 ? 'success' : 'failure', [
             'campus_id' => $campusId,

@@ -909,11 +909,8 @@ class BillingController extends Controller
     public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId, array $replayKeys)
     {
         $parents = app(\App\Services\Line\ParentLinePush::class);
-        $route = $parents->billingRoute($studentId, $campusId);
-        $bindings = $route ? collect() : $parents->bindings($studentId, $campusId);
+        [$route, $bindings, $token, $block] = $parents->paymentPlan($studentId, $campusId);
         $total = $route->total ?? $bindings->count();
-        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        $block = $route ? $route->block : $parents->paymentDeliveryBlock($bindings, $token);
         if ($block !== null) {
             return response()->json($block, 422);
         }

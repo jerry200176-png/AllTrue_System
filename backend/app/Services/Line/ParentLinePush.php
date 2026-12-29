@@ -5,6 +5,7 @@ namespace App\Services\Line;
 use App\Models\SecurityAuditEvent;
 use App\Models\StudentLineBinding;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * "Push to a student's parents": who the parents are (verified, same-campus bindings) and the
@@ -22,7 +23,20 @@ class ParentLinePush
             ->get();
     }
 
-    public function billingRoute(int $studentId, int $campusId): ?object
+    /** Internal only. The LINE access token must never enter a preview response. */
+    public function paymentPlan(int $studentId, int $campusId): array
+    {
+        $route = $this->billingRoute($studentId, $campusId);
+        if ($route) {
+            return [$route, collect(), '', $route->block];
+        }
+        $bindings = $this->bindings($studentId, $campusId);
+        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+
+        return [null, $bindings, $token, $this->paymentDeliveryBlock($bindings, $token)];
+    }
+
+    private function billingRoute(int $studentId, int $campusId): ?object
     {
         return app()->bound('billing.telegram') ? app('billing.telegram')($studentId, $campusId) : null;
     }
