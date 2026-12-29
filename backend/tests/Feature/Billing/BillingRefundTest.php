@@ -169,6 +169,23 @@ class BillingRefundTest extends TestCase
         $this->assertSame(1, Payment::where('Amount', '<', 0)->count());
     }
 
+    public function test_a_lesson_paused_after_it_started_blocks_the_refund_until_resolved(): void
+    {
+        $token = $this->token();
+        $c = $this->course();
+        $today = now()->toDateString();
+        ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => $today, 'StartTime' => '00:00', 'EndTime' => '00:01', 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'pause'])->assertOk();
+
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertStatus(422);
+        $this->send($token, $c, $this->body(3000))->assertStatus(422);
+        $this->assertSame(0, Payment::where('Amount', '<', 0)->count());
+
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/pause", ['action' => 'resume'])->assertOk();
+        ClassSession::where('StudentClassID', $c->ID)->where('SessionDate', $today)->update(['Status' => 'cancelled']);
+        $this->send($token, $c, $this->body(3000))->assertOk();
+    }
+
     public function test_absence_without_deduction_is_not_used(): void
     {
         $c = $this->course();

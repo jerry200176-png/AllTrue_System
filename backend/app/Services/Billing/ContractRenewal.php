@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\SiblingContractTransfer;
 use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\LessonBalance;
@@ -882,7 +883,7 @@ final class ContractRenewal
      * manual cancellation is never touched (in-app #219: resume only reset Stop/closed_reason, never the sessions the pause
      * itself cancelled, so they silently stayed invisible on the calendar).
      *
-     * #6778: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject it may restore only
+     * #6778/#6779: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject or a sibling it may restore only
      * as many as the source still has: lessons whose attendance is still unknown, then the nearest upcoming. The rest keep their tag: undoing the transfer lifts the cap.
      * Caller holds the course row lock. Reads here are current (locking) reads.
      *
@@ -902,7 +903,9 @@ final class ContractRenewal
                 && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));
         $withheld = 0;
         $ids = $candidates->pluck('id');
-        if (SubjectCreditTransfer::hasLiveTransferFrom($id)) {
+        // #6779: a sibling transfer takes lessons away just like a subject transfer does.
+        if (SubjectCreditTransfer::hasLiveTransferFrom($id)
+            || SiblingContractTransfer::query()->where('source_student_class_id', $id)->whereNull('reversed_at')->lockForUpdate()->first(['id']) !== null) {
             $holding = ClassSession::query()->where('StudentClassID', $id)->lockForUpdate()->get(['id', 'SessionDate', 'Status'])
                 ->filter(fn (ClassSession $s) => !in_array(strtolower((string) $s->Status), SessionStatus::futureReservationExclusionStatuses(), true)
                     // A lesson already taught is counted as used, not as remaining.

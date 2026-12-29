@@ -115,6 +115,15 @@ final class SiblingContractTransferService
 
         [$invoice, $paid] = $this->assertSimplePaidContract($source);
         $purchased = (int) $source->getAttribute('SessionCount');
+        // #6779: same rule as 跨科轉用 — a lesson the pause cancelled after it started is unknown, not remaining.
+        // Read under the contract lock, so preview and confirm both see it.
+        $unsettled = ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'cancelled')->lockForUpdate()->get()
+            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted());
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            $this->refuse('sibling_transfer_unmarked_sessions', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再轉讓。');
+        }
         // Same canonical usage as the counters; a makeup deducted by real minutes, or usage artifacts to reconcile,
         // cannot be turned into whole transferable sessions here.
         $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$courseId])[$courseId] ?? null;

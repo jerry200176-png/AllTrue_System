@@ -57,6 +57,14 @@ final class BillingRefundService
         if ($unmarked) {
             throw ValidationException::withMessages(['course' => '這門課還有過去的課沒點名，請先點名再退費。']);
         }
+        // #6779: same rule as 跨科轉用 — a lesson the pause cancelled after it started was maybe taught, so it is not refundable money yet.
+        $unsettled = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'cancelled')->get()
+            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted());
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            throw ValidationException::withMessages(['course' => "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再退費。']);
+        }
         // Same lesson count the app deducts (attendance + ledger evidence); an absence without deduction is not used.
         $diag = SessionDeductionService::batchExpectedUsedSessionDiagnostics([(int) $course->getKey()])[(int) $course->getKey()] ?? [];
         if (!empty($diag['has_partial'])) {
