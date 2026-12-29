@@ -193,14 +193,17 @@ final class PackageTotalSessionsAdjustStrategy
         // Rows that point at a lesson by id, plus dated bookings (a substitute, a move, a make-up), which point at it by course and day.
         $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, $lock) + ClassSessionDeleteGuard::datedScheduleSessionIds($lessons, $lock);
         foreach ($lessons as $s) {
-            $out['rows'][] = ['session_id' => (int) $s->id, 'course_id' => (int) $s->StudentClassID, 'date' => substr((string) $s->SessionDate, 0, 10), 'start' => substr((string) $s->StartTime, 0, 5)];
+            $out['rows'][] = ['session_id' => (int) $s->id, 'course_id' => (int) $s->StudentClassID, 'date' => substr((string) $s->SessionDate, 0, 10), 'start' => substr((string) $s->StartTime, 0, 5),
+                'end' => substr((string) $s->EndTime, 0, 5)];
             if ($s->Status !== 'scheduled' || substr((string) $s->SessionDate, 0, 10) <= now()->toDateString()) $out['errors'][] = 'cancel_session_not_future';
             if (isset($referenced[(int) $s->id])) $out['errors'][] = 'cancel_session_referenced';
         }
         if ($ids !== $p['expected_cancel_session_ids'] || $lessons->count() !== count($ids)) $out['errors'][] = 'cancel_list_mismatch';
         $out['errors'] = array_values(array_unique($out['errors']));
-        $out['digest'] = hash('sha256', json_encode([$p['package_id'], $out['from_total'], $p['new_total'], $out['rows']], JSON_THROW_ON_ERROR));
-        // The approved parameters carry the digest of the dry run the approver saw (ids, dates and times). The service plans
+        // What the approver saw: the totals, every member course of the package (stopped ones too), and each lesson's id, day, start and end.
+        $members = DB::table('StudentClass')->where('PackageID', $p['package_id'])->orderBy('ID')->pluck('ID')->map(fn ($id) => (int) $id)->all();
+        $out['digest'] = hash('sha256', json_encode([$p['package_id'], $out['from_total'], $p['new_total'], $members, $out['rows']], JSON_THROW_ON_ERROR));
+        // The approved parameters carry the digest of the dry run the approver saw (member courses; lesson ids, days, start and end times). The service plans
         // again right before execute, so without this a lesson moved after approval would be cancelled at a slot nobody reviewed.
         if ($p['expected_digest'] !== $out['digest']) $out['errors'][] = 'digest_mismatch';
 

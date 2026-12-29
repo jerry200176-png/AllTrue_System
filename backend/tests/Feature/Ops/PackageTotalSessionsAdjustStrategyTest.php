@@ -151,7 +151,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertTrue($plan['ok'], json_encode($plan['errors']));
         $this->assertSame([12, 8, $this->tail($pkg, 8)], [$plan['from_total'], $plan['to_total'], array_column($plan['cancel_sessions'], 'session_id')]);
         $this->assertCount(4, $plan['cancel_sessions']);
-        $this->assertSame(['session_id', 'course_id', 'date', 'start'], array_keys($plan['cancel_sessions'][0]));
+        $this->assertSame(['session_id', 'course_id', 'date', 'start', 'end'], array_keys($plan['cancel_sessions'][0]));
         $this->assertSame($before, $this->state($pkg));
     }
 
@@ -172,6 +172,8 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             'clause 4: a listed lesson has a substitute or make-up booking that day' => ['cancel_session_referenced', 'booking'],
             'clause 4: a listed lesson moved to another time since the review' => ['digest_mismatch', 'moved'],
             'clause 4: no reviewed digest' => ['digest_mismatch', 'no_digest'],
+            'clause 4: a listed lesson ends at another time since the review' => ['digest_mismatch', 'end_moved'],
+            'clause 4: the package gained a member course since the review' => ['digest_mismatch', 'member_added'],
             'campus scope: package of another campus' => ['package_outside_campus', 'campus'],
             'campus scope: a member student of another campus' => ['package_outside_campus', 'member_campus'],
             'campus scope: the package row itself is of another campus' => ['package_outside_campus', 'package_row_campus'],
@@ -208,6 +210,11 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             // Still the latest lesson, so the id list is unchanged; only the slot the approver saw is different.
             'moved' => ClassSession::whereKey($last)->update(['StartTime' => '19:00:00', 'EndTime' => '21:00:00']),
             'no_digest' => $p['expected_digest'] = null,
+            'end_moved' => ClassSession::whereKey($last)->update(['EndTime' => '17:00:00']),
+            // A stopped member changes neither the total nor the cancel list; the approver still saw a different set of courses.
+            'member_added' => DB::table('StudentClass')->insert(['StudentID' => CoursePackage::find($pkg)->student_id, 'GradeID' => 1, 'SubjectID' => 9, 'TeacherID' => 1,
+                'by1' => 1, 'Period' => 4, 'Pay' => 0, 'Rate' => 500, 'TotalHours' => 8, 'StartDate' => now()->toDateString(), 'ClassType' => 'one_on_one',
+                'ScheduleMode' => 'count', 'SessionCount' => 12, 'PackageTotalSessions' => 12, 'Stop' => 1, 'Paid' => 0, 'Charge' => 0, 'PackageID' => $pkg]),
             'campus' => $p['campus_id'] = 2,
             'package_row_campus' => CoursePackage::whereKey($pkg)->update(['campus_id' => 2]),
             'member_campus' => DB::table('Student')->where('id', CoursePackage::find($pkg)->student_id)->update(['CampusID' => 2]),
