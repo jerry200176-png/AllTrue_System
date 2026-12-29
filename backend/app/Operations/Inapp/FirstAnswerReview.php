@@ -2,6 +2,7 @@
 
 namespace App\Operations\Inapp;
 
+use App\Console\Commands\BugAutoIntakeCommand;
 use App\Operations\Strategies\InappReportFollowupCommentStrategy;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,27 @@ final class FirstAnswerReview
             || app(InappRequesterGuard::class)->attributionUserId($request) !== $approver)
             throw new RuntimeException('POP first reply requires review by the issuing super admin.');
         if (!($preview()['ok'] ?? false)) throw new RuntimeException('POP first reply requires a current preview.');
+    }
+
+    public static function hasExplanation(string $reply, string $url): bool
+    {
+        $message = str_replace([$url, '追蹤進度', '追蹤連結', '追蹤', BugAutoIntakeCommand::ACK_TEXT], '', $reply);
+        return preg_match('/[\p{L}\p{N}]/u', $message) === 1;
+    }
+
+    /** Called inside the report transaction. Order follows the existing manual answer review. */
+    public static function requireLiveApproval(object $request, int $actor, int $campusId): void
+    {
+        $client = InappAgentClients::forActor((string) $request->actor, lock: true);
+        if (!$client || InappAgentClients::denial($client, lockIssuer: true) !== null
+            || (int) $client->IssuedByUserID !== $actor || !in_array($campusId, InappAgentClients::campusIds($client), true))
+            throw new RuntimeException('inapp_followup_requester_changed');
+
+        $human = DB::table('pop_approval_events')->where('operation_id', $request->id)
+            ->where('event_type', 'approved')->where('approver_role', 'super_admin')->where('approver_id', $actor)
+            ->where('expires_at', '>', now())->sharedLock()->first();
+        if (!$human || InappStandingPolicy::policyApprovers($request->id)->isNotEmpty())
+            throw new RuntimeException('inapp_followup_human_review_required');
     }
 
     /** Keep the policy's daily counter and this human approval serialized on the same write connection. */

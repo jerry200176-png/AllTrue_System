@@ -4,7 +4,7 @@ namespace App\Operations\Strategies;
 
 use App\Console\Commands\BugAutoIntakeCommand;
 use App\Models\{BugReport, BugReportComment};
-use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappRequesterGuard, InappSafetyHold, InappStandingPolicy, InappSupportCommentOrigin};
+use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, FirstAnswerReview, InappSafetyHold, InappStandingPolicy, InappSupportCommentOrigin};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -30,6 +30,8 @@ final class InappReportFollowupCommentStrategy
         if ($issue === null) $errors[] = 'github_issue_url_invalid';
         if (!is_string($p['public_reply'] ?? null)) $errors[] = 'public_reply_invalid';
         elseif ($issue !== null) array_push($errors, ...InappReportReplyGuard::violations($p['public_reply'], $url, false));
+        if (($p['expected_status'] ?? null) === 'new' && $issue !== null && is_string($p['public_reply'] ?? null)
+            && !FirstAnswerReview::hasExplanation($p['public_reply'], $url)) $errors[] = 'substantive_reply_required';
         $proof = $p['writeback_proof'] ?? null;
         if (!is_array($proof) || count($proof) !== 2 || !is_string($proof['captured_at'] ?? null) || !is_string($proof['proof'] ?? null)) $errors[] = 'writeback_proof_invalid';
         $author = InappStandingPolicy::plannedAttributionUserId($context);
@@ -59,15 +61,8 @@ final class InappReportFollowupCommentStrategy
             $id = DB::transaction(function () use ($p, $actor, $context, $request): int {
                 $requestId = (string) $context['operation_id'];
                 InappStandingPolicy::assertKillSwitchesOpen($requestId);
-                if ($p['expected_status'] === 'new') {
-                    $human = DB::table('pop_approval_events')->where('operation_id', $requestId)
-                        ->where('event_type', 'approved')->where('approver_role', 'super_admin')->where('approver_id', $actor)
-                        ->where('expires_at', '>', now())->sharedLock()->first();
-                    if (!$human || InappStandingPolicy::policyApprovers($requestId)->isNotEmpty()
-                        || app(InappRequesterGuard::class)->attributionUserId($request) !== $actor)
-                        throw new RuntimeException('inapp_followup_human_review_required');
-                }
                 $bug = BugReport::whereKey($p['bug_id'])->lockForUpdate()->first();
+                if ($p['expected_status'] === 'new') FirstAnswerReview::requireLiveApproval($request, $actor, $p['campus_id']);
                 if (!$bug || $this->localErrors($bug, $p, $actor) !== []) throw new RuntimeException('inapp_followup_source_changed');
                 if (!BugReportWritebackEvidence::verify($bug, $p['writeback_proof']['captured_at'], $p['writeback_proof']['proof']))
                     throw new RuntimeException('inapp_followup_writeback_proof_stale');
@@ -109,7 +104,7 @@ final class InappReportFollowupCommentStrategy
             $public = BugReportComment::where('bug_report_id', $bug->id)->where('is_internal_note', false)
                 ->where('body', '!=', BugAutoIntakeCommand::ACK_TEXT)->get();
             if ($public->contains(fn ($c) => (int) $c->author_user_id !== (int) $bug->reporter_user_id)
-                || InappSupportCommentOrigin::receipts($bug, $public) !== []) $errors[] = 'first_reply_already_answered';
+                || InappSupportCommentOrigin::ids($bug, $public) !== []) $errors[] = 'first_reply_already_answered';
         }
         if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
         return $errors;

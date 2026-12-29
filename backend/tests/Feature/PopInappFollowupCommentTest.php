@@ -193,6 +193,35 @@ class PopInappFollowupCommentTest extends TestCase
         self::assertContains('expected_status_invalid', $this->dryPlan($this->draft($unknown, 'unknown-request'))['errors']);
     }
 
+    public function test_neither_a_tracking_link_nor_a_canned_ack_can_consume_the_only_first_answer(): void
+    {
+        $params = $this->firstReply();
+        foreach (['', '追蹤進度　', \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT.' 追蹤：'] as $i => $prefix) {
+            $params['public_reply'] = $prefix.$params['github_issue_url'];
+            $params['request_id'] = 'ack-only-'.$i;
+            $id = $this->draft($params, 'ack-attempt-'.$i);
+            self::assertContains('substantive_reply_required', $this->dryPlan($id)['errors']);
+        }
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_first_reply_locks_the_report_then_the_live_client_and_issuer_before_posting(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $this->humanApproval($id);
+        $client = InappAgentClients::forActor($this->actor);
+        $events = [];
+        DB::listen(function ($q) use (&$events, $client) {
+            $sql = strtolower($q->sql);
+            if (str_contains($sql, 'for update') && str_contains($sql, 'bug_reports')) $events[] = 'report';
+            if (str_contains($sql, 'for update') && str_contains($sql, strtolower($client->getTable()))) $events[] = 'client';
+            if (str_contains($sql, 'lock in share mode') && str_contains($sql, strtolower((new User)->getTable()))) $events[] = 'issuer';
+            if (str_contains($sql, 'insert into') && str_contains($sql, 'bug_report_comments')) $events[] = 'reply';
+        });
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertMatchesRegularExpression('/report.*client.*issuer.*reply/', implode(',', $events));
+    }
+
     public function test_a_new_reporter_comment_after_approval_prevents_stale_reply_execution(): void
     {
         $id = $this->draft($this->params());
