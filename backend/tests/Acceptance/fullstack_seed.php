@@ -7,7 +7,7 @@
 //   check going red (#6866). This seed gives the browser a real Laravel + MySQL to talk to.
 // - Where the data comes from: everything is made up in this file. No dump, no export, no .env, no secret.
 //   The login below is a committed fake that only exists inside the job's own database.
-// - What must not change: the three refusals right below. They are the only thing that keeps this script
+// - What must not change: the refusals right below. They are the only thing that keeps this script
 //   from writing anywhere but a disposable local database. Never point it at staging or production.
 // - Dates are relative to today, because the server uses the real clock (no time travel as in PHPUnit).
 //
@@ -26,8 +26,16 @@ const E2E_DATABASE = 'AllTrue_e2e';
 $db = config('database.connections.' . config('database.default'));
 $refuse = static function (string $why): never { fwrite(STDERR, "fullstack_seed refused: {$why}\n"); exit(2); };
 if (config('app.env') !== 'testing') $refuse('APP_ENV is not testing');
+// Laravel lets a URL, a read replica or a socket replace the host and database checked below, so any of them
+// set means the real target is not the one this script looked at. Refuse before the first query.
+if (!empty($db['url'])) $refuse('DATABASE_URL is set; it can point the connection somewhere else');
+if (!empty($db['read']) || !empty($db['write'])) $refuse('a read or write host override is set');
+if (!empty($db['unix_socket'])) $refuse('DB_SOCKET is set');
+if (($db['driver'] ?? '') !== 'mysql') $refuse('database driver is not mysql');
 if (!in_array($db['host'] ?? '', ['127.0.0.1', 'localhost'], true)) $refuse('database host is not local');
 if (($db['database'] ?? '') !== E2E_DATABASE) $refuse('database is not ' . E2E_DATABASE);
+// Ask the server too: the session really is in the throwaway database.
+if ((string) (DB::selectOne('select database() as name')->name ?? '') !== E2E_DATABASE) $refuse('connected database is not ' . E2E_DATABASE);
 if (DB::table('User')->exists()) $refuse('database already has users; seed only an empty, freshly migrated database');
 
 /** Insert a row, filling NOT NULL columns that have no default, so an added column does not break the seed. */
