@@ -111,11 +111,29 @@ describe('tutoring continuation async identity', () => {
     expect(c.addSessionsSubmitting.value).toBe(false);
   });
 
+  it('discards the old paid-course request when the student page unmounts during auth', async () => {
+    const { context: c, resolveAuth } = setup();
+    c.selectedCourse.value = { id: 7, class_type: 'one_on_one', subject: 'Science' };
+    const pending = c.handlers.submitAddSessions();
+    expect(c.addSessionsSubmitting.value).toBe(true);
+    c.pageLifetime.active = false;
+    resolveAuth();
+    await pending;
+    expect(c.fetch).not.toHaveBeenCalled();
+    expect(c.addSessionsSubmitting.value).toBe(false);
+    expect(c.addSessionsError.value).toBe('');
+  });
+
+  it('keeps duplicate paid-course renewal guidance visible in the modal without exposing an internal course id', async () => {
+    await checkDuplicateGuidance('自然科學', '自然科學');
+  });
+
   it.each([
-    ['自然科學', '自然科學'],
     ['自然', '自然'],
     [undefined, '理化'],
-  ])('keeps duplicate guidance for the displayed subject %s without exposing an internal id', async (name, expected) => {
+  ])('keeps the displayed subject %s in duplicate guidance', checkDuplicateGuidance);
+
+  async function checkDuplicateGuidance(name, expected) {
     const { context: c, resolveAuth } = setup();
     c.selectedCourse.value = { id: 7, class_type: 'one_on_one', subject: 'Science', subject_name: name };
     c.fetch.mockResolvedValue({ ok: false, json: async () => ({
@@ -134,5 +152,5 @@ describe('tutoring continuation async identity', () => {
     expect(c.addSessionsError.value).not.toContain('#99');
     expect(c.alert).not.toHaveBeenCalled();
     expect(c.addSessionsSubmitting.value).toBe(false);
-  });
+  }
 });
