@@ -342,6 +342,30 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('resolved', $fresh->fresh()->status);
     }
 
+    public function test_public_activity_keeps_the_resolution_clock_and_existing_close_rules(): void
+    {
+        Carbon::setTestNow('2026-12-07 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $old = Carbon::now()->subDays(60);
+        $resolved = $this->makeResolvedBug($admin->id, $reporter->id, $old, true);
+        $legacy = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'Legacy',
+            'description' => 'Synthetic report', 'severity' => 'low', 'status' => 'resolved']);
+        BugReport::whereKey([$resolved->id, $legacy->id])->update(['updated_at' => $old]);
+        foreach ([$resolved, $legacy] as $bug) {
+            BugReportService::addReporterCommentAndReopen($bug->id, $reporter->id, 'Still reproducible');
+            $this->assertSame('resolved', $bug->fresh()->status);
+        }
+        $this->assertTrue($resolved->fresh()->updated_at->eq(now()));
+        $this->assertTrue($legacy->fresh()->updated_at->eq($old));
+        $this->assertSame(now()->toIso8601String(), BugReportService::getDetail($legacy->id)['updated_at']);
+        $rows = BugReportService::listForAdmin([1], ['sort' => 'updated_at_desc'])['data'];
+        $this->assertSame($legacy->id, $rows[0]['id']);
+        $this->assertTrue(Carbon::parse($rows[0]['updated_at'])->eq(now()));
+        $this->assertSame([], BugReportService::listEligibleForReporterTimeout());
+        $this->assertSame([['bug_id' => $legacy->id, 'resolved_at' => $old->toIso8601String(), 'reporter_replied' => true]],
+            BugReportService::listLegacyResolvedWithoutEvidence());
+    }
+
     public function test_legacy_batch_closes_only_reviewed_old_resolves_without_evidence_and_a_reply_reopens(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-31 12:00:00'));

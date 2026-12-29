@@ -7,6 +7,7 @@ use App\Models\CoursePackage;
 use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -69,7 +70,7 @@ final class LessonBalance
             $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'ScheduleMode', 'SessionCount', 'UsedSessions', 'RemainingSessions']);
             $planned = ClassSession::query()->whereIn('StudentClassID', $ids)
                 ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested']) // as summarizeMany() counts a plan
+                ->whereIn('Status', SessionStatus::PLANNED_STATUSES) // as summarizeMany() counts a plan
                 ->groupBy('StudentClassID')->selectRaw('StudentClassID, COUNT(*) as c')->pluck('c', 'StudentClassID');
             foreach ($courses as $course) {
                 $id = (int) $course->ID;

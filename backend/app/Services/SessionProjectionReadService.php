@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\StudentClass;
+use App\Services\Scheduling\FixedWeekdayHistory;
 use Carbon\Carbon;
 
 /**
@@ -263,7 +264,11 @@ class SessionProjectionReadService
         foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $field) {
             $weekdays[(int) ($class->{$field} ?? 0)] = true;
         }
-        $off = array_values(array_filter($dates, fn ($d) => !isset($weekdays[(int) Carbon::parse($d)->dayOfWeekIso])));
+        $history = $class->fixedWeekdayHistory ?? [];
+        $off = array_values(array_filter($dates, function ($date) use ($history, $weekdays) {
+            $active = FixedWeekdayHistory::beforeCutoff($history, $date) ?? $weekdays;
+            return !isset($active[Carbon::parse($date)->dayOfWeekIso]);
+        }));
         if ($off === []) {
             return [];
         }
@@ -327,6 +332,10 @@ class SessionProjectionReadService
         }
 
         $dow = (int) Carbon::parse($date)->dayOfWeekIso;
+        $prior = FixedWeekdayHistory::beforeCutoff($class->fixedWeekdayHistory ?? [], $date);
+        if (isset($prior[$dow][0])) {
+            return $prior[$dow][0];
+        }
         $pairs = [
             ['week', 'time', 'SessionDuration'],
             ['week1', 'time1', 'duration1'],
@@ -356,6 +365,12 @@ class SessionProjectionReadService
             ];
         }
 
+        return $this->defaultSlotTimes($class);
+    }
+
+    /** @return array{start:string,end:string} */
+    public function defaultSlotTimes(StudentClass $class): array
+    {
         $fallbackStart = substr(trim((string) ($class->time ?? '16:00')), 0, 5) ?: '16:00';
         $durationMinutes = (int) ($class->SessionDuration ?? 120);
         if ($durationMinutes <= 0) {

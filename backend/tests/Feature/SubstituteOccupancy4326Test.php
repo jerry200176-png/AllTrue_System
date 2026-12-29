@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\{Campus, Student, StudentClass};
 use App\Services\ScheduleGuardService;
 use App\Services\SubstituteService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -12,6 +13,19 @@ use Tests\TestCase;
 class SubstituteOccupancy4326Test extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Fixtures hardcode 2026-12-29; pin the test clock so validateRecurringCourse() never treats it as past.
+        Carbon::setTestNow(Carbon::parse('2026-12-29 09:00:00', 'Asia/Taipei'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
 
     /** @dataProvider occupancyModes */
     public function test_substitute_frees_original_teacher_but_still_occupies_substitute(bool $v2, bool $materialized): void

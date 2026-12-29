@@ -292,6 +292,8 @@ POST api/v1/student-classes/{studentClass}/charge-correction
 POST api/v1/student-classes/{studentClass}/confirm-payment
 POST api/v1/student-classes/{studentClass}/continue-tutoring
 POST api/v1/student-classes/{studentClass}/contract-amendment
+POST api/v1/student-classes/{studentClass}/contract-amendment/lesson => POST api/v1/student-classes/{studentClass}/contract-amendment/revert (audit-bound rollback of the latest selected reduction, restoring its contract and exact lesson and calendar rows)
+POST api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview => none: validates the selected occurrence and issues a preview token
 POST api/v1/student-classes/{studentClass}/contract-amendment/preview
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert/preview
