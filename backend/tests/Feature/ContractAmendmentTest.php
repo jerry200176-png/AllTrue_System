@@ -836,6 +836,9 @@ class ContractAmendmentTest extends TestCase
         SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $posted->id,
             'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]);
         $course->update(['SessionCount' => 3, 'UsedSessions' => 1, 'RemainingSessions' => 2, 'Charge' => 3300]);
+        // The manual increase left the restored two-lesson minute balance stale.
+        $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertUnprocessable()->assertJsonValidationErrors('class_session_id');
+        \App\Services\SessionDeductionService::recomputeCounters((int) $course->ID);
         $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertOk();
     }
 
