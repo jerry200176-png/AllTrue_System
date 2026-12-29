@@ -17,7 +17,7 @@
         <Skeleton class="tw:h-6 tw:w-1/2" />
         <Skeleton class="tw:h-14 tw:w-full" />
       </div>
-      <div v-if="preview" class="tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:bg-muted tw:p-4" role="status">
+      <div v-if="preview" class="tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:bg-muted tw:p-4" role="status" data-testid="revert-preview">
         <p class="tw:m-0 tw:flex tw:items-center tw:justify-center tw:gap-3 tw:text-tpl-list tw:tabular-nums"><strong>{{ preview.current_session_count }} 堂</strong><span aria-hidden="true">→</span><strong>{{ preview.restored_session_count }} 堂</strong></p>
         <p class="tw:m-0 tw:text-tpl-body tw:text-pretty">剩餘堂數 {{ preview.current_remaining_sessions }} → {{ preview.restored_remaining_sessions }}；將恢復 {{ preview.restorable_sessions_count }} 筆被取消的堂次、{{ preview.restorable_schedules_count }} 筆排程。</p>
         <Alert v-if="preview.unscheduled_remaining_sessions > 0" tone="warning">撤銷後有 {{ preview.unscheduled_remaining_sessions }} 堂尚未排課，系統不會自動排課，請自行安排。</Alert>
