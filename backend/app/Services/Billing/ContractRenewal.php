@@ -235,8 +235,19 @@ final class ContractRenewal
             $billingPeriod = $periodReview['billing_period'];
             $dueDate = $periodReview['due_date'];
             if ($periodReview['adoptable']) {
-                $adoptCharge = (int) $studentClass->Charge - (int) round((float) $studentClass->Rate * count($periodReview['adoptable']));
-                $warnings[] = ['code' => 'adopt_outside_lesson', 'message' => '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。', 'adopted_session_ids' => $periodReview['adoptable'], 'source_new_charge' => $adoptCharge];
+                $moveOnly = ($periodReview['adopt_mode'] ?? null) === 'move_only';
+                $adoptCharge = $moveOnly
+                    ? (int) $studentClass->Charge
+                    : (int) $studentClass->Charge - (int) round((float) $studentClass->Rate * count($periodReview['adoptable']));
+                $warnings[] = [
+                    'code' => 'adopt_outside_lesson',
+                    'message' => $moveOnly
+                        ? '合約之外已上的課（舊期未計費）會一起移到新合約，舊期帳單維持 $' . number_format($adoptCharge) . ' 不變。'
+                        : '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。',
+                    'adopted_session_ids' => $periodReview['adoptable'],
+                    'source_new_charge' => $adoptCharge,
+                    'adopt_mode' => $moveOnly ? 'move_only' : 'adjust_source',
+                ];
             }
             $previewRate = (float) ($studentClass->Rate ?? 0);
             $previewRateUnit = strtolower(trim((string) ($studentClass->rate_unit ?? 'session')));
@@ -392,9 +403,9 @@ final class ContractRenewal
             'billing' => $stateBilling,
             'schedule' => $schedule,
             'blockers' => $blockers,
-            // An adoption changes the old invoice, so a lesson newly attended after the preview must force a fresh preview.
+            // An adoption moves sessions (and may adjust the old invoice), so a lesson newly attended after the preview must force a fresh preview.
             'adoption' => ($adopt = collect($warnings)->firstWhere('code', 'adopt_outside_lesson'))
-                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge']] : null,
+                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge'], 'mode' => $adopt['adopt_mode'] ?? 'adjust_source'] : null,
         ];
         $stateJson = json_encode($stateSource, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $stateHash = hash('sha256', $stateJson ?: '');

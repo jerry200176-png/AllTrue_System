@@ -167,25 +167,61 @@ class MonthlyRenewAdoptTest extends TestCase
         $preview($amended)->assertJsonPath('blockers.1.code', 'adopt_source_discounted');
     }
 
-    public function test_blocked_when_source_never_priced_the_stray_lesson_or_is_a_package(): void
+    public function test_unbilled_stray_lesson_on_paid_or_unpaid_source_moves_without_changing_source_bill(): void
     {
-        // Probe shape: 4 October Sundays billed 4 x 1800 plus an unpriced attended 11-01.
-        [$sc, $inv, $stray] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4]);
-        $inv->update(['TotalAmount' => 7200]);
-        InvoiceItem::where('InvoiceID', $inv->id)->update(['Amount' => 7200]);
-        $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$sc->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
-            ->assertJsonPath('blockers.1.code', 'adopt_not_priced_in_source');
-        $this->renew($sc, 422);
-        $this->assertSame(1, StudentClass::count());
-        $this->assertSame([7200, 4], [(int) $sc->fresh()->Charge, (int) $sc->fresh()->SessionCount]);
-        $this->assertSame(7200, (int) $inv->fresh()->TotalAmount);
-        $this->assertSame($sc->ID, (int) $stray->fresh()->StudentClassID);
+        // #6779 #8: 4 October Sundays billed & PAID ($7,200) plus an unpriced attended 11-01.
+        // Extending October is blocked because it's paid; renewal now adopts 11-01 into November without touching October's bill.
+        [$paid, $paidInv, $paidStray, $paidSignIn] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4, 'Paid' => 1, 'Pay' => 7200]);
+        $paidInv->update(['TotalAmount' => 7200, 'PaidAmount' => 7200, 'Status' => 'paid']);
+        InvoiceItem::where('InvoiceID', $paidInv->id)->update(['Amount' => 7200]);
+        Payment::create(['InvoiceID' => $paidInv->id, 'Amount' => 7200, 'PaidAt' => now(), 'Method' => 'cash']);
 
-        // Reviewer variant: billed 5 for 4 Sundays plus an extra Wednesday, and a stray 11-01.
-        [$extra] = $this->fixture();
+        $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$paid->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
+            ->assertOk()
+            ->assertJsonPath('warnings.0.code', 'adopt_outside_lesson')
+            ->assertJsonPath('warnings.0.adopt_mode', 'move_only')
+            ->assertJsonPath('warnings.0.source_new_charge', 7200);
+
+        $res = $this->renew($paid, 201)->assertJsonPath('adopted_session_ids', [$paidStray->id]);
+        $newId = (int) $res->json('new_course.id');
+        $this->assertSame($newId, (int) $paidStray->fresh()->StudentClassID);
+        $this->assertSame($newId, (int) $paidSignIn->fresh()->StudentClassID);
+        $this->assertSame(1, SessionDeductionLedger::netCount($newId));
+        $this->assertSame(0, SessionDeductionLedger::netCount($paid->ID));
+        $this->assertSame([7200, 4, 1], [(int) $paid->fresh()->Charge, (int) $paid->fresh()->SessionCount, (int) $paid->fresh()->Paid]);
+        $this->assertSame([7200, 7200, 'paid'], [(int) $paidInv->fresh()->TotalAmount, (int) $paidInv->fresh()->PaidAmount, $paidInv->fresh()->Status]);
+        $this->assertSame(7200, (int) InvoiceItem::where('InvoiceID', $paidInv->id)->sole()->Amount);
+        $this->assertSame(5, ClassSession::where('StudentClassID', $newId)->count());
+        $this->assertSame(9000, (int) StudentClass::find($newId)->Charge);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'billing.monthly_renewal_adopt']);
+
+        // Unpaid source with 4 Sundays + 1 extra October Wednesday ($held = 5 === SessionCount = 5) + unbilled 11-01:
+        // moves 11-01 without reducing October's 5-lesson ($9,000) bill.
+        [$extra, $extraInv, $extraStray] = $this->fixture();
         ClassSession::create(['StudentClassID' => $extra->ID, 'SessionDate' => '2026-10-14', 'StartTime' => '17:00', 'EndTime' => '19:00', 'Status' => 'attended', 'TeacherID' => 99]);
-        $this->renew($extra, 422);
+        $extraRes = $this->renew($extra, 201)->assertJsonPath('adopted_session_ids', [$extraStray->id]);
+        $this->assertSame((int) $extraRes->json('new_course.id'), (int) $extraStray->fresh()->StudentClassID);
         $this->assertSame([9000, 5], [(int) $extra->fresh()->Charge, (int) $extra->fresh()->SessionCount]);
+        $this->assertSame(9000, (int) $extraInv->fresh()->TotalAmount);
+    }
+
+    public function test_blocked_when_source_pricing_is_ambiguous_or_overcharged_or_is_a_package(): void
+    {
+        // Ambiguous: billed 6 sessions ($10,800) with only 4 inside Oct and 1 stray 11-01 ($held = 4, $held + $n = 5 !== 6).
+        [$ambiguous, $ambInv, $ambStray] = $this->fixture(['Charge' => 10800, 'SessionCount' => 6]);
+        $ambInv->update(['TotalAmount' => 10800]);
+        InvoiceItem::where('InvoiceID', $ambInv->id)->update(['Amount' => 10800]);
+        $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$ambiguous->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
+            ->assertJsonPath('blockers.1.code', 'adopt_not_priced_in_source');
+        $this->renew($ambiguous, 422);
+        $this->assertSame([10800, 6], [(int) $ambiguous->fresh()->Charge, (int) $ambiguous->fresh()->SessionCount]);
+        $this->assertSame($ambiguous->ID, (int) $ambStray->fresh()->StudentClassID);
+
+        // Overcharge guard: SessionCount = 4 ($held = 4) but paid Charge = 9000 (> 4 x 1800), so 11-01 might have been silently priced -> fail closed.
+        [$overcharged, $overInv, $overStray] = $this->fixture(['Charge' => 9000, 'SessionCount' => 4, 'Paid' => 1, 'Pay' => 9000]);
+        $overInv->update(['TotalAmount' => 9000, 'PaidAmount' => 9000, 'Status' => 'paid']);
+        $this->renew($overcharged, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
+        $this->assertSame($overcharged->ID, (int) $overStray->fresh()->StudentClassID);
 
         [$pkg] = $this->fixture(['PackageID' => 5]);
         $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$pkg->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
