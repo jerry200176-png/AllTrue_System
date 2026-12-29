@@ -22,6 +22,57 @@ class ParentLinePush
             ->get();
     }
 
+    /** Any binding change, even a one-for-one replacement, requires a fresh confirmation. */
+    public function slipRecipients(int $studentId, int $campusId): array
+    {
+        $bindings = $this->bindings($studentId, $campusId);
+
+        return [
+            'parent_line_bound' => $bindings->count(),
+            'recipient_snapshot' => $this->recipientSnapshot($bindings),
+        ];
+    }
+
+    public function recipientSnapshot(Collection $bindings): string
+    {
+        $ids = $bindings->pluck('line_user_id', 'id')->sortKeys()->all();
+
+        return hash_hmac('sha256', json_encode(['slip-recipients', $ids], JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
+    /** The home page sends the full student's notice rather than a single document. */
+    public function noticeSnapshot(int $studentId, int $campusId, Collection $bindings, string $message): string
+    {
+        return hash_hmac('sha256', json_encode([
+            'tuition-notice', $studentId, $campusId, $this->recipientSnapshot($bindings), $message,
+        ], JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
+    /**
+     * Manual payments use the branch channel. A missing channel cannot be fixed by binding again.
+     * Check this before taking a replay lock or storing a slip image. Never return channel credentials.
+     *
+     * @param  Collection<int, StudentLineBinding>  $bindings
+     * @return array{code: string, message: string}|null
+     */
+    public function paymentDeliveryBlock(Collection $bindings, string $channel): ?array
+    {
+        if ($bindings->isEmpty()) {
+            return [
+                'code' => 'no_verified_campus_parent',
+                'message' => '目前找不到這位學生在本校已驗證的家長 LINE。若剛綁定，請重新查詢。',
+            ];
+        }
+        if (trim($channel) === '') {
+            return [
+                'code' => 'campus_line_unavailable',
+                'message' => '家長已綁定，但分校 LINE 發送設定尚未完成。請洽管理員，不用重新綁定。',
+            ];
+        }
+
+        return null;
+    }
+
     /**
      * Send to each binding via $send(binding): bool, append one notification.delivery audit event each.
      *

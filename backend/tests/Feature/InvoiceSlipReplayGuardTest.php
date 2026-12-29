@@ -94,6 +94,85 @@ class InvoiceSlipReplayGuardTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_due_date_alone_does_not_block_sending_a_bill_or_expire_the_verified_binding(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-29 13:30:00', 'Asia/Taipei'));
+        AuthToken::query()->update(['expires_at' => now()->addDay()]);
+        StudentLineBinding::where('student_id', $this->student->id)->update([
+            'verified_at' => now()->subYear(), 'bound_at' => now()->subYear(),
+        ]);
+        $send = $this->issueBill('2026-12-01');
+        $read = str_replace('/send-to-parents', '/slip-data', $send);
+        foreach (['2026-12-30', '2026-12-29', '2026-12-28', '2026-12-01'] as $due) {
+            Invoice::where('StudentID', $this->student->id)->update(['DueDate' => $due]);
+            $preview = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1);
+            $this->assertSame($due, substr((string) $preview->json('due_date'), 0, 10));
+            $this->postJson($send, ['snapshot' => $preview->json('send_snapshot')])->assertOk()->assertJsonPath('sent', 1);
+            $this->postJson($send)->assertStatus(409);
+            $this->travel(11)->minutes();
+        }
+        Http::assertSentCount(4);
+    }
+
+    public function test_channel_unavailable_is_not_a_missing_parent_and_does_not_consume_the_send_window(): void
+    {
+        $send = $this->issueBill('2026-12-01');
+        $read = str_replace('/send-to-parents', '/slip-data', $send);
+        $preview = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        foreach (['', '   '] as $missing) {
+            DB::table('Campus')->where('id', 1)->update(['messaging_channel_token' => $missing]);
+            $response = $this->postJson($send, ['snapshot' => $preview->json('send_snapshot')])
+                ->assertStatus(422)->assertJsonPath('code', 'campus_line_unavailable');
+            $this->assertStringContainsString('分校', $response->json('message'));
+            $this->assertStringNotContainsString('沒有綁定', $response->json('message'));
+        }
+        DB::table('Campus')->where('id', 1)->update(['messaging_channel_token' => 'fake']);
+        StudentLineBinding::where('student_id', $this->student->id)->update(['verified_at' => null]);
+        $this->postJson($send)->assertStatus(422)->assertJsonPath('code', 'no_verified_campus_parent');
+        Http::assertNothingSent();
+        StudentLineBinding::where('student_id', $this->student->id)->update(['verified_at' => now()]);
+        $this->postJson($send)->assertOk()->assertJsonPath('sent', 1);
+        Http::assertSentCount(1);
+    }
+
+    public function test_an_extra_parent_bound_after_rendering_requires_confirmation_before_delivery(): void
+    {
+        $send = $this->issueBill('2026-12-01');
+        $read = str_replace('/send-to-parents', '/slip-data', $send);
+        $preview = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $snapshot = $preview->json('send_snapshot');
+        StudentLineBinding::create([
+            'student_id' => $this->student->id, 'line_user_id' => 'Unew', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $this->postJson($send, ['snapshot' => $snapshot, 'expected_parent_count' => 1])
+            ->assertStatus(409)->assertJsonPath('code', 'slip_recipients_changed');
+        $this->postJson($send, ['snapshot' => $snapshot, 'expected_parent_count' => 'invalid'])->assertStatus(422);
+        Http::assertNothingSent();
+        $again = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 2);
+        $this->postJson($send, ['snapshot' => $again->json('send_snapshot'), 'expected_parent_count' => 2])
+            ->assertOk()->assertJson(['sent' => 2, 'total' => 2]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_different_recipient_with_the_same_count_requires_a_new_confirmation(): void
+    {
+        $send = $this->issueBill('2026-12-01');
+        $read = str_replace('/send-to-parents', '/slip-data', $send);
+        $preview = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $this->assertStringNotContainsString('Ufake', $preview->content());
+        StudentLineBinding::where('student_id', $this->student->id)->update(['line_user_id' => 'Ureplaced']);
+        $body = ['snapshot' => $preview->json('send_snapshot'), 'expected_parent_count' => 1,
+            'recipient_snapshot' => $preview->json('recipient_snapshot')];
+        $this->postJson($send, $body)->assertConflict()->assertJsonPath('code', 'slip_recipients_changed');
+        Http::assertNothingSent();
+        $fresh = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $this->assertSame($body['snapshot'], $fresh->json('send_snapshot'));
+        $body['recipient_snapshot'] = $fresh->json('recipient_snapshot');
+        $this->postJson($send, $body)->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
+        Http::assertSent(fn ($request) => $request['to'] === 'Ureplaced');
+    }
+
     private function issueBill(string $issued, ?int $courseId = null): string
     {
         $invoice = Invoice::create([

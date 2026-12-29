@@ -160,7 +160,8 @@ class InvoiceSendToParentsTest extends TestCase
             'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
             'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
         ]);
-        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1)
+            ->assertJsonPath('charge_semantics', 'contract_fee')->assertJsonPath('estimated_amount', 8800);
 
         // The picture's snapshot is required, and one drawn before the fee changed sends nothing.
         $send($unbilled, null)->assertStatus(422);

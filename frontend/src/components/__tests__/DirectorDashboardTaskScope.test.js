@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import DirectorDashboard from '../../pages/DirectorDashboard.vue';
 import { useDuplicateReview } from '../../composables/useDuplicateReview.js';
+import { confirmState, settleConfirm } from '../../composables/useConfirmDialog.js';
 
 const clearDay = '今天沒有需要主任處理的事';
 const reviews = { groups: [{ id: 'pair-a' }, { id: 'pair-b', manual_review: true }], total: 2 };
@@ -62,10 +63,60 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-12T04:00:00Z'));
 });
 afterEach(() => {
+  settleConfirm(false);
   view?.unmount();
   view = null;
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('director payment notice review', () => {
+  const tuition = () => reply([{ id: 11, student_id: 91, student_name: '測試學生', payment_status: 'unpaid', alert_type: 'unpaid' }]);
+  const preview = { total_amount: 3600, student_name: '測試學生', parent_line_bound: 2, delivery_snapshot: 'server-version' };
+  const clickSend = async () => {
+    await view.get('button[role="tab"][aria-selected="false"]').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    await view.findAll('.director-payment-row button').find(el => el.text() === '傳給家長').trigger('click');
+  };
+
+  it('reviews the full notice and eligible recipients, posting only its opaque version', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    await open({ tuition, 91: () => reply(preview), send: () => reply({ sent: 2, bound: 2 }) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('3,600');
+    expect(confirmState.value?.message).toContain('2 位');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+    settleConfirm(true);
+    await flushPromises();
+    const posts = fetch.mock.calls.filter(([url]) => url.endsWith('/91/send'));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toEqual({ snapshot: 'server-version' });
+    expect(alert).toHaveBeenCalledWith('已傳給 2 位家長');
+  });
+
+  it('closes the open confirmation on a campus change and never posts its previous version', async () => {
+    await open({ tuition, 91: () => reply(preview) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value).toBeTruthy();
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    settleConfirm(true);
+    await flushPromises();
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+  });
+
+  it('presents the explanation for a shared estimate before asking for consent', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    await open({ tuition, 91: () => reply({ message: '共用課待確認，請至帳務中心。' }, false) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    expect(alert).toHaveBeenCalledWith('共用課待確認，請至帳務中心。');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+  });
 });
 
 describe('director home and the work behind each count', () => {

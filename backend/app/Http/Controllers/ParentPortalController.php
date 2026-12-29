@@ -1654,7 +1654,20 @@ class ParentPortalController extends Controller
             return response()->json(['message' => '此學生目前無待繳費課程']);
         }
 
-        return response()->json([
+        $delivery = [];
+        if ($request->boolean('for_delivery')) {
+            $campusId = (int) $student->CampusID;
+            $parents = app(ParentLinePush::class);
+            $bindings = $parents->bindings($studentId, $campusId);
+            $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+            if ($block = $parents->paymentDeliveryBlock($bindings, $token)) {
+                return response()->json($block, 422);
+            }
+            $delivery = ['parent_line_bound' => $bindings->count(),
+                'delivery_snapshot' => $parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message'])];
+        }
+
+        return response()->json($delivery + [
             'message' => $built['message'],
             'student_name' => $student->name,
             'total_amount' => $built['total_amount'],
@@ -1689,10 +1702,15 @@ class ParentPortalController extends Controller
         $parents = app(ParentLinePush::class);
         $bindings = $parents->bindings((int) $student->getKey(), $campusId);
         $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        if ($bindings->isEmpty() || $token === '') {
-            return response()->json(['message' => '家長尚未綁定 LINE，請改用複製通知'], 422);
+        $block = $parents->paymentDeliveryBlock($bindings, $token);
+        if ($block !== null) {
+            return response()->json($block, 422);
         }
 
+        if ($request->has('snapshot') && (!is_string($request->input('snapshot'))
+            || !hash_equals($parents->noticeSnapshot($studentId, $campusId, $bindings, $built['message']), $request->input('snapshot')))) {
+            return response()->json(['code' => 'notice_changed', 'message' => '繳費通知或收件人已變動，沒有傳送。請重新核對。'], 409);
+        }
         $key = 'payment_msg_sent:' . $student->getKey() . ':' . md5($built['message']);
         if (!Cache::add($key, 1, now()->addMinutes(10))) {
             return response()->json(['message' => '剛剛已傳送過相同的繳費通知'], 409);
@@ -1758,6 +1776,15 @@ class ParentPortalController extends Controller
             }
             $resolved = $statuses[(int) $c->ID] ?? [];
             $state = $this->courseState($c, $statuses);
+            // #6814: one shared balance cannot be priced once per subject. Both copy and send build the
+            // entire student's notice here. Do not drop just this member and present a partial total as final.
+            if ($c->isPartOfPackage() && !in_array($state, ['paid', 'free'], true)
+                && !(($resolved['source'] ?? null) === 'invoice' && in_array($state, ['unpaid', 'partial'], true))) {
+                abort(response()->json([
+                    'code' => 'slip_not_confirmed',
+                    'message' => '這位學生的共用課程還有金額待確認。請到帳務中心核對各科帳單，從正式帳單傳送。',
+                ], 422));
+            }
             if (!in_array($state, ['unpaid', 'partial', 'unbilled'], true)) {
                 continue;
             }

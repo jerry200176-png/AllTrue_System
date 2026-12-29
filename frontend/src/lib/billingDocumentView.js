@@ -195,6 +195,9 @@ export function paymentSlipView(raw) {
   }
   const modeLabel = raw.schedule_mode === 'date' ? '月結制' : '堂數制';
   const hasCanonicalPayable = raw.payable_status === 'invoiced' && raw.payable_amount != null;
+  // Only the server can confirm a stored standalone fee. Never infer it from a rate or from a shared balance.
+  const contractFee = !hasCanonicalPayable && !raw.payable_invoice_id && raw.schedule_mode === 'count'
+    && !isPackageMember(raw) && raw.charge_semantics === 'contract_fee' && raw.estimated_amount > 0;
   // Founder Q2: the slip shows what is really still owed (a part-paid bill shows the balance, not the bill total).
   const owedNow = hasCanonicalPayable && raw.payable_outstanding != null ? raw.payable_outstanding : null;
   const partlyPaid = owedNow != null && owedNow < raw.payable_amount;
@@ -203,7 +206,7 @@ export function paymentSlipView(raw) {
     ? `${formatDate(raw.billing_period_start)} – ${formatDate(raw.billing_period_end)}`
     : '—';
   const items = [{
-    description: `${raw.subject}（${modeLabel}${hasCanonicalPayable ? '' : '・估算'}）`,
+    description: `${raw.subject}（${modeLabel}${hasCanonicalPayable || contractFee ? '' : '・估算'}）`,
     period: wholeInvoiceTotal ? servicePeriod : raw.schedule_mode === 'date' && raw.period_sessions != null
       ? (raw.period_sessions === 0 && raw.sessions?.length
           ? `本期預計 ${raw.sessions.length} 堂`
@@ -223,7 +226,8 @@ export function paymentSlipView(raw) {
     student_name: raw.student_name,
     campus_name: raw.campus_name,
     title: '繳費通知',
-    amount_label: partlyPaid ? '尚欠金額' : (wholeInvoiceTotal ? '整張帳單應繳' : (hasCanonicalPayable ? '應繳費用' : '預估金額（尚無帳單）')),
+    amount_label: partlyPaid ? '尚欠金額' : wholeInvoiceTotal ? '整張帳單應繳' : hasCanonicalPayable ? '應繳費用'
+      : contractFee ? '合約學費（尚無帳單）' : '預估金額（尚無帳單）',
     amount: displayedAmount,
     sub_amounts: partlyPaid ? `帳單總額 ${formatAmount(raw.payable_amount)}・已繳 ${formatAmount(raw.payable_amount - owedNow)}` : null,
     ref_label: raw.subject,

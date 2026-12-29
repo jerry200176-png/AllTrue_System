@@ -379,6 +379,7 @@
           :show="paymentSlipOpen"
           :invoice-id="paymentSlipInvoiceId"
           :student-class-id="paymentSlipStudentClassId"
+          :review-billing="reviewPaymentAlert"
           @close="paymentSlipOpen = false"
         />
 
@@ -444,7 +445,8 @@ import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorDayTotals, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { useScopedConfirm } from '../composables/useConfirmDialog';
+import { captureRequestScope } from '../lib/requestScope.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 
 const props = defineProps({
@@ -474,6 +476,7 @@ const paymentAlertLimit = 5;
 const paymentSlipOpen = ref(false);
 const paymentSlipInvoiceId = ref(null);
 const paymentSlipStudentClassId = ref(null);
+const paymentSlipAlert = ref(null);
 const pendingMakeupCount = ref(0);
 const MAKEUP_CANDIDATE_LIMIT = 20;
 const exceptionWorkflows = ref([]);
@@ -1004,6 +1007,7 @@ const openPaymentSlip = (student) => {
   }
   paymentSlipInvoiceId.value = invoiceId || null;
   paymentSlipStudentClassId.value = invoiceId ? null : studentClassId;
+  paymentSlipAlert.value = student;
   paymentSlipOpen.value = true;
 };
 
@@ -1017,6 +1021,12 @@ const openPaymentCenter = (student) => {
     courseId: paymentStudentClassId(student) || null,
   });
 };
+
+function reviewPaymentAlert() {
+  if (!paymentSlipAlert.value || !paymentSlipOpen.value) return;
+  paymentSlipOpen.value = false;
+  openPaymentCenter(paymentSlipAlert.value);
+}
 
 const formatTime = (timeStr) => timeStr || '--:--';
 
@@ -1532,25 +1542,43 @@ const requestEvaluationChanges = async (evalItem) => {
 };
 
 const sendingPaymentId = ref(null);
+const paymentConfirmation = useScopedConfirm(() => props.branchId);
 const sendPaymentMessageToParents = async (student) => {
-  const scope = campusVersion;
   const studentId = student.student_id;
   if (!studentId || sendingPaymentId.value) return;
-  const name = student.raw_name || String(student.name || '').split(' — ')[0];
-  if (!await askConfirm({ title: '傳給家長？', message: `要把繳費通知傳給 ${name} 的家長嗎？`, confirmLabel: '傳送' })) return;
+  const { owns, ask } = paymentConfirmation();
+  const current = captureRequestScope();
+  const url = `${getBaseUrl()}/v1/parent/payment-message/${studentId}`;
+  const headers = { Authorization: `Bearer ${getToken()}`, Accept: 'application/json' };
+  let submitted = false;
   sendingPaymentId.value = studentId;
   try {
-    const res = await trackedFetch(`${getBaseUrl()}/v1/parent/payment-message/${studentId}/send`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${getToken()}`, Accept: 'application/json' }
+    const preview = await trackedFetch(`${url}?for_delivery=1`, { headers });
+    const summary = await preview.json();
+    if (!owns() || !current()) return;
+    if (!preview.ok || !summary.delivery_snapshot || !(summary.parent_line_bound > 0) || !(summary.total_amount > 0)) {
+      alert(!preview.ok || summary.total_amount == null ? summary.message || '目前無法傳送，請重新核對。' : '資料已更新，請重整後再核對通知。');
+      return;
+    }
+    const amount = Number(summary.total_amount).toLocaleString('zh-TW');
+    const message = `${summary.student_name} 整份繳費通知合計 NT$ ${amount}，會傳給本校 ${summary.parent_line_bound} 位已驗證家長。傳出後收不回。`;
+    if (!await ask({ title: '傳給家長？', message, confirmLabel: '傳送' }) || !owns() || !current()) return;
+    submitted = true;
+    const res = await trackedFetch(`${url}/send`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot: summary.delivery_snapshot }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (scope !== campusVersion) return;
-    alert(res.ok ? (data.sent < data.bound ? `已傳給 ${data.sent} 位，另有 ${data.bound - data.sent} 位沒送成，請改用複製通知` : `已傳給 ${data.sent} 位家長`) : (data.message || '傳送失敗，請改用複製通知'));
-  } catch (e) {
-    if (scope === campusVersion) alert('傳送失敗，請改用複製通知');
+    const data = await res.json();
+    if (!owns() || !current()) return;
+    if (!res.ok) return alert(data.message || '未確認傳送結果，請先核對。');
+    if (data.bound !== summary.parent_line_bound || !Number.isInteger(data.sent) || data.sent < 0 || data.sent > data.bound) {
+      return alert('無法確認傳送結果，請先核對，避免重複傳送。');
+    }
+    alert(data.sent < data.bound ? `已傳給 ${data.sent} 位，另有 ${data.bound - data.sent} 位未確認，請先核對。` : `已傳給 ${data.sent} 位家長`);
+  } catch {
+    if (owns() && current()) alert(submitted ? '無法確認傳送結果，請先核對，避免重複傳送。' : '無法載入繳費通知，尚未傳送。');
   } finally {
-    sendingPaymentId.value = null;
+    if (owns()) sendingPaymentId.value = null;
   }
 };
 
@@ -1694,6 +1722,8 @@ watch(() => props.branchId, () => {
   paymentSlipOpen.value = false;
   paymentSlipInvoiceId.value = null;
   paymentSlipStudentClassId.value = null;
+  paymentSlipAlert.value = null;
+  sendingPaymentId.value = null;
   showAllPayments.value = false;
   secondaryLoaded.value = false;
   secondaryLoading.value = false;

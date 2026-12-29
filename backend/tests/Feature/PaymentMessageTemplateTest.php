@@ -129,7 +129,7 @@ class PaymentMessageTemplateTest extends TestCase
         $this->assertStringContainsString('待繳 *7,000*', (string) $res->json('message'));
     }
 
-    public function test_payment_message_keeps_package_flag_rule_for_package_members_without_invoice(): void
+    public function test_paid_package_is_excluded_and_an_unpaid_estimate_stays_on_the_director_preview_only(): void
     {
         $token = $this->createDirectorToken([1], 'director-pkg@example.com');
         $ids = [];
@@ -140,17 +140,111 @@ class PaymentMessageTemplateTest extends TestCase
                 'remaining_sessions' => 8, 'used_sessions' => 0, 'rate' => 1000, 'rate_unit' => 'session',
                 'class_type' => 'one_on_one', 'paid' => $pkgPaid, 'stop' => false, 'enabled' => true,
             ]);
-            $this->createStudentClass($student->id, [
+            $member = $this->createStudentClass($student->id, [
                 'StartDate' => '2026-03-16', 'SessionCount' => 8, 'RemainingSessions' => 8,
                 'Rate' => 1000, 'Charge' => 0, 'Paid' => 0, 'PackageID' => $pkg->id,
             ]);
+            if (!$pkgPaid) {
+                $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$member->ID}")
+                    ->assertOk()->assertJsonPath('estimated_amount', 8000)->assertJsonPath('charge_semantics', 'estimate_only');
+            }
             $ids[$pkgPaid ? 'paid' : 'unpaid'] = $student->id;
         }
         $get = fn (int $id) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->getJson("/api/v1/parent/payment-message/{$id}");
 
-        $get($ids['unpaid'])->assertOk()->assertJsonPath('total_amount', 8000);
+        $get($ids['unpaid'])->assertStatus(422)->assertJsonPath('code', 'slip_not_confirmed')
+            ->assertJsonMissingPath('total_amount')->assertJsonMissingPath('items');
         $this->assertStringContainsString('無待繳費課程', (string) $get($ids['paid'])->json('message'));
+    }
+
+    public function test_combined_copy_and_send_never_sum_an_unbilled_package_per_subject_or_silently_drop_it(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test']);
+        $this->withToken($this->createDirectorToken([$campus->id], 'director-shared@example.invalid'));
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Uverified');
+        $pkg = CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => $campus->id, 'name' => '方案', 'total_sessions' => 8,
+            'remaining_sessions' => 8, 'used_sessions' => 0, 'rate' => 375, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => false, 'stop' => false, 'enabled' => true,
+        ]);
+        $members = [];
+        foreach ([1, 2] as $subject) {
+            $members[] = $this->createStudentClass($student->id, [
+                'SubjectID' => $subject, 'SessionCount' => 8, 'RemainingSessions' => 8,
+                'Rate' => 375, 'Charge' => 0, 'PackageID' => $pkg->id,
+            ]);
+        }
+        $url = "/api/v1/parent/payment-message/{$student->id}";
+        $assertBlocked = function () use ($url) {
+            foreach ([$this->getJson($url), $this->postJson($url . '/send', ['message' => 'ignored'])] as $response) {
+                $response->assertStatus(422)->assertJsonPath('code', 'slip_not_confirmed')
+                    ->assertJsonMissingPath('total_amount')->assertJsonMissingPath('items');
+                $this->assertStringContainsString('帳務中心', $response->json('message'));
+            }
+            Http::assertNothingSent();
+        };
+        $assertBlocked();
+        // A real bill on one member must not be mixed with the other member's estimate.
+        Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $members[0]->ID, 'IssueDate' => '2026-03-01',
+            'DueDate' => '2026-03-15', 'TotalAmount' => 3000, 'PaidAmount' => 0, 'Status' => 'unpaid',
+        ]);
+        $assertBlocked();
+        $this->assertDatabaseCount('Invoice', 1);
+        $this->assertDatabaseCount('Payment', 0);
+    }
+
+    public function test_same_campus_recipient_and_channel_have_different_errors_on_the_text_send(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => '']);
+        $this->withToken($this->createDirectorToken([$campus->id], 'director-channel@example.invalid'));
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $url = "/api/v1/parent/payment-message/{$student->id}/send";
+        $this->bind($student->id, $campus->id + 1, 'Uother');
+        $this->postJson($url)->assertStatus(422)->assertJsonPath('code', 'no_verified_campus_parent');
+        $this->bind($student->id, $campus->id, 'Uverified');
+        $missing = $this->postJson($url)->assertStatus(422)->assertJsonPath('code', 'campus_line_unavailable');
+        $this->assertStringNotContainsString('未綁定', $missing->json('message'));
+        Http::assertNothingSent();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test']);
+        $this->postJson($url)->assertOk()->assertJson(['sent' => 1, 'bound' => 1]);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['to'] === 'Uverified');
+    }
+
+    public function test_director_home_confirms_one_current_amount_and_audience_before_the_send(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test']);
+        $this->withToken($this->createDirectorToken([$campus->id], 'home@example.invalid'));
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $url = "/api/v1/parent/payment-message/{$student->id}";
+        $read = $url . '?for_delivery=1';
+        $this->getJson($url)->assertOk()->assertJsonMissingPath('delivery_snapshot');
+        $this->getJson($read)->assertStatus(422)->assertJsonPath('code', 'no_verified_campus_parent');
+        $binding = $this->bind($student->id, $campus->id, 'Ufirst');
+        $first = $this->getJson($read)->assertOk()->assertJsonPath('parent_line_bound', 1)->assertJsonPath('total_amount', 12000);
+        $this->assertStringNotContainsString('Ufirst', $first->content());
+        $binding->update(['line_user_id' => 'Unew']);
+        $this->postJson($url . '/send', ['snapshot' => $first->json('delivery_snapshot')])->assertStatus(409);
+        $second = $this->getJson($read)->assertOk()->json('delivery_snapshot');
+        StudentClass::where('StudentID', $student->id)->update(['Charge' => 10000]);
+        $this->postJson($url . '/send', ['snapshot' => $second])->assertStatus(409);
+        Http::assertNothingSent();
+        $current = $this->getJson($read)->assertOk()->assertJsonPath('total_amount', 10000);
+        $this->postJson($url . '/send', ['snapshot' => $current->json('delivery_snapshot')])->assertOk();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['to'] === 'Unew');
     }
 
     public function test_payment_message_rejects_cross_campus_access_for_director(): void

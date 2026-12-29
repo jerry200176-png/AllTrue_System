@@ -777,7 +777,7 @@ class BillingController extends Controller
         $payload = [
             'invoice_id'   => $invoice->id,
             // #6573: the send button is always there; the screen says up front when no parent can receive it.
-            'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $invoice->student->getKey(), (int) $invoice->student->CampusID)->count(),
+            ...app(\App\Services\Line\ParentLinePush::class)->slipRecipients((int) $invoice->student->getKey(), (int) $invoice->student->CampusID),
             'student_name' => $invoice->student->name ?? '—',
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
@@ -810,11 +810,11 @@ class BillingController extends Controller
     /**
      * The version of a slip: everything the picture is drawn from (identity, period, totals, paid, items, lessons, due
      * date, 代收款). A send must come back with it, so a picture never goes out beside newer figures (#6573).
-     * Only the bound-parent count is left out: it is not on the picture and the send checks bindings itself.
+     * Recipients are checked separately at delivery. They are not printed on the document.
      */
     public static function slipSnapshot(array $payload): string
     {
-        unset($payload['parent_line_bound'], $payload['send_snapshot']);
+        unset($payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot']);
 
         return md5(json_encode(json_decode(json_encode($payload), true))); // as the client receives it: models and dates flattened
     }
@@ -911,8 +911,19 @@ class BillingController extends Controller
         $parents = app(\App\Services\Line\ParentLinePush::class);
         $bindings = $parents->bindings($studentId, $campusId);
         $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        if ($bindings->isEmpty() || $token === '') {
-            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
+        $block = $parents->paymentDeliveryBlock($bindings, $token);
+        if ($block !== null) {
+            return response()->json($block, 422);
+        }
+
+        // Older clients lack these fields. They can never choose a recipient.
+        $expected = $request->validate([
+            'expected_parent_count' => 'sometimes|integer|min:1',
+            'recipient_snapshot' => 'sometimes|string|size:64',
+        ]);
+        if ((isset($expected['expected_parent_count']) && (int) $expected['expected_parent_count'] !== $bindings->count())
+            || (isset($expected['recipient_snapshot']) && !hash_equals($parents->recipientSnapshot($bindings), $expected['recipient_snapshot']))) {
+            return response()->json(['code' => 'slip_recipients_changed', 'message' => '收件人有變動，請重新查詢後再確認。'], 409);
         }
 
         // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
