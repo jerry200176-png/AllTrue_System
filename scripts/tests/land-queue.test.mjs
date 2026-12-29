@@ -1331,8 +1331,10 @@ test('claude lane: the app cannot pass a PR it opened or pushed to; unknown impl
   assert.equal(claudeGate(pass, { implementers: ['chatgpt-codex-connector'] }).ok, true);
   for (const implementers of [[CLAUDE_APP], ['x', CLAUDE_APP], null, undefined, 'claude', {}]) assert.equal(claudeGate(pass, { implementers }).ok, false, JSON.stringify(implementers));
   assert.equal(reviewGate(pass, H, OWNER, 'lower').ok, false, 'callers that pass no implementers never open the lane');
-  assert.equal(claudeGate(pass, { authorApp: CLAUDE_APP }).ok, false);
-  assert.equal(claudeGate(pass, { authorApp: 'chatgpt-codex-connector' }).ok, true);
+  // A cloud session opens its PR as the owner account through the Claude connector (authorApp `claude`). That is not
+  // the claude[bot] identity, so the lane stays open for it; a PR claude[bot] opened is caught by implementersOf.
+  for (const authorApp of [CLAUDE_APP, 'chatgpt-codex-connector', null]) assert.equal(claudeGate(pass, { authorApp }).ok, true, String(authorApp));
+  assert.equal(claudeGate([posted(reviewMarker(H), CLAUDE_APP)], { authorApp: CLAUDE_APP }).ok, false); // the session's own marker still never passes
 });
 
 test('claude lane: R3 still needs the existing second reviewer; a Claude marker never satisfies it', () => {

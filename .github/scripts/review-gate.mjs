@@ -42,8 +42,8 @@ export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verd
 
 // --- Claude App lane (#6858; Founder 2026-12-30 之二 #1: same vendor may review from a clean context, but only under an
 // identity GitHub itself records). The reviewer is the Claude GitHub App: a Bot account whose comments carry app `claude`.
-// That is not REVIEWER_APPS: an owner-account comment posted through the Claude connector is still the implementing
-// session and never passes. Any workflow that runs the action can make claude[bot] post text, so the comment alone is
+// That is not REVIEWER_APPS: cloud sessions post as the owner account through the Claude connector (also app `claude`),
+// so the app slug alone cannot tell reviewer from implementer; such a comment never passes. Only the Bot account does. Any workflow that runs the action can make claude[bot] post text, so the comment alone is
 // not enough: it must cite one run of CLAUDE_REVIEW_WORKFLOW (default branch, this repo, titled for this PR and head)
 // whose review job succeeded; that job succeeds only for a pass verdict (claude-review.mjs verify).
 export const CLAUDE_APP = 'claude';
@@ -75,7 +75,7 @@ export function bindRuns(comments, n, head, repo, readRun) {
     return { ...c, reviewRun };
   });
 }
-// App slugs that took part in implementing the PR, or null when that cannot be read (the Claude lane then stays shut).
+// [CLAUDE_APP] when the app's Bot identity (claude[bot]) took part in implementing the PR, [] when it did not, or null when that cannot be read (the Claude lane then stays shut).
 // pr: pulls/N; commits: pulls/N/commits (the API stops at 250, so 250 means possibly truncated); activity: the head
 // branch's push record (repos/activity). The app counts when it opened the PR, authored or committed a commit, or pushed.
 export function implementersOf(pr, commits, activity, repo) {
@@ -86,8 +86,10 @@ export function implementersOf(pr, commits, activity, repo) {
     ...commits.flatMap((c) => [c.author?.login, c.committer?.login, c.commit.author.name, c.commit.committer.name])];
   return who.includes(CLAUDE_LOGIN) ? [CLAUDE_APP] : [];
 }
-// The self-review block: not for a PR opened through the Claude App, and only with a readable implementer list without it.
-const claudePass = (comments, head, authorApp, implementers) => authorApp !== CLAUDE_APP && Array.isArray(implementers) && !implementers.includes(CLAUDE_APP)
+// The self-review block: only with a readable implementer list that does not hold the app's Bot identity. authorApp is
+// not it: a cloud session opens its PR as the owner account through the Claude connector (authorApp `claude`), which is
+// a different identity from claude[bot] and cannot post as it; a PR claude[bot] itself opened is in implementersOf.
+const claudePass = (comments, head, implementers) => Array.isArray(implementers) && !implementers.includes(CLAUDE_APP)
   && comments.some((c) => byClaude(c) && c.unedited === true && c.reviewRun === true && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at
     && (c.body || '').includes(reviewMarker(head)));
 
@@ -206,7 +208,7 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
   // Claude App lane: exact head only (no trivial-rebase carry; a new head gets a new review). R3's second reviewer
   // (reviewGate's r3Pass) reads owner connector comments only, so this lane never satisfies it.
-  if (claudePass(comments, head, authorApp, implementers)) return { ok: true, via: 'claude-review' };
+  if (claudePass(comments, head, implementers)) return { ok: true, via: 'claude-review' };
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
   // One exception (#5210): a usage-limited Codex writes {status:'failed', has_unresolved_findings:true} without

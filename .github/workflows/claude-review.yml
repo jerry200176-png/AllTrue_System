@@ -5,12 +5,12 @@ run-name: claude-review pr=${{ inputs.pr_number || github.event.workflow_run.pul
 # the same vendor may review when the context is clean and GitHub records a separate app identity).
 # The action gets no token input, so it authenticates as the Claude App and its comment is authored by claude[bot];
 # .github/scripts/review-gate.mjs accepts that comment only when it cites a run of THIS workflow whose review job
-# succeeded, and never for a PR the app itself opened or pushed to. R3/T3 still needs the existing second reviewer.
+# succeeded, and never for a PR claude[bot] itself opened or pushed to. R3/T3 still needs the existing second reviewer.
 # Trust model: workflow_run / workflow_dispatch only, so the workflow text and scripts always come from the default
 # branch; only the default branch is checked out; the reviewer reads the diff through `gh` and runs no PR code.
 # Fork PRs, drafts, heads without green required checks and heads already reviewed are skipped by the decide job.
-# One-time setup by the Founder: install https://github.com/apps/claude on this repository and create the secret
-# CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY). Without it the review job fails with an explanation.
+# One-time setup by the Founder: create the secret CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY); the Claude GitHub
+# App (https://github.com/apps/claude) is already installed here. Without it the review job fails with an explanation.
 on:
   workflow_run:
     workflows: ["CI — PHPUnit Tests", "Presubmit Gate", "Docs Integrity", "Secret Scan", "Security Scan"]
@@ -86,7 +86,7 @@ jobs:
           HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
         run: |
           if [ "$HAS_KEY" != "true" ]; then
-            echo "::error::No Claude credential: create the repository secret CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY) and install https://github.com/apps/claude on this repository. No review was run; this is not a pass."
+            echo "::error::No Claude credential: create the repository secret CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY); the Claude GitHub App (https://github.com/apps/claude) must also be installed on this repository. No review was run; this is not a pass."
             exit 1
           fi
 
