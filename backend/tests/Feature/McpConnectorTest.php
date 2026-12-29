@@ -294,6 +294,25 @@ class McpConnectorTest extends TestCase
         $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT, 'https://chatgpt.com/connector/oauth/abc123', 'https://agent.meta.ai/api/hatch/oauth/callback']])->assertCreated();
     }
 
+    public function test_removing_muse_registration_and_revoking_its_session_preserves_the_other_connector(): void
+    {
+        $user = $this->allowedUser();
+        AuthToken::create(['user_id' => $user->id, 'token' => 'plain-session', 'expires_at' => now()->addDay()]);
+        $callback = 'https://agent.meta.ai/api/hatch/oauth/callback';
+        $other = $this->connect($user);
+        $muse = $this->connect($user, $callback);
+        $session = AuthToken::where('token', $muse['access_token'])->sole();
+
+        config(['ai_mcp.redirect_urls' => array_values(array_diff(config('ai_mcp.redirect_urls'), [$callback]))]);
+        $this->postJson('/oauth/register', ['redirect_uris' => [$callback]])->assertStatus(400);
+        $this->deleteJson('/api/v1/me/security/sessions/' . $session->id, [], $this->bearer('plain-session'))
+            ->assertOk()->assertJsonPath('revoked_count', 1);
+        $this->assertDatabaseMissing('auth_tokens', ['id' => $session->id]);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.session.revoked', 'outcome' => 'success']);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($other['access_token']))->assertOk();
+        $this->getJson('/api/v1/me/security', $this->bearer('plain-session'))->assertOk();
+    }
+
     public function test_full_flow_and_tokens_are_listed_as_sessions_and_refuse_the_app_api(): void
     {
         $user = $this->allowedUser();
