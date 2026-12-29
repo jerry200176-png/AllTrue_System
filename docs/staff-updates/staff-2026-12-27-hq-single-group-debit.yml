@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-hq-single-group-debit
+    published_at: "2026-12-27"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 重複課可以先看一對二方案會退幾堂
+    summary: 同一位學生同科同時段重複記課時，總部可以先核對原來的點名和評量，再看方案會退回的堂數。
+    items:
+      - category: improved
+        text: 如果同時段還有其他課、兩邊都有點名或老師已填寫評量，請先逐堂核對。
+      - category: improved
+        text: 同一方案接連更正時，還原要從最後一次開始，每次都要重新預覽。
+    source_refs:
+      - "changelog:2026-12-27:hq-single-group-debit"

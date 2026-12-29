@@ -4,9 +4,11 @@ namespace App\Console\Commands;
 
 use App\Models\Invoice;
 use App\Models\StudentClass;
+use App\Services\CancelledSessionDebitCensus;
 use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
+use App\Services\Billing\PackagePaidFlagInvoiceCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\HeldClassSessionOverlap;
@@ -14,7 +16,9 @@ use App\Services\LessonBalanceMemberCensus;
 use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
+use App\Services\Scheduling\TeacherCapacityCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\Scheduling\PastUnmarkedLessonCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
@@ -256,6 +260,12 @@ class VerifyBugReproductions extends Command
                 'census' => PaidFlagInvoiceMismatch::class,
             ],
             [
+                'key' => 'package_paid_flag_vs_invoice',
+                'label' => 'Session package payment flags versus net receipts on positive live bills (one per package, observation only)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PackagePaidFlagInvoiceCensus::class,
+            ],
+            [
                 // No `sql`: counted by InvoiceAmountParityCensus. Reported first; enforce after 14 nights at 0 (#4991 item 2).
                 'key' => 'screen_amount_vs_resolver',
                 'label' => 'Live bills whose header, line items and the amount the screens show (resolver) do not agree',
@@ -369,6 +379,12 @@ class VerifyBugReproductions extends Command
                                 AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
                               OR EXISTS (SELECT 1 FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.InvoiceID WHERE {$liveBill} AND {$ownLine}
                                 AND DATE(ii.PeriodStart) <= LAST_DAY(cs.SessionDate) AND DATE(ii.PeriodEnd) >= DATE_FORMAT(cs.SessionDate, '%Y-%m-01')))",
+            ],
+            [
+                'key' => 'past_unmarked_lesson',
+                'label' => 'Past scheduled lessons still awaiting reconciliation on active or stopped contracts',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PastUnmarkedLessonCensus::class,
             ],
             [
                 // in-app #619 (#5803): a raise of a package total or lesson count filled the empty past weekly slots of a course
@@ -499,21 +515,9 @@ class VerifyBugReproductions extends Command
             ],
             [
                 'key' => 'cancelled_session_with_net_debit',
-                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero when every event records minutes; otherwise only the deduct/reverse event count, so a NULL-minutes event, which means a whole lesson, is not converted: a minute difference mixed with NULL is NOT covered, follow-up in #6590)',
+                'label' => 'Distinct cancelled lessons still debited on any package or course (whole lessons use the billing unit of the course on the ledger)',
                 'issue' => '#6590', 'enforced' => false,
-                'sql' => "SELECT COUNT(*) AS c FROM (
-                            SELECT l.class_session_id FROM package_session_ledger l
-                            JOIN ClassSession cs ON cs.id = l.class_session_id
-                            WHERE LOWER(cs.Status) = 'cancelled'
-                            GROUP BY l.package_id, l.class_session_id HAVING SUM(l.delta) < 0
-                            UNION
-                            SELECT l.class_session_id FROM session_deduction_ledger l
-                            JOIN ClassSession cs ON cs.id = l.class_session_id
-                            WHERE LOWER(cs.Status) = 'cancelled'
-                            GROUP BY l.student_class_id, l.class_session_id
-                            HAVING IF(SUM(l.minutes IS NULL) = 0,
-                                      SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
-                                      SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
+                'census' => CancelledSessionDebitCensus::class,
             ],
             [
                 // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
@@ -579,6 +583,12 @@ class VerifyBugReproductions extends Command
                             GROUP BY si.ClassSessionID
                             HAVING COUNT(*) > 1
                           ) d",
+            ],
+            [
+                'key' => 'teacher_tomorrow_capacity_conflict',
+                'label' => 'Teachers with a cross-site clash or an impossible simultaneous load tomorrow (Taipei)',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => TeacherCapacityCensus::class,
             ],
             [
                 // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.

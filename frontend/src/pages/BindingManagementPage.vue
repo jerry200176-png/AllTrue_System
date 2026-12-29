@@ -62,6 +62,23 @@
           <summary :class="disclosure">家長綁不上怎麼辦</summary>
           <p class="tw:my-2">家長加入分校 LINE 官方帳號，傳「綁定 學生姓名 家長手機」，例：綁定 王小明 0912345678。</p>
           <dl class="tw:m-0 tw:border-t tw:border-border tw:[&>div]:border-b tw:[&>div]:border-border tw:[&>div]:py-2 tw:[&_dt]:font-semibold tw:[&_dt]:text-foreground tw:[&_dd]:mx-0 tw:[&_dd]:mt-0.5 tw:[&_dd]:leading-normal">
+            <div>
+              <dt>家長沒有收到任何回覆</dt>
+              <dd>先搜尋學生，核對家長帳號是否已驗證。不要為了測試而解除綁定。若仍查不到，請確認是本分校的 LINE 官方帳號，並提供傳送時間，無須提供電話。</dd>
+              <dd v-if="activeCampusId && stats?.recent_line_replies" class="tw:mt-2">
+                <strong>本分校近 24 小時的回覆紀錄</strong>
+                <p v-if="!stats.recent_line_replies.length" class="tw:m-0">尚無紀錄，無法確認是否收到指令。請管理員到「家長 LINE 通知設定」核對分校 Webhook 網址。</p>
+                <template v-else>
+                  <p class="tw:m-0">最近三筆，包含本分校其他家庭。只顯示 LINE 處理結果，無法判定個別家長是否收到或綁定成功。</p>
+                  <ul class="tw:m-0 tw:list-none tw:p-0">
+                    <li v-for="(reply, i) in stats.recent_line_replies" :key="i" class="tw:py-1">
+                      <time :datetime="reply.at" class="tw:font-semibold tw:tabular-nums">{{ replyTime(reply.at) }}</time>
+                      {{ replyOutcomes[reply.outcome] || replyOutcomes.unknown }}
+                    </li>
+                  </ul>
+                </template>
+              </dd>
+            </div>
             <div><dt>家長收到「找不到相符的資料」</dt><dd>為保護學生資料，這句不會說明是姓名還是手機不符，也不會說學生在不在系統裡。到「學生管理」逐項核對：學生姓名和家長輸入的是否一致；家長手機有沒有登記、和家長輸入的是否一致（沒登記就補上；登記錯了，請回報超級管理員更正）。改好後請家長再傳一次。都對還是失敗：先確認學生現在在哪個分校上課。分校登錯（例如轉校後沒改），請回報超級管理員更正學生的分校，改好後再請家長傳一次；確定在別的分校上課，才請家長改用該分校的 LINE 官方帳號。</dd></div>
             <div><dt>同一學生在兩個分校都有綁定</dt><dd>記下學生姓名與兩個分校，回報超級管理員處理。</dd></div>
             <div><dt>家長換了手機號碼</dt><dd>請回報超級管理員更新家長手機。LINE 帳號沒變的話，現有綁定照常有效，不用解除或重綁；之後重新綁定或其他家長綁定都要用新號碼。</dd></div>
@@ -183,8 +200,10 @@
           <Alert v-if="unbindError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ unbindError }}</Alert>
         </div>
         <AlertDialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
-          <AlertDialogCancel :class="control.row" :disabled="unbinding">取消</AlertDialogCancel>
+          <Button v-if="unbindNeedsCheck" type="button" :class="control.row" @click="closeUnbindDialog">重新查詢清單</Button>
+          <AlertDialogCancel v-else :class="control.row" :disabled="unbinding">取消</AlertDialogCancel>
           <Button
+            v-if="!unbindNeedsCheck"
             type="button"
             variant="destructive"
             :class="control.row"
@@ -253,6 +272,20 @@ const unbindTrigger = ref(null);
 const searchField = ref(null);
 const unbinding = ref(false);
 const unbindError = ref('');
+const unbindNeedsCheck = ref(false);
+const replyOutcomes = {
+  interrupted: '已收到指令，系統處理中斷。請回報傳送時間',
+  accepted: 'LINE 已受理',
+  rejected: 'LINE 拒收，請管理員檢查 LINE 設定',
+  unknown: '無法確認 LINE 是否受理，請先查綁定清單',
+  limited: 'LINE 暫時限制回覆，請稍後再查',
+  unconfigured: '請管理員檢查本分校 LINE 設定',
+  missing_reply: '這則訊息無法回覆，請核對傳送時間',
+};
+const replyClock = new Intl.DateTimeFormat('zh-TW', {
+  timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const replyTime = value => Number.isFinite(Date.parse(value)) ? replyClock.format(new Date(value)) : '時間待確認';
 let bindingPageMounted = true;
 onBeforeUnmount(() => { bindingPageMounted = false; });
 
@@ -365,8 +398,12 @@ function openUnbindDialog(row, event) {
   unbindError.value = '';
 }
 function closeUnbindDialog() {
-  if (unbinding.value) return;
+  if (unbinding.value || !unbindTarget.value) return;
   unbindTarget.value = null;
+  if (unbindNeedsCheck.value) {
+    unbindNeedsCheck.value = false;
+    refresh();
+  }
 }
 function restoreUnbindFocus(event) {
   event.preventDefault();
@@ -375,7 +412,7 @@ function restoreUnbindFocus(event) {
 }
 async function confirmUnbind() {
   const target = unbindTarget.value;
-  if (!target || isUnbindPending(target) || target.viewedCampusId !== activeCampusId.value) return;
+  if (!target || unbindNeedsCheck.value || isUnbindPending(target) || target.viewedCampusId !== activeCampusId.value) return;
   const id = String(target.id);
   pendingUnbindIds.add(id);
   unbinding.value = true;
@@ -390,7 +427,12 @@ async function confirmUnbind() {
     };
   } catch (e) {
     if (bindingPageMounted && unbindTarget.value === target) {
-      unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
+      // Only a definite validation refusal is safe to correct and retry in this dialog.
+      unbindNeedsCheck.value = e?.status !== 422;
+      unbindError.value = e?.status === 422 ? e?.payload?.message || '資料不符，請重新核對綁定。'
+        : [401, 403].includes(e?.status) ? '目前無法解除，請確認登入狀態和分校權限。'
+          : e?.status === 404 ? '原綁定已變更，請重新查詢清單。'
+            : '還無法確認是否已解除。請先重新查詢清單，核對學生、分校和家長帳號，避免重複操作。';
     }
   } finally {
     pendingUnbindIds.delete(id);
@@ -407,6 +449,7 @@ watch(completedUnbind, ({ id, campusId, bindingCampusId }) => {
 }, { flush: 'sync' });
 
 watch(activeCampusId, () => {
+  unbindNeedsCheck.value = false;
   unbindTarget.value = null;
   unbindTrigger.value = null;
   unbindError.value = '';

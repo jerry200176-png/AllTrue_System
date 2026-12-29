@@ -69,6 +69,9 @@
 | POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
 | POST | `api/v1/admin/lessons/{id}/move-from-waived` | `ClassSessionHqCorrectionController@moveFromWaived` | role |
 | POST | `api/v1/admin/lessons/{id}/move-from-waived/undo` | `ClassSessionHqCorrectionController@undoMoveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit` | `ClassSessionHqCorrectionController@returnCancelledDebit` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit/undo` | `ClassSessionHqCorrectionController@undoReturnCancelledDebit` | role |
+| GET | `api/v1/admin/parent-message-weeks` | `ParentMessageWeeksController` | role |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |
@@ -639,6 +642,14 @@
 | GET | `api/v1/parent-feedback/{id}/replies` | `ParentFeedbackController@replies` | role+campus |
 | POST | `api/v1/parent-feedback/{id}/reply` | `ParentFeedbackController@reply` | role+campus |
 
+## /api/v1/parent-messages
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/parent-messages` | `ParentMessageController@index` | role+campus |
+| POST | `api/v1/parent-messages/{id}/close` | `ParentMessageController@close` | role+campus |
+| POST | `api/v1/parent-messages/{id}/reply` | `ParentMessageController@reply` | role+campus |
+
 ## /api/v1/parent
 
 | Method | URI | Action | Auth |
@@ -863,6 +874,8 @@
 | POST | `api/v1/student-classes/{studentClass}/confirm-payment` | `StudentClassController@confirmPayment` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/continue-tutoring` | `StudentClassController@continueTutoring` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment` | `ContractAmendmentController@execute` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson` | `ContractAmendmentController@executeLesson` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview` | `ContractAmendmentController@previewLesson` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/preview` | `ContractAmendmentController@preview` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert` | `ContractAmendmentController@revert` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert/preview` | `ContractAmendmentController@revertPreview` | role+campus |

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-29-first-question-reply
+    published_at: "2026-12-29"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 操作問題可先答覆再分類
+    summary: 尚未分類的新回報，可由超級管理員先核對並核准第一則操作說明。回覆後仍會留在新回報。
+    items:
+      - category: improved
+        text: 回報者有補充、已有答覆或原分校不符時，請先回原單核對。
+    source_refs:
+      - "changelog:2026-12-29:first-question-reply"

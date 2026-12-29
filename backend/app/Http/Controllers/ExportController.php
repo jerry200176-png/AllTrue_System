@@ -44,14 +44,18 @@ class ExportController extends Controller
 
     public function studentClasses(Request $request)
     {
-        $planCampusIds = $request->attributes->get('auth_role') === 'super_admin'
-            ? null : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-
-        return Excel::download(new StudentClassesExport($planCampusIds), 'student_classes.xlsx');
+        return Excel::download(new StudentClassesExport($this->exportCampusIds($request)), 'student_classes.xlsx');
     }
 
-    public function invoices()
+    public function invoices(Request $request)
     {
-        return Excel::download(new InvoicesExport(), 'invoices.xlsx');
+        return Excel::download(new InvoicesExport($this->exportCampusIds($request)), 'invoices.xlsx');
+    }
+
+    /** @return int[]|null the campuses whose rows the caller may export; null = every campus (super_admin) */
+    private function exportCampusIds(Request $request): ?array
+    {
+        return $request->attributes->get('auth_role') === 'super_admin'
+            ? null : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
     }
 }

@@ -264,3 +264,50 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     expect(vm.form.memo).toBe('週三晚上');
   });
 });
+
+it('shows a two-to-one timetable, warns about an extra first day and sends both weekly schedules intact #6671', async () => {
+    createMultiSubjectPackageMock.mockClear();
+    const wrapper = mount(UniversalClassScheduler, {
+      props: {
+        branchId: 17,
+        students: [{ id: 2219, name: 'Test Student' }],
+        teachers: [{ id: 151, name: 'Teacher A', branch_id: 17, branch_ids: [17] }],
+        rooms: [],
+        initialStudentId: 2219,
+      },
+      global: {
+        stubs: { SearchableSelect: true, CoursePaymentDateField: true, AtNumberStepper: true, AtSubmitButton: true },
+      },
+    });
+
+    // Switch to multi-subject package mode.
+    const vm = wrapper.vm;
+    vm.packageMode = true;
+    await nextTick();
+    vm.pkgForm.name = '共用 12 堂';
+    vm.pkgForm.total_sessions = 12;
+    vm.pkgForm.rate = 500;
+    vm.addPkgSubject();
+    const monday = 8 - new Date().getDay();
+    const [math, english] = vm.pkgForm.subjects;
+    Object.assign(math, { subject: 'Math', teacher_id: 151, start_date: futureYmd(monday), fixed_schedule: true, days_of_week: [1, 5] });
+    Object.assign(english, { subject: 'English', teacher_id: 151, start_date: futureYmd(monday), fixed_schedule: true, days_of_week: [] });
+    await nextTick();
+    expect(wrapper.text()).toContain('請勾選固定上課的星期');
+    await vm.submitPackage();
+    expect(createMultiSubjectPackageMock).not.toHaveBeenCalled();
+    english.days_of_week = [3];
+    await nextTick();
+    expect(wrapper.text()).toContain('每週 2 堂');
+    expect(wrapper.text()).toContain('每週 1 堂');
+    expect(wrapper.text()).toContain('與固定星期不同');
+    english.start_date = futureYmd(monday + 2);
+    await nextTick();
+    expect(wrapper.text()).not.toContain('與固定星期不同');
+    await vm.submitPackage();
+    expect(createMultiSubjectPackageMock).toHaveBeenCalledOnce();
+    const [payload] = createMultiSubjectPackageMock.mock.calls[0];
+    expect(payload.total_sessions).toBe(12);
+    expect(payload.subjects.map(s => s.days_of_week)).toEqual([[1, 5], [3]]);
+    wrapper.unmount();
+});

@@ -32,7 +32,7 @@ class ManualSessionBookingService
     /**
      * @return array<string, mixed>
      */
-    public function check(StudentClass $course, string $sessionDate, string $startTime, ?int $branchId = null): array
+    public function check(StudentClass $course, string $sessionDate, string $startTime, ?int $branchId = null, bool $lock = false): array
     {
         $date = Carbon::parse($sessionDate)->toDateString();
         $start = Carbon::createFromFormat('H:i', substr($startTime, 0, 5));
@@ -198,10 +198,30 @@ class ManualSessionBookingService
         if ($isSharedPackage && !$isMonthly) {
             $planning = app(SharedPackagePlanningService::class);
             $base = array_merge($base, $planning->summarize($package, 1));
-            $base['available_sessions'] = $planning->manualAvailable($package, $base);
+            $balance = $planning->manualBalance($package, $base);
+            $base['available_sessions'] = max(0, $balance);
             if ($planning->overPlanIfAdded($package, $sessionDate, $startTime, $base['available_sessions'])) {
-                return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
-                    : '共用方案已排滿，請先核對已排和未點名的課堂。');
+                // in-app #693: a full pool swaps out its farthest system-planned weekly lesson instead of refusing. One slot
+                // for one lesson, so a pool already planned past what it has left (negative balance) is still refused.
+                $givesUp = (int) $base['remaining_sessions'] > 0 && $balance === 0 ? $planning->slotToGiveUp($package, $date, $lock) : null;
+                if ($givesUp === null) {
+                    return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
+                        : '共用方案已排滿，請先核對已排和未點名的課堂。');
+                }
+                $far = $givesUp->first();
+                // A group slot is one row per subject: name every one of them, they all go.
+                $subjects = StudentClass::query()->whereIn('ID', $givesUp->pluck('StudentClassID'))->orderBy('ID')->get()
+                    ->map(static fn (StudentClass $c): string => (string) $c->displaySubjectName())->filter()->unique()->implode('、');
+                $slots = $givesUp->sortBy('id')->values()->map(static fn (ClassSession $s): array => [
+                    'id' => (int) $s->id,
+                    'session_date' => substr((string) $s->SessionDate, 0, 10),
+                    'start_time' => substr((string) $s->StartTime, 0, 5),
+                ])->all();
+                $base['gives_up_slots'] = $slots;
+                $base['gives_up_session_ids'] = array_column($slots, 'id');
+                $base['gives_up'] = trim($subjects . ' ' . substr((string) $far->SessionDate, 0, 10)
+                    . ' ' . substr((string) $far->StartTime, 0, 5));
+                $base['projected_future_planned_sessions'] = $base['future_planned_sessions'];
             }
             $base['overage_sessions'] = 0;
             $base['renewal_warning'] = false;
@@ -255,10 +275,13 @@ class ManualSessionBookingService
         string $startTime,
         ?int $branchId = null,
         ?int $operatorId = null,
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        ?array $expectedGivesUp = null
     ): array
     {
-        return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey) {
+        $expected = $expectedGivesUp === null ? null : $this->normalizeGivesUpSlots($expectedGivesUp);
+
+        return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey, $expected) {
             CancelledLessonCapacity::lockStudentForWrite((int) $course->StudentID);
             $lockedCourse = StudentClass::query()->whereKey($course->ID)->where('StudentID', $course->StudentID)->lockForUpdate()->firstOrFail();
             $packageId = (int) $lockedCourse->getAttribute('PackageID');
@@ -271,7 +294,8 @@ class ManualSessionBookingService
                     ->lockForUpdate()
                     ->first();
             }
-            $check = $this->check($lockedCourse, $sessionDate, $startTime, $branchId);
+            // $lock: the lesson a full pool gives up is chosen and locked here, inside the write, not taken from an earlier check.
+            $check = $this->check($lockedCourse, $sessionDate, $startTime, $branchId, true);
 
             if (!$check['can_add']) {
                 return $check;
@@ -283,6 +307,12 @@ class ManualSessionBookingService
                     'created' => false,
                     'session' => $existing,
                 ]);
+            }
+
+            $actualSlots = $check['gives_up_slots'] ?? [];
+            // Both ways: a swap nobody was shown, and a shown swap that is no longer needed.
+            if (($expected ?? []) !== $actualSlots) {
+                return $this->blocked($check, 'gives_up_changed', '共用方案排課已變動，請重新檢查換課對象後再預約');
             }
 
             $session = app(ClassSessionMaterializationService::class)->upsertSlot([
@@ -299,6 +329,10 @@ class ManualSessionBookingService
                 '_student_class' => $lockedCourse,
             ])['session'];
             ReleasedClassSession::take($lockedCourse, $session); // #6686
+
+            // The lesson given up never happened: deleted, not cancelled (a cancelled weekly date is planned again), as a
+            // rebalance does. ClassSessionObserver::deleted audits each row.
+            ClassSession::query()->whereIn('id', $check['gives_up_session_ids'] ?? [])->get()->each->delete();
 
             if (Schema::hasTable('schedule_audit_logs')) {
                 ScheduleAuditLog::create([
@@ -322,7 +356,23 @@ class ManualSessionBookingService
                 'created' => true,
                 'session' => $session,
             ]);
-        });
+        }, 3);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $slots
+     * @return list<array{id: int, session_date: string, start_time: string}>
+     */
+    private function normalizeGivesUpSlots(array $slots): array
+    {
+        $normalized = array_map(static fn (array $slot): array => [
+            'id' => (int) ($slot['id'] ?? 0),
+            'session_date' => substr((string) ($slot['session_date'] ?? ''), 0, 10),
+            'start_time' => substr((string) ($slot['start_time'] ?? ''), 0, 5),
+        ], $slots);
+        usort($normalized, static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
+
+        return $normalized;
     }
 
     /**

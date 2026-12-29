@@ -174,3 +174,21 @@ Founder decision 2026-12-15 covers only reports 384 and 458, including the headq
 - Only the active, scoped in-app client can draft and read its own dry-run result. The human review returns proof bound to the reviewer, request, active revision and original answer digest. It expires after 15 minutes. An approval without that proof, including a generic approval, is refused. Reopen the detail to review again.
 - Preserve the decline-only endpoints and the existing policy. Review, execution and verification share the original answer identity. Keep audit records and the reporter's ability to reply and reopen.
 - Recheck outstanding catalog 23 requests against [the two approved exceptions](../../governance/FOUNDER_STANDING_DECISIONS.md#inapp-answered-two) before rollout. Stop for any new pending work. Old previews and approvals will have to be recreated. For rollback freeze this operation, reconcile grants, ship a forward catalog revision and retain all audit records.
+
+### First answer on a new question (proposed, requires protected review)
+
+The requester may prepare an `inapp-report-followup-comment` draft with
+`expected_status=new`. The report must have no prior disposition or public support
+answer. The old automatic intake line is only a receipt. Check the answer on
+the original case, including the issue reference and campus, before approval.
+
+Standing approval remains limited to `triaged` and `in_progress`. For `new`,
+the plan always returns `first_reply_requires_human_review`. Only the issuing
+super admin can approve that exact draft. It consumes the same daily reply
+budget. The local executor verifies the current human approval, requester
+scope and original evidence again. A successful answer adds one public comment
+and leaves classification, status and business data untouched.
+
+After a lost response, read the public comment and receipt before any action.
+On rollback, withdraw unexecuted first-answer drafts and leave existing answers
+in place. Never reclassify an inquiry to send it.

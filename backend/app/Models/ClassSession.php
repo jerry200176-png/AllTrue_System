@@ -49,6 +49,9 @@ class ClassSession extends Model
     /** A lesson that happened: it uses an entitlement and is billable. The one list (#6216 follow-up); do not retype it. */
     public const HELD_STATUSES = ['attended', 'completed', 'late'];
 
+    /** Note tags of lessons cancelled in bulk by a pause, a close or the orphan sweep; a resume restores exactly these. */
+    public const PAUSE_CANCEL_TAGS = ['[暫停取消]', '[結案取消]', '[孤兒停用取消]'];
+
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
     /** #6627, transient, set by LessonNotHeld::flag(): cancelled, and automatic planning must not refill it. Null = not looked up. */
@@ -76,6 +79,9 @@ class ClassSession extends Model
 
     /** Transient creation receipt for the schedule audit observer. Never a database column. */
     public ?string $manualBatchDigest = null;
+
+    /** Transient provenance for a cancellation written by a selected contract reduction. */
+    public bool $cancelledByContractLessonReduction = false;
 
     /**
      * Explicitly authorised parallel-course write (EnrollmentService force flow).
@@ -196,6 +202,30 @@ class ClassSession extends Model
         }
 
         return self::$lockedCourseIdSet = $set;
+    }
+
+    /**
+     * #6778: the pause cancelled this lesson once it had started, so nobody ever said whether it was taught. The bulk cancel stamps
+     * updated_at. A later edit of the row moves that stamp and can only make this answer "unknown", never "unused".
+     */
+    public function pausedAfterItStarted(): bool
+    {
+        if (strtolower((string) $this->Status) !== 'cancelled' || !\Illuminate\Support\Str::contains((string) $this->Note, self::PAUSE_CANCEL_TAGS)) {
+            return false;
+        }
+
+        return !$this->SessionDate || !$this->StartTime
+            || \Carbon\Carbon::parse(substr((string) $this->SessionDate, 0, 10) . ' ' . $this->StartTime)->lte(\Carbon\Carbon::parse($this->updated_at ?? now()));
+    }
+
+    /** #6779: the lesson is over — an earlier day, or today past its end time (no end time today counts as over). */
+    public function hasEnded(): bool
+    {
+        $date = substr((string) $this->SessionDate, 0, 10);
+        $today = \Carbon\Carbon::today()->toDateString();
+
+        return $date < $today || ($date === $today && (empty($this->EndTime)
+            || \App\Services\Scheduling\ContractSessionSchedule::sessionEndedByEndTime($date, (string) $this->EndTime)));
     }
 
     private function assertCourseIsMutable(): void

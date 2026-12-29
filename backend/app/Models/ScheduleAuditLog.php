@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class ScheduleAuditLog extends Model
 {
+    public const SOURCE_CONTRACT_LESSON_REDUCTION = 'contract_lesson_reduction';
+
     public $timestamps = false;
 
     protected $table = 'schedule_audit_logs';
@@ -51,6 +53,7 @@ class ScheduleAuditLog extends Model
     public function recordsRestorableCancellation(): bool
     {
         return $this->recordsNamedCancellation()
+            && data_get($this->new_data, 'source') !== self::SOURCE_CONTRACT_LESSON_REDUCTION
             && in_array(strtolower((string) data_get($this->old_data, 'Status')),
                 ['scheduled', 'attended', 'completed', 'late', 'absent'], true);
     }

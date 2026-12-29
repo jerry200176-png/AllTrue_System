@@ -229,13 +229,14 @@ class BugReportService
     private const SORT_WHITELIST = [
         'created_at_desc' => ['created_at', 'DESC'],
         'created_at_asc'  => ['created_at', 'ASC'],
-        'updated_at_desc' => ['updated_at', 'DESC'],
+        'updated_at_desc' => ['activity_at', 'DESC'],
         'severity_desc'   => null, // handled specially
     ];
 
     public static function listForUser(int $userId, array $campusIds, array $filters = [], int $perPage = 20, ?int $page = null): array
     {
-        $query = BugReport::query()->where('reporter_user_id', $userId)->withCount(['attachments', 'comments']);
+        $query = BugReport::query()->where('reporter_user_id', $userId)
+            ->withCount(['attachments', 'comments' => fn ($q) => $q->where('is_internal_note', false)])->withPublicActivity();
 
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
@@ -252,7 +253,7 @@ class BugReportService
 
     public static function listForAdmin(array $campusIds, array $filters = [], int $perPage = 20): array
     {
-        $query = BugReport::query()->withCount(['attachments', 'comments']);
+        $query = BugReport::query()->withCount(['attachments', 'comments'])->withPublicActivity();
 
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
@@ -281,6 +282,7 @@ class BugReportService
             $commentsQuery->where('is_internal_note', false);
         }
         $commentModels = $commentsQuery->get();
+        $lastPublicReply = $commentModels->where('is_internal_note', false)->max('created_at');
         $support = InappSupportCommentOrigin::ids($bug, $commentModels);
         $comments = $commentModels->map(fn ($c) => [
             'id' => $c->id,
@@ -346,7 +348,7 @@ class BugReportService
             'url' => $bug->url,
             'client_info' => $bug->client_info,
             'created_at' => $bug->created_at?->toIso8601String(),
-            'updated_at' => $bug->updated_at?->toIso8601String(),
+            'updated_at' => max($bug->updated_at, $lastPublicReply)?->toIso8601String(),
             'comments' => $comments,
             'status_logs' => $statusLogs,
             'attachments' => $attachments,
@@ -998,6 +1000,7 @@ class BugReportService
             } else {
                 [$col, $dir] = self::SORT_WHITELIST[$sort];
                 $query->orderBy($col, $dir);
+                if ($sort === 'updated_at_desc') $query->orderByDesc('latest_public_comment_id');
             }
             return;
         }
@@ -1074,7 +1077,8 @@ class BugReportService
             'attachments_count' => (int) ($r['attachments_count'] ?? 0),
             'comments_count' => (int) ($r['comments_count'] ?? 0),
             'created_at' => $r['created_at'],
-            'updated_at' => $r['updated_at'],
+            'updated_at' => $r['activity_at'],
+            'latest_public_comment_id' => $r['latest_public_comment_id'],
         ])->all();
 
         return $payload;
@@ -1217,14 +1221,25 @@ class BugReportService
         ];
     }
 
+    private static function addReporterReply(BugReport $bug, int $actorId, string $body): BugReportComment
+    {
+        $comment = self::addComment($bug->id, $actorId, $body);
+        // legacyResolvedRow uses updated_at as the resolution clock when the status log is missing.
+        if ($bug->status !== 'resolved' || $bug->statusLogs()->where('to_status', 'resolved')->exists()) {
+            $bug->touch();
+        }
+
+        return $comment;
+    }
+
     /**
      * Reporter public comment + timeout reopen in one locked transaction; a failed reopen rolls the comment back.
      */
     public static function addReporterCommentAndReopen(int $bugId, int $reporterId, string $body): BugReportComment
     {
         return DB::transaction(function () use ($bugId, $reporterId, $body) {
-            BugReport::query()->where('id', $bugId)->lockForUpdate()->first();
-            $comment = self::addComment($bugId, $reporterId, $body);
+            $bug = BugReport::query()->whereKey($bugId)->lockForUpdate()->firstOrFail();
+            $comment = self::addReporterReply($bug, $reporterId, $body);
             $res = self::reopenIfClosedByTimeout($bugId, $reporterId);
             if ($res !== null && !$res['ok']) {
                 throw new \RuntimeException($res['message'] ?? 'reopen failed');
@@ -1249,7 +1264,7 @@ class BugReportService
                 }
             }
 
-            return self::addComment($bugId, $actorId, $body, false);
+            return self::addReporterReply($bug, $actorId, $body);
         });
     }
 
@@ -1695,8 +1710,8 @@ class BugReportService
             return [
                 'ok' => false,
                 'action' => 'failed',
-                'code' => isset($result['code']) ? $result['code'] : 'close_failed',
-                'message' => isset($result['message']) ? $result['message'] : 'close failed',
+                'code' => $result['code'],
+                'message' => $result['message'],
             ];
         }
 

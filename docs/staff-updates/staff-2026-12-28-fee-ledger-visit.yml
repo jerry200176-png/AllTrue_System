@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-28-fee-ledger-visit
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 換校會關閉原校的代收代付表單
+    summary: 在代收代付換分校時，上一校的表單和勾選會一併清除。切回原校時請重新選取。
+    items:
+      - category: fixed
+        text: 前一校較晚回來的收款結果，不會再關掉新分校正在填的表單。
+      - category: improved
+        text: 已按送出後若換校，請先回原校查明細，確認結果再決定是否需要操作。
+    source_refs:
+      - "changelog:2026-12-28:fee-ledger-visit"

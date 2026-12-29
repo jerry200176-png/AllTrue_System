@@ -1,4 +1,5 @@
 import { ref, computed, watch, onScopeDispose } from 'vue';
+import { captureRequestScope } from '../../lib/requestScope';
 import { getPerSessionFee, getRateUnit } from '../../lib/coursePricing';
 import { trackAdoptionEvent } from '../../lib/adoptionTelemetry';
 import { sessionViewModelFromEnsureProjected, sessionViewModelPatchFromApi } from '../../lib/classSessionsApi';
@@ -20,6 +21,8 @@ import { durationHoursBetween, lessonRescheduleSlot } from '../../lib/calendarFo
 
 
 export function useSessionEditFlow({
+  unifiedLessonChange = false,
+  reviewExisting,
   supabase,
   branchId,
   dayOfWeekFromDate,
@@ -78,7 +81,7 @@ export function useSessionEditFlow({
       title: paused ? '課程暫停中' : `這是${projectedSessionLabel(dateYmdNorm)}日期，尚未建立正式堂次`,
       message: paused
         ? '課程暫停中，恢復後才會排課；這個日期不會上課。'
-        : '堂數制不會自動產生可編輯堂次。請確認後手動補排；直接推算建立僅適用月結固定時段。',
+        : '這個日期由固定時段推算，還沒有排入課表。若已改期，請先核對新日期。確定還要上這堂課，再補排。',
       meta: [dateYmdNorm, startTime && (endTime ? `${startTime}–${endTime}` : startTime)].filter(Boolean).join(' '),
       // Paused: informational only (no 補排 action; quick add is gated on canQuickAddSession).
       primaryLabel: paused ? '知道了' : '補排此堂',
@@ -363,20 +366,20 @@ export function useSessionEditFlow({
   }
 
 
-  let undoOwner = 0;
+  let editVisit = 0;
   let disposed = false;
-  onScopeDispose(() => { disposed = true; undoOwner++; }, true);
+  onScopeDispose(() => { disposed = true; editVisit++; }, true);
   const currentBranch = () => Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
   watch([currentBranch, showSessionEditModal, sessionEditForm, sessionEditMode], () => {
-    undoOwner++;
+    editVisit++;
     sessionEditForm.value.leaveUndoIssue = null;
   }, { flush: 'sync' });
 
   async function undoSessionLeave(form) {
-    const owner = undoOwner;
+    const owner = editVisit;
     const branch = currentBranch();
     const id = form.session_id;
-    const owns = () => owner === undoOwner && branch === currentBranch() && showSessionEditModal.value
+    const owns = () => owner === editVisit && branch === currentBranch() && showSessionEditModal.value
       && form === sessionEditForm.value && form.session_id === id && form.current_status === 'leave';
     form.leaveUndoIssue = null;
     sessionEditSubmitting.value = true;
@@ -497,7 +500,7 @@ export function useSessionEditFlow({
   function startSessionReschedule() {
     sessionEditMode.value = 'reschedule';
     sessionEditForm.value.blocked = null;
-    sessionEditForm.value.new_date = '';
+    sessionEditForm.value.new_date = unifiedLessonChange ? sessionEditForm.value.session_date : '';
     sessionEditForm.value.new_start = sessionEditForm.value.start_time || '16:00';
   }
 
@@ -521,11 +524,21 @@ export function useSessionEditFlow({
     await fetchMakeupSlots();
   }
 
-  async function doSessionReschedule() {
+  async function doSessionReschedule(onUnknown) {
     const form = sessionEditForm.value;
     const newDate = form.new_date;
     const slot = lessonRescheduleSlot(form.new_start, form.duration_hours);
-    if (!newDate || !form.session_id || !slot) return;
+    if (!newDate || !form.session_id || !slot || sessionEditSubmitting.value) return;
+    const current = captureRequestScope();
+    const owner = editVisit;
+    const bid = currentBranch();
+    const slotKey = () => JSON.stringify([form.session_id, form.student_class_id, form.session_date, form.start_time,
+      form.end_time, form.new_date, form.new_start, form.duration_hours]);
+    const confirmed = slotKey();
+    const active = () => current() && !disposed && owner === editVisit && bid && bid === currentBranch()
+      && showSessionEditModal.value && sessionEditMode.value === 'reschedule' && form === sessionEditForm.value
+      && confirmed === slotKey();
+    if (!active()) return;
     form.blocked = null;
     const reschedulePreview = [
       `原堂次：${form.session_date} ${form.start_time}~${form.end_time}`,
@@ -534,13 +547,14 @@ export function useSessionEditFlow({
     ].join('\n');
     if (!await askConfirm({ title: '確認調課', message: reschedulePreview, confirmLabel: '確認調課' })) return;
 
+    if (!active() || sessionEditSubmitting.value) return;
     sessionEditSubmitting.value = true;
     try {
       const { data: { session: sess } } = await supabase.auth.getSession();
+      if (!active()) return;
       const token = sess?.access_token;
       if (!token) { alert('請重新登入'); return; }
 
-      const bid = Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
       const course = form.course;
       const result = await commitReschedule({
         token,
@@ -555,6 +569,7 @@ export function useSessionEditFlow({
         },
       });
 
+      if (!active()) return;
       closeSessionEdit();
       alert(rescheduleReceipt(formatRescheduleSuccessMessage({
         studentName: course.student_name || form.student_name,
@@ -569,6 +584,8 @@ export function useSessionEditFlow({
       trackAdoptionEvent('flow_submitted', bid, { flow: 'reschedule', source: 'session-edit-atomic' });
       await loadCourses();
     } catch (error) {
+      if (!active()) return;
+      if (error?.uncertain && typeof onUnknown === 'function') return onUnknown();
       let message = humanizeRescheduleFailure(error?.message || '調課未完成，資料沒有變更');
       // #4991 line 3: name the lessons in the way inside the modal, each with a way to open it.
       const blockers = uniqueScheduleBlockers(error?.conflicts);
@@ -580,7 +597,7 @@ export function useSessionEditFlow({
       if (conflictLine) message = `${message}\n${conflictLine}`;
       alert('調課失敗：' + message);
     } finally {
-      sessionEditSubmitting.value = false;
+      if (form === sessionEditForm.value) sessionEditSubmitting.value = false;
     }
   }
 
@@ -637,6 +654,7 @@ export function useSessionEditFlow({
     const form = sessionEditForm.value;
     if (!form.session_id || !form.substitute_teacher_id) return;
     form.blocked = null;
+    const review = reviewExisting?.(form.student_id, form.session_id);
     if (!await askConfirm({ title: '換為代課老師？', message: '只影響這一堂，不影響後續排課。', confirmLabel: '確認代課' })) return;
 
     sessionEditSubmitting.value = true;
@@ -655,6 +673,7 @@ export function useSessionEditFlow({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (await review?.(res.status, json, closeSessionEdit)) return;
         let errMsg = json.message || res.statusText;
         const blockers = res.status === 409 ? uniqueScheduleBlockers(json.conflicts) : [];
         if (blockers.length) {

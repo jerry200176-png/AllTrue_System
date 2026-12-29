@@ -5,6 +5,12 @@ asks:
   - "標已收但查無收款怎麼辦"
   - "補登收款在哪裡"
   - "需核對要怎麼變成已收"
+  - "已收（舊資料）"
+  - "已收(舊資料)"
+  - "舊資料已收不再待確認"
+  - "勾了已繳為什麼還要核對"
+  - "月對帳表怎麼還有需核對"
+supersedes_update: "staff-2026-11-17-legacy-paid-label"
 audiences: [director]
 screen: tuition-collect
 evidence:
@@ -13,10 +19,12 @@ evidence:
   - "frontend/src/components/tuition/LegacyPaidFlagActions.vue:1-34"
   - "frontend/src/components/PaymentEntryModal.vue:76-97"
   - "backend/app/Http/Controllers/PaymentReportController.php:882-1062"
-verified_at: "2026-12-27"
+  - "frontend/src/components/tuition/MonthlyRosterPanel.vue:149-165"
+  - "backend/app/Http/Controllers/MonthlyRosterController.php:164-175"
+verified_at: "2026-12-28"
 status: ready
 ---
-補登收款後才算入帳。先查收據或匯款紀錄，確認真的收過。
+一般課程只有舊「已繳」勾選，查無帳單和收款紀錄時，月對帳表會顯示「需核對」。先查收據或匯款紀錄。這個標記不代表欠款，請勿重複收錢。確認收過再補登，補登後才算入帳。
 
 到「帳務中心」→「帳單與收款」，選「需核對」，按那列的「核對」打開學生帳務，在課程卡按「⋯」：
 ・收過：選「已收過，補登收款」，填當時的繳費日期、方式和實際金額，按「登記收款」。送出就入帳，沒有帳單會一起開；少於應收，剩下的會列未繳。

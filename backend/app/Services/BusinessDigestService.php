@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CoursePackage;
 use App\Services\Billing\TuitionListCounts;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
@@ -32,7 +33,7 @@ class BusinessDigestService
         $this->duplicateGroupsByCampus = []; // fresh per call; reused by count + chips below
         $remainingDivergence = $this->remainingDivergence($campusId);
         $stranded = $this->strandedSummary($campusId);
-        $retention = $this->retentionDecomposition($campusId);
+        [$retention, $dormantPeople] = $this->retentionSnapshot($campusId, 20);
 
         $m = [
             'generated_at' => now()->toIso8601String(),
@@ -62,7 +63,7 @@ class BusinessDigestService
             ],
             'coverage' => ['sessions_next_7d' => $this->sessionsNext7d($campusId)],
         ];
-        $m['decision_center'] = $this->decisionCenter($m);
+        $m['decision_center'] = $this->buildDecisionCenter($m, $dormantPeople);
 
         return $m;
     }
@@ -79,6 +80,16 @@ class BusinessDigestService
      * @return array<string,mixed>
      */
     public function decisionCenter(array $m): array
+    {
+        return $this->buildDecisionCenter($m, null);
+    }
+
+    /**
+     * @param array<string,mixed> $m
+     * @param list<array<string,mixed>>|null $dormantPeople
+     * @return array<string,mixed>
+     */
+    private function buildDecisionCenter(array $m, ?array $dormantPeople): array
     {
         $campusId = isset($m['campus_id']) ? (int) $m['campus_id'] : null;
         $decisions = [];
@@ -179,7 +190,7 @@ class BusinessDigestService
         if ($dormant > 0) {
             // Soft informational card only — legitimate retention_hold must NOT permanently block green.
             // Overdue-untreated dormant penalty is deferred until disposition tracking exists (Hypothesis).
-            $people = $this->dormantPeople($campusId, 20);
+            $people = $dormantPeople ?? $this->dormantPeople($campusId, 20);
             $decisions[] = [
                 'key' => 'dormant_hold',
                 'severity' => 'warning',
@@ -287,48 +298,7 @@ class BusinessDigestService
      */
     public function dormantPeople(?int $campusId, int $limit = 20): array
     {
-        $q = DB::table('StudentClass as sc')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')
-            ->where('s.enable', 1)
-            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('sc.ScheduleMode', 'count')
-            ->where('sc.RemainingSessions', '>', 0)
-            ->whereNotExists(function ($e) {
-                $e->select(DB::raw(1))->from('StudentClass as sc2')
-                    ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc2.ID')
-                    ->whereColumn('sc2.StudentID', 's.id')
-                    ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 14 DAY)'))
-                    ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
-            })
-            ->orderByDesc('sc.RemainingSessions')
-            ->limit(max(1, min(50, $limit)))
-            ->select([
-                'sc.ID as student_class_id',
-                's.id as student_id',
-                's.name as student_name',
-                'sc.SubjectID as subject_id',
-                'sc.RemainingSessions as remaining_sessions',
-                'sc.Rate as rate',
-            ]);
-        if ($campusId !== null && $campusId > 0) {
-            $q->where('s.CampusID', $campusId);
-        }
-
-        return $q->get()->map(function ($r) {
-            $remaining = (int) $r->remaining_sessions;
-            $rate = (float) ($r->rate ?? 0);
-
-            return [
-                'student_class_id' => (int) $r->student_class_id,
-                'student_id' => (int) $r->student_id,
-                'student_name' => (string) $r->student_name,
-                'subject_id' => (int) $r->subject_id,
-                'remaining_sessions' => $remaining,
-                'approx_amount' => (int) round($remaining * $rate),
-                'why' => '已付但近 14 天沒排課（休眠保留，非系統故障）',
-                'next_step' => '連絡家長：恢復／續暫停／結案方向',
-            ];
-        })->all();
+        return $this->retentionSnapshot($campusId, $limit)[1];
     }
 
     /**
@@ -348,7 +318,9 @@ class BusinessDigestService
             $out[] = 'ZERO sessions materialized in the next 7 days — forward generation may be stalled.';
         }
         if (($m['retention']['dormant_prepaid_students'] ?? 0) > 0) {
-            $out[] = "dormant prepaid: {$m['retention']['dormant_prepaid_students']} students hold ~NT\${$m['retention']['dormant_prepaid_recoverable_ntd']} of paid-but-unscheduled balance — retain/refund/write-off decision (#1152).";
+            $amount = $m['retention']['dormant_prepaid_recoverable_ntd'] ?? null;
+            $balance = $amount === null ? 'paid-but-unscheduled balance (amount unknown)' : '~NT$' . $amount . ' of paid-but-unscheduled balance';
+            $out[] = "dormant prepaid: {$m['retention']['dormant_prepaid_students']} students hold {$balance} — retain/refund/write-off decision (#1152).";
         }
         if (($m['retention']['reenroll_candidates'] ?? 0) > 0) {
             $out[] = "re-enrollment: {$m['retention']['reenroll_candidates']} active students have exhausted balance and no upcoming class — outreach opportunity (#1149).";
@@ -382,14 +354,16 @@ class BusinessDigestService
     }
 
     /**
-     * @return array{no_upcoming_students:int,dormant_prepaid_students:int,dormant_prepaid_recoverable_ntd:int,reenroll_candidates:int}
+     * #6612 One 14-day cohort for the counts and the drill-down. The ranking and limit apply
+     * after grouping entitlements. Only the count of students is distinct across different plans.
+     *
+     * @return array{0: array{no_upcoming_students:int,dormant_prepaid_students:int,dormant_prepaid_recoverable_ntd:?int,reenroll_candidates:int}, 1: list<array<string,mixed>>}
      */
-    private function retentionDecomposition(?int $campusId): array
+    private function retentionSnapshot(?int $campusId, int $limit): array
     {
         $q = DB::table('Student as s')
-            ->join('StudentClass as sc', function ($j) {
-                $j->on('sc.StudentID', '=', 's.id')->where('sc.Stop', 0);
-            })
+            ->join('StudentClass as sc', 'sc.StudentID', '=', 's.id')
+            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->where('s.enable', 1)
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('StudentClass as sc2')
@@ -402,24 +376,67 @@ class BusinessDigestService
             $q->where('s.CampusID', $campusId);
         }
 
-        $rows = $q->groupBy('s.id')
-            ->select([
-                's.id',
-                DB::raw("MAX(CASE WHEN sc.ScheduleMode='count' AND sc.RemainingSessions>0 THEN 1 ELSE 0 END) AS has_prepaid"),
-                DB::raw("MAX(CASE WHEN sc.ScheduleMode='date' THEN 1 ELSE 0 END) AS has_month"),
-                DB::raw("SUM(CASE WHEN sc.ScheduleMode='count' AND sc.RemainingSessions>0 THEN sc.RemainingSessions * COALESCE(sc.Rate,0) ELSE 0 END) AS recoverable"),
-            ])
-            ->get();
+        $owners = (clone $q)->where('sc.ScheduleMode', 'count')->pluck('sc.StudentID', 'sc.ID')->all();
+        $balances = app(LessonBalance::class)->forCourses(array_keys($owners));
 
-        $dormant = $rows->where('has_prepaid', 1);
-        $reenroll = $rows->filter(fn ($r) => (int) $r->has_prepaid === 0 && (int) $r->has_month === 0);
+        // Reapply student, campus and upcoming-lesson scope after the batch read, before returning any names.
+        $courses = $q->leftJoin('course_packages as cp', function ($join) {
+            $join->on('cp.id', '=', 'sc.PackageID')->on('cp.student_id', '=', 's.id')
+                ->on('cp.campus_id', '=', 's.CampusID')->where('cp.billing_mode', CoursePackage::BILLING_MODE_SESSION);
+        })->orderBy('sc.ID')->get([
+            's.id as student_id', 's.name as student_name', 'sc.ID as id', 'sc.SubjectID as subject_id',
+            'sc.ScheduleMode as mode', 'sc.Rate as rate', 'cp.id as plan_id', 'cp.enabled', 'cp.stop',
+            'cp.rate as plan_rate', 'cp.rate_unit as plan_unit',
+        ]);
 
-        return [
-            'no_upcoming_students' => $rows->count(),
-            'dormant_prepaid_students' => $dormant->count(),
-            'dormant_prepaid_recoverable_ntd' => (int) round($dormant->sum(fn ($r) => (float) $r->recoverable)),
-            'reenroll_candidates' => $reenroll->count(),
-        ];
+        $students = $dormant = $excludeRenewal = $rows = [];
+        $amount = 0.0;
+        foreach ($courses as $course) {
+            $id = (int) $course->id;
+            $student = (int) $course->student_id;
+            $students[$student] = true;
+            $balance = $balances[$id] ?? null;
+            $plan = $course->plan_id === null ? null : (int) $course->plan_id;
+            // Missing is not zero. A closed plan, changed link or monthly contract cannot establish exhaustion.
+            if ($course->mode !== 'count' || (int) ($owners[$id] ?? 0) !== $student
+                || !isset($balance['remaining']) || $balance['package_id'] !== $plan
+                || ($plan !== null && (!$course->enabled || $course->stop))) {
+                $excludeRenewal[$student] = true;
+                continue;
+            }
+            $remaining = $balance['remaining'];
+            $key = $plan === null ? "course:$id" : "plan:$plan";
+            if ($remaining <= 0 || isset($rows[$key])) {
+                continue;
+            }
+
+            $dormant[$student] = true;
+            // The plan owns the price. An hourly or missing price cannot value a lesson count.
+            $rate = $plan === null ? (float) ($course->rate ?? 0)
+                : ($course->plan_unit === 'session' && $course->plan_rate > 0 ? (float) $course->plan_rate : null);
+            $value = $rate === null ? null : $remaining * $rate;
+            $amount = $amount === null || $value === null ? null : $amount + $value;
+            $rows[$key] = [
+                'student_class_id' => $id,
+                'student_id' => $student,
+                'student_name' => (string) $course->student_name,
+                'subject_id' => (int) $course->subject_id,
+                'remaining_sessions' => $remaining,
+                'approx_amount' => $value === null ? null : (int) round($value),
+                'why' => '已付但近 14 天沒排課（休眠保留，非系統故障）',
+                'next_step' => '連絡家長：恢復／續暫停／結案方向',
+            ];
+        }
+
+        usort($rows, static fn (array $a, array $b): int => $b['remaining_sessions'] <=> $a['remaining_sessions']
+            ?: $a['student_class_id'] <=> $b['student_class_id']);
+
+        return [[
+            'no_upcoming_students' => count($students),
+            'dormant_prepaid_students' => count($dormant),
+            'dormant_prepaid_recoverable_ntd' => $amount === null ? null : (int) round($amount),
+            'reenroll_candidates' => count(array_diff_key($students, $dormant, $excludeRenewal)),
+        ], array_slice($rows, 0, max(1, min(50, $limit)))];
     }
 
     private function attendedWithoutLr(?int $campusId): int

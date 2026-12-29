@@ -386,7 +386,8 @@ test.describe('student lesson actions on iPhone', () => {
       } else {
         await expect(list.getByTestId('lesson-reschedule')).toHaveCount(1);
         await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/18:00/);
-        await expect(list.getByTestId('lesson-substitute')).toHaveAccessibleName(/18:00/);
+        await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/調課或換老師/);
+        await expect(list.getByTestId('lesson-substitute')).toHaveCount(0);
         await expect(list).not.toContainText('15:00');
       }
       await showAll.tap();
@@ -1730,7 +1731,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       for (const name of ['調課', '請假']) {
         const action = sheet.getByRole('button', { name: new RegExp(name) });
         await action.press('Enter');
-        const followup = page.getByRole('dialog', { name: new RegExp(name) });
+        const followup = page.getByRole('dialog', { name: name === '調課' ? /^改這堂課$/ : new RegExp(name) });
         await expect(sheet).toHaveCount(0);
         await expect(followup.getByRole('heading')).toBeFocused();
         await page.keyboard.press('Enter');

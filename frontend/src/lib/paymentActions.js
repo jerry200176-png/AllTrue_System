@@ -4,13 +4,13 @@
 import { authedFetch } from './authedFetch.js';
 import { humanizeApiErrorMessage } from './humanizeApiErrorMessage.js';
 
-async function send(path, method, body, fallback) {
+async function send(path, method, body, fallback, current) {
   try {
     const resp = await authedFetch(`/api/v1/${path}`, {
       method,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
-    });
+    }, undefined, current);
     const data = await resp.json().catch(() => ({}));
     if (resp.ok) return { ok: true, status: resp.status, data, code: null, message: '' };
     return { ok: false, status: resp.status, data, code: data.code ?? null, message: humanizeApiErrorMessage(data.message || `${fallback}（${resp.status}）`) };
@@ -26,7 +26,7 @@ export const recordPaymentBatch = (body) => send('payment-reports/director-recor
 export const confirmReport = (reportId) => send(`payment-reports/${id(reportId)}/confirm`, 'PUT', {}, '確認入帳失敗');
 export const confirmReportBatch = (body) => send('payment-reports/confirm-batch', 'POST', body, '批次確認失敗');
 export const rejectReport = (reportId, note) => send(`payment-reports/${id(reportId)}/reject`, 'PUT', { rejection_note: note }, '退回失敗');
-export const voidReport = (reportId, reason) => send(`payment-reports/${id(reportId)}/void`, 'PUT', { void_reason: reason }, '撤銷失敗');
+export const voidReport = (reportId, reason, current) => send(`payment-reports/${id(reportId)}/void`, 'PUT', { void_reason: reason }, '撤銷失敗', current);
 export const voidInvoice = (invoiceId, reason, { exception = false } = {}) =>
   send(`invoices/${id(invoiceId)}/${exception ? 'exception-void' : 'void'}`, 'POST', { reason }, exception ? '更正並作廢失敗' : '作廢失敗');
 // Step 2 更正帳單 (backend #5483): preview shows the plan and its state_hash; apply must send that hash back.

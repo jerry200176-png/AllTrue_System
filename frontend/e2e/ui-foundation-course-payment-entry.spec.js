@@ -123,7 +123,7 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   const revertPreviews = [];
   await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
     revertPreviews.push(route.request().method());
-    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+    return route.fulfill({ json: { student_class_id: 7001, current_session_count: 8, restored_session_count: 10,
       current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
       restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
   });
@@ -662,7 +662,7 @@ for (const { paymentStatus, legacyFlagOnly = false, actionLabel, badge } of STAT
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
     await dismissOverlays(page);
     await page.locator('nav.sidebar-nav').getByRole('button', { name: '課程查找' }).click();
-    const heading = page.getByRole('heading', { name: '課程查找', exact: true }).first();
+    const heading = page.getByRole('heading', { name: '課程查找', exact: true, includeHidden: true }).first();
     await expect(heading).toBeVisible({ timeout: 15_000 });
 
     // In-app #532: the payment badge stays inside its own column, so the row's buttons never cover its text.
