@@ -5,11 +5,11 @@
     :description="`${course?.student_name || '此學生'}／${subjectLabel}／來源課程`"
     submit-label="確認提前結束"
     submit-testid="amendment-submit"
-    :loading="submitting"
-    :dirty="!!reason"
-    :submit-disabled="loadingPreview || !preview || !reason || preview.new_session_count !== newSessionCount"
+    :loading="submitting || loadingPreview"
+    :dirty="!!reason.trim()"
+    :submit-disabled="loadingPreview || !preview || !cleanReason || preview.new_session_count !== newSessionCount"
     data-testid="contract-amendment-dialog"
-    @update:open="(isOpen) => { if (!isOpen && !loadingPreview) $emit('close'); }"
+    @update:open="(isOpen) => { if (!isOpen) $emit('close'); }"
     @submit="onSubmit"
   >
     <div class="tw:flex tw:flex-col tw:gap-4">
@@ -24,7 +24,7 @@
       <div class="tw:flex tw:flex-col tw:gap-2">
         <Label for="amendment-new-count">調整後總堂數</Label>
         <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <Input id="amendment-new-count" v-model.number="newSessionCount" type="number" inputmode="numeric" min="1" :max="Math.max(1, currentCount - 1)" step="1" :disabled="submitting || loadingPreview" class="tw:h-11 tw:w-32 tw:text-tpl-body tw:tabular-nums" />
+          <Input id="amendment-new-count" v-model.number="newSessionCount" type="number" @keydown.enter.prevent inputmode="numeric" min="1" :max="Math.max(1, currentCount - 1)" step="1" :disabled="submitting || loadingPreview" class="tw:h-11 tw:w-32 tw:text-tpl-body tw:tabular-nums" />
           <Button type="button" variant="outline" :class="control.row" data-testid="amendment-preview" :disabled="loadingPreview || submitting || !validCount" @click="$emit('preview', newSessionCount)">
             {{ loadingPreview ? '檢查中…' : '預覽影響' }}
           </Button>
@@ -57,7 +57,7 @@
 
       <div class="tw:flex tw:flex-col tw:gap-2">
         <Label for="amendment-reason">調整原因（必填）</Label>
-        <Textarea id="amendment-reason" v-model.trim="reason" :rows="3" maxlength="255" :disabled="submitting" placeholder="例如：學生不再繼續上課，主任確認提前結束本期合約" />
+        <Textarea id="amendment-reason" v-model="reason" :rows="3" maxlength="255" :disabled="submitting" placeholder="例如：學生不再繼續上課，主任確認提前結束本期合約" />
       </div>
     </div>
   </FormDialog>
@@ -85,6 +85,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'preview', 'submit']);
 const newSessionCount = ref(1);
 const reason = ref('');
+const cleanReason = computed(() => reason.value.trim());
 const subjectLabel = computed(() => getSubjectLabel(props.course?.subject_name || props.course?.subject || ''));
 const currentCount = computed(() => Number(props.course?.sessions_purchased ?? props.course?.SessionCount ?? 0));
 const currentRemaining = computed(() => Number(props.course?.remaining_sessions ?? props.course?.RemainingSessions ?? 0));
@@ -104,7 +105,7 @@ watch(
 );
 
 function onSubmit() {
-  if (!props.preview || !validCount.value || !reason.value) return;
-  emit('submit', { newSessionCount: newSessionCount.value, reason: reason.value });
+  if (!props.preview || !validCount.value || !cleanReason.value) return;
+  emit('submit', { newSessionCount: newSessionCount.value, reason: cleanReason.value });
 }
 </script>

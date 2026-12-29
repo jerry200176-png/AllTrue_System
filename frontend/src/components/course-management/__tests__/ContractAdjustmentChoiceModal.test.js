@@ -116,13 +116,15 @@ describe('ContractAmendmentModal', () => {
     expect(wrapper.find('[data-testid="amendment-new-charge"]').exists()).toBe(false);
   });
 
-  it('submits the new count and reason once a matching preview exists, and closes from 取消', async () => {
+  it('submits the new count and reason once a matching preview exists, and trims the reason', async () => {
     const preview = { original_session_count: 8, new_session_count: 3, original_remaining_sessions: 5, new_remaining_sessions: 0,
       forfeited_sessions: 0, affected_future_scheduled: [], financial: {}, financial_mutation: 'none' };
     const wrapper = mount(ContractAmendmentModal, { props: { show: true, course, preview }, ...stubs });
     await wrapper.find('#amendment-new-count').setValue(3);
     expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeDefined();
-    await wrapper.find('#amendment-reason').setValue('學生不再繼續上課');
+    await wrapper.find('#amendment-reason').setValue('   ');
+    expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeDefined();
+    await wrapper.find('#amendment-reason').setValue(' 學生不再繼續上課 ');
     expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeUndefined();
     await wrapper.find('form').trigger('submit');
     expect(wrapper.emitted('submit')).toEqual([[{ newSessionCount: 3, reason: '學生不再繼續上課' }]]);

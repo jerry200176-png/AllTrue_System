@@ -6,11 +6,11 @@
     submit-label="確認撤銷調整"
     submit-testid="revert-submit"
     :loading="submitting"
-    :dirty="!!reason"
-    :submit-disabled="loadingPreview || !preview || !reason"
+    :dirty="!!reason.trim()"
+    :submit-disabled="loadingPreview || !preview || !reason.trim()"
     data-testid="contract-revert-dialog"
     @update:open="(isOpen) => { if (!isOpen) $emit('close'); }"
-    @submit="$emit('submit', reason)"
+    @submit="$emit('submit', reason.trim())"
   >
     <div class="tw:flex tw:flex-col tw:gap-4">
       <div v-if="loadingPreview" class="tw:flex tw:flex-col tw:gap-2" role="status" aria-label="檢查中…" data-testid="revert-loading">
@@ -28,7 +28,7 @@
 
       <div class="tw:flex tw:flex-col tw:gap-2">
         <Label for="revert-reason">撤銷原因（必填）</Label>
-        <Textarea id="revert-reason" v-model.trim="reason" :rows="3" maxlength="255" :disabled="submitting" />
+        <Textarea id="revert-reason" v-model="reason" :rows="3" maxlength="255" :disabled="submitting" />
       </div>
     </div>
   </FormDialog>
