@@ -221,17 +221,31 @@ final class SubjectCreditFunding
             if ((int) $v->Amount >= 0) {
                 return null;
             }
-            $abs = abs((int) $v->Amount);
+        }
+        // Pass 1: report-bound voids MUST match an unused positive receipt of the exact same payment_report_id
+        // and amount; never fall back to another report's same-amount receipt.
+        foreach ($voids as $v) {
             $reportId = (int) ($v->payment_report_id ?? 0);
-            $match = null;
-            if ($reportId > 0) {
-                $match = $receipts->first(fn (Payment $r) => !isset($usedReceiptIds[(int) $r->id])
-                    && (int) ($r->payment_report_id ?? 0) === $reportId && (int) $r->Amount === $abs);
+            if ($reportId <= 0) {
+                continue;
             }
+            $abs = abs((int) $v->Amount);
+            $match = $receipts->first(fn (Payment $r) => !isset($usedReceiptIds[(int) $r->id])
+                && (int) ($r->payment_report_id ?? 0) === $reportId && (int) $r->Amount === $abs);
             if (!$match) {
-                $match = $receipts->first(fn (Payment $r) => !isset($usedReceiptIds[(int) $r->id])
-                    && (int) $r->Amount === $abs);
+                return null;
             }
+            $usedReceiptIds[(int) $match->id] = true;
+            $verifiedVoidIds[(int) $v->id] = true;
+        }
+        // Pass 2: legacy voids without payment_report_id may pair only with remaining unused same-amount receipts.
+        foreach ($voids as $v) {
+            if ((int) ($v->payment_report_id ?? 0) > 0) {
+                continue;
+            }
+            $abs = abs((int) $v->Amount);
+            $match = $receipts->first(fn (Payment $r) => !isset($usedReceiptIds[(int) $r->id])
+                && (int) $r->Amount === $abs);
             if (!$match) {
                 return null;
             }

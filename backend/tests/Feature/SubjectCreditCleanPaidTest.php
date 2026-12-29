@@ -269,6 +269,65 @@ final class SubjectCreditCleanPaidTest extends TestCase
         }
     }
 
+
+    public function test_report_bound_void_never_cross_offsets_another_report_or_double_voids_same_report(): void
+    {
+        // Case 1: receipt +10,000 belongs to report B, void -10,000 points to report A (which has no receipt).
+        [$token, $source, $target, $invoice] = $this->fixture();
+        $reportA = PaymentReport::create([
+            'StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'InvoiceID' => $invoice->id,
+            'reported_by_name' => 'report A', 'payment_date' => '2026-08-29', 'payment_method' => 'cash',
+            'reported_amount' => 10000, 'status' => 'voided',
+            'report_token_hash' => hash('sha256', 'cross-report-a'), 'token_expires_at' => now()->addDay(),
+        ]);
+        $reportB = PaymentReport::create([
+            'StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'InvoiceID' => $invoice->id,
+            'reported_by_name' => 'report B', 'payment_date' => '2026-08-30', 'payment_method' => 'cash',
+            'reported_amount' => 10000, 'status' => 'confirmed',
+            'report_token_hash' => hash('sha256', 'cross-report-b'), 'token_expires_at' => now()->addDay(),
+        ]);
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 10000, 'PaidAt' => '2026-08-30', 'Method' => 'cash', 'payment_report_id' => $reportB->id]);
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -10000, 'PaidAt' => '2026-08-30', 'Method' => 'void', 'payment_report_id' => $reportA->id]);
+
+        $before1 = $this->businessSnapshot();
+        $this->postPreview($token, $source, $target, 2)->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", [
+            'target_course_id' => $target->ID, 'sessions' => 2,
+            'state_hash' => str_repeat('a', 64), 'reason' => 'must refuse cross-report void',
+            'idempotency_key' => 'cross-report-void-1',
+        ])->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        $this->assertSame($before1, $this->businessSnapshot());
+
+        // Case 2: report A (+10,000) is voided TWICE (-10,000 x 2) while unrelated report B (+10,000) exists;
+        // net cash equals 12,000 (12,000 + 10,000 - 10,000 - 10,000 + 10,000) but second void on A must NOT consume B.
+        [$token2, $source2, $target2, $invoice2] = $this->fixture();
+        $repA = PaymentReport::create([
+            'StudentID' => $source2->StudentID, 'StudentClassID' => $source2->ID, 'InvoiceID' => $invoice2->id,
+            'reported_by_name' => 'double void A', 'payment_date' => '2026-08-29', 'payment_method' => 'cash',
+            'reported_amount' => 10000, 'status' => 'voided',
+            'report_token_hash' => hash('sha256', 'double-void-a'), 'token_expires_at' => now()->addDay(),
+        ]);
+        $repB = PaymentReport::create([
+            'StudentID' => $source2->StudentID, 'StudentClassID' => $source2->ID, 'InvoiceID' => $invoice2->id,
+            'reported_by_name' => 'unrelated B', 'payment_date' => '2026-08-30', 'payment_method' => 'cash',
+            'reported_amount' => 10000, 'status' => 'confirmed',
+            'report_token_hash' => hash('sha256', 'double-void-b'), 'token_expires_at' => now()->addDay(),
+        ]);
+        Payment::create(['InvoiceID' => $invoice2->id, 'Amount' => 10000, 'PaidAt' => '2026-08-29', 'Method' => 'cash', 'payment_report_id' => $repA->id]);
+        Payment::create(['InvoiceID' => $invoice2->id, 'Amount' => -10000, 'PaidAt' => '2026-08-29', 'Method' => 'void', 'payment_report_id' => $repA->id]);
+        Payment::create(['InvoiceID' => $invoice2->id, 'Amount' => -10000, 'PaidAt' => '2026-08-30', 'Method' => 'void', 'payment_report_id' => $repA->id]);
+        Payment::create(['InvoiceID' => $invoice2->id, 'Amount' => 10000, 'PaidAt' => '2026-08-30', 'Method' => 'cash', 'payment_report_id' => $repB->id]);
+
+        $before2 = $this->businessSnapshot();
+        $this->postPreview($token2, $source2, $target2, 2)->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        $this->withToken($token2)->postJson("/api/v1/student-classes/{$source2->ID}/subject-credit-transfer", [
+            'target_course_id' => $target2->ID, 'sessions' => 2,
+            'state_hash' => str_repeat('b', 64), 'reason' => 'must refuse double void on A',
+            'idempotency_key' => 'double-void-a-1',
+        ])->assertStatus(422)->assertJsonPath('code', 'subject_credit_paid_unclear');
+        $this->assertSame($before2, $this->businessSnapshot());
+    }
+
     private function postPreview(string $token, StudentClass $source, StudentClass $target, int $sessions = 2)
     {
         return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview", [
