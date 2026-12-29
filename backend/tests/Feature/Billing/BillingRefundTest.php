@@ -71,7 +71,12 @@ class BillingRefundTest extends TestCase
     {
         $c = $this->course();
         $this->withToken($this->token())->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
-            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'kept_remainder' => 0]);
+            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'minimum_refund' => 1, 'kept_remainder' => 0]);
+
+        // Zero-refundable contract reports minimum_refund = 0 so the UI does not offer a refund below 0 or 1.
+        $zero = $this->course(rate: 500, charge: 1000);
+        $this->withToken($this->token())->getJson("/api/v1/student-classes/{$zero->ID}/refund/preview")->assertOk()
+            ->assertExactJson(['paid' => 1000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 0, 'minimum_refund' => 0, 'kept_remainder' => 0]);
     }
 
     public function test_refund_balances_the_books_and_ends_the_contract(): void
@@ -231,7 +236,7 @@ class BillingRefundTest extends TestCase
 
         $token = $this->token();
         $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
-            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'kept_remainder' => 0]);
+            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'minimum_refund' => 1, 'kept_remainder' => 0]);
 
         $this->send($token, $c, $this->body(3000))->assertOk();
         $inv = Invoice::query()->first();
@@ -366,7 +371,7 @@ class BillingRefundTest extends TestCase
 
         $token = $this->token();
         $this->withToken($token)->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
-            ->assertExactJson(['paid' => 4500, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3500, 'kept_remainder' => 0]);
+            ->assertExactJson(['paid' => 4500, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3500, 'minimum_refund' => 500, 'kept_remainder' => 0]);
 
         $this->send($token, $c, $this->body(3500))->assertOk();
         $inv = Invoice::query()->first();

@@ -32,7 +32,7 @@ final class BillingRefundService
     {
     }
 
-    /** @return array{paid:int,used_lessons:int,rate:int|float,refundable:int,kept_remainder:int} server-side truth; the UI shows exactly this. */
+    /** @return array{paid:int,used_lessons:int,rate:int|float,refundable:int,minimum_refund:int,kept_remainder:int} server-side truth; the UI shows exactly this. */
     public function preview(StudentClass $course): array
     {
         return $this->inspect($course, false)['preview'];
@@ -43,7 +43,7 @@ final class BillingRefundService
      * per-invoice overpayment floor (never offering a preview that cannot be executed).
      *
      * @return array{
-     *   preview: array{paid:int,used_lessons:int,rate:int|float,refundable:int,kept_remainder:int},
+     *   preview: array{paid:int,used_lessons:int,rate:int|float,refundable:int,minimum_refund:int,kept_remainder:int},
      *   rows: list<array{invoice:Invoice,netBefore:int,totalBefore:int,outstanding:int,overpaid:int}>,
      *   total_overpaid: int
      * }
@@ -111,6 +111,7 @@ final class BillingRefundService
                 'used_lessons' => $used,
                 'rate' => $rate == floor($rate) ? (int) $rate : $rate,
                 'refundable' => $refundable,
+                'minimum_refund' => $refundable > 0 ? max(1, $totalOverpaid) : 0,
                 'kept_remainder' => $kept,
             ],
             'rows' => $rows,
