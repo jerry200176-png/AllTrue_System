@@ -299,8 +299,14 @@ class PackageTotalSessionsSyncTest extends TestCase
         $pkg->billing_mode = 'date';
         $pkg->save();
 
-        $res = $this->putPackage($token, $pkg->id, ['total_sessions' => 8]);
-        $res->assertStatus(422);
+        // The public refusal is the same in CI (debug on) and at a campus.
+        foreach ([true, false] as $debug) {
+            config(['app.debug' => $debug]);
+            $this->putPackage($token, $pkg->id, ['total_sessions' => 8])
+                ->assertUnprocessable()->assertExactJson(['message' => '月結方案不支援修改總堂數']);
+            $this->assertSame(4, (int) $pkg->fresh()->total_sessions);
+            $this->assertDatabaseCount('course_package_session_changes', 0);
+        }
     }
 
     /** @return array<string,mixed> */
