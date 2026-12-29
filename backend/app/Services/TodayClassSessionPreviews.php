@@ -81,16 +81,16 @@ final class TodayClassSessionPreviews
         LessonNotHeld::flag($history->toBase()->collapse());
         FixedWeekdayHistory::load($counted);
         $pending = TeacherClassCalendar::pendingCountReservations($weekly);
-        $prior = FixedWeekdayHistory::projectedBeforeEdit($counted->only($weekly), $history->all(), $pending);
+        $now = Carbon::now();
+        $prior = FixedWeekdayHistory::elapsedProjectionCounts($counted->only($weekly), $history->all(), $pending, $now);
         $room = ContractScheduleQuota::roomForNewLessons($counted->only($weekly), $history->toBase()->only($weekly)->collapse());
         $plans = $checks = [];
-        $now = Carbon::now();
         foreach ($weekly as $id) {
             if (!$counted->has($id)) {
                 continue;
             }
             $extension = ContractSessionSchedule::previewAttendanceExtension(
-                $courses[$id], $history->get($id, collect()), $pending[$id] ?? [], $room[$id] ?? null, $prior[$id] ?? 0
+                $courses[$id], $history->get($id, collect()), $pending[$id] ?? [], $room[$id] ?? null, $prior[$id] ?? 0, $now
             );
             if (!in_array($date, array_column($extension['sessions'], 'SessionDate'), true)) continue;
             $plans[$id] = $extension['sessions'];

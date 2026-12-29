@@ -562,13 +562,14 @@ class ClassSessionController extends Controller
         $contractSchedule = app(\App\Services\Scheduling\ContractSessionSchedule::class);
         FixedWeekdayHistory::load($classes);
         $pending = TeacherClassCalendar::pendingCountReservations($classIds);
-        $prior = FixedWeekdayHistory::projectedBeforeEdit($classes, $existingSessionsByClass, $pending);
+        $now = Carbon::now();
+        $prior = FixedWeekdayHistory::elapsedProjectionCounts($classes, $existingSessionsByClass, $pending, $now);
         foreach ($classes as $studentClass) {
             $id = (int) $studentClass->ID;
             $preloaded = collect($existingSessionsByClass[$id] ?? []);
             try {
                 $contractSchedule->extendSessionsIfNeeded($studentClass, (int) $studentClass->SessionCount,
-                    $preloaded, attendanceBookings: $pending[$id] ?? [], priorProjections: $prior[$id] ?? 0);
+                    $preloaded, attendanceBookings: $pending[$id] ?? [], priorProjections: $prior[$id] ?? 0, now: $now);
             } catch (SlotOccupiedException $e) {
                 // This is a best-effort read-side projection. A legacy or
                 // cross-course student overlap must not make the whole branch's

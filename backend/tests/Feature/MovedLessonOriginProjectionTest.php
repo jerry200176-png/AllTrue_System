@@ -387,6 +387,50 @@ class MovedLessonOriginProjectionTest extends TestCase
         $this->assertSame($bought, (int) $course->fresh()->RemainingSessions);
     }
 
+    /** Opening attendance later must not push an already-ended Wednesday off the purchased schedule. */
+    #[TestWith(['2026-04-27 09:00:00', 4, []])]
+    #[TestWith(['2026-04-27 09:00:00', 5, ['2026-04-27']])]
+    #[TestWith(['2026-04-22 12:00:00', 4, []])]
+    #[TestWith(['2026-04-22 11:59:59', 4, ['2026-04-22']])]
+    public function test_attendance_first_opened_after_edit_reserves_lessons_as_they_end(string $opened, int $bought, array $actual): void
+    {
+        $course = $this->course('count', ['SessionCount' => $bought, 'RemainingSessions' => $bought]);
+        $this->editWeekdays($course, [1, 3]);
+        $expected = array_slice(['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-22', '2026-04-27'], 0, $bought);
+        $this->assertSame($expected, $this->listed($course));
+        $this->travelTo($opened);
+        $day = substr($opened, 0, 10);
+        $this->withHeaders($this->headers)->getJson("/api/v1/class-sessions?branch_id=1&start={$day}&end={$day}")->assertOk();
+        $unmarked = array_values(array_diff($expected, $actual));
+        $this->assertSame($unmarked, $this->listed($course));
+        $this->assertSame($unmarked, $this->posted($course));
+        $this->assertSame($actual, ClassSession::where('StudentClassID', $course->ID)->pluck('SessionDate')->all());
+        $this->assertDatabaseMissing('session_deduction_ledger', ['student_class_id' => $course->ID]);
+        $this->assertSame($bought, (int) $course->fresh()->RemainingSessions);
+    }
+
+    public function test_director_preview_and_attendance_use_the_added_weekdays_own_end_time(): void
+    {
+        $course = $this->course('count', ['RemainingSessions' => 4]);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'days_of_week' => [1, 3], 'start_time' => '10:00', 'end_time' => '12:00',
+            'day_time_slots' => [
+                ['day' => 1, 'start_time' => '10:00', 'duration_minutes' => 120],
+                ['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 60],
+            ],
+        ])->assertOk();
+        $this->travelTo('2026-04-22 15:29:59');
+        $this->withHeaders($this->headers)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.start_time', '14:30')->assertJsonPath('data.0.end_time', '15:30');
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID]);
+        $this->travelTo('2026-04-22 15:30:00');
+        $plan = ContractSessionSchedule::previewAttendanceExtension($course->fresh(), collect(), []);
+        $this->assertSame([], $plan['sessions']);
+        $this->withHeaders($this->headers)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-04-22&end=2026-04-22')->assertOk();
+        $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-22'], $this->listed($course));
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID]);
+    }
+
     public function test_edited_count_preview_reserves_only_still_projected_dates(): void
     {
         $course = $this->course('count', ['RemainingSessions' => 3]);
@@ -436,7 +480,7 @@ class MovedLessonOriginProjectionTest extends TestCase
                 $queries++;
             }
         });
-        $this->assertSame([$first->ID => 2, $second->ID => 3], FixedWeekdayHistory::projectedBeforeEdit($courses, [], []));
+        $this->assertSame([$first->ID => 2, $second->ID => 3], FixedWeekdayHistory::elapsedProjectionCounts($courses, [], [], now()));
         $this->assertSame(1, $queries);
     }
 

@@ -41,13 +41,13 @@ final class FixedWeekdayHistory
     }
 
     /** A single-course extension (e.g. a change in purchased count) has no attendance preload. */
-    public static function projectedForCourse(StudentClass $course, Collection $rows, array $pending): int
+    public static function projectedForCourse(StudentClass $course, Collection $rows, array $pending, Carbon $now): int
     {
         if ($course->isPartOfPackage() || !self::hasEdits($course)) {
             return 0;
         }
         $id = (int) $course->ID;
-        return self::projectedBeforeEdit(collect([$course]), [$id => $rows], [$id => $pending])[$id] ?? 0;
+        return self::elapsedProjectionCounts(collect([$course]), [$id => $rows], [$id => $pending], $now)[$id] ?? 0;
     }
 
     /**
@@ -59,13 +59,15 @@ final class FixedWeekdayHistory
      * @param array<int, array> $pendingByCourse Dated calendar bookings awaiting repair.
      * @return array<int, int>
      */
-    public static function projectedBeforeEdit(Collection $courses, array $sessionsByCourse, array $pendingByCourse): array
+    public static function elapsedProjectionCounts(Collection $courses, array $sessionsByCourse, array $pendingByCourse, Carbon $now): array
     {
         $edited = $courses->filter(fn (StudentClass $course) => !empty($course->fixedWeekdayHistory)
             && $course->ScheduleMode === 'count' && !$course->isPartOfPackage() && $course->StartDate);
         if ($edited->isEmpty()) {
             return [];
         }
+        $today = $now->toDateString();
+        $reader = app(\App\Services\SessionProjectionReadService::class);
         $reserved = [];
         [$leave, $scheduled] = TeacherClassCalendar::countProjectionMarkers($edited->pluck('ID')->all());
         $moved = ContractSessionSchedule::movedAwayDatesByClass($edited, $scheduled);
@@ -78,8 +80,12 @@ final class FixedWeekdayHistory
                 $leave[$id] ?? [], $scheduled[$id] ?? [], ContractSessionSchedule::cancelledDateSet($rows),
                 $moved[$id] ?? [], $history
             );
-            $cutoff = max(array_keys($history));
-            $unmarked = array_fill_keys(array_filter($dates, fn (string $date) => $date < $cutoff), true);
+            // A lesson can end between the edit and the first attendance read. Use the same
+            // end time as the projection and the same clock as the extension plan.
+            $unmarked = array_fill_keys(array_filter($dates, static fn (string $date) => $date < $today
+                || ($date === $today && ContractSessionSchedule::sessionEndedByEndTime(
+                    $date, $reader->resolveSlotTimesForCourseDate($course, $date)['end'], $now
+                ))), true);
             foreach ([$rows, $pendingByCourse[$id] ?? []] as $existing) {
                 foreach ($existing as $row) {
                     unset($unmarked[substr((string) $row->SessionDate, 0, 10)]);
