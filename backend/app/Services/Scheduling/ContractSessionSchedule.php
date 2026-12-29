@@ -173,35 +173,22 @@ class ContractSessionSchedule
                     $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
                 }
             }
-            $individualCount[(int) $class->ID] = $class->ScheduleMode === 'count' && (int) $class->PackageID === 0;
+            $individualCount[(int) $class->ID] = ($class->ScheduleMode ?? null) === 'count' && (int) ($class->PackageID ?? 0) === 0;
             $slotsById[(int) $class->ID] = $slots;
         }
         if ($slotsById === []) {
             return [];
         }
-        $rows = ClassSession::query()
-            ->whereIn('StudentClassID', array_keys($slotsById))
-            ->whereNotNull('OriginalSessionDate')
-            ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
-            ->toBase()
-            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status', 'IsContractException']);
-
+        [$rows, $singleException] = MovedLessonRecords::forClasses($individualCount);
         $movedTimes = [];
-        $singleException = [];
         $newDays = [];
         foreach ($rows as $row) {
-            if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
-                continue;
-            }
             $classId = (int) $row->StudentClassID;
-            $original = substr((string) $row->OriginalSessionDate, 0, 10);
-            // An earlier exception may only have a date. Two moves from it are never unambiguous.
-            $singleException[$classId][$original] = !isset($singleException[$classId][$original])
-                && $individualCount[$classId] && $row->IsContractException && $row->OriginalStartTimeHM === null;
             $newDay = substr((string) $row->SessionDate, 0, 10);
             if (isset($slotsById[$classId][Carbon::parse($newDay)->dayOfWeekIso])) {
                 continue;
             }
+            $original = substr((string) $row->OriginalSessionDate, 0, 10);
             $movedTimes[$classId][$original][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
             // Two lessons can share one original day, which stands for one of them. Pair it with a new day no
             // schedules row plans, so the walk still counts the other one.
