@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-29-binding-reply-outcome
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 查詢 LINE 綁定回覆
+    summary: 家長傳了綁定指令卻沒收到回覆時，先搜尋學生，核對家長帳號是否已驗證。
+    items:
+      - category: improved
+        text: 在「家長 LINE 綁定」選定分校，展開「家長綁不上怎麼辦」可查最近三筆回覆。
+      - category: improved
+        text: 解除結果不明時，按「重新查詢清單」核對狀態。請勿為測試而解除家長綁定。
+    source_refs:
+      - "changelog:2026-12-29:binding-reply-outcome"
