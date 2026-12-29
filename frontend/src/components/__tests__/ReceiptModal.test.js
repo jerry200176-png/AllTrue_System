@@ -157,7 +157,8 @@ describe('paymentReportReceipt helpers (#1197 closeout)', () => {
     ['00:00–01:15', '18:45–20:00', '09:00 起', '至 10:00', '時間未記錄'].forEach((time, i) => {
       expect(rows[i].get('.slip-session-time').text()).toBe(time);
       expect(rows[i].get('.slip-status').text()).toBe(i ? '預計' : '已到課');
-      expect(text).toContain(`第${i + 1}堂 ${api.session_dates[i].date} ${time}${i ? '（預計）' : ''}`);
+      expect(rows[i].get('.slip-session-subject').text()).toBe('英文');
+      expect(text).toContain(`第${i + 1}堂 ${api.session_dates[i].date} ${time} · 英文${i ? '（預計）' : ''}`);
     });
     wrapper.unmount();
   });
@@ -171,25 +172,22 @@ describe('paymentReportReceipt helpers (#1197 closeout)', () => {
     expect(buildReceiptCopyText(legacy.content_snapshot)).toContain('第1堂 2026/07/03 時間未記錄');
   });
 
-  it('makes every time readable in the mobile list even beyond the printable sheet limit', async () => {
+  it('prints every lesson inside the receipt itself, including lessons after the 40th', async () => {
     const session_dates = Array.from({ length: 41 }, (_, i) => ({
       date: '2026/09/10', start_time: i < 40 ? '08:30' : '18:45', end_time: i < 40 ? '10:00' : '20:15', expected: i === 40,
     }));
     global.fetch.mockResolvedValueOnce(ok({ ...SAMPLE, session_dates }));
     const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await flushPromises();
-    const details = wrapper.get('[data-testid="receipt-lesson-list"]');
-    const summary = wrapper.get('[data-testid="receipt-mobile-summary"]');
-    expect(summary.text()).toContain(SAMPLE.student_name);
-    expect(summary.text()).toContain('12,000');
-    expect(wrapper.get('.receipt-preview-wrap').attributes('tabindex')).toBe('0');
-    expect(wrapper.get('.receipt-document').find('[data-testid="receipt-mobile-summary"]').exists()).toBe(false);
-    expect(details.get('summary').text()).toContain('41 堂');
-    expect(details.findAll('li')).toHaveLength(41);
-    expect(details.findAll('li')[40].text()).toContain('18:45–20:15');
-    expect(details.findAll('li')[40].text()).toContain('預計');
-    expect(wrapper.get('.receipt-document').findAll('.slip-session-list li')).toHaveLength(40);
-    expect(wrapper.get('.receipt-document').text()).toContain('另有 1 堂未列出');
+    const document = wrapper.get('.receipt-document');
+    expect(document.text()).toContain(SAMPLE.student_name);
+    expect(document.text()).toContain('12,000');
+    const rows = document.findAll('.slip-session-list li');
+    expect(rows).toHaveLength(41);
+    expect(rows[40].text()).toContain('18:45–20:15');
+    expect(rows[40].text()).toContain('預計');
+    expect(wrapper.find('[data-testid="receipt-mobile-summary"], [data-testid="receipt-lesson-list"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('查看上課時間');
     wrapper.unmount();
   });
 
@@ -473,7 +471,11 @@ describe('ReceiptModal payment-reports contract', () => {
 
     expect(blob.type).toBe('image/png');
     expect(domToBlob).toHaveBeenCalledWith(source, expect.objectContaining({ font: false, type: 'image/png' }));
+    expect([...source.querySelectorAll('.slip-session-subject')].map(el => el.textContent)).toEqual(['高中英文閱讀與寫作加強課程', '數學']);
     expect([...source.querySelectorAll('.slip-session-time')].map(el => el.textContent)).toEqual(['23:30–00:00', '08:05–09:25']);
+    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue({ height: 8192 });
+    await receiptImageBlob({ source });
+    expect(domToBlob).toHaveBeenLastCalledWith(source, expect.objectContaining({ scale: 1 }));
     await expect(receiptImageBlob({ source: null })).rejects.toMatchObject({ code: 'RECEIPT_NOT_READY' });
   });
 

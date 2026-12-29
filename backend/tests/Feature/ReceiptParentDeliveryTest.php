@@ -92,6 +92,45 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_telegram_route_rechecks_bindings_and_keeps_the_guard_after_an_uncertain_push(): void
+    {
+        $line = $this->version();
+        $route = new class {
+            public int $total = 2;
+            public array $channels = ['telegram' => 1, 'line' => 1];
+            public string $digest = 'first';
+            public ?array $block = null;
+            public array $calls = [];
+
+            public function deliver(string $kind, array $messages, $image, \Closure $stillCurrent): array
+            {
+                $current = $stillCurrent();
+                $this->digest = 'changed-during-push';
+                $this->calls[] = [$kind, $image, $current, $stillCurrent(), json_encode($messages, JSON_UNESCAPED_UNICODE)];
+                return ['sent' => 0, 'total' => 2, 'attempted' => 1, 'uncertain' => true];
+            }
+        };
+        app()->instance('billing.telegram', fn (int $student, int $campus) =>
+            $student === (int) $this->report->StudentID && $campus === 1 ? $route : null);
+        $this->postJson($this->send, $line)->assertConflict();
+        $this->getJson($this->url)->assertJsonPath('parent_delivery.channels', $route->channels)
+            ->assertJsonPath('parent_delivery.recipient_count', 2);
+        $before = $this->version();
+        $route->digest = 'same-count-new-parent';
+        $this->postJson($this->send, $before)->assertConflict();
+        $route->block = ['code' => 'route_blocked', 'message' => '尚未設定'];
+        $this->postJson($this->send, $before)->assertStatus(422)->assertJsonPath('code', 'route_blocked');
+        $route->block = null;
+        $body = $this->version();
+        $this->postJson($this->send, $body)->assertStatus(502)->assertJsonPath('code', 'delivery_unknown');
+        $this->postJson($this->send, $body)->assertConflict()->assertJsonPath('code', 'receipt_recently_sent');
+        $this->assertCount(1, $route->calls);
+        $this->assertSame(['payment_receipt_manual', null, true, false], array_slice($route->calls[0], 0, 4));
+        $this->assertStringContainsString('18:30–20:00', $route->calls[0][4]);
+        $this->assertStringNotContainsString('staff-secret', $route->calls[0][4]);
+        Http::assertNothingSent();
+    }
+
     public function test_recipient_or_schedule_change_needs_a_new_confirmation_even_when_count_is_the_same(): void
     {
         $body = $this->version();

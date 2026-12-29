@@ -17,7 +17,7 @@
 </template>
 
 <script>
-// A modal can close and reopen while LINE is still handling the same report.
+// A modal can close and reopen while the same report is still being sent.
 import { reactive } from 'vue';
 const pending = reactive(new Set());
 </script>
@@ -48,7 +48,9 @@ const reportId = props.receipt.report_id;
 const sending = computed(() => pending.has(reportId));
 const result = ref(sending.value ? { message: '請重新載入收據，確認上次傳送狀態。', refresh: true } : null);
 const blocked = computed(() => {
-  const { eligible, recipient_count: count, snapshot, message } = props.delivery;
+  const { eligible, recipient_count: count, snapshot, message, channels } = props.delivery;
+  if (channels && (![channels.telegram, channels.line].every(n => Number.isSafeInteger(n) && n >= 0)
+    || channels.telegram + channels.line !== count)) return '收件人數異常，請重新載入收據。';
   if (eligible !== true || !Number.isSafeInteger(count) || count < 1 || typeof snapshot !== 'string' || !snapshot.trim()) {
     return message || '目前無法傳送，請重新載入收據。';
   }
@@ -57,7 +59,10 @@ const blocked = computed(() => {
 const message = computed(() => sending.value ? '' : blocked.value || result.value?.message);
 const description = computed(() => {
   const amount = formatAmount(props.receipt.content_snapshot.total_amount);
-  return `用本校 LINE 將電子收據 ${props.receipt.receipt_number} 傳給 ${props.delivery.recipient_count} 位已驗證家長。\n收據包含本次實收 ${amount} 和上課日期、時間，不含內部備註或照片。傳送後無法收回。`;
+  const { recipient_count: count, channels } = props.delivery;
+  const { telegram, line } = channels ?? { line: count };
+  const recipients = [telegram && `Telegram ${telegram} 位`, line && `LINE ${line} 位`].filter(Boolean).join('、');
+  return `將電子收據 ${props.receipt.receipt_number} 傳給 ${count} 位已驗證家長（${recipients}）。\n收據包含本次實收 ${amount} 和上課日期、時間，不含內部備註或照片。傳送後無法收回。`;
 });
 
 const unknown = '無法確認傳送結果，請先向家長核對，請勿重複傳送。';

@@ -114,7 +114,7 @@ export function lessonLengthLabel(unit, sessions) {
 // A shared package can have just one subject scheduled so far. Keep the image and copy in sync.
 export function showSessionSubjects(doc) {
   const subjects = new Set((doc.sessions || []).map(s => s.subject).filter(Boolean));
-  return subjects.size > 1 || (doc.shared_count === true && subjects.size > 0);
+  return subjects.size > 1 || ((doc.tone === 'receipt' || doc.shared_count === true) && subjects.size > 0);
 }
 
 /** The slip as plain text (in-app #553): what the image says, for pasting into a message. */

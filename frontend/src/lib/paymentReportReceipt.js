@@ -38,6 +38,8 @@ export function adaptPaymentReportReceipt(api, reportId) {
   const periodStart = api?.period_start || null;
   const periodEnd = api?.period_end || null;
   const attended = Array.isArray(api?.attended_dates) ? api.attended_dates : [];
+  const sessions = Array.isArray(api?.session_dates) ? api.session_dates : attended.map(date => ({ date, expected: false }));
+  const subject = api?.subject && !api.subject.includes('、') ? api.subject : '';
   return {
     receipt_number: humanizeDocumentRef(api?.receipt_no) || '—',
     report_id: reportId,
@@ -59,7 +61,7 @@ export function adaptPaymentReportReceipt(api, reportId) {
       note: api?.note || '',
       confirmed_at: api?.confirmed_at || null,
       confirmed_by: api?.confirmed_by || null,
-      session_dates: Array.isArray(api?.session_dates) ? api.session_dates : attended.map(date => ({ date, expected: false })),
+      session_dates: sessions.map(s => s.subject || !subject ? s : { ...s, subject }),
       attended_dates: attended,
       class_type: api?.class_type || '',
       class_type_label: api?.class_type_label || '',

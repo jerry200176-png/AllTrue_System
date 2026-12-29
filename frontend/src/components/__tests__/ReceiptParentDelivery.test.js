@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); localStorage.removeItem('alltrue_session'); });
 
-describe('confirmed receipt delivery via LINE', () => {
+describe('confirmed receipt delivery to parents', () => {
   it('keeps receipts without delivery metadata read-only and clears a prior prompt', async () => {
     const w = await open();
     await click(w, send);
@@ -39,6 +39,15 @@ describe('confirmed receipt delivery via LINE', () => {
     expect(w.text()).toContain('R-000052');
     expect(w.find(send).exists()).toBe(false);
     expect(w.find(confirm).exists()).toBe(false);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it.each([
+    [2, 0, 'Telegram 2 位'], [1, 1, 'Telegram 1 位、LINE 1 位'], [0, 2, 'LINE 2 位'],
+  ])('confirms only the selected channels (%i Telegram, %i LINE)', async (telegram, line, label) => {
+    const w = await open({ ...eligible, channels: { telegram, line } });
+    await click(w, send);
+    expect(w.get('[data-testid="confirm-dialog-message"]').text()).toContain(`2 位已驗證家長（${label}）`);
     expect(writes()).toHaveLength(0);
   });
 
@@ -79,7 +88,7 @@ describe('confirmed receipt delivery via LINE', () => {
     expect(w.get(send).element.disabled).toBe(false);
   });
 
-  it.each([{ snapshot: null }, { eligible: 'false' }, { recipient_count: 0 }])('fails closed for malformed delivery metadata %#', async (invalid) => {
+  it.each([{ snapshot: null }, { eligible: 'false' }, { recipient_count: 0 }, { channels: { telegram: 2, line: 1 } }])('fails closed for malformed delivery metadata %#', async (invalid) => {
     const w = await open({ ...eligible, ...invalid });
     expect(w.get(send).element.disabled).toBe(true);
     expect(w.find(refresh).exists()).toBe(true);

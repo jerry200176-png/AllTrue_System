@@ -124,7 +124,6 @@
         </template>
       </section>
 
-      <ReceiptLessonList v-if="receipt && previewOpen" :key="receipt.report_id" :lessons="receipt.content_snapshot.session_dates" />
       <div v-if="shownDoc && previewOpen" class="tw:overflow-x-auto" data-testid="bg-doc">
         <BillingDocument ref="docRef" :doc="shownDoc" />
       </div>
@@ -153,7 +152,6 @@ import { Progress } from '@/components/ui/progress';
 import { SectionCard } from '@/components/ui/page';
 import BillingDocument from '../BillingDocument.vue';
 import ReceiptParentDelivery from '../ReceiptParentDelivery.vue';
-import ReceiptLessonList from '../ReceiptLessonList.vue';
 import { usePageLifetime } from '../../composables/usePageLifetime.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';

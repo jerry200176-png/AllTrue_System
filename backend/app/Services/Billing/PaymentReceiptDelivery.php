@@ -20,31 +20,32 @@ final class PaymentReceiptDelivery
         if ($data instanceof JsonResponse) return $data;
         [$report, $receipt, $campusId, $channel, $actorId, $sourceVerified] = $data;
         $studentId = (int) $report->StudentID;
-        $bindings = $this->parents->bindings($studentId, $campusId)
+        $route = app()->bound('billing.telegram') ? app('billing.telegram')($studentId, $campusId) : null;
+        $bindings = $route ? collect() : $this->parents->bindings($studentId, $campusId)
             ->filter(fn ($b) => trim((string) $b->line_user_id) !== '')->uniqueStrict('line_user_id');
-        $total = $bindings->count();
+        $total = $route->total ?? $bindings->count();
         $payment = $this->matchedPayment($report);
-        $block = null;
+        $block = $route?->block;
         $messages = [];
         if (!$sourceVerified || !$payment || $campusId <= 0 || $receipt['billing_mode_changed']
             || in_array('日期未記錄', array_column($receipt['session_dates'], 'date'), true)) {
             $block = ['code' => 'receipt_needs_review', 'message' => '請先核對收據、原帳單與實收款項，再傳給家長。'];
         } elseif (!$total) {
-            $block = ['code' => 'no_verified_campus_parent', 'message' => '尚未查到這位學生在本校已驗證的家長 LINE。若剛綁定，請重新查詢。'];
-        } elseif (trim($channel) === '') {
+            $block = ['code' => 'no_verified_campus_parent', 'message' => '尚未查到這位學生在本校已驗證的家長聯絡方式。若剛綁定，請重新查詢。'];
+        } elseif (!$route && trim($channel) === '') {
             $block = ['code' => 'campus_line_unavailable', 'message' => '家長已綁定。請洽管理員確認分校 LINE 發送設定，不用重新綁定。'];
-        } elseif (!($messages = ReceiptLineMessage::build($receipt))) {
-            $block = ['code' => 'receipt_too_long', 'message' => '收據明細超過 LINE 訊息長度，未傳送。請改用複製文字。'];
+        } elseif (!$block && !($messages = ReceiptLineMessage::build($receipt))) {
+            $block = ['code' => 'receipt_too_long', 'message' => '收據明細超過訊息長度，未傳送。請改用複製文字。'];
         }
 
         // Bind the actual rendered content, payment identity and recipient set to this preview.
         // Do not reveal parent identifiers or accept a client-supplied message or recipient.
         $version = $block ? null : hash_hmac('sha256', json_encode([
             'payment-receipt', $report->id, $report->invoice?->id, $report->StudentClassID, $payment->id,
-            $campusId, $studentId, $actorId, $bindings->pluck('line_user_id', 'id')->sortKeys()->all(), $messages,
+            $campusId, $studentId, $actorId, $route->digest ?? $bindings->pluck('line_user_id', 'id')->sortKeys()->all(), $messages,
         ], JSON_THROW_ON_ERROR), (string) config('app.key'));
         return compact('report', 'receipt', 'campusId', 'channel', 'actorId', 'studentId', 'bindings',
-            'total', 'block', 'messages', 'version');
+            'route', 'total', 'block', 'messages', 'version');
     }
 
     public function respond(Closure $load, ?string $confirmed): JsonResponse
@@ -53,7 +54,7 @@ final class PaymentReceiptDelivery
         if ($check instanceof JsonResponse) return $check;
         ['report' => $report, 'receipt' => $receipt, 'campusId' => $campusId, 'channel' => $channel,
             'actorId' => $actorId, 'studentId' => $studentId, 'bindings' => $bindings, 'total' => $total,
-            'block' => $block, 'messages' => $messages, 'version' => $version] = $check;
+            'route' => $route, 'block' => $block, 'messages' => $messages, 'version' => $version] = $check;
         $key = 'receipt_parent_sent:' . $report->id;
         $recent = ['code' => 'receipt_recently_sent', 'message' => '收據正在傳送或剛傳過。請先向家長核對，10 分鐘內不會重複傳送。'];
         if (!$block && Cache::has($key)) {
@@ -63,7 +64,7 @@ final class PaymentReceiptDelivery
         if ($confirmed === null) {
             return response()->json($receipt + ['parent_delivery' => [
                 'eligible' => !$block, 'code' => $block['code'] ?? null, 'message' => $block['message'] ?? null,
-                'recipient_count' => $total, 'snapshot' => $version,
+                'recipient_count' => $total, 'snapshot' => $version, 'channels' => $route->channels ?? ['telegram' => 0, 'line' => $total],
             ]]);
         }
         if ($block) return response()->json($block, $block === $recent ? 409 : 422);
@@ -72,38 +73,43 @@ final class PaymentReceiptDelivery
         }
         if (!Cache::add($key, 1, now()->addMinutes(10))) return response()->json($recent, 409);
 
-        $uncertain = 0;
-        $attempted = 0;
-        $stopped = false;
-        $sent = $this->parents->deliver($bindings, $studentId, $campusId, 'payment_receipt_manual',
-            function ($binding) use ($channel, $messages, $load, $confirmed, &$uncertain, &$attempted, &$stopped) {
-                // The previous network call may have waited several seconds. Re-authorize the full
-                // audience and the rendered receipt before every subsequent push, outside DB locks.
-                if ($stopped) return false;
-                if ($attempted) {
-                    $fresh = $this->inspect($load);
-                    if ($fresh instanceof JsonResponse || $fresh['block']
-                        || !hash_equals($confirmed, (string) $fresh['version'])
-                        || !hash_equals($channel, $fresh['channel'])) {
+        // Re-authorize the payment, audience and content between pushes on either route.
+        $stillCurrent = function () use ($load, $confirmed, $channel): bool {
+            $fresh = $this->inspect($load);
+            return is_array($fresh) && !$fresh['block'] && hash_equals($confirmed, (string) $fresh['version'])
+                && hash_equals($channel, $fresh['channel']);
+        };
+        $kind = 'payment_receipt_manual';
+        if ($route) {
+            $result = $route->deliver($kind, $messages, null, $stillCurrent);
+            $sent = $result['sent'];
+            $attempted = $result['attempted'];
+            $uncertain = $result['uncertain'] ? max(1, $attempted - $sent) : 0;
+        } else {
+            $uncertain = $attempted = 0;
+            $stopped = false;
+            $sent = $this->parents->deliver($bindings, $studentId, $campusId, $kind,
+                function ($binding) use ($channel, $messages, $stillCurrent, &$uncertain, &$attempted, &$stopped) {
+                    if ($stopped || ($attempted && !$stillCurrent())) {
                         $stopped = true;
                         return false;
                     }
-                }
-                ++$attempted;
-                try {
-                    $response = $this->line->send($channel, $binding->line_user_id, $messages, 8);
-                    if ($response->successful()) return true;
-                    if ($response->clientError() && $response->status() !== 408) return false;
-                } catch (\Throwable) {
-                    // A timeout after acceptance is possible. Never retry or log the payload.
-                }
-                ++$uncertain;
-                return false;
-            });
+                    ++$attempted;
+                    try {
+                        $response = $this->line->send($channel, $binding->line_user_id, $messages, 8);
+                        if ($response->successful()) return true;
+                        if ($response->clientError() && $response->status() !== 408) return false;
+                    } catch (\Throwable) {
+                        // A timeout after acceptance is possible. Never retry or log the payload.
+                    }
+                    ++$uncertain;
+                    return false;
+                });
+        }
         SecurityAuditEvent::append('payment_receipt.manual_send', $sent ? 'success' : 'failure', [
             'campus_id' => $campusId, 'subject_type' => 'payment_report', 'subject_id' => $report->id,
             'actor_type' => 'user', 'actor_id' => $actorId,
-        ], ['row_count' => $sent, 'method' => 'line_push', 'attempt_count' => $attempted,
+        ], ['row_count' => $sent, 'method' => $route ? 'telegram_preferred' : 'line_push', 'attempt_count' => $attempted,
             'delivery_status' => $uncertain ? 'unknown' : ($sent === $total ? 'delivered' : ($sent ? 'partial' : 'failed'))]);
 
         $counts = compact('sent', 'total', 'uncertain');
@@ -112,7 +118,7 @@ final class PaymentReceiptDelivery
             return response()->json($counts + ['code' => 'delivery_unknown', 'message' => '無法確認傳送結果，請先向家長核對，避免重複傳送。'], 502);
         }
         Cache::forget($key); // Only explicit rejections for every recipient allow an immediate retry.
-        return response()->json($counts + ['code' => 'delivery_unavailable', 'message' => 'LINE 未接受這次傳送，請先確認分校 LINE 設定。'], 502);
+        return response()->json($counts + ['code' => 'delivery_unavailable', 'message' => '這次傳送未成功，請先確認分校的傳送設定。'], 502);
     }
 
     /** Match this receipt's cash, including a partial payment. Stored invoice totals do not prove receipt. */

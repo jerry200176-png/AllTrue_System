@@ -9,9 +9,9 @@ updates:
     summary: 收款確認後，可以直接從收據傳給本校已驗證的家長。
     items:
       - category: added
-        text: 按「傳收據給家長」，核對收據號碼、實收金額和家長人數，再按「確認傳送」。
+        text: 按「傳收據給家長」，核對收據號碼、實收金額及各管道的家長人數，再按「確認傳送」。已綁定且可用的 Telegram 優先，其餘使用 LINE。
       - category: improved
-        text: 手機可展開「查看上課時間」，逐堂核對日期與時間。尚未確定的課程會標示「預計」。
+        text: 手機可直接在收據明細核對每堂的日期、起訖時間與科目，預計課程另有標示。
       - category: improved
         text: 若顯示傳送結果不明，請先向家長核對，避免重複傳送。
     source_refs:

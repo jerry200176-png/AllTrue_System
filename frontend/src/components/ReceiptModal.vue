@@ -3,16 +3,16 @@
     <DialogContent
       data-testid="receipt-modal-panel"
       aria-label="電子收據"
-      class="receipt-modal tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl tw:print:max-h-none tw:print:overflow-visible"
+      class="receipt-modal tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl tw:print:static tw:print:mx-auto tw:print:block tw:print:translate-none tw:print:max-h-none tw:print:overflow-visible tw:print:border-0 tw:print:shadow-none"
       @open-auto-focus="focusPanel"
       @close-auto-focus="giveFocusBack"
     >
-      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left tw:print:hidden">
         <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">電子收據</DialogTitle>
         <DialogDescription class="tw:sr-only">複製或下載的圖片與這裡看到的完全一樣</DialogDescription>
       </DialogHeader>
 
-      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body tw:print:overflow-visible">
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:max-sm:px-2 tw:pb-4 tw:text-tpl-body tw:print:block tw:print:overflow-visible">
         <div v-if="loading" class="receipt-loading tw:flex tw:flex-col tw:gap-3" role="status" aria-label="載入中">
           <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
           <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
@@ -42,17 +42,8 @@
             <p class="tw:m-0 tw:mt-1 tw:text-tpl-body">作廢時間：{{ formatDateTime(receipt.voided_at) }}</p>
           </Alert>
 
-          <div v-if="receipt.status !== 'voided'" class="tw:shrink-0 tw:break-words tw:md:hidden tw:print:hidden" data-testid="receipt-mobile-summary">
-            <div class="tw:text-tpl-secondary tw:text-muted-foreground">{{ doc.ref_label }}</div>
-            <div class="tw:flex tw:flex-wrap tw:justify-between tw:gap-x-2 tw:text-tpl-body">
-              <strong>{{ snapshot.student_name }}</strong>
-              <strong>本次實收 {{ doc.total }}</strong>
-            </div>
-          </div>
-          <ReceiptLessonList :key="receipt.report_id" :lessons="snapshot.session_dates || []" />
-          <!-- Receipt document preview: exactly what the image export captures. -->
-          <div class="tw:text-tpl-secondary tw:text-muted-foreground tw:md:hidden tw:print:hidden">左右滑動可核對完整收據</div>
-          <div role="region" aria-label="收據原尺寸預覽" tabindex="0" class="receipt-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
+          <!-- The same document is previewed, printed and exported. -->
+          <div class="receipt-preview-wrap tw:flex tw:shrink-0 tw:rounded-2xl tw:bg-muted tw:p-4 tw:max-sm:p-0 tw:print:block tw:print:bg-transparent" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
             <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
           </div>
 
@@ -116,7 +107,6 @@ import { receiptImageBlob } from '../lib/receiptImage.js';
 import { receiptView } from '../lib/billingDocumentView.js';
 import BillingDocument from './BillingDocument.vue';
 import ReceiptParentDelivery from './ReceiptParentDelivery.vue';
-import ReceiptLessonList from './ReceiptLessonList.vue';
 import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -304,3 +294,12 @@ watch(() => [props.show, props.reportId, retryKey.value], async ([visible, repor
   await loadReceipt(isCurrent, controller.signal);
 }, { immediate: true });
 </script>
+
+<style>
+@layer utilities {
+  @media print {
+    body:has(> .receipt-modal) { overflow: visible !important; height: auto !important; }
+    body:has(> .receipt-modal) > :not(.receipt-modal), .receipt-modal > [data-slot="dialog-close"] { display: none !important; }
+  }
+}
+</style>
