@@ -857,7 +857,7 @@ final class PopOperationService
     {
         if (!in_array($phase, ['execute', 'verify', 'rollback'], true) || ($phase !== 'execute' && $requestId === null)) throw new RuntimeException('POP recovery requires one explicit request and valid phase.');
         $lockName = PopLockName::for('alltrue:pop:executor');
-        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName]);
+        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName], false);
         if ((int) ($lock->acquired ?? 0) !== 1) {
             return ['ok' => true, 'status' => 'busy', 'processed' => 0];
         }
@@ -865,7 +865,7 @@ final class PopOperationService
         try {
             return $this->claimApprovedLocally($requestId, $phase);
         } finally {
-            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName]);
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName], false);
         }
     }
 
@@ -895,7 +895,7 @@ final class PopOperationService
         }
 
         $lockName = PopLockName::for('alltrue:pop:' . (string) $candidate->id);
-        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName]);
+        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName], false);
         if ((int) ($lock->acquired ?? 0) !== 1) {
             return ['ok' => true, 'status' => 'busy', 'request_id' => (string) $candidate->id];
         }
@@ -925,7 +925,7 @@ final class PopOperationService
 
             return $this->localSummary($request, $verify, $execute);
         } finally {
-            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName]);
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName], false);
         }
     }
 

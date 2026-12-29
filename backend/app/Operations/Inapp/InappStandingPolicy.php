@@ -176,7 +176,7 @@ final class InappStandingPolicy
         // One lock for every policy decision (a superset of a per-operation/day lock): the daily cap is
         // counted and reserved by recordApproval()'s transaction while it is held.
         $lockName = PopLockName::for('alltrue:pop:standing-policy');
-        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName]);
+        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName], false);
         if ((int) ($lock->acquired ?? 0) !== 1) return ['status' => 'busy', 'approved' => [], 'denied' => []];
         $out = ['status' => 'ok', 'approved' => [], 'denied' => []];
         try {
@@ -193,7 +193,7 @@ final class InappStandingPolicy
                 $out[$reasons === [] ? 'approved' : 'denied'][] = (string) $request->id;
             }
         } finally {
-            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName]);
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName], false);
         }
 
         return $out;
