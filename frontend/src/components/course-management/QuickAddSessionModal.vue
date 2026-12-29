@@ -13,7 +13,7 @@
     @update:open="(open) => { if (!open) emit('close'); }"
     @submit="handleSubmit"
   >
-    <div class="tw:grid tw:gap-4">
+    <fieldset :disabled="saving" class="tw:grid tw:min-w-0 tw:gap-4">
       <Alert v-if="billingNotice" :title="billingNotice.title" tone="success">{{ billingNotice.description }}</Alert>
       <details v-if="form.is_monthly" class="tw:text-sm tw:text-muted-foreground">
         <summary class="tw:cursor-pointer tw:min-h-11 tw:content-center tw:font-semibold">補登會計入月結</summary>
@@ -23,7 +23,7 @@
 
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-date">本堂日期</Label>
-        <Input id="quick-add-date" v-model="form.session_date" type="date" class="tw:h-11" @change="emit('check')" />
+        <Input id="quick-add-date" v-model="form.session_date" type="date" class="tw:h-11" @update:model-value="emit('check')" />
       </div>
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-time">開始時間</Label>
@@ -38,7 +38,7 @@
       </div>
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-duration">時長（分鐘）</Label>
-        <Input id="quick-add-duration" v-model.number="form.duration_minutes" type="number" inputmode="numeric" step="any" class="tw:h-11" />
+        <Input id="quick-add-duration" v-model.number="form.duration_minutes" type="number" inputmode="numeric" min="30" max="480" step="1" class="tw:h-11" @update:model-value="emit('check')" />
       </div>
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-note">備註（選填）</Label>
@@ -49,7 +49,7 @@
         <span>{{ form.is_monthly ? '同時核准評量並登記出席' : '若該堂已下課，直接補登並扣堂，評量同時自動核准' }}</span>
       </label>
 
-      <Alert v-if="conflict && conflict.conflict_type !== 'none'" tone="warning">
+      <Alert v-if="conflict && conflict.conflict_type !== 'none'" tone="warning" role="alert">
         <p class="tw:m-0 tw:font-semibold">{{ conflict.message }}</p>
         <Button v-if="conflict.error_code === 'USE_ORIGINAL_SESSION'" type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('view-history')">
           <History :size="16" aria-hidden="true" /> 查看原堂次
@@ -60,7 +60,7 @@
           </ul>
           <!-- #6442: no lesson can give way, so checking again cannot help; the real next step is 續課. -->
           <Button v-if="conflict.error_code === 'SESSIONS_FULL'" type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('renew')">{{ RENEW_LESSONS_LABEL }}</Button>
-          <Button v-else type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('check')">重新檢查</Button>
+          <Button v-else-if="conflict.conflict_type !== 'invalid_input'" type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('check')">重新檢查</Button>
         </template>
       </Alert>
 
@@ -79,7 +79,7 @@
       <Alert v-if="showAutoApproveWarning" tone="warning">
         此時段已經過去，送出後這堂會直接標記為「已上課」，評量也會自動核准，不會再進入審核清單。請確認日期／時間沒有選錯。
       </Alert>
-    </div>
+    </fieldset>
   </FormDialog>
 </template>
 
@@ -105,27 +105,31 @@ const props = defineProps({
   conflict: { type: Object, default: null },
   billingNotice: { type: Object, default: null },
   checking: { type: Boolean, default: false },
+  saving: Boolean,
 });
 const emit = defineEmits(['close', 'submit', 'check', 'view-history', 'renew']);
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));
 const submitDisabled = computed(() =>
-  props.checking || Boolean(props.conflict && props.conflict.conflict_type !== 'none')
+  props.checking || props.saving || props.conflict?.conflict_type !== 'none'
 );
 const showAutoApproveWarning = computed(() => !!(props.conflict?.is_ended && props.form?.auto_approve));
 
 const submitLabel = computed(() => {
+  if (props.saving) return '儲存中…';
   if (props.checking) return '檢查中…';
   return showAutoApproveWarning.value ? '確認補登（已上課＋自動核准）' : '確認送出';
 });
 
 async function handleSubmit() {
+  if (submitDisabled.value) return;
+  const checked = props.conflict;
   if (showAutoApproveWarning.value) {
     const ok = await askConfirm({
       title: '這堂課已經過去，要補登嗎？',
       message: `${props.form.session_date} ${props.form.start_time} 已經過去。補登後會直接標記為已上課，並自動核准評量。`,
       confirmLabel: '補登這一堂',
     });
-    if (!ok) return;
+    if (!ok || submitDisabled.value || checked !== props.conflict) return;
   }
   emit('submit');
 }

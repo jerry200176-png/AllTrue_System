@@ -1287,6 +1287,32 @@ class AddSessionConflictTest extends TestCase
         }
     }
 
+    public function test_expired_session_check_requires_confirmation_before_auto_approval(): void
+    {
+        Carbon::setTestNow('2026-09-20 09:55:00');
+        try {
+            $token = $this->createDirectorToken([1]);
+            $student = $this->createStudent(1);
+            $sc = $this->createStudentClass($student->id, ['SessionCount' => 4]);
+            $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+            $form = ['session_date' => '2026-09-20', 'start_time' => '09:00', 'duration_minutes' => 60];
+            $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('can_add', true)->assertJsonPath('is_ended', false);
+            Carbon::setTestNow('2026-09-20 10:01:00');
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => false])
+                ->assertConflict()->assertJsonPath('error_code', 'SESSION_TIME_CHANGED');
+            $this->assertSame(0, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(0, (int) $sc->refresh()->UsedSessions);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('is_ended', true);
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => true])
+                ->assertCreated()->assertJsonPath('auto_approved', true)->assertJsonPath('deducted', true);
+            $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(1, (int) $sc->refresh()->UsedSessions);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_add_session_explicit_auto_approve_still_approves_ended_slot(): void
     {
         Carbon::setTestNow('2026-09-20 12:00:00');

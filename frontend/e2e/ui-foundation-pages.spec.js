@@ -196,7 +196,7 @@ test.describe('billing correction on iPhone', () => {
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, preview: true },
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, confirmation_token: 'a'.repeat(64) },
       ]);
-      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00' }]);
+      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00', duration_minutes: 60 }]);
       expect(unexpectedWrites).toEqual([]);
     });
   }
