@@ -306,6 +306,7 @@ test('6468: a teacher away for a day opens the leave window filled in, and lists
   await leave.getByRole('button', { name: '查看受影響堂次' }).click();
   await expect(leave).toContainText('2026-12-30 · 16:00~18:00');
   await expect(leave).toContainText('王小明');
+  await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
 });
 
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {

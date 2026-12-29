@@ -46,14 +46,15 @@
       </section>
 
       <!-- Step 2 -->
-      <section v-else class="tlb-step2">
+      <section v-else-if="reviewed" class="tlb-step2">
         <aside class="tlb-left">
           <h4>請假資訊</h4>
           <div class="tlb-info">
-            <div><span>老師</span><strong>{{ teacherName(leaveTeacherId) }}</strong></div>
-            <div><span>區間</span><strong>{{ dateStart }} ~ {{ dateEnd }}</strong></div>
+            <div><span>老師</span><strong>{{ teacherName(reviewed.teacher_id) }}</strong></div>
+            <div><span>區間</span><strong>{{ reviewed.date_start }} ~ {{ reviewed.date_end }}</strong></div>
             <div><span>堂次數</span><strong>{{ sessions.length }}</strong></div>
           </div>
+          <p class="tlb-scope">列的是老師自己合約的課，含你管理的其他分校；替別人代的課要在課表上換。</p>
 
           <h4 class="tlb-title">全部指派同一代課老師</h4>
           <select v-model.number="bulkTeacherId" class="tlb-input" @change="onBulkAssign">
@@ -77,8 +78,8 @@
         <main class="tlb-right">
           <div v-if="sessions.length === 0" class="tlb-empty">
             <div class="tlb-empty__emoji">🌿</div>
-            <div class="tlb-empty__title">這天這位老師沒有排課</div>
-            <div class="tlb-empty__desc">無需代課，您可以關閉這個視窗。</div>
+            <div class="tlb-empty__title">沒有這位老師自己合約的課</div>
+            <div class="tlb-empty__desc">老師當天若有替別人代課，請在課表上換。</div>
           </div>
           <div v-else class="tlb-session-list">
             <div
@@ -158,10 +159,12 @@
 // 左右分欄（桌機）、手機 stepper；兩步驟：填資訊 → 確認指派；
 // 提供「全部指派同一老師」快速操作，也可逐堂微調；送出前二次確認。
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
+  // the campus open in the page; a switch drops whatever was looked up and closes the window
+  branchId: { type: [String, Number], default: null },
   teachers: { type: Array, default: () => [] },
   // { teacherId, dateStart, dateEnd } to start with, or null
   prefill: { type: Object, default: null },
@@ -184,6 +187,10 @@ const leaveTeacherId = ref(null);
 const dateStart = ref(ymdInTaipei());
 const dateEnd = ref(ymdInTaipei());
 
+// What step 2 shows, saves and reports: the teacher and days the lessons were looked up for. Never the form as it is now.
+const reviewed = ref(null);
+// Bumped whenever a shown or pending preview stops being valid, so a late reply cannot write over the form.
+let previewSeq = 0;
 const sessions = ref([]);
 const assignments = ref([]); // parallel array, values = teacherId or null
 const rowConflict = ref([]); // parallel array of boolean
@@ -204,7 +211,7 @@ const canSubmit = computed(
 );
 
 const substituteCandidates = computed(() =>
-  (props.teachers || []).filter((t) => Number(t.id) !== Number(leaveTeacherId.value))
+  (props.teachers || []).filter((t) => Number(t.id) !== Number(reviewed.value?.teacher_id))
 );
 
 function teacherName(id) {
@@ -217,42 +224,62 @@ function close() {
   emit('update:modelValue', false);
 }
 
+function dropPreview() {
+  previewSeq += 1;
+  previewing.value = false;
+  confirmingOpen.value = false;
+  step.value = 1;
+  reviewed.value = null;
+  sessions.value = [];
+  assignments.value = [];
+  rowConflict.value = [];
+  bulkTeacherId.value = null;
+  bulkConflictCount.value = 0;
+}
+
 watch(
   [() => props.modelValue, () => props.prefill],
   ([v]) => {
-    if (!v || submitting.value) return; // a save on its way keeps its own form
-    step.value = 1;
-    confirmingOpen.value = false;
+    if (submitting.value) return; // a save on its way keeps its own form
+    dropPreview();
     step1Error.value = '';
+    if (!v) return;
     const { teacherId, dateStart: from, dateEnd: to } = props.prefill || {};
     leaveTeacherId.value = props.teachers.some((t) => Number(t.id) === teacherId) ? teacherId : null;
     if (from) [dateStart.value, dateEnd.value] = [from, to];
-    sessions.value = [];
-    assignments.value = [];
-    rowConflict.value = [];
-    bulkTeacherId.value = null;
-    bulkConflictCount.value = 0;
   }
 );
+watch(() => props.branchId, () => {
+  dropPreview();
+  if (props.modelValue) emit('update:modelValue', false);
+});
+// Another teacher or day: the lookup on its way is for the old one.
+watch([leaveTeacherId, dateStart, dateEnd], () => {
+  previewSeq += 1;
+  previewing.value = false;
+}, { flush: 'sync' });
+onBeforeUnmount(dropPreview);
 
 async function doPreview() {
   step1Error.value = '';
   if (!canPreview.value) return;
+  dropPreview();
+  const seq = previewSeq;
+  const asked = { teacher_id: leaveTeacherId.value, date_start: dateStart.value, date_end: dateEnd.value };
+  const { prefill } = props;
   previewing.value = true;
   try {
-    const r = await props.fetchPreview({
-      teacher_id: leaveTeacherId.value,
-      date_start: dateStart.value,
-      date_end: dateEnd.value,
-    });
+    const r = await props.fetchPreview({ ...asked });
+    if (seq !== previewSeq) return;
+    reviewed.value = Object.freeze({ ...asked, prefill });
     sessions.value = Array.isArray(r?.sessions) ? r.sessions : [];
     assignments.value = new Array(sessions.value.length).fill(null);
     rowConflict.value = new Array(sessions.value.length).fill(false);
     step.value = 2;
   } catch (e) {
-    step1Error.value = e?.message || '查詢失敗，請稍後再試';
+    if (seq === previewSeq) step1Error.value = e?.message || '查詢失敗，請稍後再試';
   } finally {
-    previewing.value = false;
+    if (seq === previewSeq) previewing.value = false;
   }
 }
 
@@ -270,6 +297,7 @@ async function onBulkAssign() {
     return;
   }
   // 對每堂查 availability 並標記衝堂
+  const seq = previewSeq; // a later preview has its own rows; this one must not fill them
   const dates = Array.from(new Set(sessions.value.map((s) => s.session_date)));
   const perDate = {};
   await Promise.all(
@@ -282,6 +310,7 @@ async function onBulkAssign() {
       }
     })
   );
+  if (seq !== previewSeq) return;
   let conflicts = 0;
   for (let i = 0; i < sessions.value.length; i++) {
     const s = sessions.value[i];
@@ -289,6 +318,7 @@ async function onBulkAssign() {
     const clash = slots.some((x) => overlaps(s.start_time, s.end_time, x.start_time, x.end_time));
     // stagger animation
     await new Promise((r) => setTimeout(r, 30));
+    if (seq !== previewSeq) return;
     assignments.value[i] = bulkTeacherId.value;
     rowConflict.value[i] = clash;
     if (clash) conflicts++;
@@ -313,10 +343,9 @@ function confirmAndSubmit() {
 
 async function submit() {
   confirmingOpen.value = false;
-  if (!canSubmit.value) return;
+  if (!canSubmit.value || !reviewed.value) return;
   submitting.value = true;
-  const saved = { teacher_id: leaveTeacherId.value, date_start: dateStart.value, date_end: dateEnd.value };
-  const { prefill } = props;
+  const { prefill, ...saved } = reviewed.value;
   try {
     const payloads = sessions.value.map((s, idx) => ({
       class_session_id: s.class_session_id,
@@ -405,6 +434,7 @@ async function submit() {
 .tlb-info div { display: flex; justify-content: space-between; align-items: baseline; }
 .tlb-info div span { color: var(--ds-ink-mute); }
 .tlb-title { margin-top: 12px; }
+.tlb-scope { margin: 0; font-size: var(--ds-font-size-sm); color: var(--ds-ink-mute); }
 .tlb-warn { color: var(--ds-warning); font-size: 12px; margin: 0; }
 .tlb-summary { margin-top: auto; border-top: 1px dashed var(--ds-canvas-soft); padding-top: 10px; font-size: 13px; }
 .tlb-summary__row { display: flex; justify-content: space-between; padding: 2px 0; }

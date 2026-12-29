@@ -557,6 +557,7 @@
       v-if="featureSubstituteV2 && !isTeacher"
       v-model="showTeacherLeaveBatchModal"
       :prefill="teacherLeavePrefill"
+      :branch-id="props.branchId"
       :teachers="teachers"
       :fetch-preview="previewTeacherLeaves"
       :submit-batch="batchSubstituteApi"
@@ -926,7 +927,7 @@ function applyCalendarFocus() {
   if (!course) {
     focusedCalendarCourseId.value = null;
     studentSearch.value = '';
-    calendarFocusMessage.value = '通知對象目前不在這份課表，請重新整理或確認分校。';
+    calendarFocusMessage.value = target.studentId || target.courseId ? '通知對象目前不在這份課表，請重新整理或確認分校。' : ''; // a date alone names nobody
     emit('clear-initial-context');
     return;
   }

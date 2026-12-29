@@ -353,6 +353,7 @@ describe('老師請假 (#6468)', () => {
     const covering = lesson(9, 9, '趙一', '2026-12-30', '19:00', '20:00', 'Math', 11, { contractTeacherId: 13 });
     expect(leave('陳老師 下週三 請假', { sessions: [...sessions, covering] }).answer).toMatch(/的 1 堂課.*另外 1 堂不在那個視窗/);
     expect(leave('陳老師 下週三 請假').answer).not.toContain('另外');
+    expect(leave('陳老師 下週三 請假').answer).toContain('堂數可能不同'); // this campus here, every managed campus in the window
     expect(leave('陳老師 下週三 請假', { sessions: [covering] })).toMatchObject({ ok: false, message: expect.stringContaining('一堂一堂換') });
     expect(leave('林老師 明天 請假', { teachers: [{ id: 12, name: '林美玉' }, { id: 15, name: '林美玉' }] }).message).toContain('兩位以上的老師');
   });

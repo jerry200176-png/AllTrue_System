@@ -271,15 +271,15 @@ export function parseTeacherLeave(text, ctx) {
   const onDay = (date) => ({ name: spokenDate(date), sentence: sentenceFor(r, ending, { when: spokenDate(date).split('（')[0] }) });
   if (!dates) {
     return mine.length ? no(`${who}哪一天請假？`, unique(mine.map(({ date }) => date)).slice(0, 6).map(onDay), true)
-      : no(`${who}這五週沒有要上的課，不用找代課。`, [], true);
+      : no(`本分校查到${who}這五週沒有要上的課。其他分校請切換分校再查。`, [], true);
   }
   if (days.length > 1 && !(range && start < end)) return no('一次請一天，或連續幾天。是哪一天？', dates.slice(0, 6).map(onDay), true);
   const spoke = start === end ? spokenDate(start) : `${spokenDate(start)}到${spokenDate(end)}`;
-  if (!mine.length) return no(`${who} ${spoke}沒有要上的課，不用找代課。`, [], true);
+  if (!mine.length) return no(`本分校查到${who} ${spoke}沒有要上的課。其他分校請切換分校再查。`, [], true);
   const listed = mine.filter((lesson) => lesson.id && Number(lesson.contractTeacherId || lesson.teacherId) === id).length;
   const left = mine.length - listed;
   if (!listed) return no(`${who} ${spoke}的 ${left} 堂課要一堂一堂換。請打「課表」，點那堂課換老師。`, [], true);
-  const answer = `帶你去處理${who} ${spoke}的 ${listed} 堂課，選好代課老師、按確認才會存。${left ? `另外 ${left} 堂不在那個視窗，要在課表上換老師。` : ''}`;
+  const answer = `帶你去處理${who} ${spoke}的 ${listed} 堂課（本分校），選好代課老師、按確認才會存。${left ? `另外 ${left} 堂不在那個視窗，要在課表上換老師。` : ''}視窗按老師自己的合約列課，含你管理的其他分校，堂數可能不同。`;
   return { ok: true, intent: 'teacher-leave', teacherId: id, start, end, answer };
 }
 
