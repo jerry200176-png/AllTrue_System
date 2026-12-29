@@ -5,12 +5,8 @@ updates:
       - super_admin
     importance: digest
     title: 回覆修正時可補上驗收說明
-    summary: 在意見處理中心選「已解決」後，先用一句話寫清楚修正內容。
+    summary: 寫明修正和重試步驟，按「補上驗收說明」核對草稿。送出時會防止重複留言。
     items:
-      - category: improved
-        text: 先寫清楚要對方重試什麼，再按「補上驗收說明」補齊回覆選項。核對草稿後按「送出」。
-      - category: fixed
-        text: 留言送出期間會暫停同一則回報的送出按鈕，避免連按重複留言。
       - category: fixed
         text: 最新公開回覆沒有明確邀請重試，或邀請後又說仍無法使用、請等通知，系統都會暫停自動結案。
     source_refs:
