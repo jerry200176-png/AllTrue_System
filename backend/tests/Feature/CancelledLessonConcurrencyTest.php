@@ -44,16 +44,8 @@ final class CancelledLessonConcurrencyTest extends TestCase
         $requests = [
             'add' => [$studentCourse.'/add-session', $slot + ['duration_minutes' => 60]],
             'manual' => [$studentCourse.'/manual-sessions', $slot],
-            'calendar' => ['/api/v1/schedules', [
-                'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
-                'subject' => 'Math', 'day_of_week' => 7, 'start_time' => '15:00', 'end_time' => '16:00',
-                'duration_hours' => 1, 'class_type' => $course->ClassType, 'status' => 'scheduled', 'type' => 'extra',
-                'deduction' => 0, 'branch_id' => $this->campus->id, 'schedule_date' => '2027-01-03',
-            ]],
-            'attendance' => ['/api/v1/attendance', [
-                'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
-                'SessionDate' => '2026-12-24', 'StartTime' => '15:00', 'EndTime' => '16:00', 'Status' => 'present',
-            ]],
+            'calendar' => $this->scheduleRequest($course, '2027-01-03'),
+            'attendance' => $this->attendanceRequest($course),
             'convert' => ["/api/v1/attendance/{$sign->id}/convert-to-attended", ['student_class_id' => $course->ID]],
         ];
         [$winner, $loser] = $this->racePair($requests[$first], $requests[$second]);

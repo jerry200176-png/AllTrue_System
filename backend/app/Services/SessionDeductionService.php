@@ -796,7 +796,7 @@ class SessionDeductionService
      * environment flag and the course's own opt-in. Fail-safe: with the flag off, an
      * opted-in course still behaves as fixed_session.
      */
-    private static function isActualDurationActive(StudentClass $sc): bool
+    public static function isActualDurationActive(StudentClass $sc): bool
     {
         return (bool) config('perfflags.actual_duration_deduction_enabled', false)
             && $sc->isActualDurationBasis();

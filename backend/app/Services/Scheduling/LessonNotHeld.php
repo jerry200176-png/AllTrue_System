@@ -63,7 +63,7 @@ final class LessonNotHeld
     /** ClassSession.Note is VARCHAR(255). */
     private const NOTE_LIMIT = 255;
     private const RESTORED_SUFFIX = '; recovered-cancelled';
-    private const SOURCE = 'not_held';
+    public const SOURCE = 'not_held';
     /** Tables whose rows on a lesson the preview's version covers => their lesson column. */
     private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
 

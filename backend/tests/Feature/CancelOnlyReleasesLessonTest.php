@@ -12,8 +12,7 @@ use Tests\TestCase;
 
 final class CancelOnlyReleasesLessonTest extends TestCase
 {
-    use CancelledLessonFixtures;
-    use RefreshDatabase;
+    use CancelledLessonFixtures, RefreshDatabase;
 
     #[TestWith([false])]
     #[TestWith([true])]

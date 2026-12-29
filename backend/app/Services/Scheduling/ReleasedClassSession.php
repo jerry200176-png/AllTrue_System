@@ -2,11 +2,9 @@
 
 namespace App\Services\Scheduling;
 
-use App\Models\ClassSession;
-use App\Models\CoursePackage;
-use App\Models\ScheduleAuditLog;
-use App\Models\StudentClass;
+use App\Models\{ClassSession, CoursePackage, ScheduleAuditLog, StudentClass};
 use App\Services\SharedPackagePlanningService;
+use App\Support\SessionStatus;
 use Illuminate\Support\Collection;
 
 /** A manual cancellation stays unplanned until a person books its place. LessonNotHeld::flag resolves the latest mark. */
@@ -72,6 +70,16 @@ final class ReleasedClassSession
             ->groupBy(static fn (ClassSession $row): string => $group ? implode(' ', self::slot($row)) : (string) $row->getKey())
             ->first(static fn (Collection $rows): bool => !$group || self::otherLessons($members, $rows->firstOrFail()) === []);
         if ($oldest) self::write(self::marks($oldest), [self::REBOOKED_BY => (int) $lesson->getKey()]);
+    }
+
+    /** Restore can change a released row back to scheduled before a waiting attendance writer runs. */
+    public static function hasProtectedPlace(StudentClass $course): bool
+    {
+        $lessons = ClassSession::query()->whereIn('StudentClassID', self::courseIds($course))
+            ->whereIn('Status', [SessionStatus::CANCELLED, SessionStatus::SCHEDULED, 'rescheduled', SessionStatus::LEAVE_REQUESTED])->select('id');
+
+        return ScheduleAuditLog::query()->whereIn('session_id', $lessons)->where('action_type', 'update')
+            ->whereIn('new_data->source', [self::SOURCE, self::SPENT, LessonNotHeld::SOURCE])->exists();
     }
 
     public static function awaitsBooking(StudentClass $course): bool

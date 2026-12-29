@@ -54,7 +54,6 @@ trait CancelledLessonFixtures
     private function weekly(int $count): array
     {
         $course = $this->course(['SessionCount' => $count, 'RemainingSessions' => $count]);
-
         return [$course, ...array_map(fn (int $i): ClassSession => $this->lesson($course, Carbon::parse('2027-01-01')->addWeeks($i)->toDateString()), range(0, $count - 1))];
     }
 
@@ -79,23 +78,35 @@ trait CancelledLessonFixtures
         UserCampus::create(['CampusID' => $this->campus->id, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
         $raw = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addYear()]);
-
         return [$user, $raw];
     }
 
-    private function scheduleExtra(StudentClass $course, string $date, string $type = 'extra'): TestResponse
+    private function submitRequest(array $request): TestResponse
     {
-        return $this->http()->postJson('/api/v1/schedules', [
+        return $this->http()->postJson(...$request);
+    }
+
+    private function attendanceRequest(StudentClass $course, string $date = '2026-12-24'): array
+    {
+        return ['/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => '16:00', 'Status' => 'present',
+        ]];
+    }
+
+    private function scheduleRequest(StudentClass $course, string $date, string $type = 'extra'): array
+    {
+        return ['/api/v1/schedules', [
             'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
             'subject' => 'Math', 'day_of_week' => Carbon::parse($date)->dayOfWeekIso, 'start_time' => '15:00', 'end_time' => '16:00',
             'duration_hours' => 1, 'class_type' => $course->ClassType, 'status' => 'scheduled', 'type' => $type, 'deduction' => 0,
             'branch_id' => $this->campus->id, 'schedule_date' => $date,
-        ]);
+        ]];
     }
 
-    private function cancelMakeup(int $id): TestResponse
+    private function convert(int $signId, StudentClass $course): TestResponse
     {
-        return $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup");
+        return $this->http()->postJson("/api/v1/attendance/{$signId}/convert-to-attended", ['student_class_id' => $course->ID]);
     }
 
     /** @return list<string> Distinct slots across subjects. */
@@ -123,15 +134,12 @@ trait CancelledLessonFixtures
     {
         $id = $this->http()->getJson("/api/v1/class-sessions/{$lesson->id}/recovery")->assertOk()->json('audit_id');
         $this->assertGreaterThan(0, $id);
-
         return (int) $id;
     }
 
     private function restore(ClassSession $lesson, ?int $audit = null, bool $patchStatus = false, array $times = []): TestResponse
     {
-        if ($patchStatus) {
-            return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'scheduled'] + $times);
-        }
+        if ($patchStatus) return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'scheduled'] + $times);
         return $this->http()->postJson("/api/v1/class-sessions/{$lesson->id}/restore", [
             'expected_audit_id' => $audit ?? $this->auditId($lesson),
             'reason' => '恢復誤取消的原時段',

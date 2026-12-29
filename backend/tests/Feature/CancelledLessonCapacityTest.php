@@ -2,10 +2,9 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Campus, ClassSession, StudentClass};
+use App\Models\{Campus, ClassSession};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\CancelledLessonFixtures;
 use Tests\TestCase;
@@ -13,8 +12,7 @@ use Tests\TestCase;
 /** #6686. Restoring a cancelled lesson cannot book the last place a second time. */
 final class CancelledLessonCapacityTest extends TestCase
 {
-    use CancelledLessonFixtures;
-    use RefreshDatabase;
+    use CancelledLessonFixtures, RefreshDatabase;
 
     #[TestWith([false, false])]
     #[TestWith([true, false])]
@@ -57,18 +55,10 @@ final class CancelledLessonCapacityTest extends TestCase
 
         $this->restore($lesson, $audit)->assertConflict();
         $this->restore($lesson, patchStatus: true)->assertConflict();
-        $this->scheduleExtra($courses[0], '2027-01-03')->assertConflict();
+        $this->submitRequest($this->scheduleRequest($courses[0], '2027-01-03'))->assertConflict();
         $this->assertSame('cancelled', $lesson->fresh()->Status);
         $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($courses[0]));
         $this->assertDatabaseMissing('schedules', ['student_course_id' => $courses[0]->ID, 'schedule_date' => '2027-01-03']);
-    }
-
-    private function markExtra(StudentClass $course, string $date): TestResponse
-    {
-        return $this->http()->postJson('/api/v1/attendance', [
-            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
-            'SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => '16:00', 'Status' => 'present',
-        ]);
     }
 
     #[TestWith([false, false])]
@@ -83,7 +73,7 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->cancel($b)->assertOk();
         $auditA = $this->auditId($a);
         $auditB = $this->auditId($b);
-        $booking = $this->scheduleExtra($course, '2026-12-30')->assertCreated()->json('id');
+        $booking = $this->submitRequest($this->scheduleRequest($course, '2026-12-30'))->assertCreated()->json('id');
         $this->assertSame([$b->id], $this->held($course));
         $this->reload();
         $this->assertSame(['12-30'], $this->planned($course));
@@ -94,7 +84,7 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame([], $this->held($course));
         $this->restore($b, $auditB, $direct)->assertConflict()->assertJsonPath('code', 'restore_quota_full');
         $this->assertSame('cancelled', $b->refresh()->Status);
-        ($undoBooking ? $this->cancelMakeup($booking) : $this->cancel($a))->assertOk();
+        ($undoBooking ? $this->http()->postJson("/api/v1/schedules/{$booking}/cancel-makeup") : $this->cancel($a))->assertOk();
         $remaining = $undoBooking ? '01-01' : '12-30';
         $this->reload();
         $this->assertSame([$remaining], $this->planned($course));
@@ -106,30 +96,68 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame($balance, $this->numbers($course));
     }
 
-    public function test_two_half_length_makeups_use_exactly_one_paid_lesson(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    #[TestWith([false, 'rescheduled'])]
+    #[TestWith([true, 'leave_requested'])]
+    public function test_attendance_cannot_spend_the_same_place_after_restore(bool $direct, string $state = 'scheduled'): void
     {
-        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120]);
-        $this->scheduleExtra($course, '2026-12-24')->assertCreated();
-        $this->markExtra($course, '2026-12-24')->assertCreated();
-        $this->scheduleExtra($course, '2027-01-03')->assertCreated();
-        $this->scheduleExtra($course, '2027-01-10')->assertConflict()->assertJsonPath('code', 'booking_quota_full');
+        [$course, $lesson] = $this->weekly(1);
+        $this->cancel($lesson)->assertOk();
+        $this->restore($lesson, patchStatus: $direct)->assertOk();
+        if ($state !== 'scheduled') $lesson->refresh()->update(['Status' => $state]);
+        $this->submitRequest($this->attendanceRequest($course))->assertConflict()->assertJsonPath('code', 'booking_quota_full');
+        $sign = $this->studySign((int) $course->StudentID);
+        $this->convert($sign->id, $course)->assertConflict()->assertJsonPath('code', 'booking_quota_full');
+        $this->assertSame('self_study', $sign->refresh()->Memo);
+        $this->assertSame(1, (int) $course->refresh()->RemainingSessions);
+        $this->assertSame($state, $lesson->refresh()->Status);
+        $this->assertSame('2027-01-01', substr((string) $lesson->SessionDate, 0, 10));
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-12-24']);
+    }
+
+    #[TestWith(['extra', false])]
+    #[TestWith(['normal', true])]
+    #[TestWith(['normal', false])]
+    public function test_half_length_lessons_follow_the_course_billing_mode(string $type, bool $actual): void
+    {
+        config(['perfflags.actual_duration_deduction_enabled' => $actual]);
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120,
+            'deduction_basis' => 'actual_duration', 'standard_lesson_minutes' => 120]);
+        $this->submitRequest($this->scheduleRequest($course, '2026-12-24', $type))->assertCreated();
+        $this->submitRequest($this->attendanceRequest($course))->assertCreated();
+        if ($actual || $type === 'extra') $this->submitRequest($this->scheduleRequest($course, '2027-01-03', $type))->assertCreated();
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-10', $type))->assertConflict()->assertJsonPath('code', 'booking_quota_full');
+        if ($type === 'normal') $this->assertDatabaseMissing('schedules', ['student_course_id' => $course->ID, 'type' => 'extra']);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_ended_lesson_on_a_full_plan(bool $convert): void
+    {
+        [$course] = $this->weekly(4);
+        $before = $this->planned($course);
+        if ($convert) $this->convert($this->studySign($course->StudentID)->id, $course)->assertOk();
+        else $this->submitRequest($this->attendanceRequest($course))->assertCreated();
+        $this->assertSame(3, (int) $course->refresh()->RemainingSessions);
+        $this->assertSame($before, $this->planned($course));
     }
 
     public function test_cancel_makeup_releases_the_place_only_when_the_lesson_still_matches(): void
     {
         $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
-        $id = $this->scheduleExtra($course, '2027-01-03')->assertCreated()->json('id');
+        $id = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
         $this->assertSame(['01-03'], $this->planned($course));
         $lesson = ClassSession::whereDate('SessionDate', '2027-01-03')->firstOrFail();
         $end = $lesson->EndTime;
         $lesson->update(['EndTime' => '17:00:00']);
-        $this->cancelMakeup($id)->assertConflict();
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertConflict();
         $this->assertSame('scheduled', $lesson->refresh()->Status);
         $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'scheduled']);
         $this->assertSame([], $this->held($course));
 
         $lesson->update(['EndTime' => $end]);
-        $this->cancelMakeup($id)->assertOk();
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertOk();
         $this->assertCount(1, $this->held($course));
         $this->reload();
         $this->assertSame([], $this->planned($course));
@@ -142,28 +170,19 @@ final class CancelledLessonCapacityTest extends TestCase
     {
         [$course, $first, $second] = $this->weekly(3);
         $this->cancel($first)->assertOk();
-        $this->markExtra($course, '2027-01-03')->assertStatus(422);
+        $this->submitRequest($this->attendanceRequest($course, '2027-01-03'))->assertStatus(422);
         $this->assertSame(['01-08', '01-15'], $this->planned($course));
         $this->assertSame([$first->id], $this->held($course));
         $this->assertSame(3, (int) $course->refresh()->RemainingSessions);
 
         $this->cancel($second)->assertOk();
-        if ($convert) {
-            $sign = $this->studySign((int) $course->StudentID);
-            $mark = fn () => $this->convert($sign->id, $course);
-        } else {
-            $mark = fn () => $this->markExtra($course, '2026-12-24');
-        }
+        $sign = $convert ? $this->studySign((int) $course->StudentID) : null;
+        $mark = fn () => $sign ? $this->convert($sign->id, $course) : $this->submitRequest($this->attendanceRequest($course));
         $mark()->assertStatus($created);
         $this->assertSame([$second->id], $this->held($course));
         $mark()->assertStatus($duplicate);
         $this->assertSame([$second->id], $this->held($course));
         $this->assertSame(2, (int) $course->refresh()->RemainingSessions);
-    }
-
-    private function convert(int $signId, StudentClass $course): TestResponse
-    {
-        return $this->http()->postJson("/api/v1/attendance/{$signId}/convert-to-attended", ['student_class_id' => $course->ID]);
     }
 
     #[TestWith([['15:00' => 'cancelled'], false, 409])]
@@ -178,9 +197,7 @@ final class CancelledLessonCapacityTest extends TestCase
             $lesson = $this->lesson($course, '2026-12-24');
             $lesson->update(['StartTime' => $time, 'EndTime' => Carbon::parse($time)->addHour()->format('H:i')]);
             $expected[$lesson->id] = $state;
-            if ($state === 'cancelled') {
-                $this->seedCancellation($lesson);
-            }
+            if ($state === 'cancelled') $this->seedCancellation($lesson);
         }
         $owner = $foreign ? tap($this->student->replicate())->save() : $this->student;
         $sign = $this->studySign($owner->id);

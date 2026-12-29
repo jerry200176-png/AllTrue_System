@@ -506,7 +506,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
                 if (!$classSession) {
-                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $data['SessionDate'], $data['StartTime']);
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $data['SessionDate'], $data['StartTime'], $data['EndTime']);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
                         'SessionDate' => $data['SessionDate'],
@@ -1414,7 +1414,7 @@ class AttendanceController extends Controller
                     $classSessionId = $existing->id;
                 } else {
                     $endTime = Carbon::parse($signin->SignInDT)->addHour()->format('H:i:s');
-                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $sessionDate, $startTime);
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $sessionDate, $startTime, $endTime);
                     $session = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClassId,
                         'SessionDate'    => $sessionDate,
