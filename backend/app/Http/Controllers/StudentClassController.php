@@ -4860,8 +4860,7 @@ class StudentClassController extends Controller
                         '_movable_session' => null,
                     ];
                 }
-                // A released lesson still counts as held until it is booked again, so the course can read full while one is owed.
-                if ($standaloneFull && !$awaitsBooking) {
+                if ($standaloneFull && !$awaitsBooking) { // a released lesson still counts as held, so the course can read full while one is owed
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
