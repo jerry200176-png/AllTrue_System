@@ -7,6 +7,7 @@ use App\Models\Student;
 use App\Services\Line\BindingReply;
 use App\Services\Line\LinePush;
 use App\Services\Line\ParentMessageLog;
+use App\Services\Line\BindingAttempt;
 use App\Models\StudentLineBinding;
 use App\Models\SystemSetting;
 use App\Services\ParentBinding\ParentBindingObservability;
@@ -120,7 +121,7 @@ class LineWebhookController extends Controller
                 try {
                     $this->handleMessage($lineUserId, $text, $replyToken, $campus);
                 } catch (\Throwable $e) {
-                    if (is_string($text) && (str_starts_with(trim($text), '綁定') || \App\Services\Line\BindingAttempt::nearMiss($text))) {
+                    if (is_string($text) && (str_starts_with(trim($text), '綁定') || BindingAttempt::nearMiss($text) || BindingAttempt::containsCode($text))) {
                         BindingReply::interrupted((int) $campus->id);
                     }
                     throw $e;
@@ -190,6 +191,11 @@ class LineWebhookController extends Controller
             return;
         }
 
+        if (BindingAttempt::containsCode($trimmed)) {
+            $this->replyMessage($replyToken, '請重新開啟分校提供的連結，直接送出綁定碼，不要加引號或其他文字。', $campus);
+            return;
+        }
+
         // 綁定 {StudentID} {Phone}
         if (preg_match('/^綁定\s+(\d+)\s+([\d\-\+]+)$/', $trimmed, $m)) {
             $this->handleBindingById($lineUserId, (int) $m[1], $m[2], $replyToken, $campus);
@@ -226,7 +232,7 @@ class LineWebhookController extends Controller
 
         // #6828: a bind attempt the patterns above cannot read (no space, a colon, quotes, words in front) used to get
         // no answer at all, so the parent and the campus could not tell it from a lost message.
-        if (\App\Services\Line\BindingAttempt::nearMiss($trimmed)) {
+        if (BindingAttempt::nearMiss($trimmed)) {
             $this->replyMessage($replyToken, '還差一點，請只輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格，例如：綁定 王小明 0912345678。', $campus);
             return;
         }

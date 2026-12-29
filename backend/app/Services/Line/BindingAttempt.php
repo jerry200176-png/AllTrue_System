@@ -32,6 +32,15 @@ final class BindingAttempt
         // Only quotes, brackets, punctuation or spaces before the command: 「"綁定 …」.
         $wrapped = $at > 0 && preg_match('/^[\s\p{Z}\p{P}\p{S}\p{Cf}]+$/u', mb_substr($text, 0, $at)) === 1;
 
-        return $wrapped || preg_match_all('/\p{Nd}/u', $text) >= self::DIGITS;
+        // The punctuation alone is not intent: 「綁定好了嗎？」 and 😊綁定好了，謝謝！ are chat.
+        $command = mb_substr($text, $at);
+        return preg_match_all('/\p{Nd}/u', $command) >= self::DIGITS
+            || ($wrapped && preg_match('/^綁定[\s\p{Z}:：]+[\p{L}\p{Nd}]/u', $command) === 1);
+    }
+
+    /** A code pasted inside quotes or a sentence must not be stored, echoed or silently redeemed. */
+    public static function containsCode(string $text): bool
+    {
+        return preg_match('/綁定碼[\s\p{Z}\p{P}\p{Cf}]*[0-9A-Za-z]{16}/u', $text) === 1;
     }
 }

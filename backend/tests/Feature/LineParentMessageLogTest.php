@@ -261,10 +261,22 @@ class LineParentMessageLogTest extends TestCase
 
     public function test_ordinary_chat_that_mentions_binding_stays_silent(): void
     {
-        foreach (['請問上次綁定好了嗎', '謝謝老師，已經綁定了', '明天 18:30 可以補課嗎 0912'] as $i => $text) {
+        $this->child($this->campus);
+        foreach (['😊綁定好了，謝謝！', '「綁定好了嗎？」', '請問上次綁定好了嗎', '謝謝老師，已經綁定了', '明天 18:30 可以補課嗎 0912'] as $i => $text) {
             $this->deliver($this->campus, $this->event($text, ['message' => ['id' => "c{$i}"], 'webhookEventId' => "01EVENT000000000000000C{$i}"]));
         }
         Http::assertNothingSent();
+        $this->assertSame(5, LineParentMessage::count());
+    }
+
+    public function test_quoted_binding_code_is_never_kept_or_echoed(): void
+    {
+        $this->child($this->campus);
+        $this->deliver($this->campus, $this->event('「綁定碼 ABCDEFGH12345678」'));
+        $this->assertSame(0, LineParentMessage::count());
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => str_contains($request['messages'][0]['text'] ?? '', '綁定碼')
+            && !str_contains(json_encode($request->data()), 'ABCDEFGH12345678'));
     }
 
     public function test_groups_stickers_and_images_are_not_kept(): void
