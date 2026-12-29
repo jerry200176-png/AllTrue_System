@@ -307,6 +307,20 @@ test('6468: a teacher away for a day opens the leave window filled in, and lists
   await expect(leave).toContainText('2026-12-30 · 16:00~18:00');
   await expect(leave).toContainText('王小明');
   await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
+  // On a landscape phone the footer used to be clipped by the outer modal.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await leave.getByLabel('全部指派同一代課老師').selectOption('3001');
+  await leave.getByRole('button', { name: '送出批次代課' }).click();
+  const confirm = leave.getByRole('alertdialog');
+  await expect(confirm.getByRole('button', { name: '再看看' })).toBeFocused();
+  await expect(confirm).toContainText('測試老師');
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(leave.getByRole('button', { name: '送出批次代課' })).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(() => leave.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await leave.getByRole('button', { name: '返回' }).click();
+  await expect(leave.getByLabel('請假老師')).toHaveValue('3000');
 });
 
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {

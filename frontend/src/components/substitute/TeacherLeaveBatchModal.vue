@@ -1,21 +1,23 @@
 <template>
   <div v-if="modelValue" class="tlb-overlay" @click.self="close">
-    <div class="tlb-modal" role="dialog" aria-modal="true" aria-label="老師請假批次代課">
-      <header class="tlb-head">
-        <h3>🗓️ 老師請假批次代課</h3>
+    <div ref="panel" class="tlb-modal" role="dialog" aria-modal="true" aria-label="老師請假批次代課"
+      @keydown.esc.stop.prevent="confirmingOpen ? confirmingOpen = false : close()"
+      @keydown.tab="trapTab($event, confirmPanel || panel)">
+      <header class="tlb-head" :inert="confirmingOpen">
+        <h3>老師請假批次代課</h3>
         <div class="tlb-stepper" aria-hidden="true">
           <span class="tlb-step" :class="step === 1 && 'tlb-step--active'">1 填資訊</span>
           <span class="tlb-step__divider">—</span>
           <span class="tlb-step" :class="step === 2 && 'tlb-step--active'">2 確認指派</span>
         </div>
-        <button class="tlb-close" type="button" aria-label="關閉" @click="close">✕</button>
+        <button class="tlb-close" type="button" aria-label="關閉" :disabled="submitting" @click="close">✕</button>
       </header>
 
       <!-- Step 1 -->
       <section v-if="step === 1" class="tlb-step1">
         <div class="tlb-field">
           <label>請假老師 <span class="tlb-req">*</span></label>
-          <select v-model.number="leaveTeacherId" class="tlb-input">
+          <select v-model.number="leaveTeacherId" aria-label="請假老師" class="tlb-input">
             <option :value="null">請選擇</option>
             <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
@@ -23,14 +25,14 @@
         <div class="tlb-field-row">
           <div class="tlb-field">
             <label>開始日期 <span class="tlb-req">*</span></label>
-            <input v-model="dateStart" type="date" class="tlb-input" />
+            <input v-model="dateStart" aria-label="開始日期" type="date" class="tlb-input" />
           </div>
           <div class="tlb-field">
             <label>結束日期 <span class="tlb-req">*</span></label>
-            <input v-model="dateEnd" type="date" class="tlb-input" />
+            <input v-model="dateEnd" aria-label="結束日期" type="date" class="tlb-input" />
           </div>
         </div>
-        <div v-if="step1Error" class="tlb-error" role="alert">{{ step1Error }}</div>
+        <div v-if="rangeError || step1Error" class="tlb-error" role="alert">{{ rangeError || step1Error }}</div>
         <footer class="tlb-actions">
           <button class="tlb-btn tlb-btn--ghost" type="button" @click="close">取消</button>
           <button
@@ -46,7 +48,7 @@
       </section>
 
       <!-- Step 2 -->
-      <section v-else-if="reviewed" class="tlb-step2">
+      <section v-else-if="reviewed" class="tlb-step2" :inert="confirmingOpen">
         <aside class="tlb-left">
           <h4>請假資訊</h4>
           <div class="tlb-info">
@@ -56,14 +58,16 @@
           </div>
           <p class="tlb-scope">列的是老師自己合約的課，含你管理的其他分校；替別人代的課要在課表上換。</p>
 
+          <p v-if="reviewed.truncated" role="status" class="tlb-warn">本次僅列出部分堂次，請縮短日期範圍來確認其他堂次。</p>
           <h4 class="tlb-title">全部指派同一代課老師</h4>
-          <select v-model.number="bulkTeacherId" class="tlb-input" @change="onBulkAssign">
-            <option :value="null">— 不使用 —</option>
+          <select v-model.number="bulkTeacherId" class="tlb-input" aria-label="全部指派同一代課老師"
+            :disabled="submitting || uncertain || confirmingOpen || !sessions.length" @change="onBulkAssign">
+            <option :value="null">{{ bulkTeacherId ? '清除全部指派' : '逐堂指派' }}</option>
             <option v-for="t in substituteCandidates" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
-          <p v-if="bulkConflictCount > 0" class="tlb-warn">
-            此老師於 {{ bulkConflictCount }} 堂衝堂，請改逐堂指派。
-          </p>
+          <p v-if="checking" role="status" class="tlb-scope">正在查詢代課老師的時段…</p>
+          <p v-else-if="lookupError" class="tlb-error" role="alert">{{ lookupError }}</p>
+          <p v-else-if="conflictAssignedCount" class="tlb-warn">有 {{ conflictAssignedCount }} 堂衝堂，請逐堂調整。</p>
 
           <div class="tlb-summary">
             <div class="tlb-summary__row">
@@ -78,7 +82,7 @@
         <main class="tlb-right">
           <div v-if="sessions.length === 0" class="tlb-empty">
             <div class="tlb-empty__emoji">🌿</div>
-            <div class="tlb-empty__title">沒有這位老師自己合約的課</div>
+            <div class="tlb-empty__title">{{ reviewed.truncated ? '請縮短日期範圍後重查' : '沒有這位老師自己合約的課' }}</div>
             <div class="tlb-empty__desc">老師當天若有替別人代課，請在課表上換。</div>
           </div>
           <div v-else class="tlb-session-list">
@@ -97,6 +101,8 @@
               <select
                 v-model.number="assignments[idx]"
                 class="tlb-row__select"
+                :aria-label="s.session_date + ' ' + s.start_time + ' 代課老師'"
+                :disabled="checking || submitting || uncertain || confirmingOpen"
                 @change="clearConflict(idx)"
               >
                 <option :value="null">未指派</option>
@@ -115,10 +121,13 @@
         </main>
 
         <footer class="tlb-actions tlb-actions--wide">
-          <div v-if="unassignedCount > 0" class="tlb-note">
+          <div v-if="submitError" class="tlb-error" role="alert" tabindex="-1">{{ submitError }}</div>
+          <div v-else-if="unassignedCount > 0" class="tlb-note">
             還有 <strong>{{ unassignedCount }}</strong> 堂未指派代課老師
           </div>
-          <button class="tlb-btn tlb-btn--ghost" type="button" :disabled="submitting" @click="step = 1">返回</button>
+          <button class="tlb-btn tlb-btn--ghost" type="button" :disabled="submitting" @click="uncertain ? close() : dropPreview()">
+            {{ uncertain ? '關閉' : '返回' }}
+          </button>
           <button
             class="tlb-btn tlb-btn--primary"
             type="button"
@@ -133,16 +142,16 @@
 
       <!-- Confirm dialog -->
       <div v-if="confirmingOpen" class="tlb-confirm-overlay" @click.self="confirmingOpen = false">
-        <div class="tlb-confirm">
+        <div ref="confirmPanel" class="tlb-confirm" role="alertdialog" aria-modal="true" aria-label="確認送出代課">
           <h4>確認送出？</h4>
+          <p v-if="reviewed.truncated" class="tlb-warn">只送出畫面上的 {{ sessions.length }} 堂，其他堂次尚未處理。</p>
           <ul>
-            <li>受影響堂次：{{ sessions.length }}</li>
-            <li>已指派：{{ assignedCount }}</li>
-            <li>衝堂待調整：{{ conflictAssignedCount }}</li>
-            <li>未指派：{{ unassignedCount }}</li>
+            <li>請假老師：{{ teacherName(reviewed.teacher_id) }}</li>
+            <li>{{ reviewed.date_start }}<template v-if="reviewed.date_end !== reviewed.date_start"> 至 {{ reviewed.date_end }}</template></li>
+            <li>已指派 {{ assignedCount }} 堂，{{ new Set(assignments).size }} 位代課老師</li>
           </ul>
           <p class="tlb-confirm__note">
-            整批原子性：若任何一堂失敗將整批回滾，請先確認指派無誤。
+            若有一堂無法儲存，整批會保留原本的指派。
           </p>
           <div class="tlb-actions">
             <button class="tlb-btn tlb-btn--ghost" type="button" @click="confirmingOpen = false">再看看</button>
@@ -159,6 +168,9 @@
 // 左右分欄（桌機）、手機 stepper；兩步驟：填資訊 → 確認指派；
 // 提供「全部指派同一老師」快速操作，也可逐堂微調；送出前二次確認。
 import { ymdInTaipei } from '@/lib/sessionDates.js';
+import { trapTab } from '@/lib/focusTrap.js';
+import { captureRequestScope } from '@/lib/requestScope.js';
+import { timesOverlap } from '@/lib/slotOccupancy.js';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -177,6 +189,8 @@ const props = defineProps({
 });
 const emit = defineEmits(['update:modelValue', 'submitted']);
 
+const panel = ref(null);
+const confirmPanel = ref(null);
 const step = ref(1);
 const previewing = ref(false);
 const submitting = ref(false);
@@ -195,7 +209,13 @@ const sessions = ref([]);
 const assignments = ref([]); // parallel array, values = teacherId or null
 const rowConflict = ref([]); // parallel array of boolean
 const bulkTeacherId = ref(null);
-const bulkConflictCount = ref(0);
+let availabilitySeq = 0;
+const checking = ref(false);
+const lookupError = ref('');
+const submitError = ref('');
+const uncertain = ref(false);
+const rangeError = computed(() => dateStart.value && dateEnd.value && dateStart.value > dateEnd.value
+  ? '結束日期不能早於開始日期。' : '');
 
 const canPreview = computed(
   () =>
@@ -207,7 +227,8 @@ const conflictAssignedCount = computed(() =>
 );
 const unassignedCount = computed(() => sessions.value.length - assignedCount.value);
 const canSubmit = computed(
-  () => sessions.value.length > 0 && assignedCount.value > 0 && conflictAssignedCount.value === 0 && unassignedCount.value === 0
+  () => !checking.value && !lookupError.value && !submitting.value && !uncertain.value
+    && sessions.value.length > 0 && assignedCount.value > 0 && conflictAssignedCount.value === 0 && unassignedCount.value === 0
 );
 
 const substituteCandidates = computed(() =>
@@ -233,100 +254,154 @@ function dropPreview() {
   sessions.value = [];
   assignments.value = [];
   rowConflict.value = [];
+  availabilitySeq += 1;
+  uncertain.value = false;
   bulkTeacherId.value = null;
-  bulkConflictCount.value = 0;
+  checking.value = false;
+  lookupError.value = '';
+  submitError.value = '';
 }
 
 watch(
   [() => props.modelValue, () => props.prefill],
   ([v]) => {
-    if (submitting.value) return; // a save on its way keeps its own form
+    if (v && submitting.value) return; // a save on its way keeps its own form
     dropPreview();
     step1Error.value = '';
     if (!v) return;
     const { teacherId, dateStart: from, dateEnd: to } = props.prefill || {};
     leaveTeacherId.value = props.teachers.some((t) => Number(t.id) === teacherId) ? teacherId : null;
-    if (from) [dateStart.value, dateEnd.value] = [from, to];
-  }
+    // A manual reopening must not inherit the dates of the last assistant request.
+    dateStart.value = from || ymdInTaipei();
+    dateEnd.value = to || dateStart.value;
+  },
+  { immediate: true }
 );
+let opener;
+watch(panel, dialog => {
+  if (dialog) {
+    opener = document.activeElement;
+    dialog.querySelector('select')?.focus();
+  } else {
+    opener?.focus();
+    opener = null;
+  }
+}, { flush: 'post' });
+watch(step, value => {
+  const select = panel.value?.querySelector(value === 1 ? '.tlb-step1 select' : '.tlb-left select');
+  if (select && !select.disabled) select.focus({ preventScroll: true });
+}, { flush: 'post' });
+watch(confirmingOpen, visible => {
+  if (visible) confirmPanel.value?.querySelector('button')?.focus();
+  else if (!submitting.value) panel.value?.querySelector('.tlb-actions--wide .tlb-btn--primary')?.focus();
+}, { flush: 'post' });
+watch(submitError, message => {
+  if (!message) return;
+  const footer = panel.value?.querySelector('.tlb-actions--wide');
+  footer?.querySelector('.tlb-error')?.focus();
+  footer?.scrollIntoView?.({ block: 'end' });
+}, { flush: 'post' });
 watch(() => props.branchId, () => {
   dropPreview();
   if (props.modelValue) emit('update:modelValue', false);
 });
 // Another teacher or day: the lookup on its way is for the old one.
 watch([leaveTeacherId, dateStart, dateEnd], () => {
+  step1Error.value = '';
   previewSeq += 1;
   previewing.value = false;
 }, { flush: 'sync' });
 onBeforeUnmount(dropPreview);
+
+function current(seq, owns) {
+  if (seq !== previewSeq) return false;
+  if (owns()) return true;
+  dropPreview();
+  emit('update:modelValue', false);
+  return false;
+}
 
 async function doPreview() {
   step1Error.value = '';
   if (!canPreview.value) return;
   dropPreview();
   const seq = previewSeq;
+  const owns = captureRequestScope();
   const asked = { teacher_id: leaveTeacherId.value, date_start: dateStart.value, date_end: dateEnd.value };
   const { prefill } = props;
   previewing.value = true;
   try {
     const r = await props.fetchPreview({ ...asked });
-    if (seq !== previewSeq) return;
-    reviewed.value = Object.freeze({ ...asked, prefill });
-    sessions.value = Array.isArray(r?.sessions) ? r.sessions : [];
+    if (!current(seq, owns)) return;
+    if (!Array.isArray(r?.sessions)
+      || (r.teacher_id != null && Number(r.teacher_id) !== Number(asked.teacher_id))
+      || (r.date_start != null && r.date_start !== asked.date_start)
+      || (r.date_end != null && r.date_end !== asked.date_end)) {
+      throw new Error('無法取得課程清單，請再查詢一次。');
+    }
+    reviewed.value = Object.freeze({ ...asked, prefill, owns, truncated: !!r.truncated });
+    sessions.value = r.sessions;
     assignments.value = new Array(sessions.value.length).fill(null);
     rowConflict.value = new Array(sessions.value.length).fill(false);
     step.value = 2;
   } catch (e) {
-    if (seq === previewSeq) step1Error.value = e?.message || '查詢失敗，請稍後再試';
+    if (current(seq, owns)) step1Error.value = e?.message || '查詢失敗，請稍後再試';
   } finally {
     if (seq === previewSeq) previewing.value = false;
   }
 }
 
-function overlaps(aStart, aEnd, bStart, bEnd) {
-  return !!(aStart && aEnd && bStart && bEnd && aStart < bEnd && bStart < aEnd);
+function validBusySlot(slot) {
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+  return time.test(slot?.start_time) && time.test(slot?.end_time)
+    && slot.start_time.slice(0, 5) < slot.end_time.slice(0, 5);
 }
 
 async function onBulkAssign() {
-  if (!bulkTeacherId.value) {
-    bulkConflictCount.value = 0;
-    for (let i = 0; i < sessions.value.length; i++) {
-      assignments.value[i] = null;
-      rowConflict.value[i] = false;
-    }
+  // A new substitute can be chosen while the previous lookup for this same preview is in flight.
+  const { owns } = reviewed.value;
+  const visit = previewSeq;
+  if (!current(visit, owns) || uncertain.value || submitting.value) return;
+  const seq = ++availabilitySeq;
+  const teacher = bulkTeacherId.value;
+  lookupError.value = '';
+  submitError.value = '';
+  checking.value = !!teacher;
+  if (!teacher) {
+    assignments.value.fill(null);
+    rowConflict.value.fill(false);
     return;
   }
-  // 對每堂查 availability 並標記衝堂
-  const seq = previewSeq; // a later preview has its own rows; this one must not fill them
-  const dates = Array.from(new Set(sessions.value.map((s) => s.session_date)));
-  const perDate = {};
-  await Promise.all(
-    dates.map(async (d) => {
-      try {
-        const r = await props.fetchAvailability(bulkTeacherId.value, d);
-        perDate[d] = Array.isArray(r?.busy_slots) ? r.busy_slots : [];
-      } catch (e) {
-        perDate[d] = [];
+  try {
+    const dates = [...new Set(sessions.value.map(s => s.session_date))];
+    const byDate = new Map(await Promise.all(dates.map(async date => {
+      const response = await props.fetchAvailability(teacher, date);
+      if (!Array.isArray(response?.busy_slots) || !response.busy_slots.every(validBusySlot)
+        || (response.date != null && response.date !== date)
+        || (response.teacher_id != null && Number(response.teacher_id) !== Number(teacher))) {
+        throw new Error('找不到時段資料');
       }
-    })
-  );
-  if (seq !== previewSeq) return;
-  let conflicts = 0;
-  for (let i = 0; i < sessions.value.length; i++) {
-    const s = sessions.value[i];
-    const slots = perDate[s.session_date] || [];
-    const clash = slots.some((x) => overlaps(s.start_time, s.end_time, x.start_time, x.end_time));
-    // stagger animation
-    await new Promise((r) => setTimeout(r, 30));
-    if (seq !== previewSeq) return;
-    assignments.value[i] = bulkTeacherId.value;
-    rowConflict.value[i] = clash;
-    if (clash) conflicts++;
+      return [date, response.busy_slots];
+    })));
+    if (seq !== availabilitySeq || !current(visit, owns)) return;
+    const conflicts = sessions.value.map(s => byDate.get(s.session_date).some(slot =>
+      timesOverlap(s.start_time, s.end_time, slot.start_time, slot.end_time)));
+    // Commit the rows and their conflict marks together, after every date has arrived.
+    assignments.value = sessions.value.map(() => teacher);
+    rowConflict.value = conflicts;
+  } catch {
+    if (seq !== availabilitySeq || !current(visit, owns)) return;
+    bulkTeacherId.value = null;
+    lookupError.value = '無法確認代課老師的時段，原指派未變更。請重選老師或逐堂指派。';
+  } finally {
+    if (seq === availabilitySeq) checking.value = false;
   }
-  bulkConflictCount.value = conflicts;
 }
 
 function clearConflict(idx) {
+  bulkTeacherId.value = null;
+  lookupError.value = '';
+  submitError.value = '';
   rowConflict.value[idx] = false;
 }
 
@@ -337,15 +412,20 @@ function rowStatusClass(s, idx) {
 }
 
 function confirmAndSubmit() {
-  if (!canSubmit.value) return;
+  if (!canSubmit.value || !current(previewSeq, reviewed.value.owns)) return;
   confirmingOpen.value = true;
 }
 
 async function submit() {
+  if (!confirmingOpen.value || !canSubmit.value || !reviewed.value) return;
+  const { owns } = reviewed.value;
+  if (!current(previewSeq, owns)) return;
   confirmingOpen.value = false;
-  if (!canSubmit.value || !reviewed.value) return;
+  submitError.value = '';
   submitting.value = true;
-  const { prefill, ...saved } = reviewed.value;
+  const { prefill, teacher_id, date_start, date_end } = reviewed.value;
+  const saved = { teacher_id, date_start, date_end };
+  const seq = previewSeq;
   try {
     const payloads = sessions.value.map((s, idx) => ({
       class_session_id: s.class_session_id,
@@ -353,10 +433,17 @@ async function submit() {
       reason: '老師請假批次代課',
     }));
     const r = await props.submitBatch({ assignments: payloads });
+    if (!current(seq, owns)) return;
+    if (r?.summary?.success !== payloads.length || r.summary.fail > 0) throw new Error();
     emit('submitted', r, saved, prefill);
     emit('update:modelValue', false);
   } catch (e) {
-    step1Error.value = e?.message || '批次送出失敗';
+    if (!current(seq, owns)) return;
+    // No acknowledgement does not tell us whether the server committed the transaction.
+    uncertain.value = !e?.payload?.rolled_back && !(e?.status >= 400 && e.status < 500 && e.status !== 408);
+    submitError.value = uncertain.value
+      ? '無法確認是否已儲存。請先核對課表，避免重複指派。'
+      : e?.message || '批次送出失敗，請檢查指派後再試。';
   } finally {
     submitting.value = false;
   }
@@ -371,12 +458,14 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 9992;
+  z-index: var(--ds-z-modal);
   padding: 16px;
 }
 .tlb-modal {
   width: min(900px, 100%);
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  font-variant-numeric: tabular-nums;
   background: var(--ds-canvas);
   border-radius: 16px;
   box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
@@ -386,22 +475,22 @@ async function submit() {
 }
 .tlb-head {
   display: grid;
-  grid-template-columns: 1fr auto 24px;
+  grid-template-columns: minmax(0, 1fr) auto 44px;
   gap: 12px;
   align-items: center;
-  padding: 16px 20px;
+  padding: 8px 20px;
   border-bottom: 1px solid var(--ds-canvas-soft);
 }
 .tlb-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--ds-ink); }
 .tlb-stepper { font-size: 12px; color: var(--ds-ink-mute); display: flex; align-items: center; gap: 6px; }
 .tlb-step--active { color: var(--ds-primary-text); font-weight: 700; }
-.tlb-close { background: transparent; border: 0; color: var(--ds-ink-mute); cursor: pointer; font-size: 14px; }
+.tlb-close { width: 44px; height: 44px; background: transparent; border: 0; color: var(--ds-ink-mute); cursor: pointer; font-size: 14px; }
 
 /* Step 1 */
 .tlb-step1 { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
 .tlb-field { display: flex; flex-direction: column; gap: 6px; }
 .tlb-field label { font-size: 12px; color: var(--ds-ink-mute); }
-.tlb-req { color: var(--ds-danger); }
+.tlb-req { color: var(--ds-danger-text); }
 .tlb-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tlb-input {
   height: 40px;
@@ -411,15 +500,16 @@ async function submit() {
   font-size: 14px;
   background: var(--ds-canvas);
 }
-.tlb-input:focus { border-color: var(--ds-primary, var(--ds-primary)); outline: none; }
+.tlb-input, .tlb-row__select { width: 100%; min-width: 0; color: var(--ds-ink); border-color: var(--ds-hairline-input); }
+.tlb-modal :focus-visible { outline: 2px solid var(--ds-cta); outline-offset: 2px; }
 
 /* Step 2 */
 .tlb-step2 {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   grid-template-rows: 1fr auto;
   gap: 0;
-  min-height: 400px;
+  min-height: 0;
 }
 .tlb-left {
   border-right: 1px solid var(--ds-canvas-soft);
@@ -438,7 +528,7 @@ async function submit() {
 .tlb-warn { color: var(--ds-warning); font-size: 12px; margin: 0; }
 .tlb-summary { margin-top: auto; border-top: 1px dashed var(--ds-canvas-soft); padding-top: 10px; font-size: 13px; }
 .tlb-summary__row { display: flex; justify-content: space-between; padding: 2px 0; }
-.tlb-summary__bad { color: var(--ds-danger); }
+.tlb-summary__bad { color: var(--ds-danger-text); }
 
 .tlb-right {
   padding: 8px 16px;
@@ -453,7 +543,7 @@ async function submit() {
 .tlb-session-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; }
 .tlb-row {
   display: grid;
-  grid-template-columns: 1fr 180px auto;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
   gap: 10px;
   align-items: center;
   padding: 10px 12px;
@@ -462,8 +552,8 @@ async function submit() {
   background: var(--ds-canvas);
   transition: border-color 120ms ease, background 120ms ease;
 }
-.tlb-row--ok { border-color: var(--ds-success); background: var(--ds-success-wash); }
-.tlb-row--bad { border-color: var(--ds-danger); background: var(--ds-danger-wash); }
+.tlb-row--ok { border-color: var(--ds-success-text); background: var(--ds-success-wash); }
+.tlb-row--bad { border-color: var(--ds-danger-text); background: var(--ds-danger-wash); }
 .tlb-row__date { font-size: 13px; color: var(--ds-ink); font-weight: 600; }
 .tlb-row__student { font-size: 12px; color: var(--ds-ink-mute); margin-top: 2px; }
 .tlb-row__select {
@@ -479,8 +569,8 @@ async function submit() {
   border-radius: 999px;
   font-weight: 600;
 }
-.tlb-row__tag--ok { background: var(--ds-success-wash); color: var(--ds-success); }
-.tlb-row__tag--bad { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.tlb-row__tag--ok { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.tlb-row__tag--bad { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 
 .tlb-actions {
   grid-column: 1 / -1;
@@ -492,12 +582,15 @@ async function submit() {
   border-top: 1px solid var(--ds-canvas-soft);
   background: var(--ds-canvas);
 }
-.tlb-actions--wide { }
-.tlb-note { flex: 1; color: var(--ds-danger); font-size: 13px; }
+.tlb-step1, .tlb-step2 { overflow-y: auto; overscroll-behavior: contain; }
+.tlb-field, .tlb-row, .tlb-left, .tlb-right, .tlb-actions { min-width: 0; overflow-wrap: anywhere; }
+.tlb-actions .tlb-error { flex: 1; }
+.tlb-actions button { flex-shrink: 0; }
+.tlb-note { flex: 1; color: var(--ds-danger-text); font-size: 13px; }
 .tlb-btn {
   min-height: 40px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-pill);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -508,9 +601,9 @@ async function submit() {
 }
 .tlb-btn--ghost { background: var(--ds-canvas); color: var(--ds-ink); border-color: var(--ds-canvas-soft); }
 .tlb-btn--ghost:hover { background: var(--ds-canvas-soft); }
-.tlb-btn--primary { background: var(--ds-primary, var(--ds-primary)); color: var(--ds-canvas); }
-.tlb-btn--primary:hover { background: var(--ds-primary-press, var(--ds-primary-press)); }
-.tlb-btn--primary:disabled { background: var(--ds-canvas-soft); cursor: not-allowed; }
+.tlb-btn--primary { background: var(--ds-cta); color: var(--ds-canvas); }
+.tlb-btn--primary:hover { background: var(--ds-cta-hover); }
+.tlb-btn--primary:disabled { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); cursor: not-allowed; }
 .tlb-spinner {
   width: 14px;
   height: 14px;
@@ -527,7 +620,7 @@ async function submit() {
   background: var(--ds-danger-wash);
   border: 1px solid var(--ds-danger-wash);
   border-radius: 8px;
-  color: var(--ds-danger);
+  color: var(--ds-danger-text);
   font-size: 13px;
 }
 
@@ -544,13 +637,18 @@ async function submit() {
   background: var(--ds-canvas);
   border-radius: 12px;
   padding: 16px 20px;
-  width: 360px;
+  width: min(360px, calc(100% - 32px));
+  max-height: 90dvh;
+  overflow-y: auto;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
 }
 .tlb-confirm h4 { margin: 0 0 10px 0; }
 .tlb-confirm ul { margin: 0 0 8px 18px; padding: 0; font-size: 13px; color: var(--ds-ink); }
 .tlb-confirm__note { font-size: 12px; color: var(--ds-ink-mute); margin: 8px 0 12px 0; }
 
+@media (max-height: 640px) {
+  .tlb-right { max-height: none; overflow: visible; }
+}
 @media (max-width: 768px) {
   .tlb-step2 {
     grid-template-columns: 1fr;
@@ -563,6 +661,15 @@ async function submit() {
     grid-template-columns: 1fr;
     gap: 8px;
   }
-  .tlb-btn { min-height: 44px; }
+  .tlb-step2 { grid-template-rows: auto auto auto; }
+  .tlb-right { overflow: visible; max-height: none; }
+  .tlb-head { grid-template-columns: minmax(0, 1fr) 44px; padding: 8px 12px; }
+  .tlb-stepper { display: none; }
+  .tlb-field-row { grid-template-columns: minmax(0, 1fr); }
+  .tlb-btn, .tlb-input, .tlb-row__select { min-height: 44px; }
+  .tlb-input, .tlb-row__select { font-size: 16px; }
+  .tlb-actions { flex-wrap: wrap; padding: 10px 12px; }
+  .tlb-note, .tlb-actions .tlb-error { flex-basis: 100%; }
+  .tlb-confirm .tlb-actions { padding-inline: 0; }
 }
 </style>
