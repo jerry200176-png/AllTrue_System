@@ -20,7 +20,7 @@ async function mountLedger(payload) {
     : { ok: false, status: 500, json: async () => ({}) })));
   const w = mount(AccountingLedgerModal, {
     props: { show: true, studentClassId: 1, branchId: 1 },
-    global: { stubs: { Transition: false } },
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } },
   });
   await flushPromises();
   await openAll(w);

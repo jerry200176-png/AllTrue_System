@@ -16,7 +16,7 @@ function mountLedger(courses, props = {}) {
   const payload = { summary: {}, scope: { student_class_id: null }, anomalies: [], courses, receipts, invoices: [] };
   vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).startsWith('/api/v1/accounting/ledger')
     ? { ok: true, status: 200, json: async () => payload } : { ok: true, status: 200, json: async () => ([]) })));
-  return mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentId: 1, branchId: 1, studentWide: true, ...props }, global: { stubs: { Transition: false } } });
+  return mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentId: 1, branchId: 1, studentWide: true, ...props }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
 }
 
 it('folds old paid contracts, keeps unpaid, flag-only and still-running ones, and opens on click', async () => {

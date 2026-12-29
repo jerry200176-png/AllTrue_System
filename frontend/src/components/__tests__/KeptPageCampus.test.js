@@ -10,6 +10,7 @@ import App from '../../App.vue';
 import { supabase } from '../../supabase';
 import { getRecentMessages } from '../../lib/recentApiFailures';
 import { getPageSnapshot } from '../../lib/pageDiagnostics';
+import TuitionCollectionPage from '../../pages/TuitionCollectionPage.vue';
 import StudentsList from '../../pages/StudentsList.vue';
 import CourseManagement from '../../pages/CourseManagement.vue';
 import SmartCalendar from '../../pages/SmartCalendar.vue';
@@ -43,6 +44,9 @@ afterEach(() => {
   settleConfirm(false);
   app?.unmount();
   app = null;
+  // /campuses replaces a module-level list that survives unmount. The next
+  // independent app starts with the public fixture, never the last director's subset.
+  branches.value = campuses.map(campus => ({ ...campus }));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -55,7 +59,7 @@ const state = () => app.vm.$.setupState;
 async function openPage(page, component) {
   history.replaceState({}, '', '/?app_page=' + page);
   app = shallowMount(App, {
-    global: { stubs: { KeepAlive: false, NotificationsCenter: false, SmartCalendar: false, StudentsList: false, CourseManagement: false }, renderStubDefaultSlot: true },
+    global: { stubs: { KeepAlive: false, NotificationsCenter: false, TuitionCollectionPage: false, SmartCalendar: false, StudentsList: false, CourseManagement: false }, renderStubDefaultSlot: true },
   });
   await vi.waitFor(() => expect(app.findComponent(component).exists()).toBe(true), { timeout: 5000 });
   await flushPromises();
@@ -897,4 +901,231 @@ it('accepts the empty course list without a second noncanonical read after savin
   expect(laterCalls('/student-classes?branch_id=9')).toHaveLength(1);
   expect(page.campusCourseMap).toEqual({});
   expect(page.studentCourses).toEqual({});
+});
+
+const tuition = () => app.getComponent(TuitionCollectionPage).vm.$.setupState;
+const showTuition = () => openPage('tuition-collect', TuitionCollectionPage);
+
+it.each([['bookmark', 9], ['menu', 9], ['bookmark', 15], ['menu', 15]])(
+  'opens the monthly roster after a teacher → director switch via %s on campus %i', async (entry, campus) => {
+    const disjoint = campus !== 9;
+    user.role = 'teacher';
+    if (disjoint) user.campuses = [9];
+    user.capabilities = ['director', 'teacher'];
+    writeActingAs('teacher');
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'offline-fixture', user }));
+    const original = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, init) => {
+      if (disjoint && String(url).endsWith('/campuses')) return Promise.resolve(Response.json([campuses[1]]));
+      if (!String(url).endsWith('/me')) return original(url, init);
+      const mode = new Headers(init.headers).get('X-Acting-As');
+      const allowed = disjoint ? [mode === 'teacher' ? 9 : 15] : user.campuses;
+      return Promise.resolve(Response.json({ ...user, campuses: allowed, role: mode, acting_as: mode }));
+    });
+
+    if (entry === 'bookmark') {
+      await openPage('tuition-report', TuitionCollectionPage);
+    } else {
+      await openPage('calendar', SmartCalendar);
+      expect(state().role).toBe('teacher');
+      expect(state().currentBranch).toBe(9);
+      state().tuitionInitialStudentId = 99;
+      state().tuitionInitialCourseId = 4242;
+      state().setActivePage('tuition-report');
+      await vi.waitFor(() => expect(app.findComponent(TuitionCollectionPage).exists()).toBe(true));
+      await flushPromises();
+    }
+
+    expect([readActingAs(), state().role, state().active]).toEqual(['director', 'director', 'tuition-collect']);
+    expect(new URLSearchParams(location.search).get('app_page')).toBe('tuition-collect');
+    expect(state().currentBranch).toBe(campus);
+    expect(app.getComponent(TuitionCollectionPage).props('branchId')).toBe(campus);
+    expect(tuition().activeAccountingTab).toBe('roster');
+    expect([state().tuitionInitialStudentId, state().tuitionInitialCourseId]).toEqual([null, null]);
+    expect(state().tuitionInitialTab).toBe('');
+  },
+);
+
+it.each([false, true])('drops the old tuition drawer and report ids on A → B → A (cached=%s)', async away => {
+  await showTuition();
+  await openRecord('tuition-collect');
+  const original = tuition();
+  original.refundCourseId = 4242;
+  original.slipOpen = true;
+  original.slipClassId = 4242;
+  if (away) {
+    state().setActivePage('director');
+    await flushPromises();
+  }
+  await switchCampus(15);
+  if (away) {
+    state().setActivePage('tuition-collect');
+    await vi.waitFor(() => expect(app.findComponent(TuitionCollectionPage).exists()).toBe(true));
+  }
+  for (const branch of [15, 9]) {
+    if (branch === 9) await switchCampus(9);
+    expect(Number(app.getComponent(TuitionCollectionPage).props('branchId'))).toBe(branch);
+    expect(tuition().ledgerOpen).toBe(false);
+    expect(getPageSnapshot('tuition-collect')).toMatchObject({ ledger: null, slip: null, refundCourseId: null });
+  }
+});
+
+it('keeps the tuition drawer in the same campus when changing pages or rotating a token', async () => {
+  await showTuition();
+  await openRecord('tuition-collect');
+  const instance = app.getComponent(TuitionCollectionPage).vm.$.uid;
+  state().setActivePage('director');
+  await flushPromises();
+  changeLogin('refresh', true);
+  state().setActivePage('tuition-collect');
+  await flushPromises();
+  expect(app.getComponent(TuitionCollectionPage).vm.$.uid).toBe(instance);
+  expect(selected('tuition-collect')?.studentClassId).toBe(4242);
+});
+
+
+it('clears a pending focus on switch but accepts a new target in the destination campus', async () => {
+  await openPage('tuition-collect', TuitionCollectionPage);
+  const focus = courseId => state().onNavigateFromNotifications({ target: 'tuition-collect', intent: 'ledger', courseId });
+  focus(4242);
+  state().currentBranch = 15;
+  await flushPromises();
+  expect(selected('tuition-collect')).toBeNull();
+  state().currentBranch = 9;
+  focus(7777);
+  await flushPromises();
+  expect(selected('tuition-collect')?.studentClassId).toBe(7777);
+});
+
+it.each(['account', 'role', 'logout'])('stops a stale receipt lookup before void or reporting, without the %s storage event', async kind => {
+  await showTuition();
+  await openRecord('tuition-collect');
+  const page = tuition();
+  page.openVoidDialog({ id: 4242 });
+  page.voidReason = '合成測試原因';
+  const finish = pauseOnce(url => url.includes('/payment-reports?student_class_id='));
+  const pending = page.confirmVoid();
+  await vi.waitFor(() => expect(laterCalls('payment-reports?student_class_id=')).toHaveLength(1));
+  changeLogin(kind, false);
+  expect(getPageSnapshot('tuition-collect')).toBeNull();
+  await finish({ data: [{ id: 88 }] });
+  await pending;
+  expect(laterCalls('/payment-reports/88/void')).toHaveLength(0);
+});
+
+it('will not dispatch a void after the campus changes while resolving the session', async () => {
+  await showTuition();
+  const page = tuition();
+  page.openVoidDialog({ id: 4242, report_id: 88 });
+  page.voidReason = '合成測試原因';
+  let release;
+  vi.mocked(supabase.auth.getSession).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = page.confirmVoid();
+  expect(release).toBeTypeOf('function');
+  await switchCampus(15);
+  release({ data: { session: { access_token: 'new-fixture', user } } });
+  await pending;
+  expect(laterCalls('/payment-reports/88/void')).toHaveLength(0);
+});
+
+it.each([
+  [{ package_id: 7, receipt_report_id: 55 }, 55],
+  [{ package_id: 7, receipt_report_id: 55, report_id: 88 }, 88],
+])('uses the captured package report for %o without looking up the anchor (#4011)', async (row, expected) => {
+  await showTuition();
+  const page = tuition();
+  page.openVoidDialog({ id: 4242, ...row });
+  page.voidReason = '合成原因';
+  await page.confirmVoid();
+  expect(laterCalls('payment-reports?student_class_id=')).toHaveLength(0);
+  expect(laterCalls('/payment-reports/', 'PUT')).toHaveLength(1);
+  expect(laterCalls(`/payment-reports/${expected}/void`, 'PUT')).toHaveLength(1);
+});
+
+it('one valid receipt lookup still voids once, even on a double submit', async () => {
+  await showTuition();
+  const page = tuition();
+  page.openVoidDialog({ id: 4242 });
+  page.voidReason = '合成原因';
+  const finish = pauseOnce(url => url.includes('/payment-reports?student_class_id='));
+  const pending = Promise.all([page.confirmVoid(), page.confirmVoid()]);
+  await finish({ data: [{ id: 88 }] });
+  await pending;
+  expect(laterCalls('/payment-reports/88/void', 'PUT')).toHaveLength(1);
+});
+
+it.each(['bills', 'receipts'])('allows only same-visit %s downloads', async kind => {
+  await showTuition();
+  const page = tuition();
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:offline'; }
+    static revokeObjectURL() {}
+  });
+  const start = () => kind === 'bills' ? page.exportBills({ items: [{ id: 8 }] }) : page.exportAccountingCSV();
+  const done = pauseOnce(url => url.includes('/export'));
+  const valid = start();
+  await done({ data: [{ student_name: '合成學生' }] });
+  await valid;
+  expect(click).toHaveBeenCalledOnce();
+  const pending = pauseOnce(url => url.includes('/export'));
+  const stale = start();
+  await vi.waitFor(() => expect(laterCalls('/export')).toHaveLength(2));
+  changeLogin('account', false);
+  await pending({ data: [{ student_name: '合成學生' }] });
+  await stale;
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('closes an unfinished print preview and discards a late export after changing campuses', async () => {
+  await showTuition();
+  const popup = { document: { open: vi.fn(), write: vi.fn(), close: vi.fn() }, close: vi.fn(), print: vi.fn() };
+  vi.spyOn(window, 'open').mockReturnValue(popup);
+  const finish = delayWrite(url => url.includes('/payments/export'));
+  const pending = tuition().exportAccountingPDF();
+  await finish({ data: [{ student_name: '合成學生' }] }, 200);
+  await pending;
+  expect(popup.close).toHaveBeenCalled();
+  expect(popup.document.open).not.toHaveBeenCalled();
+  expect(popup.document.write).toHaveBeenCalledOnce();
+  expect(popup.print).not.toHaveBeenCalled();
+});
+
+it('keeps an old export rejection out of the next campus warning and report', async () => {
+  await showTuition();
+  const page = tuition();
+  const finish = delayWrite(url => url.includes('/payments/export'));
+  const pending = page.exportAccountingCSV();
+  await finish({ message: '合成舊校提示' }, 422);
+  await pending;
+  expect(useToast().toasts.some(t => t.title.includes('合成舊校提示'))).toBe(false);
+  expect(getRecentMessages().some(t => t.text.includes('合成舊校提示'))).toBe(false);
+});
+
+it('never dispatches an export when the login changes while fetching the credential', async () => {
+  await showTuition();
+  let release;
+  vi.mocked(supabase.auth.getSession).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = tuition().exportBills({ items: [{ id: 8 }] });
+  expect(release).toBeTypeOf('function');
+  changeLogin('role', false);
+  release({ data: { session: { access_token: 'new-fixture', user } } });
+  await pending;
+  expect(laterCalls('/accounting/bills/export')).toHaveLength(0);
+});
+
+it('stops an old receipt check before its follow-up even after switching back', async () => {
+  await showTuition();
+  const page = tuition();
+  const hold = pauseOnce(url => url.includes('/payment-reports?student_class_id='));
+  page.openVoidDialog({ id: 4242 });
+  page.voidReason = '合成原因';
+  const pending = page.confirmVoid();
+  await vi.waitFor(() => expect(laterCalls('payment-reports?student_class_id=')).toHaveLength(1));
+  await switchCampus(15);
+  await switchCampus(9);
+  await hold({ data: [{ id: 88 }] });
+  await pending;
+  expect(laterCalls('/payment-reports/88/void')).toHaveLength(0);
+  expect(tuition().voidDialogOpen).toBe(false);
 });

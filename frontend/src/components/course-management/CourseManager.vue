@@ -1,8 +1,8 @@
 <script>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { trapTab } from '../../lib/focusTrap.js';
 import { RENEW_LESSONS_LABEL } from '../../lib/courseIntent.js';
-import { monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
+import { isPackageMember, monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
 import CourseSessionCalendar from './CourseSessionCalendar.vue';
 import ActionMenu from '../ActionMenu.vue';
 import { projectedSessionLabel } from '../../lib/sessionPlanningStatus.js';
@@ -164,6 +164,9 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
+    // #6779: used in the settings slot. Null for a shared plan or monthly course: there the same action opens 搬移上課紀錄,
+    // which does not change a lesson count.
+    provide('adjustLessons', computed(() => (props.isSessionMode && !isPackageMember(props.course) ? () => act('contract-adjust') : null)));
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';

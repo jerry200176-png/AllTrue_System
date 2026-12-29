@@ -11,7 +11,7 @@ async function open({ role = 'director', payload = data(), action = 'documents',
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic', user: { role } }));
   const fetchMock = vi.fn(async (url) => ({ ok: true, status: 200, json: async () => String(url).startsWith('/api/v1/accounting/ledger') ? payload : { data: [] } }));
   vi.stubGlobal('fetch', fetchMock);
-  const wrapper = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 42, branchId: 7, initialAction: action }, global: { stubs: { Transition: false, BillingNotesPanel: true, ReceiptModal: Receipt, ContractCard: !realContracts } } });
+  const wrapper = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 42, branchId: 7, initialAction: action }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, BillingNotesPanel: true, ReceiptModal: Receipt, ContractCard: !realContracts } } });
   await flushPromises();
   return { wrapper, fetchMock };
 }

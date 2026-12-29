@@ -278,4 +278,4 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   return { ok: true, intent: 'reschedule', lesson, newDate, newStart };
 }
 
-export { FILLER, NOT_IN_A_NAME, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, takeNames }; // assistantRequests.js reads the same words
+export { FILLER, NOT_IN_A_NAME, SUBJECT, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, takeNames }; // assistantRequests.js reads the same words

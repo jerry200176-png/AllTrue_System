@@ -42,7 +42,7 @@
           class="tw:-mx-4 tw:flex tw:max-w-[100vw] tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2 tw:px-4 tw:md:max-lg:order-3 tw:max-lg:basis-full tw:max-md:overflow-x-auto tw:md:mx-0 tw:md:flex-wrap tw:md:px-0"
           :class="{ 'tw:lg:shrink-0 tw:lg:basis-[min(100%,24rem)]': $slots.actions }">
           <FilterChip
-            v-for="c in CHIPS"
+            v-for="c in chips"
             :key="c.key"
             :class="['bl__chip', { 'is-on': activeFilter === c.key }]"
             :active="activeFilter === c.key"
@@ -205,7 +205,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { ChevronRight, Search, SearchX } from '@lucide/vue';
 import ActionMenu from '../ActionMenu.vue';
@@ -257,11 +257,13 @@ const rowMenu = 'bl__menu tw:size-11 tw:rounded-full tw:border-0 tw:bg-transpare
 const sumButton = 'tw:absolute tw:inset-0 tw:min-h-0 tw:cursor-pointer tw:border-0 tw:bg-transparent tw:outline-none tw:transition-colors tw:hover:bg-muted/40 tw:focus-visible:ring-3 tw:focus-visible:ring-inset tw:focus-visible:ring-ring/50 tw:aria-pressed:bg-[color-mix(in_srgb,var(--ds-primary-wash)_60%,transparent)]';
 
 const CHIPS = [
-  { key: 'todo', label: '要處理' }, { key: 'confirm', label: '待確認入帳' }, { key: 'owing', label: '未繳' },
+  { key: 'todo', label: '要處理' }, { key: 'renew', label: '堂數制續課' },
+  { key: 'confirm', label: '待確認入帳' }, { key: 'owing', label: '未繳' },
   { key: 'issue', label: '要開帳單' }, { key: 'review', label: '需核對' },
 ];
 const MORE = [{ key: 'paid', label: '已收' }, { key: 'waived', label: '不收了' }, { key: 'all', label: '全部' }];
 const PRIMARY = { confirm: ['確認入帳', 'confirm'], owing: ['登記收款', 'record'], review: ['核對', 'open'] };
+const canRenew = (b) => props.canDocs && isPaidCountRenewal(b);
 // Every primary opens an existing workflow: a paid count renewal goes to that contract's purchase form;
 // monthly drafts keep 開帳單, and unbilled count contracts keep their 繳費單 / billing drawer.
 function primaryOf(b) {
@@ -271,7 +273,7 @@ function primaryOf(b) {
   if (b.package_id && b.src.package_month_period) return { label: '開整包帳單', action: 'package-month-bill' };
   // #4919: a package row has no contract to issue against (class_id null), so it only opens the billing.
   if (b.class_id == null) return { label: '看帳務', action: 'open' };
-  if (props.canDocs && isPaidCountRenewal(b)) return { label: '續課', action: 'renew' };
+  if (canRenew(b)) return { label: '續課', action: 'renew' };
   if (b.src.schedule_mode === 'date') return { label: '開帳單', action: 'issue' };
   return slipOf(b).ok ? { label: '繳費單', action: 'slip' } : { label: '看帳務', action: 'open' };
 }
@@ -308,7 +310,9 @@ const FILTERS = [...CHIPS, ...MORE, { key: 'overdue', label: '逾期' }].map((f)
 const moreGroups = [{ id: 'more', label: '', items: MORE.map((m) => ({ id: m.key, label: m.label })) }];
 
 const rows = computed(() => billRows(props.alertRows, props.today));
-const counts = computed(() => billCounts(rows.value));
+// #6752: Count the contracts with a 續課 action within the existing 要開帳單 group.
+const counts = computed(() => ({ ...billCounts(rows.value), renew: rows.value.filter(canRenew).length }));
+const chips = computed(() => CHIPS.filter((c) => c.key !== 'renew' || counts.value.renew > 0));
 const totalOwed = computed(() => sumOwed(rows.value));
 const overdueCount = computed(() => rows.value.filter((b) => b.overdue_days > 0).length);
 const pending = computed(() => props.loading && !props.alertRows.length && !props.error);
@@ -322,19 +326,26 @@ const receiptStudents = computed(() => {
 watch(() => props.canDocs, (allowed) => { if (!allowed) receiptSearchOpen.value = false; });
 const filter = ref(FILTERS.includes(props.presetFilter?.key) ? props.presetFilter.key : 'todo');
 watch(() => props.presetFilter, (p) => { if (FILTERS.includes(p?.key)) filter.value = p.key; });
+// Keep the choice through a reload, then return to a visible chip when the last action is gone.
+watchEffect(() => {
+  if (filter.value === 'renew' && (!props.canDocs || (!pending.value && !counts.value.renew))) filter.value = 'todo';
+});
 const setFilter = (key) => { filter.value = key; };
 // A name search looks through every status, so a paid student is still findable.
 const activeFilter = computed(() => (query.value.trim() ? 'all' : filter.value));
 const filterLabel = computed(() => MORE.find((m) => m.key === activeFilter.value)?.label || '');
 const TESTS = {
   todo: (b) => TODO_KINDS.includes(b.kind),
+  renew: canRenew,
   overdue: (b) => b.overdue_days > 0,
   all: () => true,
 };
-// in-app #494 / #4884: 要開帳單 lists fewest lessons left first (the sort stays changeable).
-const sortKey = ref(filter.value === 'issue' ? 'remaining' : 'amount');
-watch(filter, (f) => { sortKey.value = f === 'issue' ? 'remaining' : 'amount'; });
-watch([activeFilter, query], () => clearSelection());
+// in-app #494 / #4884: both issue views start with the fewest lessons left.
+const defaultSort = (key) => ['issue', 'renew'].includes(key) ? 'remaining' : 'amount';
+const sortKey = ref(defaultSort(filter.value));
+watch(filter, (key) => { sortKey.value = defaultSort(key); });
+// A chip change also clears picks while a search keeps activeFilter at 'all'.
+watch([filter, query], () => clearSelection());
 // 「課程 004635」 typed in the search box finds that contract's row (a shared package row answers for each member).
 const searchedCourse = computed(() => courseNumberFromSearch(query.value));
 const matchesCourseNumber = (b) => searchedCourse.value !== null

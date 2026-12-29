@@ -419,6 +419,14 @@ const props = defineProps({
 
 const emit = defineEmits(['profile-updated', 'password-change-complete']);
 
+// #6189: a late response must not start another request from a page we have left.
+// This page belongs to an account, not a campus or a particular access token.
+const initialOwner = pageOwner(readStoredSession());
+let leftProfile = false;
+function viewingProfile() {
+  return !leftProfile && !changedPageOwner(initialOwner, pageOwner(readStoredSession()));
+}
+
 const loading = ref(true);
 const activeTab = ref(props.forcePasswordChange ? 'security' : props.initialTab || 'profile');
 const forcePasswordChange = computed(() => props.forcePasswordChange);
@@ -553,6 +561,7 @@ async function loadData() {
 
   try {
     const me = await getMe(props.token);
+    if (!viewingProfile()) return;
     isTeacher.value = (me?.role === 'teacher');
     isSuperAdmin.value = (me?.role === 'super_admin');
     isDirector.value = (me?.role === 'director');
@@ -567,6 +576,7 @@ async function loadData() {
     hydrateTeachingConfig(me?.teacher_config || null);
     if (isTeacher.value) {
       await loadTeachingOptions();
+      if (!viewingProfile()) return;
     }
 
     if (me?.notification_preferences) {
@@ -574,8 +584,10 @@ async function loadData() {
     } else {
       try {
         const prefRes = await getNotificationPrefs(props.token);
+        if (!viewingProfile()) return;
         prefs.value = { ...defaultPrefs(), ...(prefRes?.data || {}) };
       } catch {
+        if (!viewingProfile()) return;
         prefs.value = defaultPrefs();
       }
     }
@@ -586,6 +598,7 @@ async function loadData() {
       await refreshSecurity();
     }
   } catch (error) {
+    if (!viewingProfile()) return;
     profileMsg.value = { type: 'error', text: error.message || '讀取資料失敗。' };
   } finally {
     loading.value = false;
@@ -619,8 +632,11 @@ async function loadTeachingOptions() {
         },
       }),
     ]);
+    if (!viewingProfile()) return;
     const branchJson = await branchRes.json().catch(() => []);
+    if (!viewingProfile()) return;
     const subjectJson = await subjectRes.json().catch(() => []);
+    if (!viewingProfile()) return;
     branchOptions.value = Array.isArray(branchJson)
       ? branchJson.map((b) => ({ id: Number(b.id), name: b.name })).filter((b) => Number.isFinite(b.id))
       : [];
@@ -628,6 +644,7 @@ async function loadTeachingOptions() {
       ? subjectJson.map((s) => ({ id: Number(s.id), name: s.name || s.Subject_Name || String(s.id) })).filter((s) => Number.isFinite(s.id))
       : [];
   } catch {
+    if (!viewingProfile()) return;
     branchOptions.value = [];
     subjects.value = [];
   }
@@ -682,16 +699,18 @@ async function onAvatarCropped(file) {
 }
 
 async function submitAvatarFile(file) {
-  if (!file || uploadingAvatar.value) return;
+  if (!file || uploadingAvatar.value || !viewingProfile()) return;
   uploadingAvatar.value = true;
   profileMsg.value = null;
   try {
     const result = await uploadAvatar(props.token, file);
+    if (!viewingProfile()) return;
     if (!result?.avatar_url) throw new Error('無法確認頭像是否已上傳。');
     avatarUrl.value = result.avatar_url;
     profileMsg.value = { type: 'success', text: '頭像更新成功。' };
     emit('profile-updated', { avatar_url: avatarUrl.value });
   } catch (error) {
+    if (!viewingProfile()) return;
     if (error?.status >= 400) {
       profileMsg.value = { type: 'error', text: error.message || '頭像上傳失敗。' };
       return;
@@ -700,6 +719,7 @@ async function submitAvatarFile(file) {
     profileMsg.value = { type: 'error', text: '無法確認這次上傳的結果，請檢查頭像後再試。' };
     try {
       const me = await getMe(props.token);
+      if (!viewingProfile()) return;
       const next = me?.avatar_url || '';
       if (next && next !== avatarUrl.value) {
         avatarUrl.value = next;
@@ -714,6 +734,7 @@ async function submitAvatarFile(file) {
 }
 
 onBeforeUnmount(() => {
+  leftProfile = true;
   revokeAvatarCropSrc();
 });
 
@@ -853,11 +874,14 @@ async function submitPrefs() {
 }
 
 async function refreshSecurity() {
+  if (!viewingProfile()) return;
   securityMsg.value = null;
   try {
     const res = await getSecuritySummary(props.token);
+    if (!viewingProfile()) return;
     securitySummary.value = normalizeSecuritySummary(res?.data || {});
   } catch (error) {
+    if (!viewingProfile()) return;
     securityMsg.value = { type: 'error', text: error.message || '讀取安全資料失敗。' };
   }
 }
@@ -867,6 +891,7 @@ async function handleLogoutOtherDevices() {
   revokingOtherSessions.value = true;
   try {
     const res = await logoutOtherSessions(props.token);
+    if (!viewingProfile()) return;
     const revoked = Number(res?.revoked_count || 0);
     securityMsg.value = {
       type: 'success',
@@ -874,6 +899,7 @@ async function handleLogoutOtherDevices() {
     };
     await refreshSecurity();
   } catch (error) {
+    if (!viewingProfile()) return;
     securityMsg.value = { type: 'error', text: error.message || '登出其他裝置失敗。' };
   } finally {
     revokingOtherSessions.value = false;
@@ -885,6 +911,7 @@ async function handleRevokeSession(sessionId) {
   revokingSessionId.value = sessionId;
   try {
     const res = await revokeSession(props.token, sessionId);
+    if (!viewingProfile()) return;
     const revoked = Number(res?.revoked_count || 0);
     securityMsg.value = {
       type: 'success',
@@ -892,6 +919,7 @@ async function handleRevokeSession(sessionId) {
     };
     await refreshSecurity();
   } catch (error) {
+    if (!viewingProfile()) return;
     securityMsg.value = { type: 'error', text: error.message || '中斷連線失敗。' };
   } finally {
     revokingSessionId.value = null;

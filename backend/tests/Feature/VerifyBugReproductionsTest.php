@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Campus;
 use App\Models\Student;
+use App\Services\CancelledSessionDebitCensus;
+use App\Services\Scheduling\DeductionBasis;
 use App\Support\SchedulerEvidence;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -474,18 +476,14 @@ class VerifyBugReproductionsTest extends TestCase
     {
         $key = 'cancelled_session_with_net_debit';
         $pkg = $this->package();
-        $sc = $this->course(['PackageID' => $pkg]);
-        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
-            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
-            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        $sc = $this->course(['PackageID' => $pkg, 'SessionDuration' => 60]);
 
         $attended = $this->classSession($sc, 'attended');
         $this->packageDebit($pkg, $sc, $attended, 'attendance');
-        $course($attended, 'deduct');
+        $this->courseEvent($sc, $attended, 'deduct');
         $leave = $this->classSession($sc, 'leave');
         $this->packageDebit($pkg, $sc, $leave, 'attendance');
-        $course($leave, 'deduct');
+        $this->courseEvent($sc, $leave, 'deduct');
         $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
 
         $reversed = $this->classSession($sc, 'cancelled');
@@ -494,8 +492,8 @@ class VerifyBugReproductionsTest extends TestCase
             'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
             'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $course($reversed, 'deduct', 90);
-        $course($reversed, 'reverse', 90);
+        $this->courseEvent($sc, $reversed, 'deduct', 90);
+        $this->courseEvent($sc, $reversed, 'reverse', 90);
         $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
 
         $packageOnly = $this->classSession($sc, 'cancelled');
@@ -503,26 +501,157 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
 
         $courseOnly = $this->classSession($sc, 'cancelled');
-        $course($courseOnly, 'deduct');
+        $this->courseEvent($sc, $courseOnly, 'deduct');
         $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
 
         $both = $this->classSession($sc, 'cancelled');
         $this->packageDebit($pkg, $sc, $both, 'attendance');
-        $course($both, 'deduct');
+        $this->courseEvent($sc, $both, 'deduct');
         $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
 
         $partial = $this->classSession($sc, 'cancelled');
-        $course($partial, 'deduct', 90);
-        $course($partial, 'reverse', 30);
+        $this->courseEvent($sc, $partial, 'deduct', 90);
+        $this->courseEvent($sc, $partial, 'reverse', 30);
         $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
 
-        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        // One whole 60-minute lesson minus a 30-minute reversal still leaves 30 minutes.
         $mixed = $this->classSession($sc, 'cancelled');
-        $course($mixed, 'deduct');
-        $course($mixed, 'reverse', 30);
+        $this->courseEvent($sc, $mixed, 'deduct');
+        $this->courseEvent($sc, $mixed, 'reverse', 30);
         $result = $this->condition($key);
-        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
+        $this->assertSame(5, $result['count'], 'a partial minute reversal cannot clear a whole lesson');
         $this->assertFalse($result['enforced']);
+    }
+
+    private function courseEvent(int $course, int $lesson, string $event, ?int $minutes = null): void
+    {
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $course, 'class_session_id' => $lesson,
+            'event_type' => $event, 'source' => 'attendance', 'minutes' => $minutes,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_cancelled_debit_uses_the_ledger_courses_billing_unit_and_keeps_contracts_separate(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $fixed = $this->course(['SessionDuration' => 90]);
+        $actual = $this->course([
+            'SessionDuration' => 60, 'standard_lesson_minutes' => 120,
+            'deduction_basis' => DeductionBasis::ACTUAL_DURATION,
+        ]);
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+
+        // After a move, offsetting postings on the new course must not hide a debit on the old one.
+        $moved = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($actual, $moved, 'deduct', null);
+        $this->courseEvent($actual, $moved, 'reverse', 90);
+        $this->courseEvent($fixed, $moved, 'reverse', null);
+        $this->assertSame(1, $this->condition($key)['count'], '120 - 90 remains on the old course');
+        config(['perfflags.actual_duration_deduction_enabled' => false]);
+        $this->assertSame(0, $this->condition($key)['count'], 'flag off uses the ledger course duration (60)');
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+        $this->courseEvent($actual, $moved, 'reverse', 30);
+
+        $even = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $even, 'deduct', null);
+        $this->courseEvent($fixed, $even, 'reverse', 90);
+        $whole = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $whole, 'deduct', null);
+        $this->courseEvent($fixed, $whole, 'reverse', null);
+        $this->assertSame(0, $this->condition($key)['count'], 'full and split reversals both clear');
+
+        $long = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $long, 'deduct', 120);
+        $this->courseEvent($fixed, $long, 'reverse', null);
+        $this->assertSame(1, $this->condition($key)['count'], '120 minutes minus one 90 minute unit');
+        $this->courseEvent($fixed, $long, 'reverse', 30);
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    public function test_cancelled_mixed_debit_needing_a_missing_contract_is_unknown_unless_another_ledger_proves_it(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $package = $this->package();
+        $course = $this->course(['PackageID' => $package]);
+        $missing = (int) DB::table('StudentClass')->max('ID') + 1;
+        $lesson = $this->classSession($course, 'cancelled');
+        $this->courseEvent($missing, $lesson, 'deduct', null);
+        $this->courseEvent($missing, $lesson, 'reverse', 30);
+        $row = $this->condition($key);
+        $this->assertSame([0, 1, 0, 'INCOMPLETE', false], [
+            $row['count'], $row['unevaluated'], $row['census_error'], $row['state'], $row['enforced'],
+        ]);
+
+        $this->packageDebit($package, $course, $lesson, 'attendance');
+        $row = $this->condition($key);
+        $this->assertSame([1, 0, 'OPEN'], [$row['count'], $row['unevaluated'], $row['state']]);
+        $this->assertSame(['census_error', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
+    }
+
+    public function test_cancelled_mixed_units_without_recorded_duration_stay_unknown_in_both_directions(): void
+    {
+        $package = $this->package();
+        $fixed = $this->course(['SessionDuration' => null, 'PackageID' => $package]);
+        $a = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $a, 'deduct');
+        $this->courseEvent($fixed, $a, 'reverse', 60);
+        $other = $this->course(['SessionDuration' => 0]);
+        $b = $this->classSession($other, 'cancelled');
+        $this->courseEvent($other, $b, 'deduct', 90);
+        $this->courseEvent($other, $b, 'reverse');
+
+        $row = $this->condition('cancelled_session_with_net_debit');
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        // The same missing units do not stop a positive balance that needs no conversion.
+        $this->courseEvent($fixed, $this->classSession($fixed, 'cancelled', '2020-01-02'), 'deduct');
+        $this->courseEvent($other, $this->classSession($other, 'cancelled', '2020-01-02'), 'deduct', 45);
+        $this->packageDebit($package, $fixed, $a, 'attendance');
+        $this->assertSame(['mismatch_count' => 3, 'unevaluated' => 1, 'truncated' => false],
+            (new CancelledSessionDebitCensus())->run());
+    }
+
+    public function test_cancelled_mixed_units_can_use_an_active_standard_even_without_session_duration(): void
+    {
+        $course = $this->course([
+            'SessionDuration' => null, 'standard_lesson_minutes' => 90,
+            'deduction_basis' => DeductionBasis::ACTUAL_DURATION,
+        ]);
+        $lesson = $this->classSession($course, 'cancelled');
+        $this->courseEvent($course, $lesson, 'deduct');
+        $this->courseEvent($course, $lesson, 'reverse', 60);
+        $census = new CancelledSessionDebitCensus();
+
+        config(['perfflags.actual_duration_deduction_enabled' => false]);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 1, 'truncated' => false], $census->run());
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+        $this->assertSame(['mismatch_count' => 1, 'unevaluated' => 0, 'truncated' => false], $census->run());
+        $this->courseEvent($course, $lesson, 'reverse', 30);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 0, 'truncated' => false], $census->run());
+    }
+
+    public function test_cancelled_debit_reads_mixed_courses_in_one_query_and_emits_totals_only(): void
+    {
+        foreach ([45, 60, 90] as $duration) {
+            $course = $this->course(['SessionDuration' => $duration]);
+            $lesson = $this->classSession($course, 'cancelled');
+            $this->courseEvent($course, $lesson, 'deduct', null);
+            $this->courseEvent($course, $lesson, 'reverse', 60);
+        }
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $totals = (new CancelledSessionDebitCensus())->run();
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        $this->assertCount(1, $queries);
+        $this->assertStringStartsWith('SELECT ', ltrim($queries[0]['query']));
+        $this->assertSame(['mismatch_count' => 1, 'unevaluated' => 0, 'truncated' => false], $totals);
     }
 
     public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void

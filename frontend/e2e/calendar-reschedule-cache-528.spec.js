@@ -346,6 +346,36 @@ test('6698: a rejected time can be corrected, a lost receipt cannot be resent', 
   expect(writes).toEqual([]);
 });
 
+test('#6783: a director can stay on the calendar and keep the attempted change without another write', async ({ page, context }) => {
+  const { card, writes } = await installCalendar(page, context);
+  let calls = 0;
+  await page.route('**/api/v1/teachers/availability?**', route => route.fulfill({ json: {
+    date: '2026-11-09', teachers: [{ teacher_id: 6, busy_slots: [] }],
+  } }));
+  await page.route('**/api/v1/class-sessions/7001/substitute', route => {
+    calls++;
+    return route.fulfill({ status: 422, json: {
+      code: 'lesson_subject_conflict', message: '同方案的物理在 2026-11-09 20:00 已有堂次。這次沒有換老師，請先核對原課。',
+      existing_lesson: { course_id: 111, session_id: null },
+    } });
+  });
+  await card.click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '改這堂課' });
+  await dialog.getByLabel(/不換老師/).uncheck();
+  await dialog.getByTestId('lesson-teacher').selectOption('6');
+  await dialog.getByLabel('原因（選填）').fill('先查這一堂');
+  await dialog.getByRole('button', { name: '確認換老師' }).click();
+  const prompt = page.getByRole('alertdialog');
+  await expect(prompt.getByRole('button', { name: '查看這門課的堂次' })).toBeVisible();
+  await prompt.getByRole('button', { name: '留在這裡' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(dialog.getByLabel('原因（選填）')).toHaveValue('先查這一堂');
+  await expect(dialog.getByTestId('lesson-teacher')).toHaveValue('6');
+  expect(calls).toBe(1);
+  expect(writes).toEqual([]);
+});
+
 for (const [move, legacy] of [[false, false], [true, false], [true, true]]) {
   test('6698: a substituted lesson uses one write with time change = ' + move + (legacy ? ' on the legacy server' : ''), async ({ page, context }) => {
     const { card, writes } = await installCalendar(page, context);

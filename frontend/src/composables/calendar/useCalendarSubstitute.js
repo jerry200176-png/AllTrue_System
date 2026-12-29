@@ -35,6 +35,7 @@ export function useCalendarSubstitute({
   allStudents,
   getSubjectLabel,
   onCommitted,
+  reviewExisting,
 }) {
   const getStudentName = (sid) => {
     const s = allStudents.value.find((x) => x.id === sid);
@@ -146,6 +147,7 @@ export function useCalendarSubstitute({
       return;
     }
 
+    const review = reviewExisting?.(substituteForm.value.student_id, substituteForm.value.session_id);
     substituteSubmitting.value = true;
     try {
       const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
@@ -167,6 +169,7 @@ export function useCalendarSubstitute({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (await review?.(res.status, json, () => { showSubstituteModal.value = false; })) return;
         alert('代課設定失敗：' + (json.message || res.statusText));
         return;
       }
@@ -247,6 +250,7 @@ export function useCalendarSubstitute({
     const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
     const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
     const submitted = ticket?.context ?? substituteV2Context.value;
+    const review = reviewExisting?.(submitted.student_id, sessionId);
     substituteV2Submitting.value = true;
     try {
       const ses = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
@@ -271,6 +275,7 @@ export function useCalendarSubstitute({
       const json = await res.json().catch(() => ({}));
       if (ticket && !ticket.owns()) return;
       if (!res.ok) {
+        if (await review?.(res.status, json, () => { if (ticket) ticket.complete(); else showSubstituteV2Modal.value = false; })) return;
         if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
         if (res.status === 422 && json?.code === 'no_class_session') {
           substituteV2PickerRef.value?.setError?.(

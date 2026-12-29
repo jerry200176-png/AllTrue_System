@@ -122,6 +122,15 @@ export function officialBranchesFromApi(list) {
     return mergeWithDefaults(Array.isArray(list) ? list : []);
 }
 
+// The shared UI list is temporarily replaced by /campuses in director mode.
+// Keep the public directory separately for a later teacher profile. It provides
+// display names only. Membership always comes from the active profile.
+let publicDirectory = branches.value;
+
+export function restorePublicBranchDirectory() {
+    branches.value = publicDirectory;
+}
+
 let _loaded = false;
 let _loading = null;
 
@@ -152,6 +161,7 @@ export async function loadBranches() {
             if (!data) data = await tryFetch('/branches.json');
             if (data) {
                 branches.value = mergeWithDefaults(data);
+                publicDirectory = branches.value;
                 _loaded = true; // only lock cache on success
             }
             // on failure: leave _loaded = false so next call can retry

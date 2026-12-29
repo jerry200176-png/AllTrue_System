@@ -148,6 +148,17 @@ createApp({
       }
       return learning;
     }
+    if (page === 'course' && mode === 'manual-session') {
+      const target = ref({
+        initialCourseIntent: 'manual-session',
+        initialStudentId: Number(params.get('student_id')),
+        initialCourseId: Number(params.get('course_id')),
+      });
+      return () => h(PageComponent, {
+        branchId: 1, userRole: role, ...target.value,
+        onClearInitialStudent: () => { target.value = {}; },
+      });
+    }
     if (page === 'course') {
       return () => h(PageComponent, {
         branchId: 1,

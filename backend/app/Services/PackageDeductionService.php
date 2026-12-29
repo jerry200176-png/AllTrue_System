@@ -413,9 +413,31 @@ class PackageDeductionService
         ?array $slotOverride = null,
         ?array $memberIds = null
     ): void {
+        $heir = self::slotDebitHeir($packageId, $leavingSessionId, $slotOverride, $memberIds);
+        if ($heir !== null) {
+            self::deductForSession(
+                $packageId,
+                (int) $heir->StudentClassID,
+                (int) $heir->id,
+                'slot_handoff',
+                $recordedBy,
+                '團班同時段扣堂移交仍在場成員（FR-003）'
+            );
+        }
+    }
+
+    /**
+     * The lesson that takes over a leaving lesson's group-slot debit, or null when the credit returns to the pool. Read-only,
+     * so a preview can tell the two apart. Caller holds lockPackage($packageId).
+     *
+     * @param array{0: string, 1: string}|null $slotOverride
+     * @param list<int>|null $memberIds
+     */
+    public static function slotDebitHeir(int $packageId, int $leavingSessionId, ?array $slotOverride = null, ?array $memberIds = null): ?object
+    {
         $slot = self::groupSlot($packageId, $leavingSessionId, $slotOverride);
         if ($slot === null || self::sessionNet($packageId, $leavingSessionId) >= 0) {
-            return;
+            return null;
         }
         // Current-state locking read: under REPEATABLE READ, a sibling reversed by a concurrent transaction after this
         // caller opened its snapshot must not be treated as still attended/charged. Active package seeds (un-reset),
@@ -427,16 +449,16 @@ class PackageDeductionService
                     || (int) $lesson->course_net > 0
                     || (bool) $lesson->package_debit)
         );
-        if ($heir !== null && self::slotNet($packageId, $slot, $leavingSessionId, true) >= 0) {
-            self::deductForSession(
-                $packageId,
-                (int) $heir->StudentClassID,
-                (int) $heir->id,
-                'slot_handoff',
-                $recordedBy,
-                '團班同時段扣堂移交仍在場成員（FR-003）'
-            );
-        }
+
+        return $heir !== null && self::slotNet($packageId, $slot, $leavingSessionId, true) >= 0 ? $heir : null;
+    }
+
+    /** Whether another lesson now carries this lesson's group-slot debit, so debiting this one would charge the slot twice. */
+    public static function slotChargedByAnother(int $packageId, int $classSessionId): bool
+    {
+        $slot = self::groupSlot($packageId, $classSessionId);
+
+        return $slot !== null && self::slotNet($packageId, $slot, $classSessionId, true) < 0;
     }
 
     /**
