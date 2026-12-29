@@ -848,6 +848,13 @@ jobs:
 
       - name: Vite build
         working-directory: frontend
+        # #6801: keep the same code paths in the startup budget as the production
+        # build. This CI output is checked locally and never deployed.
+        env:
+          VITE_SENTRY_DSN: "https://ci@monitor.example.invalid/1"
+          VITE_ADMISSIONS_FUNNEL_V1: "true"
+          VITE_COURSE_SESSION_CALENDAR_V1: "true"
+          VITE_COURSE_MANAGER_V1: "true"
         run: npm run build
 
       - name: Verify dist output
