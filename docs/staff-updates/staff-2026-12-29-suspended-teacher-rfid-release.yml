@@ -10,5 +10,7 @@ updates:
     items:
       - category: fixed
         text: 離職老師停用後自動釋放該分校打卡卡號；先前已停用帳號殘留的舊卡也能直接回收給新老師使用，歷史打卡紀錄不變。
+      - category: fixed
+        text: 復職前會檢查卡號是否重複。老師轉到新分校時，請在新校重新綁卡。
     source_refs:
       - "changelog:2026-12-29:suspended-teacher-rfid-release"

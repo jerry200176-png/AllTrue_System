@@ -99,6 +99,99 @@ class SuspendedTeacherRfidReleaseTest extends TestCase
         ]);
     }
 
+    private function card(User $user, int $campus): ?string
+    {
+        return DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $campus)->value('RFID');
+    }
+
+    public function test_disabled_non_teacher_keeps_their_card_on_both_assignment_paths(): void
+    {
+        $a = $this->campusA->id;
+        $staff = $this->makeUser('A', [$a], ['status' => 'suspended'], [$a => 'STAFF']);
+        $teacher = $this->makeUser('T', [$a]);
+        foreach ([['rfid_by_branch' => [$a => 'STAFF']], ['rfid' => 'STAFF']] as $payload) {
+            $this->asUser($this->directorA)->putJson("/api/v1/profiles/{$teacher->id}", $payload)->assertStatus(422);
+            $this->assertSame('STAFF', $this->card($staff, $a));
+            $this->assertNull($this->card($teacher, $a));
+        }
+    }
+
+    public function test_status_only_reactivation_rechecks_retained_card_but_explicit_replacement_works(): void
+    {
+        $a = $this->campusA->id;
+        $former = $this->makeUser('T', [$a], ['status' => 'suspended'], [$a => 'REUSED']);
+        $owner = $this->makeUser('T', [$a], [], [$a => 'REUSED']);
+        $url = "/api/v1/profiles/{$former->id}";
+        $this->asUser($this->directorA)->putJson($url, ['status' => 'active'])->assertStatus(422);
+        $this->assertSame('suspended', $former->fresh()->status);
+        $this->assertSame('REUSED', $this->card($former, $a));
+        $this->asUser($this->directorA)->putJson($url, ['status' => 'active', 'rfid' => 'REPLACEMENT'])->assertOk();
+        $this->assertSame('REPLACEMENT', $this->card($former, $a));
+        $this->assertSame('REUSED', $this->card($owner, $a));
+    }
+
+    public function test_foreign_card_conflict_prevents_partial_reactivation_without_exposing_or_rewriting_it(): void
+    {
+        $a = $this->campusA->id;
+        $b = $this->campusB->id;
+        $pending = $this->makeUser('T', [$a, $b], ['status' => 'pending'], [$b => 'PRIVATE-B']);
+        $owner = $this->makeUser('T', [$b], [], [$b => 'PRIVATE-B']);
+        DB::table('UserCampus')->where('UserID', $pending->id)->where('CampusID', $b)->update(['Approved' => 0]);
+        $this->asUser($this->directorA)->putJson("/api/v1/profiles/{$pending->id}", [
+            'status' => 'active', 'rfid_by_branch' => [$a => 'A-NEW', $b => null],
+        ])->assertStatus(422)->assertDontSee('PRIVATE-B');
+        $this->assertSame('pending', $pending->fresh()->status);
+        $this->assertNull($this->card($pending, $a));
+        $this->assertSame('PRIVATE-B', $this->card($pending, $b));
+        $this->assertSame('PRIVATE-B', $this->card($owner, $b));
+    }
+
+    public function test_editing_only_a_name_does_not_release_an_existing_card(): void
+    {
+        $a = $this->campusA->id;
+        $teacher = $this->makeUser('T', [$a], ['status' => 'inactive'], [$a => 'OLD-A']);
+        $this->asUser($this->directorA)->putJson("/api/v1/profiles/{$teacher->id}", ['name' => '新姓名'])->assertOk();
+        $this->assertSame('OLD-A', $this->card($teacher, $a));
+    }
+
+    public function test_changing_to_a_new_campus_does_not_transfer_an_old_card(): void
+    {
+        $a = $this->campusA->id;
+        $b = $this->campusB->id;
+        $teacher = $this->makeUser('T', [$a], [], [$a => 'LOCAL-A']);
+        $this->asUser($this->directorA)->putJson("/api/v1/profiles/{$teacher->id}", ['branch_id' => $b])->assertOk();
+        $this->assertDatabaseHas('UserCampus', ['UserID' => $teacher->id, 'CampusID' => $b, 'RFID' => null]);
+    }
+
+    public function test_edit_form_resending_suspended_status_and_returning_one_card_preserves_the_other_card(): void
+    {
+        $a = $this->campusA->id;
+        $b = $this->campusB->id;
+        $teacher = $this->makeUser('T', [$a, $b], ['status' => 'suspended'], [$a => 'OLD-A', $b => 'OLD-B']);
+        $admin = $this->makeUser('S', [$a, $b]);
+        $url = "/api/v1/profiles/{$teacher->id}";
+        $this->asUser($admin)->putJson($url, [
+            'name' => '新姓名', 'status' => 'suspended', 'branch_id' => $a, 'multi_branches' => [$b],
+        ])->assertOk();
+        $this->assertSame('OLD-A', $this->card($teacher, $a));
+        $this->assertSame('OLD-B', $this->card($teacher, $b));
+        $this->asUser($admin)->putJson($url, ['rfid_by_branch' => [$a => '']])->assertOk();
+        $this->assertNull($this->card($teacher, $a));
+        $this->assertSame('OLD-B', $this->card($teacher, $b));
+    }
+
+    public function test_reactivation_with_a_retained_card_in_another_campus_keeps_distinct_campus_ownership(): void
+    {
+        $a = $this->campusA->id;
+        $b = $this->campusB->id;
+        $teacher = $this->makeUser('T', [$a, $b], ['status' => 'suspended'], [$b => 'MATCH']);
+        $owner = $this->makeUser('T', [$a], [], [$a => 'MATCH']);
+        $this->asUser($this->directorA)->putJson("/api/v1/profiles/{$teacher->id}", ['status' => 'active'])->assertOk();
+        $this->assertSame('active', $teacher->fresh()->status);
+        $this->assertSame('MATCH', $this->card($teacher, $b));
+        $this->assertSame('MATCH', $this->card($owner, $a));
+    }
+
     public function test_suspending_teacher_automatically_clears_rfid_in_managed_campus_only_and_keeps_attendance_history(): void
     {
         $leaving = $this->makeUser(
