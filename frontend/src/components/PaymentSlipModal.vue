@@ -32,8 +32,8 @@
         </template>
       </div>
 
-      <Alert v-if="actionError && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
-        <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
+      <Alert v-if="(actionError || deliveryPending) && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
+        <p class="tw:m-0 tw:text-tpl-body">{{ deliveryPending || actionError }}</p>
       </Alert>
 
       <Alert v-if="doc && (sharedEstimate || notBound)" tone="warning" class="tw:mx-4 tw:mb-3 tw:w-auto tw:sm:mx-6"
@@ -56,9 +56,9 @@
 
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:max-md:grid tw:max-md:grid-cols-2 tw:max-md:[&>button]:px-1 tw:max-md:[&>button]:whitespace-normal tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- #6573: always here. No bill yet goes out by its course; no bound parent is said on press, not hidden. -->
-        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting || sharedEstimate" @click="sendToParents">
+        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting || sharedEstimate || !!deliveryPending" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
-          {{ sending ? '傳送中…' : '傳給家長' }}
+          {{ sending ? '傳送中…' : deliveryPending ? '待核對' : '傳給家長' }}
         </Button>
         <!-- in-app #553: the same content as text, for pasting into a message. -->
         <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" :disabled="sending" @click="copyText">
@@ -123,6 +123,7 @@ const actionError = ref('');
 // #6425
 const sending = ref(false);
 const sentNotice = ref('');
+const deliveryPending = ref('');
 const notBound = ref(false);
 let returnFocusEl = null;
 let panelEl = null;
@@ -187,6 +188,7 @@ async function load(target = { invoiceId: props.invoiceId, studentClassId: props
   error.value = '';
   actionError.value = '';
   sentNotice.value = '';
+  deliveryPending.value = '';
   notBound.value = false;
   recipientNote.value = '';
   sending.value = false;
@@ -287,7 +289,7 @@ async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
-  if (!slip || sending.value) return;
+  if (!slip || sending.value || deliveryPending.value) return;
   if (!currentScope()) {
     actionError.value = '使用者或分校已變動，請重新開啟。';
     return;
@@ -299,7 +301,7 @@ async function sendToParents() {
   const recipients = recipientCount(slip) > 0 ? `${recipientCount(slip)} 位已驗證的家長` : '已綁定的家長';
   const { ask } = confirmForSlip();
   if (!await ask({ title: '傳給家長？', message: `會把這張繳費單傳給${recipients}（${deliveryChannels(slip)}）。傳出後收不回。`, confirmLabel: '傳送' })) return;
-  if (raw.value !== slip || sending.value || exporting.value || !currentScope()) return;
+  if (raw.value !== slip || sending.value || exporting.value || deliveryPending.value || !currentScope()) return;
   sending.value = true;
   actionError.value = '';
   recipientNote.value = '';
@@ -321,9 +323,9 @@ async function sendToParents() {
     if (raw.value !== slip || !currentScope()) return;
     const body = await sendSlipToParents(slip, image);
     if (raw.value !== slip || !currentScope()) return;
-    if ((recipientCount(slip) != null && body.total !== recipientCount(slip)) || !Number.isInteger(body.sent)
-      || !Number.isInteger(body.total) || body.sent < 0 || body.sent > body.total) {
-      actionError.value = '無法確認傳送結果，請先核對，避免重複傳送。';
+    if ((recipientCount(slip) != null && body?.total !== recipientCount(slip)) || !Number.isInteger(body?.sent)
+      || !Number.isInteger(body.total) || body.sent < 1 || body.sent > body.total) {
+      deliveryPending.value = '無法確認傳送結果，請先與家長核對，避免重複傳送。';
       return;
     }
     sentNotice.value = body.sent < body.total
@@ -331,6 +333,10 @@ async function sendToParents() {
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
     if (raw.value !== slip || !currentScope()) return;
+    if (e.code === 'delivery_unknown') {
+      deliveryPending.value = e.message;
+      return;
+    }
     if (e.code === 'no_verified_campus_parent') {
       notBound.value = true;
       return;

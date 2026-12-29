@@ -954,33 +954,24 @@ class BillingController extends Controller
             if ($stored === false) {
                 $release(); // nothing went out: a retry must be possible
 
-                return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
+                return response()->json(['code' => 'slip_store_failed', 'message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
             }
             $url = rtrim((string) config('app.url'), '/') . \Illuminate\Support\Facades\URL::temporarySignedRoute(
                 'swipe-photo.show', now()->addDays(7), ['campus' => $campusId, 'file' => $file], false);
             array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
         }
 
-        $uncertain = false;
-        if ($route) {
-            ['sent' => $sent, 'uncertain' => $uncertain] = $route->deliver('tuition_bill_manual', $messages, $request->file('image'));
-        } else {
-            $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
-                try {
-                    return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
-                } catch (\Throwable $e) {
-                    Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
-                    return false;
-                }
-            });
-        }
+        ['sent' => $sent, 'uncertain' => $uncertain] = $route
+            ? $route->deliver('tuition_bill_manual', $messages, $request->file('image'))
+            : $parents->deliverPayment($bindings, $studentId, $campusId, 'tuition_bill_manual', $token, $messages);
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
         Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $total, 'sent' => $sent]);
         // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
-        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
+        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $uncertain ? 'unknown' : ($sent > 0 ? 'success' : 'failure'), [
             'campus_id' => $campusId, 'subject_type' => $subjectType, 'subject_id' => $subjectId,
             'actor_type' => 'user', 'actor_id' => $actorId,
-        ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
+        ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text',
+            'delivery_status' => $uncertain ? 'unknown' : ($sent === $total ? 'delivered' : ($sent ? 'partial' : 'failed'))]);
 
         if ($uncertain) {
             return response()->json(['code' => 'delivery_unknown', 'message' => '部分傳送結果未確認。請先核對，勿重複傳送。',
@@ -989,7 +980,7 @@ class BillingController extends Controller
         if ($sent === 0) {
             $release();
 
-            return response()->json(['message' => '傳送失敗。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $total], 502);
+            return response()->json(['code' => 'delivery_rejected', 'message' => '未傳送。請核對通知設定後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $total], 502);
         }
 
         return response()->json(['sent' => $sent, 'total' => $total]);

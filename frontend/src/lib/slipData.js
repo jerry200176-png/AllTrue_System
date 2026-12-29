@@ -47,8 +47,14 @@ export async function sendSlipToParents(slip, image) {
   const path = slip.invoice_id ? `invoices/${slip.invoice_id}` : `alerts/tuition-slip/${slip.student_class_id}`;
   const resp = await trackedFetch(`/api/v1/${path}/send-to-parents`, {
     method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` }, body: form,
-  }).catch(() => { throw new Error('連線中斷，無法確認傳送結果。請先核對，避免重複傳送。'); });
+  }).catch(() => { throw Object.assign(new Error('連線中斷，無法確認傳送結果。請先核對，避免重複傳送。'), { code: 'delivery_unknown' }); });
   const body = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw Object.assign(new Error(body?.message || '無法確認傳送結果，請先核對。'), { code: body?.code });
+  if (!resp.ok) {
+    const refused = body?.code === 'delivery_rejected' || body?.code === 'slip_store_failed';
+    if (!refused && (body?.code === 'delivery_unknown' || resp.status === 408 || resp.status >= 500)) {
+      throw Object.assign(new Error('無法確認傳送結果，請先與家長核對，避免重複傳送。'), { code: 'delivery_unknown' });
+    }
+    throw Object.assign(new Error(body?.message || '無法確認傳送結果，請先核對。'), { code: body?.code });
+  }
   return body;
 }

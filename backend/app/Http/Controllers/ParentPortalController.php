@@ -31,7 +31,6 @@ use App\Models\User;
 use App\Http\Controllers\LearningRecordController;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\LessonBalance;
-use App\Services\Line\LinePush;
 use App\Services\Line\ParentLinePush;
 use App\Services\BillingPayableResolver;
 use App\Services\ParentBalanceSummary;
@@ -1714,28 +1713,12 @@ class ParentPortalController extends Controller
             return response()->json(['message' => '剛剛已傳送過相同的繳費通知'], 409);
         }
 
-        $uncertain = false;
-        if ($route) {
-            ['sent' => $sent, 'uncertain' => $uncertain] = $route->deliver('payment_notice_manual',
-                [['type' => 'text', 'text' => $built['message']]]);
-        } else {
-            $sent = $parents->deliver(
-                $bindings,
-                (int) $student->getKey(),
-                $campusId,
-                'payment_notice_manual',
-                function ($binding) use ($token, $built) {
-                    try {
-                        return app(LinePush::class)->send($token, (string) $binding->line_user_id, [['type' => 'text', 'text' => $built['message']]])->successful();
-                    } catch (\Throwable $e) {
-                        Log::error('payment_notice_manual_line_push', ['error' => class_basename($e)]);
-
-                        return false;
-                    }
-                }
-            );
-        }
-        SecurityAuditEvent::append('payment_notice.manual_send', $sent > 0 ? 'success' : 'failure', [
+        $messages = [['type' => 'text', 'text' => $built['message']]];
+        $total = $route->total ?? $bindings->count();
+        ['sent' => $sent, 'uncertain' => $uncertain] = $route
+            ? $route->deliver('payment_notice_manual', $messages)
+            : $parents->deliverPayment($bindings, (int) $student->getKey(), $campusId, 'payment_notice_manual', $token, $messages);
+        SecurityAuditEvent::append('payment_notice.manual_send', $uncertain ? 'unknown' : ($sent > 0 ? 'success' : 'failure'), [
             'campus_id' => $campusId,
             'subject_type' => 'student',
             'subject_id' => (int) $student->getKey(),
@@ -1743,18 +1726,20 @@ class ParentPortalController extends Controller
             'actor_id' => (int) ($request->attributes->get('auth_user')->id ?? 0),
         ], [
             'row_count' => $sent,
+            'delivery_status' => $uncertain ? 'unknown' : ($sent === $total ? 'delivered' : ($sent ? 'partial' : 'failed')),
         ]);
 
         if ($uncertain) {
-            return response()->json(['code' => 'delivery_unknown', 'message' => '部分傳送結果未確認。請先核對，勿重複傳送。'], 502);
+            return response()->json(['code' => 'delivery_unknown', 'sent' => $sent, 'bound' => $total,
+                'message' => '部分傳送結果未確認。請先核對，勿重複傳送。'], 502);
         }
         if ($sent === 0) {
             Cache::forget($key);
 
-            return response()->json(['message' => '傳送失敗，請稍後再試或改用複製通知'], 502);
+            return response()->json(['code' => 'delivery_rejected', 'message' => '未傳送。請核對通知設定後再試，或改用複製通知。'], 502);
         }
 
-        return response()->json(['sent' => $sent, 'bound' => $route->total ?? $bindings->count()]);
+        return response()->json(['sent' => $sent, 'bound' => $total]);
     }
 
     /** @return array{message: string, total_amount: int|float, items: list<array<string,mixed>>}|null null = nothing owed */

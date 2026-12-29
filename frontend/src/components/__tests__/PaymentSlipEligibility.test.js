@@ -46,7 +46,45 @@ describe('#6814 payment notice eligibility', () => {
     global.fetch.mockResolvedValueOnce(ok(bill)).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await click(view);
     expect(view.text()).toContain('避免重複傳送');
+    expect(view.get('[data-testid="slip-send-line"]').attributes('disabled')).toBeDefined();
+    await click(view);
     expect(posts()).toHaveLength(1);
+    view.unmount();
+  });
+
+  it.each([
+    ['explicit unknown', { ok: false, status: 502, json: async () => ({ code: 'delivery_unknown', message: '傳送結果未確認。' }) }],
+    ['bad gateway', { ok: false, status: 502, json: async () => { throw new Error('not json'); } }],
+    ['invalid receipt', ok({ sent: 1, total: 7 })],
+  ])('holds the current slip after %s and clears only on another slip', async (_, result) => {
+    const view = await open(bill);
+    global.fetch.mockResolvedValueOnce(ok(bill)).mockResolvedValueOnce(result);
+    await click(view);
+    const send = () => view.get('[data-testid="slip-send-line"]');
+    expect(send().attributes('disabled')).toBeDefined();
+    expect(view.text()).toContain('核對');
+    expect(view.text()).not.toContain('再試');
+    await click(view);
+    expect(posts()).toHaveLength(1);
+    global.fetch.mockResolvedValueOnce(ok({ ...bill, invoice_id: 23 }));
+    await view.setProps({ invoiceId: 23 });
+    await flushPromises();
+    expect(send().attributes('disabled')).toBeUndefined();
+    expect(view.text()).not.toContain('結果未確認');
+    view.unmount();
+  });
+
+  it('an explicit rejection allows a deliberate retry', async () => {
+    const view = await open(bill);
+    global.fetch.mockResolvedValueOnce(ok(bill)).mockResolvedValueOnce({
+      ok: false, status: 502, json: async () => ({ code: 'delivery_rejected', message: '未傳送，請檢查設定。' }),
+    });
+    await click(view);
+    expect(view.get('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
+    global.fetch.mockResolvedValueOnce(ok(bill)).mockResolvedValueOnce(ok({ total: 1, sent: 1 }));
+    await click(view);
+    expect(posts()).toHaveLength(2);
+    expect(view.text()).toContain('已傳給 1 位家長');
     view.unmount();
   });
 

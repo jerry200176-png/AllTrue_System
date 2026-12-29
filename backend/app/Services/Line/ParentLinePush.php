@@ -97,18 +97,56 @@ class ParentLinePush
     }
 
     /**
-     * Send to each binding via $send(binding): bool, append one notification.delivery audit event each.
+     * A timed-out push may have reached LINE. Retain the caller's replay guard
+     * unless every attempt is known to have been rejected, like TelegramBillingRoute.
      *
      * @param  Collection<int, StudentLineBinding>  $bindings
-     * @param  callable(StudentLineBinding): bool  $send
+     * @param  list<array<string, mixed>>  $messages
+     * @return array{sent: int, uncertain: bool}
+     */
+    public function deliverPayment(Collection $bindings, int $studentId, int $campusId, string $kind, string $token, array $messages): array
+    {
+        $uncertain = false;
+        $snapshot = $this->recipientSnapshot($bindings);
+        $sent = $this->deliver($bindings, $studentId, $campusId, $kind,
+            function (StudentLineBinding $binding) use ($token, $messages, $studentId, $campusId, $snapshot, &$uncertain): ?bool {
+                try {
+                    [$route, $fresh, $channel, $block] = $this->paymentPlan($studentId, $campusId);
+                    if ($route || $block || $channel !== $token || $this->recipientSnapshot($fresh) !== $snapshot) {
+                        return false;
+                    }
+                    $response = app(LinePush::class)->send($token, (string) $binding->line_user_id, $messages, 8);
+                    if ($response->successful()) {
+                        return true;
+                    }
+                    if ($response->clientError() && $response->status() !== 408) {
+                        return false;
+                    }
+                } catch (\Throwable) {
+                    // Missing acknowledgement. Do not retry or put the payload in a log.
+                }
+                $uncertain = true;
+
+                return null;
+            });
+
+        return compact('sent', 'uncertain');
+    }
+
+    /**
+     * Send to each binding via $send(binding) (null means unconfirmed), append one notification.delivery audit event each.
+     *
+     * @param  Collection<int, StudentLineBinding>  $bindings
+     * @param  callable(StudentLineBinding): ?bool  $send
      * @return int number delivered
      */
     public function deliver(Collection $bindings, int $studentId, int $campusId, string $notificationType, callable $send): int
     {
         $sent = 0;
         foreach ($bindings as $binding) {
-            $delivered = (bool) $send($binding);
-            SecurityAuditEvent::append('notification.delivery', $delivered ? 'success' : 'failure', [
+            $delivered = $send($binding);
+            $outcome = $delivered === null ? 'unknown' : ($delivered ? 'success' : 'failure');
+            SecurityAuditEvent::append('notification.delivery', $outcome, [
                 'campus_id' => $campusId,
                 'subject_type' => 'student',
                 'subject_id' => $studentId,
@@ -116,7 +154,7 @@ class ParentLinePush
             ], [
                 'method' => 'line_push',
                 'notification_type' => $notificationType,
-                'delivery_status' => $delivered ? 'delivered' : 'failed',
+                'delivery_status' => $delivered === null ? 'unknown' : ($delivered ? 'delivered' : 'failed'),
                 'binding_verified' => true,
             ]);
             if ($delivered) {

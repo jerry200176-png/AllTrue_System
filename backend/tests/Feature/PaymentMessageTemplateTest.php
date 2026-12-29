@@ -372,6 +372,70 @@ class PaymentMessageTemplateTest extends TestCase
         $this->assertStringNotContainsString('115.3.1', $message);
     }
 
+    public function test_text_notice_does_not_replay_a_lost_response_or_dump_the_error(): void
+    {
+        Http::preventStrayRequests();
+        $attempts = 0;
+        Http::fake(function () use (&$attempts) {
+            ++$attempts;
+            throw new \Illuminate\Http\Client\ConnectionException('synthetic interrupted response');
+        });
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test-channel']);
+        $token = $this->createDirectorToken([$campus->id], 'director-notice@example.com');
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Uparent1');
+        $url = "/api/v1/parent/payment-message/{$student->id}/send";
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $first = $this->postJson($url, [], $headers)->assertStatus(502)->assertJsonPath('code', 'delivery_unknown');
+        $this->assertStringNotContainsString('再試', $first->json('message'));
+        $this->assertStringNotContainsString('synthetic', $first->getContent());
+        $this->postJson($url, [], $headers)->assertStatus(409);
+        $this->assertSame(1, $attempts);
+        $e = DB::table('security_audit_events')->where('event_type', 'payment_notice.manual_send')->sole();
+        $this->assertSame('unknown', json_decode($e->metadata, true)['delivery_status']);
+    }
+
+    public function test_a_verified_recipient_change_between_line_pushes_stops_the_remaining_delivery(): void
+    {
+        Http::preventStrayRequests();
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test-channel']);
+        $token = $this->createDirectorToken([$campus->id], 'director-guard@example.com');
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Ufirst');
+        $this->bind($student->id, $campus->id, 'Usecond');
+        Http::fake(function () use ($student) {
+            \App\Models\StudentLineBinding::where('student_id', $student->id)->update(['verified_at' => null]);
+            return Http::response([], 200);
+        });
+        $this->postJson("/api/v1/parent/payment-message/{$student->id}/send", [], ['Authorization' => "Bearer {$token}"])
+            ->assertOk()->assertJson(['sent' => 1, 'bound' => 2]);
+        Http::assertSentCount(1);
+    }
+
+    public function test_mixed_line_results_do_not_invite_a_second_send_to_successful_parents(): void
+    {
+        Http::preventStrayRequests();
+        Http::fakeSequence()->push([], 200)->push([], 500)->push([], 403);
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'test-channel']);
+        $token = $this->createDirectorToken([$campus->id], 'director-mixed@example.com');
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        foreach (['Ufirst', 'Usecond', 'Uthird'] as $parent) {
+            $this->bind($student->id, $campus->id, $parent);
+        }
+        $url = "/api/v1/parent/payment-message/{$student->id}/send";
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $this->postJson($url, [], $headers)->assertStatus(502)
+            ->assertJson(['code' => 'delivery_unknown', 'sent' => 1, 'bound' => 3]);
+        $this->postJson($url, [], $headers)->assertStatus(409);
+        Http::assertSentCount(3);
+        $outcomes = DB::table('security_audit_events')->where('event_type', 'notification.delivery')
+            ->orderBy('id')->pluck('metadata')->map(fn ($m) => json_decode($m, true)['delivery_status']);
+        $this->assertSame(['delivered', 'unknown', 'failed'], $outcomes->all());
+    }
+
     public function test_director_can_send_the_server_built_bill_to_bound_parents_once(): void
     {
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
