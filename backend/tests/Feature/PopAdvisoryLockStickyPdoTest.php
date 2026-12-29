@@ -3,8 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\BugReport;
-use App\Models\BugReportComment;
 use App\Models\BugReportStatusLog;
+use App\Services\BugReportService;
 use App\Models\User;
 use App\Operations\Inapp\InappRequesterGuard;
 use App\Operations\Inapp\InappStandingPolicy;
@@ -116,13 +116,8 @@ final class PopAdvisoryLockStickyPdoTest extends TestCase
             'status' => 'resolved',
         ])->id;
         $at = now()->subDays(20);
-        BugReportComment::create([
-            'bug_report_id' => $bugId,
-            'author_user_id' => $this->admin,
-            'body' => '請再試一次',
-            'is_internal_note' => false,
-            'created_at' => $at,
-        ]);
+        // Use the normal public reply path so the invitation has a verified delivery time.
+        Carbon::withTestNow($at, fn () => BugReportService::addComment($bugId, $this->admin, '請再試一次'));
         BugReportStatusLog::create([
             'bug_report_id' => $bugId,
             'changed_by' => $this->admin,

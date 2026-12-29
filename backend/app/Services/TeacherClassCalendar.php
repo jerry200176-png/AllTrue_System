@@ -211,6 +211,32 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /**
+     * Calendar exceptions for the effective count sequence, restricted to the
+     * authorized courses, their students and their teaching campuses.
+     * @param list<int> $classIds
+     * @return array{array<int, array<string, bool>>, array<int, array<string, bool>>} excluded and scheduled days
+     */
+    public static function countProjectionMarkers(array $classIds): array
+    {
+        $leave = $scheduled = [];
+        $markers = DB::table('schedules as d')->join('StudentClass as sc', 'sc.ID', '=', 'd.student_course_id')
+            ->join('Student as s', 's.id', '=', 'sc.StudentID')->leftJoin('rooms as r', 'r.id', '=', 'sc.room_id')
+            ->whereIn('sc.ID', $classIds)->whereColumn('d.student_id', 'sc.StudentID')
+            ->whereRaw('d.branch_id = ' . self::teachingCampusSql())
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)->whereNotNull('d.schedule_date')
+            ->get(['d.student_course_id', 'd.schedule_date', 'd.status']);
+        foreach ($markers as $marker) {
+            $day = substr((string) $marker->schedule_date, 0, 10);
+            if ($marker->status === 'scheduled') {
+                $scheduled[(int) $marker->student_course_id][$day] = true;
+            } else {
+                $leave[(int) $marker->student_course_id][$day] = true;
+            }
+        }
+        return [$leave, $scheduled];
+    }
+
     /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
     public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
     {

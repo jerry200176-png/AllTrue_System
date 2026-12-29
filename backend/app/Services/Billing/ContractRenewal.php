@@ -10,6 +10,7 @@ use App\Models\StudentClass;
 use App\Models\SiblingContractTransfer;
 use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractAmendmentService;
 use App\Services\LessonBalance;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
@@ -895,9 +896,11 @@ final class ContractRenewal
         $today = Carbon::today()->toDateString();
         // #6779: resume only brings back lessons that can still be taught (not yet ended) or that the pause cancelled after they started (#6778);
         // a lesson that ended unstarted would become an overdue unmarked lesson and block refund / transfer.
-        $candidates = ClassSession::query()->where('StudentClassID', $id)
+        $cancelled = ClassSession::query()->where('StudentClassID', $id)
             ->where('Status', 'cancelled')
-            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")))
+            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
+        app(ContractAmendmentService::class)->excludeSelectedLessonCancellations($studentClass, $cancelled);
+        $candidates = $cancelled
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
             ->reject(fn (ClassSession $s) => !$s->pausedAfterItStarted() && ($d = substr((string) $s->SessionDate, 0, 10)) <= $today
                 && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));

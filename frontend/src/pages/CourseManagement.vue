@@ -1239,6 +1239,9 @@
       :course="manualSessionCourse"
       :form="manualSessionForm"
       :result="manualSessionCheck"
+      :shared-lessons="manualPackageLinks"
+      :lookup-state="packageLookup"
+      @review-shared="reviewSharedCourse"
       :checking="manualSessionChecking"
       :submitting="manualSessionSubmitting"
       :is-monthly="isMonthlyMode(manualSessionCourse)"
@@ -1566,6 +1569,8 @@ import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
 import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
+import { packageBookingAdvice } from '../lib/sharedBookingReview.js';
+import { useSharedBookingReview } from '../composables/course-management/useSharedBookingReview.js';
 import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
@@ -1795,6 +1800,7 @@ const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
+let restoreAfterSharedReview = false;
 const convertTrialStudentId = ref(null);
 const coursesLoading = ref(true); // 首次載入完成前顯示骨架，避免「0 位學生」假空狀態
 let courseLoadRequestId = 0;
@@ -1894,6 +1900,7 @@ function applyExplicitNav(patch) {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
   trustStudentId.value = 0;
+  restoreAfterSharedReview = false;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -2984,6 +2991,34 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
+const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+  scope() {
+    if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
+      || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
+      || manualSessionChecking.value || manualSessionSubmitting.value || coursesLoading.value
+      || listRefreshFailed.value || !props.branchId || courseListSource !== 'primary'
+      || courseListBranchId !== props.branchId) return null;
+    return { source: manualSessionCourse.value, courses: courses.value, branchId: props.branchId };
+  },
+  sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
+  today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+});
+
+function reviewSharedCourse(id) {
+  const course = findPackageCourse(id);
+  if (!course) return;
+  // A handoff restores its old filters on close. A sibling can also be outside those filters.
+  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
+  // Returning to the original list now could close the sibling drawer before anyone can read it.
+  if (handoffNarrowedList.value) {
+    restoreAfterSharedReview = true;
+    handoffNarrowedList.value = false;
+  }
+  closeManualSessionModal();
+  if (useDialog) return openCourseManager(course, 'sessions');
+  return openUsageReviewSessions(course);
+}
+
 const showPackageConversionModal = ref(false);
 const packageConversionCourse = ref(null);
 const packageConversionSubmitting = ref(false);
@@ -3075,8 +3110,10 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   courseManagerSessionFocusId.value = options.sessionId ?? null;
   sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) {
-    const pendingDates = toggleDatesAndMakeups(c);
+  const expanded = expandedDates.value.has(c.id);
+  // List refreshes replace the cache but keep expansion state, including off-list siblings.
+  if (!expanded || !Array.isArray(classSessionsByCourse.value[c.id])) {
+    const pendingDates = expanded ? ensureCompletedSessionDatesLoaded(c) : toggleDatesAndMakeups(c);
     if (courseManagerSessionFocusId.value && pendingDates) {
       sessionFocusLoad.value = pendingDates;
       await pendingDates;
@@ -3107,6 +3144,7 @@ function closeCourseManager() {
   courseManagerSessionFocusId.value = null;
   sessionFocusLoad.value = null;
   showEditModal.value = false;
+  if (restoreAfterSharedReview) loadCourses(1);
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
 const askDiscardChanges = (message) => askConfirm({ title: '放棄未儲存的變更？', message, confirmLabel: '放棄變更', danger: true });
@@ -4989,6 +5027,7 @@ function onCourseWaived() {
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
+  restoreAfterSharedReview = false; // A new list request supersedes the pending restoration.
   courseNavigationError.value = '';
   courseReportIds = null; // A quiet refresh also invalidates the old selection.
   const quiet = quietRefreshNext;
@@ -6234,6 +6273,12 @@ const submitBackfill = async () => {
 };
 
 watch(() => props.branchId, () => {
+  if (showManualSessionModal.value) {
+    handoffNarrowedList.value = false;
+    closeManualSessionModal();
+    manualSessionCheck.value = null;
+    manualSessionCourse.value = null;
+  }
   showPurchaseModal.value = false;
   teachers.value = [];
   if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
@@ -7344,67 +7389,23 @@ button.danger:disabled {
   background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
   border-color: var(--ds-hairline);
 }
-[data-theme="dark"] .empty-active-courses {
-  background: rgba(15, 23, 42, 0.88);
-}
-[data-theme="dark"] .empty-active-courses__inner {
-  border-color: var(--ds-hairline);
-  background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
-}
-[data-theme="dark"] .empty-active-courses__icon {
-  color: #475569;
-}
+[data-theme="dark"] .empty-active-courses { background: rgba(15, 23, 42, 0.88); }
+[data-theme="dark"] .empty-active-courses__inner { border-color: var(--ds-hairline); background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9)); }
+[data-theme="dark"] .empty-active-courses__icon { color: #475569; }
 [data-theme="dark"] .empty-active-courses__text,
-[data-theme="dark"] .empty-active-courses__hint {
-  color: var(--ds-ink-faint);
-}
-.cm-settings-footer {
-  position: sticky;
-  bottom: 0;
-  margin-top: 16px;
-  padding: 12px 0 4px;
-  background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%);
-  display: grid;
-  gap: 10px;
-}
-.cm-settings-footer__primary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
+[data-theme="dark"] .empty-active-courses__hint { color: var(--ds-ink-faint); }
+.cm-settings-footer { position: sticky; bottom: 0; margin-top: 16px; padding: 12px 0 4px; background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%); display: grid; gap: 10px; }
+.cm-settings-footer__primary { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .cm-settings-more,
-.cm-settings-danger {
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--ds-canvas);
-}
-.cm-settings-danger {
-  border-color: color-mix(in srgb, var(--ds-danger) 35%, white);
-}
+.cm-settings-danger { border: 1px solid var(--ds-hairline); border-radius: 8px; padding: 8px 10px; background: var(--ds-canvas); }
+.cm-settings-danger { border-color: color-mix(in srgb, var(--ds-danger) 35%, white); }
 .cm-settings-more summary,
-.cm-settings-danger summary {
-  cursor: pointer;
-  font-size: 0.88rem;
-  color: var(--ds-ink-mute);
-}
-.cm-settings-danger summary {
-  color: var(--ds-danger);
-}
+.cm-settings-danger summary { cursor: pointer; font-size: 0.88rem; color: var(--ds-ink-mute); }
+.cm-settings-danger summary { color: var(--ds-danger); }
 .cm-settings-more button,
-.cm-settings-danger button {
-  margin-top: 8px;
-}
+.cm-settings-danger button { margin-top: 8px; }
 .cm-settings-danger .danger,
-button.danger {
-  border: 1px solid var(--ds-danger);
-  background: var(--ds-canvas);
-  color: var(--ds-danger);
-  border-radius: 6px;
-  padding: 4px 10px;
-  cursor: pointer;
-}
+button.danger { border: 1px solid var(--ds-danger); background: var(--ds-canvas); color: var(--ds-danger); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 
 
 /* Course workbench: reuse template tokens without changing other pages or domain state. */
