@@ -42,8 +42,17 @@
             <p class="tw:m-0 tw:mt-1 tw:text-tpl-body">作廢時間：{{ formatDateTime(receipt.voided_at) }}</p>
           </Alert>
 
+          <div v-if="receipt.status !== 'voided'" class="tw:shrink-0 tw:break-words tw:md:hidden tw:print:hidden" data-testid="receipt-mobile-summary">
+            <div class="tw:text-tpl-secondary tw:text-muted-foreground">{{ doc.ref_label }}</div>
+            <div class="tw:flex tw:flex-wrap tw:justify-between tw:gap-x-2 tw:text-tpl-body">
+              <strong>{{ snapshot.student_name }}</strong>
+              <strong>本次實收 {{ doc.total }}</strong>
+            </div>
+          </div>
+          <ReceiptLessonList :key="receipt.report_id" :lessons="snapshot.session_dates || []" />
           <!-- Receipt document preview: exactly what the image export captures. -->
-          <div class="receipt-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
+          <div class="tw:text-tpl-secondary tw:text-muted-foreground tw:md:hidden tw:print:hidden">左右滑動可核對完整收據</div>
+          <div role="region" aria-label="收據原尺寸預覽" tabindex="0" class="receipt-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
             <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
           </div>
 
@@ -62,7 +71,9 @@
       </Alert>
 
       <!-- Actions -->
-      <DialogFooter v-if="receipt && !loading && !error" class="receipt-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6 tw:print:hidden">
+      <DialogFooter v-if="receipt && !loading && !error" class="receipt-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6 tw:print:hidden"
+        :class="{ 'tw:flex-row tw:flex-wrap tw:shrink-0 tw:max-h-[calc(90dvh-11rem)] tw:overflow-y-auto tw:max-sm:p-2 tw:max-sm:[&>button]:grow': parentDelivery }">
+        <ReceiptParentDelivery v-if="parentDelivery" :key="receipt.report_id" :receipt="receipt" :delivery="parentDelivery" @refresh="retry" />
         <Button v-if="laterLabel" type="button" variant="outline" :class="control.row" data-testid="receipt-later" @click="$emit('close')">{{ laterLabel }}</Button>
         <Button type="button" variant="outline" :class="control.row" @click="printReceipt">
           <Printer aria-hidden="true" class="tw:size-4" />
@@ -76,7 +87,7 @@
           <Copy aria-hidden="true" class="tw:size-4" />
           {{ copyState === 'copied-text' ? '已複製文字' : '複製文字' }}
         </Button>
-        <Button type="button" :class="control.row" data-testid="copy-receipt-image" :disabled="copyState === 'copying'" @click="copyReceiptImage">
+        <Button type="button" :variant="parentDelivery ? 'outline' : 'default'" :class="control.row" data-testid="copy-receipt-image" :disabled="copyState === 'copying'" @click="copyReceiptImage">
           <ImageIcon aria-hidden="true" class="tw:size-4" />
           {{ copyState === 'copied-image' ? '已複製圖片' : '複製圖片' }}
         </Button>
@@ -104,6 +115,9 @@ import {
 import { receiptImageBlob } from '../lib/receiptImage.js';
 import { receiptView } from '../lib/billingDocumentView.js';
 import BillingDocument from './BillingDocument.vue';
+import ReceiptParentDelivery from './ReceiptParentDelivery.vue';
+import ReceiptLessonList from './ReceiptLessonList.vue';
+import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
@@ -120,6 +134,8 @@ defineEmits(['close']);
 const loading = ref(false);
 const error = ref('');
 const receipt = ref(null);
+const parentDelivery = ref(null);
+const visit = usePageLifetime();
 const docRef = ref(null);
 const copyState = ref('idle');
 const copyError = ref('');
@@ -168,7 +184,10 @@ async function loadReceipt(isCurrent, signal) {
     if (!isCurrent()) return;
     if (!resp.ok) throw await parseError(resp);
     const body = await resp.json();
-    if (isCurrent()) receipt.value = adaptPaymentReportReceipt(body, reportId);
+    if (isCurrent()) {
+      receipt.value = adaptPaymentReportReceipt(body, reportId);
+      parentDelivery.value = body?.parent_delivery ?? null;
+    }
   } catch (e) {
     if (isCurrent()) error.value = e.message || '載入收據失敗';
   } finally {
@@ -277,8 +296,9 @@ watch(() => [props.show, props.reportId, retryKey.value], async ([visible, repor
   // Abort cannot invalidate a body already being parsed; cleanup also retires this selection.
   const controller = new AbortController();
   onCleanup(() => { current = false; controller.abort(); });
+  parentDelivery.value = null;
   if (!visible) { receipt.value = null; loading.value = false; return; }
-  const isCurrent = () => current && props.show && props.reportId === reportId;
+  const isCurrent = () => current && props.show && props.reportId === reportId && visit.active;
   copyState.value = 'idle';
   copyError.value = '';
   await loadReceipt(isCurrent, controller.signal);

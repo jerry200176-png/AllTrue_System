@@ -1620,6 +1620,10 @@ class PaymentReportApiTest extends TestCase
 
         $res->assertOk()
             ->assertJsonPath('session_dates.0.date', '2026/09/15')
+            ->assertJsonPath('session_dates.0.start_time', '16:00')
+            ->assertJsonPath('session_dates.0.end_time', '17:00')
+            ->assertJsonPath('session_dates.0.expected', false)
+            ->assertJsonPath('attended_dates', ['2026/09/15'])
             ->assertJsonCount(1, 'session_dates');
     }
 
@@ -1907,6 +1911,31 @@ class PaymentReportApiTest extends TestCase
         $this->assertCount(7, $attendedOnly);
         $this->assertCount(1, $expectedOnly);
         $this->assertSame('2026/05/29', $expectedOnly[0]['date']);
+        $this->assertSame('18:00', $expectedOnly[0]['start_time']);
+        $this->assertSame('20:00', $expectedOnly[0]['end_time']);
+    }
+
+    public function test_count_receipt_keeps_each_same_day_time_and_caps_only_planned_lessons(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $sc = $this->createCountModeClass($student->id, ['SessionCount' => 3]);
+        foreach ([
+            ['15:00', '16:20', 'completed'], ['00:00', '01:30', 'attended'],
+            ['12:00', '13:00', 'cancelled'], ['19:00', '20:00', 'scheduled'], ['17:15', '18:30', 'rescheduled'],
+        ] as [$start, $end, $status]) {
+            ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => '2026-05-08',
+                'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
+        }
+        $report = $this->createConfirmedReport($student, $sc);
+        $this->withToken($token)->getJson("/api/v1/payment-reports/{$report->id}/receipt")->assertOk()
+            ->assertJsonPath('attended_dates', ['2026/05/08', '2026/05/08'])
+            ->assertJsonCount(3, 'session_dates')
+            ->assertJsonPath('session_dates', [
+                ['date' => '2026/05/08', 'expected' => false, 'start_time' => '00:00', 'end_time' => '01:30'],
+                ['date' => '2026/05/08', 'expected' => false, 'start_time' => '15:00', 'end_time' => '16:20'],
+                ['date' => '2026/05/08', 'expected' => true, 'start_time' => '17:15', 'end_time' => '18:30'],
+            ]);
     }
 
     // 已上課堂數已達已購堂數時，不再補預期（即使仍有未來排課）

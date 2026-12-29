@@ -21,6 +21,9 @@ use App\Services\Billing\FirstBillAutoVoid;
 use App\Services\Billing\MonthlyBillFreeze;
 use App\Services\Billing\PackagePaidMarks;
 use App\Services\Billing\CollectionTarget;
+use App\Services\Billing\CountCourseReceiptCalendar;
+use App\Services\Billing\PackageMonthBill;
+use App\Services\Billing\PaymentReceiptDelivery;
 use App\Services\Billing\RecordGate;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\MonthlyBillingService;
@@ -2043,6 +2046,28 @@ class PaymentReportController extends Controller
      */
     public function receipt(Request $request, $id)
     {
+        return $this->receiptResponse($request, $id, null);
+    }
+
+    public function sendReceiptToParents(Request $request, $id): JsonResponse
+    {
+        $data = $request->validate(['snapshot' => ['required', 'string', 'size:64']]);
+        if (!$request->isJson() || array_diff(array_keys($request->all()), ['snapshot'])) {
+            return response()->json(['message' => '請直接從收據預覽確認傳送。'], 422);
+        }
+
+        return $this->receiptResponse($request, $id, $data['snapshot']);
+    }
+
+    // Preview and delivery use the same campus check, payment and calendar projection.
+    private function receiptResponse(Request $request, $id, ?string $confirmedSnapshot): JsonResponse
+    {
+        return app(PaymentReceiptDelivery::class)->respond(fn () => $this->receiptData($request, $id), $confirmedSnapshot);
+    }
+
+    /** The callback is rerun between sends. Never reuse the first recipient's cached relations. */
+    private function receiptData(Request $request, $id): JsonResponse|array
+    {
         $report = PaymentReport::with(['student', 'studentClass.subjectRecord', 'confirmedByUser', 'invoice', 'payment'])
             ->findOrFail($id);
 
@@ -2053,6 +2078,15 @@ class PaymentReportController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
+        // #3942 Older confirmations may name the bill only through their payment.
+        if ($report->InvoiceID === null && $report->payment) {
+            $report->setRelation('invoice', Invoice::find((int) $report->payment->InvoiceID));
+        }
+        if (($report->studentClass && (int) $report->studentClass->StudentID !== (int) $report->StudentID)
+            || ($report->invoice && (int) $report->invoice->StudentID !== (int) $report->StudentID)
+            || ($report->payment && (int) $report->payment->InvoiceID !== (int) $report->invoice?->id)) {
+            return response()->json(['message' => '收據、課程與帳單的歸屬不一致，請先核對。'], 403);
+        }
         if ($report->status !== 'confirmed') {
             return response()->json(['message' => '尚未核帳確認，無法產生收據'], 422);
         }
@@ -2079,38 +2113,69 @@ class PaymentReportController extends Controller
         $snapshotSessionRows = is_array($billingSnapshot['sessions'] ?? null)
             ? $billingSnapshot['sessions']
             : [];
-        $receiptSubject = (string) ($snapshotSessionRows[0]['subject'] ?? $subjectName);
+        $subjects = array_values(array_unique(array_filter(array_column($snapshotSessionRows, 'subject'), 'is_string')));
+        $receiptSubject = implode('、', array_filter($subjects)) ?: $subjectName;
+        $sourceVerified = $invoice && $sc && (int) $invoice->StudentClassID === (int) $sc->ID;
+        $quantity = $sc?->SessionCount;
+        $sharedCalendar = null;
+        if ($invoice && $sc && (!$sourceVerified || in_array($billingSnapshot['source'] ?? null,
+            ['package_obligation', PackageMonthBill::SOURCE], true))) {
+            $package = $this->receiptPackage($invoice, $sc, $studentCampusId);
+            $sourceVerified = $package !== null;
+            if ($package && $sc->ScheduleMode !== 'date') {
+                $sharedCalendar = app(CountCourseReceiptCalendar::class)->readShared($package, $sc, (int) $invoice->StudentClassID);
+                $sourceVerified = $sharedCalendar && count($sharedCalendar['attended_dates']) <= $sharedCalendar['session_count'];
+            }
+        }
         // (#554) 收據上課日期：除了已上課（attended）日期外，堂數制再補列「已購但尚未上課」
         // 的預期堂次，補足到已購堂數，讓家長看到的堂數與實付堂數一致。
-        // 結構：[{ date: 'Y/m/d', expected: bool }]。attended_dates 保留供既有相容。
+        // session_dates 保留每堂的日期、起訖時間與預計標記。attended_dates 仍只列已上課日期。
         $sessionDates = [];
         if ($sc && $sc->ScheduleMode !== 'date') {
-            $calendar = app(\App\Services\Billing\CountCourseReceiptCalendar::class)->read($sc, $report);
+            $calendar = $sharedCalendar ?? app(CountCourseReceiptCalendar::class)->read($sc, $report);
+            $receiptSubject = $calendar['subject'] ?? $subjectName;
+            $quantity = $calendar['session_count'] ?? $quantity;
             $attendedDates = $calendar['attended_dates']; $sessionDates = $calendar['session_dates'];
             $periodStart = $calendar['period_start']; $periodEnd = $calendar['period_end'];
         } elseif ($sc && $billingSnapshot) {
             $formatSnapshotDate = static function ($date): ?string {
-                if (!$date) {
+                if (!is_string($date) || !preg_match('~^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ]|$)~', $date, $parts)
+                    || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
                     return null;
                 }
-                try {
-                    return Carbon::parse((string) $date)->format('Y/m/d');
-                } catch (\Throwable) {
-                    return null;
-                }
+                return "{$parts[1]}/{$parts[2]}/{$parts[3]}";
             };
             $periodStart = $formatSnapshotDate($billingSnapshot['period_start'] ?? null);
             $periodEnd = $formatSnapshotDate($billingSnapshot['period_end'] ?? null);
+            $seen = [];
+            foreach ($snapshotSessionRows as $row) {
+                $sessionId = (int) ($row['class_session_id'] ?? 0);
+                if (($sessionId > 0 && isset($seen[$sessionId]))
+                    || (isset($row['status']) && !in_array($row['status'], ClassSession::HELD_STATUSES, true))
+                    || !empty($row['expected'])) {
+                    $sourceVerified = false;
+                }
+                $seen[$sessionId] = true;
+            }
+            if (isset($billingSnapshot['period_sessions'])
+                && (int) $billingSnapshot['period_sessions'] !== count($snapshotSessionRows)) {
+                $sourceVerified = false;
+            }
+            // Multi-subject snapshots restart numbering for each subject. Keep each original time and
+            // subject while ordering and numbering the receipt once, across the entire paid period.
             $sessionDates = collect($snapshotSessionRows)
-                ->map(fn (array $session) => [
-                    'date' => Carbon::parse((string) ($session['date'] ?? ''))->format('Y/m/d'),
+                ->map(fn ($session) => [
+                    'date' => $formatSnapshotDate($session['date'] ?? null) ?? '日期未記錄',
                     'start_time' => $session['start_time'] ?? null,
                     'end_time' => $session['end_time'] ?? null,
-                    'subject' => $session['subject'] ?? $receiptSubject,
-                    'lesson' => (int) ($session['lesson'] ?? 0),
+                    'subject' => $session['subject'] ?? $subjectName,
                     'expected' => false,
                 ])
+                ->when(count($subjects) > 1, fn ($rows) => $rows->sortBy(
+                    fn ($session) => [$session['date'], $session['start_time'] ?? '']
+                ))
                 ->values()
+                ->map(fn ($session, $index) => $session + ['lesson' => $index + 1])
                 ->all();
             $attendedDates = array_values(array_map(
                 fn (array $session) => $session['date'],
@@ -2120,15 +2185,16 @@ class PaymentReportController extends Controller
             $reportedDate = Carbon::make($report->payment_date);
             // No snapshot: the bill's service period (#3888), slip precedence: this course's items, a single item, else billing_period.
             [$itemStart, $itemEnd] = $invoice && $reportedDate ? $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $sc->ID) : [null, null];
-            $anchor = preg_match('/^\d{4}-\d{2}$/', (string) $invoiceBillingPeriod) ? Carbon::createFromFormat('!Y-m', (string) $invoiceBillingPeriod) : $reportedDate;
+            $invoiceBillingPeriod = $invoice ? $this->monthlyBilling->invoiceSlipBillingPeriod($invoice, null) : null;
+            $anchor = $invoiceBillingPeriod ? Carbon::createFromFormat('!Y-m', $invoiceBillingPeriod) : $reportedDate;
+            if (!$invoiceBillingPeriod && (!$itemStart || !$itemEnd)) $sourceVerified = false;
             [$from, $to] = $itemStart !== null && $itemEnd !== null ? [Carbon::parse($itemStart), Carbon::parse($itemEnd)]
                 : [$anchor?->copy()->startOfMonth(), $anchor?->copy()->endOfMonth()];
             $periodStart = $from?->format('Y/m/d');
             $periodEnd = $to?->format('Y/m/d');
 
-            $sessionQuery = \App\Models\ClassSession::where('StudentClassID', $sc->ID)
-                ->whereIn('Status', ClassSession::HELD_STATUSES)
-                ->orderBy('SessionDate');
+            $sessionQuery = ClassSession::where('StudentClassID', $sc->ID)
+                ->whereIn('Status', ClassSession::HELD_STATUSES);
 
             if ($reportedDate !== null) {
                 $sessionQuery->whereDate('SessionDate', '>=', $from->toDateString())->whereDate('SessionDate', '<=', $to->toDateString());
@@ -2141,14 +2207,8 @@ class PaymentReportController extends Controller
                 $sessionQuery->whereDate('SessionDate', '<=', Carbon::parse($sc->EndDate)->toDateString());
             }
 
-            $attendedDates = $sessionQuery->pluck('SessionDate')
-                ->map(fn ($d) => Carbon::parse((string) $d)->format('Y/m/d'))
-                ->values()
-                ->all();
-
-            $sessionDates = array_map(fn ($d) => ['date' => $d, 'expected' => false], $attendedDates);
-
-
+            $sessionDates = CountCourseReceiptCalendar::sessionRows($sessionQuery);
+            $attendedDates = array_column($sessionDates, 'date');
         }
 
         $campusName = '';
@@ -2174,13 +2234,13 @@ class PaymentReportController extends Controller
         $classType = $course !== null ? (string) $course->getAttribute('ClassType') : '';
         $amount = (float) $report->reported_amount;
 
-        return response()->json([
+        $receipt = [
             'receipt_no'       => 'R-' . str_pad((string) $report->id, 6, '0', STR_PAD_LEFT),
             'student_name'     => $report->student?->name ?? $report->reported_by_name,
             'campus_name'      => $campusName,
             'subject'          => $receiptSubject,
-            'session_count'    => $sc?->SessionCount,
-            'period_sessions'  => $billingSnapshot['period_sessions'] ?? null,
+            'session_count'    => $quantity,
+            'period_sessions'  => $billingSnapshot['period_sessions'] ?? ($sc?->ScheduleMode === 'date' ? count($sessionDates) : null),
             'billing_period'   => $billingSnapshot['billing_period'] ?? $invoiceBillingPeriod,
             'period_start'     => $periodStart,
             'period_end'       => $periodEnd,
@@ -2207,7 +2267,30 @@ class PaymentReportController extends Controller
             // was issued — the amount/period shown may no longer reflect the
             // current contract. Display-only flag; no ledger figure is touched.
             'billing_mode_changed' => (bool) $invoice?->billingModeChangedSinceIssue(),
-        ]);
+        ];
+
+        return [$report, $receipt, $studentCampusId, (string) ($campus->messaging_channel_token ?? ''),
+            (int) ($request->attributes->get('auth_user')->id ?? 0), $sourceVerified];
+    }
+
+    private function receiptPackage(Invoice $invoice, StudentClass $sc, int $campusId): ?CoursePackage
+    {
+        // #4597 Prove the current owner and anchor even when the payment came through the anchor itself.
+        if (!$this->ownerPackageSiblingBill($invoice, $sc)) return null;
+        $package = $sc->coursePackage;
+        if (!$package || (int) $package->campus_id !== $campusId) return null;
+        if ($sc->ScheduleMode === 'date') {
+            return PackageMonthBill::isOf($invoice, (int) $package->id)
+                && (int) $invoice->StudentClassID === (int) $sc->ID ? $package : null;
+        }
+        if ($package->billing_mode !== CoursePackage::BILLING_MODE_SESSION || PackageMonthBill::isOf($invoice)) return null;
+        $stamp = $invoice->billing_snapshot;
+        if (is_array($stamp) && ($stamp['source'] ?? null) === 'package_obligation') {
+            return (int) ($stamp['package_id'] ?? 0) === (int) $sc->PackageID ? $package : null;
+        }
+
+        // Legacy collections via a sibling are package payments only at the entire package price.
+        return (int) $invoice->TotalAmount === $this->packagePrice($package) ? $package : null;
     }
 
     private function tutoringPaymentBlocked($course, bool $explicitFreeGift = false)

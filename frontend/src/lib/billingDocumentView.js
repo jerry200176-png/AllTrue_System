@@ -4,6 +4,7 @@ import { buildSessionPlanningStatus } from './sessionPlanningStatus.js';
 import { isPackageMember } from './courseMoneyState.js';
 import { rowOccupiesPurchasedQuota } from './sessionOccurrenceFilter.js';
 import { SESSION_STATUS_LABELS } from './sessionStatus.js';
+import { formatReceiptTime } from './paymentReportReceipt.js';
 
 function paymentSlipPlanningNotice(raw) {
   // Clock-duration entitlement cannot be compared to a number of date rows.
@@ -46,7 +47,8 @@ export function formatSessionDate(d) {
   const day = new Date(`${String(d).slice(0, 10)}T00:00:00`);
   return Number.isNaN(day.getTime()) ? formatDate(d) : `${formatDate(d)}（${WEEKDAY[day.getDay()]}）`;
 }
-export function formatTime(s) {
+export function formatTime(s, tone) {
+  if (tone === 'receipt') return formatReceiptTime(s);
   if (s.start_time && s.end_time) return `${s.start_time}–${s.end_time}`;
   return s.start_time || '—';
 }
@@ -280,7 +282,7 @@ export function receiptView(receipt) {
     ],
     items: (snap.items || []).map(i => ({ description: i.description, amount: formatAmount(i.amount) })),
     total: formatAmount(snap.total_amount),
-    session_title: '上課日期',
+    session_title: '上課日期與時間',
     // Receipt dates are Y/m/d; expected = purchased lessons not yet held.
     sessions: (snap.session_dates || []).map(s => ({
       ...s,

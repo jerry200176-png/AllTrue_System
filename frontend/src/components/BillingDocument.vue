@@ -80,7 +80,7 @@
         <li v-for="(s, i) in shownSessions" :key="s.class_session_id || i">
           <span class="slip-session-no">{{ i + 1 }}</span>
           <span class="slip-session-date">{{ formatSessionDate(s.date) }}</span>
-          <span class="slip-session-time">{{ formatTime(s) }}</span>
+          <span class="slip-session-time">{{ formatTime(s, doc.tone) }}</span>
           <span v-if="hasSubject" class="slip-session-subject">{{ s.subject }}</span>
           <span class="slip-status" :class="`is-${statusTone(s.status)}`">{{ STATUS_ZH[s.status] || s.status || '排定' }}</span>
         </li>
@@ -306,6 +306,7 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
 .slip-session-no { width: 18px; color: var(--slip-mute); font-size: 11px; text-align: right; }
 .slip-session-date { width: 128px; font-weight: 600; }
 .slip-session-time { width: 96px; color: var(--slip-ink-2); }
+.slip--receipt .slip-session-time { flex-shrink: 0; white-space: nowrap; }
 .slip-session-subject { flex: 1; color: var(--slip-mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slip-status {
   margin-left: auto;
