@@ -765,8 +765,8 @@ final class PopOperationService
             return $this->coCommitsWithRecord($strategy, $request)
                 ? DB::transaction($complete, 3) : $complete();
         } catch (Throwable $error) {
-            // #4458 review: a nested deadlock is not retried by the strategy's own transaction; let run()'s outer one retry it.
-            if ($this->phaseFailure !== null && $this->dbOnlyExactRepair((string) $entry['strategy_class']) && \App\Support\DeadlockRetry::causedBy($error)) throw $error;
+            // Nested lock timeouts must use PopPhaseAborted to undo the savepoint. Only run() at level one can retry (#5236).
+            if ($this->phaseFailure !== null && DB::transactionLevel() === 1 && $this->dbOnlyExactRepair((string) $entry['strategy_class']) && \App\Support\DeadlockRetry::causedBy($error)) throw $error;
             if ($this->phaseFailure !== null) throw new PopPhaseAborted($failed);
             return $failed();
         }
