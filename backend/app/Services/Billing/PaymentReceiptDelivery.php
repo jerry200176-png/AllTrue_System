@@ -40,7 +40,7 @@ final class PaymentReceiptDelivery
         // Bind the actual rendered content, payment identity and recipient set to this preview.
         // Do not reveal parent identifiers or accept a client-supplied message or recipient.
         $version = $block ? null : hash_hmac('sha256', json_encode([
-            'payment-receipt', $report->id, $report->invoice?->id, $report->StudentClassID, $payment?->id,
+            'payment-receipt', $report->id, $report->invoice?->id, $report->StudentClassID, $payment->id,
             $campusId, $studentId, $actorId, $bindings->pluck('line_user_id', 'id')->sortKeys()->all(), $messages,
         ], JSON_THROW_ON_ERROR), (string) config('app.key'));
         return compact('report', 'receipt', 'campusId', 'channel', 'actorId', 'studentId', 'bindings',

@@ -66,7 +66,7 @@ final class CountCourseReceiptCalendar
             'period_start' => $dates[0]['date'] ?? null, 'period_end' => $dates[count($dates) - 1]['date'] ?? null];
     }
 
-    /** Count and legacy monthly receipts use the same materialized lesson rows, with their own course and date filters. */
+    /** @param Builder<ClassSession> $query Authorized course and date filters from the receipt projection. */
     public static function sessionRows(Builder $query, bool $expected = false, array $names = []): array
     {
         return $query->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
