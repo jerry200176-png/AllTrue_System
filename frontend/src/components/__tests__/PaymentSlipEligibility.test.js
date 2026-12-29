@@ -41,6 +41,15 @@ describe('#6814 payment notice eligibility', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('does not encourage a second submission after a lost response', async () => {
+    const view = await open(bill);
+    global.fetch.mockResolvedValueOnce(ok(bill)).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await click(view);
+    expect(view.text()).toContain('避免重複傳送');
+    expect(posts()).toHaveLength(1);
+    view.unmount();
+  });
+
   it('counts Telegram parents even without a LINE recipient and confirms the channel before posting', async () => {
     const receipt = { ...bill, recipient_snapshot: 'telegram', recipient_count: 1, parent_line_bound: 0,
       delivery_channels: { telegram: 1, line: 0 } };
