@@ -667,7 +667,7 @@ async function submit() {
   .tlb-stepper { display: none; }
   .tlb-field-row { grid-template-columns: minmax(0, 1fr); }
   .tlb-btn, .tlb-input, .tlb-row__select { min-height: 44px; }
-  .tlb-input, .tlb-row__select { font-size: 16px; }
+  .tlb-input, .tlb-row__select { font-size: var(--ds-font-size-lg); }
   .tlb-actions { flex-wrap: wrap; padding: 10px 12px; }
   .tlb-note, .tlb-actions .tlb-error { flex-basis: 100%; }
   .tlb-confirm .tlb-actions { padding-inline: 0; }
