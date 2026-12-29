@@ -1979,6 +1979,78 @@ const PAGES = [
     },
   },
   {
+    // 課程查找 sub-window: 提前結束／調整合約總堂數 (FormDialog). Preview figures, warning and server error sit inside the dialog; every control is 44px, the footer stays on screen.
+    key: 'course-contract-amendment-dialog',
+    url: '/contract-amendment-pilot-mount.html',
+    names: ['提前結束／調整合約總堂數'],
+    rows: [],
+    touch: ['[role="dialog"] button:not([data-slot="dialog-close"])', '[role="dialog"] textarea', '[role="dialog"] input'],
+    mock: async () => {},
+    setup: async (page) => {
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await waitForDialogMotion(page);
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('footer button, [data-slot="dialog-footer"] button')].map((b) => b.getBoundingClientRect());
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.length >= 2 && buttons.every((r) => r.bottom <= window.innerHeight + 1 && r.top >= box.top),
+          money: dialog.textContent.includes('NT$88,000') && dialog.textContent.includes('NT$'),
+          errorShown: !!dialog.querySelector('[data-testid="amendment-error"]'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.money, 'the contract amounts read in full').toBe(true);
+        expect(r.errorShown, 'the server sentence stays inside the dialog').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  {
+    // 課程查找 sub-window: 撤銷調整 (FormDialog). Preview figures, warning and server error sit inside the dialog; every control is 44px, the footer stays on screen.
+    key: 'course-contract-revert-dialog',
+    url: '/contract-amendment-pilot-mount.html?dialog=revert',
+    names: ['撤銷調整'],
+    rows: [],
+    touch: ['[role="dialog"] button:not([data-slot="dialog-close"])', '[role="dialog"] textarea', '[role="dialog"] input'],
+    mock: async () => {},
+    setup: async (page) => {
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await waitForDialogMotion(page);
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('footer button, [data-slot="dialog-footer"] button')].map((b) => b.getBoundingClientRect());
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.length >= 2 && buttons.every((r) => r.bottom <= window.innerHeight + 1 && r.top >= box.top),
+          money: dialog.textContent.includes('NT$88,000') && dialog.textContent.includes('NT$'),
+          errorShown: !!dialog.querySelector('[data-testid="revert-error"]'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.money, 'the contract amounts read in full').toBe(true);
+        expect(r.errorShown, 'the server sentence stays inside the dialog').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',
     url: '/legacy-flag-pilot-mount.html',
