@@ -2,7 +2,6 @@
 
 namespace App\Operations\Strategies;
 
-use App\Console\Commands\BugAutoIntakeCommand;
 use App\Models\{BugReport, BugReportComment};
 use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, FirstAnswerReview, InappSafetyHold, InappStandingPolicy, InappSupportCommentOrigin};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
@@ -102,7 +101,7 @@ final class InappReportFollowupCommentStrategy
             // The former automatic intake line did not answer a question. A genuine staff reply does,
             // including one made through the documented self-filed support path.
             $public = BugReportComment::where('bug_report_id', $bug->id)->where('is_internal_note', false)
-                ->where('body', '!=', BugAutoIntakeCommand::ACK_TEXT)->get();
+                ->whereNotIn('body', FirstAnswerReview::INTAKE_MESSAGES)->get();
             if ($public->contains(fn ($c) => (int) $c->author_user_id !== (int) $bug->reporter_user_id)
                 || InappSupportCommentOrigin::ids($bug, $public) !== []) $errors[] = 'first_reply_already_answered';
         }

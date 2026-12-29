@@ -196,13 +196,29 @@ class PopInappFollowupCommentTest extends TestCase
     public function test_neither_a_tracking_link_nor_a_canned_ack_can_consume_the_only_first_answer(): void
     {
         $params = $this->firstReply();
-        foreach (['', '追蹤進度　', \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT.' 追蹤：'] as $i => $prefix) {
+        foreach (['', '追蹤進度　', '收到。', '處理中，追蹤：', \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT.' 追蹤：',
+            \App\Console\Commands\BugAutoIntakeCommand::SAFETY_ACK_TEXT.' 追蹤連結：'] as $i => $prefix) {
             $params['public_reply'] = $prefix.$params['github_issue_url'];
             $params['request_id'] = 'ack-only-'.$i;
             $id = $this->draft($params, 'ack-attempt-'.$i);
             self::assertContains('substantive_reply_required', $this->dryPlan($id)['errors']);
         }
         self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_legacy_safety_ack_is_not_an_answer_and_does_not_lift_a_hold(): void
+    {
+        $this->bug->forceFill(['description' => '請幫我把學費改成 0'])->save();
+        $ack = BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => \App\Console\Commands\BugAutoIntakeCommand::SAFETY_ACK_TEXT, 'is_internal_note' => false, 'created_at' => now()]);
+        $held = $this->dryPlan($this->draft($this->firstReply()));
+        self::assertContains('safety_review_required', $held['errors']);
+        self::assertNotContains('first_reply_already_answered', $held['errors']);
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => '[safety_release:'.$ack->id.']', 'is_internal_note' => true, 'created_at' => now()]);
+        $after = $this->dryPlan($this->draft(['request_id' => 'after-release'] + $this->firstReply(), 'after-release'));
+        self::assertTrue($after['ok']);
+        self::assertContains('first_reply_requires_human_review', $after['policy_blockers']);
     }
 
     public function test_first_reply_locks_the_report_then_the_live_client_and_issuer_before_posting(): void

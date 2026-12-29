@@ -10,6 +10,8 @@ use RuntimeException;
 
 final class FirstAnswerReview
 {
+    public const INTAKE_MESSAGES = [BugAutoIntakeCommand::ACK_TEXT, BugAutoIntakeCommand::SAFETY_ACK_TEXT];
+
     public static function required(object $request, array $parameters): bool
     {
         return $request->operation_id === InappReportFollowupCommentStrategy::OPERATION
@@ -26,8 +28,9 @@ final class FirstAnswerReview
 
     public static function hasExplanation(string $reply, string $url): bool
     {
-        $message = str_replace([$url, '追蹤進度', '追蹤連結', '追蹤', BugAutoIntakeCommand::ACK_TEXT], '', $reply);
-        return preg_match('/[\p{L}\p{N}]/u', $message) === 1;
+        $message = str_replace([$url, '追蹤進度', '追蹤連結', '追蹤', ...self::INTAKE_MESSAGES], '', $reply);
+        $words = preg_replace('/[^\p{L}\p{N}]/u', '', $message);
+        return $words !== null && !in_array($words, ['', '收到', '已收到', '處理中', '正在查'], true);
     }
 
     /** Called inside the report transaction. Order follows the existing manual answer review. */
