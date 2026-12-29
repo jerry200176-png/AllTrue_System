@@ -139,9 +139,7 @@ final class SiblingContractTransferService
         if ($moving > $remaining) {
             $this->refuse('sibling_transfer_over_remaining', "要轉的堂數（{$moving}）超過剩餘堂數（{$remaining}）。", 422, ['remaining_sessions' => $remaining]);
         }
-        if ($purchased - $moving < 1) {
-            $this->refuse('sibling_transfer_source_would_be_empty', '這份合約還沒上過課，不能把堂數全部轉走；請改走取消合約／退費。');
-        }
+        // #6779 item #11: used = 0 full transfer moves all sessions and closes the emptied source (same rule as #449 course transfer).
         if (ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'scheduled')
             ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())->get()->contains(fn (ClassSession $s) => $s->hasEnded())) {
             $this->refuse('sibling_transfer_unmarked_sessions', '這份合約有已過期但還沒點名的堂次，請先點名或取消後再轉讓。');
@@ -335,11 +333,16 @@ final class SiblingContractTransferService
         }
         $source->setAttribute('Charge', $kept);
         $source->setAttribute('SessionCount', $remainingAfter);
+        if ($remainingAfter === 0) {
+            // #6779 item #11 / #449: an emptied shell becomes closed history, not a live 0-lesson contract.
+            $source->setAttribute('closed_reason', 'completed');
+            $source->setAttribute('Stop', 1);
+        }
         $source->save();
         $this->schedule->cancelExcessScheduledSessions($srcId, $remainingAfter);
         SessionDeductionService::recomputeCounters($srcId);
-        if ((int) ($source->Stop ?? 0) === 1) {
-            // A paused source stays paused: a recount of a zero-lesson count contract would otherwise reopen it.
+        if ($remainingAfter === 0 || (int) ($source->Stop ?? 0) === 1) {
+            // A paused or emptied source stays stopped: a recount of a zero-lesson count contract would otherwise reopen it.
             StudentClass::query()->where('ID', $srcId)->update(['Stop' => 1]);
         }
         SessionDeductionService::recomputeCounters($newId);
