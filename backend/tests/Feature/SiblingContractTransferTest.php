@@ -169,8 +169,52 @@ class SiblingContractTransferTest extends TestCase
             (int) $new->StudentID, (int) $new->SessionCount, (int) $new->RemainingSessions, (int) $new->Charge, (int) $new->Paid,
         ]);
 
+        // Canonical verdict & super_admin lookup must read the emptied transferred source as settled, NOT review_required (需核對).
+        $verdict = app(ContractMoneyVerdict::class);
+        $srcVerdict = $verdict->forCourse($fresh);
+        $this->assertSame(['paid', 0, 0, 0, 0], [$srcVerdict->status, $srcVerdict->owed, $srcVerdict->applied, $srcVerdict->outstanding, $srcVerdict->overpaid]);
+        $newVerdict = $verdict->forCourse($new);
+        $this->assertSame(['paid', 12000, 12000, 0, 0], [$newVerdict->status, $newVerdict->owed, $newVerdict->applied, $newVerdict->outstanding, $newVerdict->overpaid]);
+
+        $superAdminToken = $this->token('S', 1);
+        $lookup = $this->withHeaders(['Authorization' => "Bearer {$superAdminToken}"])
+            ->getJson("/api/v1/admin/student-classes/lookup?ids={$src->ID},{$newId}")->assertOk();
+        $rows = collect($lookup->json('data'))->keyBy('id');
+        $this->assertSame('已收', $rows[$src->ID]['money_note']);
+        $this->assertStringNotContainsString('需核對', (string) $rows[$src->ID]['money_note']);
+        $this->assertSame('已收', $rows[$newId]['money_note']);
+
         // Closed emptied source cannot be transferred again.
         $this->transfer($token, $src, $sibling)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+    }
+
+    public function test_unexplained_zero_value_completed_contract_still_requires_review_and_extra_payment_reopens_transferred_source(): void
+    {
+        // Unexplained NT$0 completed contract (positive Rate, zero Charge/SessionCount/Invoice, NO transfer_out proof) must stay review_required.
+        [$token, $src, $sibling, $invoice] = $this->setUpFamily(count: 8, used: 0, charge: 12000, rate: 1500);
+        $unexplained = StudentClass::create([
+            'StudentID' => $src->StudentID, 'GradeID' => 1, 'SubjectID' => (int) $src->SubjectID, 'TeacherID' => (int) $src->TeacherID,
+            'by1' => 1, 'Period' => 4, 'StartDate' => '2026-09-02', 'TotalHours' => 0, 'Charge' => 0, 'Pay' => 0, 'Paid' => 0,
+            'Rate' => 1500, 'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 1, 'closed_reason' => 'completed',
+            'ScheduleMode' => 'count', 'SessionCount' => 0, 'SessionDuration' => 120, 'RemainingSessions' => 0, 'UsedSessions' => 0,
+            'ClassType' => 'one_on_one',
+        ]);
+        Invoice::create(['StudentID' => $src->StudentID, 'StudentClassID' => $unexplained->ID, 'IssueDate' => '2026-09-01',
+            'TotalAmount' => 0, 'PaidAmount' => 0, 'Status' => 'paid', 'Note' => '']);
+
+        $verdict = app(ContractMoneyVerdict::class);
+        $this->assertSame('review_required', $verdict->forCourse($unexplained->fresh())->status);
+
+        $superAdminToken = $this->token('S', 1);
+        $lookup = $this->withHeaders(['Authorization' => "Bearer {$superAdminToken}"])
+            ->getJson("/api/v1/admin/student-classes/lookup?ids={$unexplained->ID}")->assertOk();
+        $this->assertSame('需核對', $lookup->json('data.0.money_note'));
+
+        // A cleanly transferred-out source flips back to review_required if an unexplained extra payment appears later.
+        $this->transfer($token, $src, $sibling)->assertCreated();
+        $this->assertSame('paid', $verdict->forCourse($src->fresh())->status);
+        DB::table('Payment')->insert(['InvoiceID' => $invoice->id, 'Amount' => 500, 'PaidAt' => '2026-09-30', 'Method' => 'cash', 'Note' => '']);
+        $this->assertSame('review_required', $verdict->forCourse($src->fresh())->status);
     }
 
     public function test_paused_unattended_contract_full_transfer_closes_source_and_withholds_all_lessons(): void

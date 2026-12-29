@@ -400,7 +400,14 @@ class BillingPayableResolver
         // A non-free course whose non-void invoices are all zero-value is not settled: review.
         // #4843: a refunded contract's NT$0 bills are zero by the refund, not unexplained, but only while no payment sits above them.
         $refundedClean = (string) $course->getAttribute('closed_reason') === 'refunded' && (int) collect($periods)->sum('overpaid') === 0;
-        $zeroValueOnly = !$hasBillableInvoice && !$refundedClean && !$invoices->contains(fn ($invoice) => $invoice->isFullDiscount() && $invoice->freeGiftHolds($course)); // #4018: a full-discount NT$0 term is settled, not review // free courses already returned above
+        // #6779 #11 / #449: a closed, emptied contract whose NT$0 bills were explicitly zeroed by a transfer_out pair (not unexplained).
+        $transferredClean = (int) ($course->getAttribute('Stop') ?? 0) === 1
+            && (string) $course->getAttribute('closed_reason') === 'completed'
+            && (int) ($course->getAttribute('SessionCount') ?? 0) === 0
+            && $charge === 0
+            && (int) collect($periods)->sum('overpaid') === 0
+            && $this->invoicesEmptiedByTransferOut($invoices);
+        $zeroValueOnly = !$hasBillableInvoice && !$refundedClean && !$transferredClean && !$invoices->contains(fn ($invoice) => $invoice->isFullDiscount() && $invoice->freeGiftHolds($course)); // #4018: a full-discount NT$0 term is settled, not review // free courses already returned above
 
         $monthOpen = $worst === null && collect($periods)->contains('status', 'month_open');
         $currentInvoiceId = $monthOpen ? 0 : $currentInvoiceId; // nothing to collect against yet
@@ -792,6 +799,25 @@ class BillingPayableResolver
             }
 
             return ($oldestFirst ? -1 : 1) * ((int) $right->getAttribute('id') <=> (int) $left->getAttribute('id'));
+        });
+    }
+
+    /**
+     * Explicit ledger proof that every non-void NT$0 invoice on a closed emptied contract had its positive receipts
+     * completely moved out via non-reversed transfer_out rows (keeps unexplained NT$0 bills in review_required).
+     *
+     * @param Collection<int, Invoice> $invoices
+     */
+    private function invoicesEmptiedByTransferOut(Collection $invoices): bool
+    {
+        return $invoices->isNotEmpty() && $invoices->every(function (Invoice $invoice): bool {
+            $payments = $invoice->relationLoaded('payments') ? $invoice->getRelationValue('payments') : collect();
+            $positive = (int) $payments->filter(fn ($p) => (int) ($p->Amount ?? 0) > 0 && (string) ($p->Method ?? '') !== 'void')->sum(fn ($p) => (int) $p->Amount);
+            $transferOut = (int) $payments->filter(fn ($p) => (string) ($p->Method ?? '') === 'transfer_out' && (int) ($p->Amount ?? 0) < 0)->sum(fn ($p) => abs((int) $p->Amount));
+            $otherReversal = $payments->contains(fn ($p) => ((int) ($p->Amount ?? 0) < 0 || (string) ($p->Method ?? '') === 'void') && (string) ($p->Method ?? '') !== 'transfer_out');
+            $hasTransferReversal = $payments->contains(fn ($p) => in_array((string) ($p->Method ?? ''), ['transfer_reversal_in', 'transfer_reversal_out'], true));
+
+            return $positive > 0 && $transferOut === $positive && !$otherReversal && !$hasTransferReversal;
         });
     }
 }
