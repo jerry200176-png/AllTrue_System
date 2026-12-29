@@ -736,9 +736,8 @@ class StudentClassController extends Controller
             // #5776 Phase 5 security: when a teaching-campus-only director views partner-taught courses
             // on their calendar, redact billing-campus financials and L4 student PII.
             $ownerCampusId = (int) ($class->student->CampusID ?? 0);
-            $class->setAttribute('has_selected_lesson_amendment',
-                ($role === 'super_admin' || ($role === 'director' && in_array($ownerCampusId, $campusIds, true)))
-                    && \App\Services\ContractAmendmentService::hasSelectedLessonAmendment($class));
+            $canReviewAmendment = $role === 'super_admin' || ($role === 'director' && in_array($ownerCampusId, $campusIds, true));
+            $class->setAttribute('has_selected_lesson_amendment', $canReviewAmendment && \App\Services\ContractAmendmentService::hasSelectedLessonAmendment($class));
             if (!empty($campusIds) && ($ownerCampusId <= 0 || !in_array($ownerCampusId, $campusIds, true))) {
                 foreach ([
                     'Rate', 'Charge', 'Pay', 'Paid', 'PayDate', 'Disconunt', 'charge', 'effective_charge',

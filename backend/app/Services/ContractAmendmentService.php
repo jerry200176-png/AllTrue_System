@@ -281,12 +281,13 @@ final class ContractAmendmentService
 
         $preview = $this->preview($course, (int) $course->SessionCount - 1);
         $this->assertUniformLessonPrice($course, $lock);
-        $storedUsed = LessonBalance::lockedContractCounts($classId)['used'] ?? null;
+        $stored = LessonBalance::lockedContractCounts($classId);
         if ($preview['new_remaining_sessions'] !== $preview['original_remaining_sessions'] - 1
-            || $storedUsed === null || $preview['completed_sessions'] !== $storedUsed) {
+            || $stored === null || $preview['completed_sessions'] !== $stored['used']
+            || $preview['original_remaining_sessions'] !== $stored['remaining']) {
             throw ValidationException::withMessages(['class_session_id' => '合約剩餘堂數與扣堂紀錄不一致，請先核對合約。']);
         }
-        $preview += $this->reducedMinuteBalance($course, $preview['new_remaining_sessions'], $storedUsed);
+        $preview += $this->reducedMinuteBalance($course, $preview['new_remaining_sessions'], $stored);
         $remainingSlots = $this->reservedSlotCount(
             $sessions->reject(static fn (ClassSession $row): bool => (int) $row->getKey() === $lessonId),
             $calendar->filter(static fn (Schedule $row): bool => strtolower(trim($row->status)) === 'scheduled')
@@ -324,7 +325,8 @@ final class ContractAmendmentService
         }
     }
 
-    private function reducedMinuteBalance(StudentClass $course, int $newRemainingSessions, int $storedUsed): array
+    /** @param array{used:int,remaining:int} $stored */
+    private function reducedMinuteBalance(StudentClass $course, int $newRemainingSessions, array $stored): array
     {
         $standard = SessionDeductionService::billingStandardMinutes($course);
         $usage = SessionDeductionService::batchUsageMinutes([(int) $course->getKey() => $standard])[(int) $course->getKey()];
@@ -332,9 +334,9 @@ final class ContractAmendmentService
         // of the snapshot so unrelated cancellations do not look like manual edits at revert time.
         $legacyWhole = $course->PurchasedMinutes === null && $course->RemainingMinutes === null && !$usage['fractional'];
         $purchased = $legacyWhole ? (int) $course->SessionCount * $standard : (int) $course->PurchasedMinutes;
-        $remaining = $legacyWhole ? $purchased - $storedUsed * $standard : (int) $course->RemainingMinutes;
+        $remaining = $legacyWhole ? $stored['remaining'] * $standard : (int) $course->RemainingMinutes;
         $newRemaining = $remaining - $standard;
-        $usedMinutes = $usage['fractional'] ? $usage['net'] : $storedUsed * $standard;
+        $usedMinutes = $usage['fractional'] ? $usage['net'] : $stored['used'] * $standard;
         if ($purchased !== (int) $course->SessionCount * $standard || $remaining > $purchased || $newRemaining < 0
             || $purchased - $remaining !== $usedMinutes
             || (int) round($newRemaining / $standard, 0, PHP_ROUND_HALF_UP) !== $newRemainingSessions
