@@ -85,7 +85,7 @@ final class MonthlyRenewalPeriodService
         if ($subs || StudentSignIn::whereIn('ClassSessionID', $rows->pluck('id'))->whereNotNull('TeacherID')->where('TeacherID', '<>', (int) $c->TeacherID)->exists()) {
             return ['blocker' => 'adopt_has_substitute', 'mode' => null];
         }
-        $invoices = Invoice::query()->notVoided()->where('StudentClassID', $c->getKey())->get();
+        $invoices = Invoice::query()->notVoided()->where('StudentClassID', $c->getKey())->with(['payments', 'items'])->get();
         $hasAmendment = StudentClassPricingAmendment::query()->where('student_class_id', $c->getKey())->whereNull('voided_at')->exists();
 
         // Check whether the stray lessons were never priced in the source (all billed lessons already sit inside [StartDate, oldEnd]).
@@ -103,9 +103,28 @@ final class MonthlyRenewalPeriodService
                 return ['blocker' => 'adopt_off_timetable', 'mode' => null];
             }
             $maxSourceCharge = (int) round((float) $c->Rate * $held);
+            $sourceChargeCap = min($maxSourceCharge, (int) $c->Charge);
             $chargeWithinHeld = (int) $c->Charge <= $maxSourceCharge;
             $invoiceExceedsCharge = (int) $invoices->sum('TotalAmount') > (int) $c->Charge;
-            if ($chargeWithinHeld && !$invoiceExceedsCharge) {
+            // Verify canonical invoice cash (Payment ledger) + legacy PaidAmount/Pay/pending reports:
+            // any overpayment means extra cash might belong to the stray lesson -> fail closed.
+            $reconciler = app(InvoiceAmountReconciliationService::class);
+            $hasInvoiceOverpayment = false;
+            $totalNetApplied = 0;
+            foreach ($invoices as $sourceInvoice) {
+                $resolved = $reconciler->resolve($sourceInvoice, $c);
+                $totalNetApplied += (int) $resolved['net_applied'];
+                if ((int) $resolved['overpaid_amount'] > 0
+                    || (float) ($sourceInvoice->PaidAmount ?? 0) > (float) ($sourceInvoice->TotalAmount ?? 0)) {
+                    $hasInvoiceOverpayment = true;
+                }
+            }
+            $pendingReported = (int) DB::table('payment_reports')->where('StudentClassID', $c->getKey())->where('status', 'pending')->sum('reported_amount');
+            $cashWithinSource = !$hasInvoiceOverpayment
+                && $totalNetApplied <= $sourceChargeCap
+                && ($totalNetApplied + $pendingReported) <= $sourceChargeCap
+                && (float) ($c->Pay ?? 0) <= $sourceChargeCap;
+            if ($chargeWithinHeld && !$invoiceExceedsCharge && $cashWithinSource) {
                 return ['blocker' => null, 'mode' => 'move_only'];
             }
         }

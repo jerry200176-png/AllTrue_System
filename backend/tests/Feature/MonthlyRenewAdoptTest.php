@@ -223,6 +223,25 @@ class MonthlyRenewAdoptTest extends TestCase
         $this->renew($overcharged, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
         $this->assertSame($overcharged->ID, (int) $overStray->fresh()->StudentClassID);
 
+        // Overpayment guard: Charge = TotalAmount = 7200, SessionCount = 4 ($held = 4), but actual Payment = 9000 (overpaid by 1800).
+        // Extra cash might belong to the stray 11-01 lesson -> must fail closed with zero mutation.
+        [$overpaid, $overpaidInv, $overpaidStray, $overpaidSignIn] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4, 'Paid' => 1, 'Pay' => 7200]);
+        $overpaidInv->update(['TotalAmount' => 7200, 'PaidAmount' => 7200, 'Status' => 'paid']);
+        InvoiceItem::where('InvoiceID', $overpaidInv->id)->update(['Amount' => 7200]);
+        Payment::create(['InvoiceID' => $overpaidInv->id, 'Amount' => 9000, 'PaidAt' => now(), 'Method' => 'cash']);
+        $coursesBefore = StudentClass::where('StudentID', $overpaid->StudentID)->count();
+        $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$overpaid->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
+            ->assertStatus(422)
+            ->assertJsonPath('blockers.0.code', 'monthly_completed_sessions_outside_contract')
+            ->assertJsonMissing(['code' => 'adopt_outside_lesson']);
+        $this->renew($overpaid, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
+        $this->assertSame($coursesBefore, StudentClass::where('StudentID', $overpaid->StudentID)->count());
+        $this->assertSame($overpaid->ID, (int) $overpaidStray->fresh()->StudentClassID);
+        $this->assertSame($overpaid->ID, (int) $overpaidSignIn->fresh()->StudentClassID);
+        $this->assertSame([7200, 4], [(int) $overpaid->fresh()->Charge, (int) $overpaid->fresh()->SessionCount]);
+        $this->assertSame([7200, 7200, 'paid'], [(int) $overpaidInv->fresh()->TotalAmount, (int) $overpaidInv->fresh()->PaidAmount, $overpaidInv->fresh()->Status]);
+        $this->assertSame(9000, (int) Payment::where('InvoiceID', $overpaidInv->id)->sum('Amount'));
+
         // Codex P1 guard: active pricing amendment on SessionCount = 4 source must stay blocked (renewMonthly does not copy amendments).
         [$amended, $amendInv, $amendStray] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4]);
         $amendInv->update(['TotalAmount' => 7200]);
