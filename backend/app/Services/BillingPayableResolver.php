@@ -81,7 +81,8 @@ class BillingPayableResolver
 
     /**
      * #4114 (Founder Q3): which contracts / packages have a receipt still standing (net Payment > 0, the mayOwe ledger) on a
-     * non-void invoice of the contract or of any course in its package (a package bill sits on one member). A paid status
+     * non-void invoice of the contract or of any course in its package (a package bill sits on one member), or (#6779 #11)
+     * a closed emptied contract whose non-void NT$0 bills hold complete non-reversed transfer_out ledger proof. A paid status
      * outside these sets rests on the legacy StudentClass.Paid / CoursePackage.paid flag alone: shown 需核對, never 已收,
      * and still never owed. Same receipt / reversal ledger as lastPaidAtByStudentClassIds (#4123): an invoice with net > 0 is
      * exactly one that still has an unreversed receipt, so a receipt cancelled by a reversal is not evidence. Read-only.
@@ -98,8 +99,14 @@ class BillingPayableResolver
     public function validPaymentEvidence(array $studentClassIds, array $packageIds = [], ?array $campusIds = null): array
     {
         $ids = collect($studentClassIds)->map(fn ($id) => (int) $id)->filter(fn (int $id) => $id > 0)->unique()->values()->all();
-        $packageOf = $ids === [] ? [] : StudentClass::query()->whereIn('ID', $ids)->where('PackageID', '>', 0)
-            ->pluck('PackageID', 'ID')->map(fn ($p) => (int) $p)->all();
+        $seedCourses = $ids === [] ? collect() : StudentClass::query()
+            ->whereIn('ID', $ids)
+            ->get(['ID', 'PackageID', 'Stop', 'closed_reason', 'SessionCount', 'Charge'])
+            ->keyBy('ID');
+        $packageOf = $seedCourses
+            ->filter(fn (StudentClass $c) => (int) ($c->PackageID ?? 0) > 0)
+            ->map(fn (StudentClass $c) => (int) $c->PackageID)
+            ->all();
         $packages = collect($packageIds)->map(fn ($id) => (int) $id)->merge(array_values($packageOf))->filter(fn (int $id) => $id > 0)->unique()->values()->all();
         $campuses = $campusIds === null ? null : array_values(array_unique(array_map('intval', $campusIds)));
         $members = $packages === [] || $campuses === [] ? [] : DB::table('StudentClass')
@@ -121,6 +128,25 @@ class BillingPayableResolver
         $coveredLines = $ids === [] ? [] : Invoice::standaloneCountLineBills($ids, $campuses)
             ->whereRaw('Invoice.TotalAmount <= ' . Invoice::netPaidSql())
             ->distinct()->pluck('course.ID')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+        $closedEmptyCourses = $seedCourses->filter(
+            fn (StudentClass $c, int $id) => !isset($paid[$id]) && !isset($coveredLines[$id])
+                && (int) ($c->Stop ?? 0) === 1
+                && (string) ($c->closed_reason ?? '') === 'completed'
+                && (int) ($c->SessionCount ?? 0) === 0
+                && (int) ($c->Charge ?? 0) === 0
+        );
+        $transferInvoices = $closedEmptyCourses->isEmpty() ? collect() : Invoice::query()
+            ->whereIn('StudentClassID', $closedEmptyCourses->keys()->all())
+            ->where(fn ($q) => $q->whereNull('Status')->orWhereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE]))
+            ->with(['payments' => fn ($q) => $q->select(['id', 'InvoiceID', 'Amount', 'Method'])])
+            ->get(['id', 'StudentClassID', 'TotalAmount', 'Status'])
+            ->groupBy('StudentClassID');
+        $transferredClean = [];
+        foreach ($closedEmptyCourses as $classId => $course) {
+            if ($this->isTransferredClean($course, $transferInvoices->get((int) $classId, collect()))) {
+                $transferredClean[(int) $classId] = true;
+            }
+        }
         foreach ($members as $classId => $packageId) {
             if (isset($paid[$classId])) {
                 $paidPackages[$packageId] = true;
@@ -129,7 +155,7 @@ class BillingPayableResolver
         $classes = [];
         foreach ($ids as $id) {
             // A seed reads its package's receipts only when it is itself an in-scope member of that package.
-            if (isset($paid[$id]) || isset($coveredLines[$id]) || (isset($members[$id]) && isset($paidPackages[$members[$id]]))) {
+            if (isset($paid[$id]) || isset($coveredLines[$id]) || isset($transferredClean[$id]) || (isset($members[$id]) && isset($paidPackages[$members[$id]]))) {
                 $classes[$id] = true;
             }
         }
@@ -401,12 +427,8 @@ class BillingPayableResolver
         // #4843: a refunded contract's NT$0 bills are zero by the refund, not unexplained, but only while no payment sits above them.
         $refundedClean = (string) $course->getAttribute('closed_reason') === 'refunded' && (int) collect($periods)->sum('overpaid') === 0;
         // #6779 #11 / #449: a closed, emptied contract whose NT$0 bills were explicitly zeroed by a transfer_out pair (not unexplained).
-        $transferredClean = (int) ($course->getAttribute('Stop') ?? 0) === 1
-            && (string) $course->getAttribute('closed_reason') === 'completed'
-            && (int) ($course->getAttribute('SessionCount') ?? 0) === 0
-            && $charge === 0
-            && (int) collect($periods)->sum('overpaid') === 0
-            && $this->invoicesEmptiedByTransferOut($invoices);
+        $transferredClean = (int) collect($periods)->sum('overpaid') === 0
+            && $this->isTransferredClean($course, $invoices);
         $zeroValueOnly = !$hasBillableInvoice && !$refundedClean && !$transferredClean && !$invoices->contains(fn ($invoice) => $invoice->isFullDiscount() && $invoice->freeGiftHolds($course)); // #4018: a full-discount NT$0 term is settled, not review // free courses already returned above
 
         $monthOpen = $worst === null && collect($periods)->contains('status', 'month_open');
@@ -803,6 +825,20 @@ class BillingPayableResolver
     }
 
     /**
+     * #6779 #11 / #449: closed, emptied contract whose non-void NT$0 invoices were explicitly zeroed by a transfer_out pair.
+     *
+     * @param Collection<int, Invoice> $invoices
+     */
+    private function isTransferredClean(StudentClass $course, Collection $invoices): bool
+    {
+        return (int) ($course->getAttribute('Stop') ?? 0) === 1
+            && (string) $course->getAttribute('closed_reason') === 'completed'
+            && (int) ($course->getAttribute('SessionCount') ?? 0) === 0
+            && (int) ($course->getAttribute('Charge') ?? 0) === 0
+            && $this->invoicesEmptiedByTransferOut($invoices);
+    }
+
+    /**
      * Explicit ledger proof that every non-void NT$0 invoice on a closed emptied contract had its positive receipts
      * completely moved out via non-reversed transfer_out rows (keeps unexplained NT$0 bills in review_required).
      *
@@ -811,6 +847,9 @@ class BillingPayableResolver
     private function invoicesEmptiedByTransferOut(Collection $invoices): bool
     {
         return $invoices->isNotEmpty() && $invoices->every(function (Invoice $invoice): bool {
+            if ((int) ($invoice->getAttribute('TotalAmount') ?? 0) !== 0) {
+                return false;
+            }
             $payments = $invoice->relationLoaded('payments') ? $invoice->getRelationValue('payments') : collect();
             $positive = (int) $payments->filter(fn ($p) => (int) ($p->Amount ?? 0) > 0 && (string) ($p->Method ?? '') !== 'void')->sum(fn ($p) => (int) $p->Amount);
             $transferOut = (int) $payments->filter(fn ($p) => (string) ($p->Method ?? '') === 'transfer_out' && (int) ($p->Amount ?? 0) < 0)->sum(fn ($p) => abs((int) $p->Amount));

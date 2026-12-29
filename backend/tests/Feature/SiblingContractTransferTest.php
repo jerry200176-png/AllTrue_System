@@ -184,6 +184,15 @@ class SiblingContractTransferTest extends TestCase
         $this->assertStringNotContainsString('需核對', (string) $rows[$src->ID]['money_note']);
         $this->assertSame('已收', $rows[$newId]['money_note']);
 
+        // General director course list must also read the emptied full-transferred source as paid with legacy_paid_flag_only=false.
+        $list = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $srcRow = collect($list['data'] ?? $list)->firstWhere('ID', $src->ID);
+        $this->assertNotNull($srcRow);
+        $this->assertSame('paid', $srcRow['payment_status']);
+        $this->assertFalse($srcRow['legacy_paid_flag_only']);
+        $this->assertSame('paid', $srcRow['billing_verdict']['status'] ?? null);
+
         // Closed emptied source cannot be transferred again.
         $this->transfer($token, $src, $sibling)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
     }
@@ -194,7 +203,7 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling, $invoice] = $this->setUpFamily(count: 8, used: 0, charge: 12000, rate: 1500);
         $unexplained = StudentClass::create([
             'StudentID' => $src->StudentID, 'GradeID' => 1, 'SubjectID' => (int) $src->SubjectID, 'TeacherID' => (int) $src->TeacherID,
-            'by1' => 1, 'Period' => 4, 'StartDate' => '2026-09-02', 'TotalHours' => 0, 'Charge' => 0, 'Pay' => 0, 'Paid' => 0,
+            'by1' => 1, 'Period' => 4, 'StartDate' => '2026-09-02', 'TotalHours' => 0, 'Charge' => 0, 'Pay' => 0, 'Paid' => 1,
             'Rate' => 1500, 'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 1, 'closed_reason' => 'completed',
             'ScheduleMode' => 'count', 'SessionCount' => 0, 'SessionDuration' => 120, 'RemainingSessions' => 0, 'UsedSessions' => 0,
             'ClassType' => 'one_on_one',
@@ -210,11 +219,24 @@ class SiblingContractTransferTest extends TestCase
             ->getJson("/api/v1/admin/student-classes/lookup?ids={$unexplained->ID}")->assertOk();
         $this->assertSame('需核對', $lookup->json('data.0.money_note'));
 
+        // General course list must still flag the unexplained zero-value contract (legacy_paid_flag_only=true & review_required).
+        $listBefore = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $unexplainedRow = collect($listBefore['data'] ?? $listBefore)->firstWhere('ID', $unexplained->ID);
+        $this->assertNotNull($unexplainedRow);
+        $this->assertSame('review_required', $unexplainedRow['billing_verdict']['status'] ?? null);
+        $this->assertTrue($unexplainedRow['legacy_paid_flag_only']);
+
         // A cleanly transferred-out source flips back to review_required if an unexplained extra payment appears later.
         $this->transfer($token, $src, $sibling)->assertCreated();
         $this->assertSame('paid', $verdict->forCourse($src->fresh())->status);
         DB::table('Payment')->insert(['InvoiceID' => $invoice->id, 'Amount' => 500, 'PaidAt' => '2026-09-30', 'Method' => 'cash', 'Note' => '']);
         $this->assertSame('review_required', $verdict->forCourse($src->fresh())->status);
+        $listAfter = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $reopenedRow = collect($listAfter['data'] ?? $listAfter)->firstWhere('ID', $src->ID);
+        $this->assertNotNull($reopenedRow);
+        $this->assertSame('review_required', $reopenedRow['billing_verdict']['status'] ?? null);
     }
 
     public function test_paused_unattended_contract_full_transfer_closes_source_and_withholds_all_lessons(): void
