@@ -860,8 +860,7 @@ class AccountingController extends Controller
         $ownPackage = static function (StudentClass $class): ?CoursePackage {
             $pkg = $class->coursePackage;
 
-            return $pkg && (int) $pkg->id === (int) $class->PackageID && (int) $pkg->student_id === (int) $class->StudentID
-                && $class->student && (int) $pkg->campus_id === (int) $class->student->CampusID ? $pkg : null;
+            return $pkg && $class->student && $pkg->isOwnedBy((int) $class->StudentID, (int) $class->student->CampusID) ? $pkg : null;
         };
         // A monthly plan buys no lessons to share, so its members keep their own count.
         $planBalances = app(LessonBalance::class)->forPlans($classes->map($ownPackage)->filter()
