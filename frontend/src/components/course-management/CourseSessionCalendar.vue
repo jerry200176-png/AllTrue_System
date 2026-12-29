@@ -215,10 +215,13 @@ function onCellClick(cell) {
 .csc-label { font-size: .8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ds-ink); }
 .csc-label--mat { white-space: normal; overflow: visible; font-variant-numeric: tabular-nums; }
 @container (max-width: 22rem) {
-  .csc-toolbar .csc-today { flex-basis: 100%; min-height: 44px; height: auto; }
+  .csc-jump-date { display: block; padding-block: .45rem; min-height: 2rem; font-size: .8125rem; }
   .csc-grid, .csc-weekdays { gap: 2px; }
   .csc-cell { min-width: 0; padding-inline: 0; }
   .csc-day-num { min-width: min(100%, 2rem); }
+}
+@container (max-width: 20rem) {
+  .csc-toolbar .csc-today { flex-basis: 100%; min-height: 44px; height: auto; }
 }
 .csc-label--proj { max-width: calc(100% + 4px); margin: 0 -2px; white-space: normal; } /* uses the cell padding: 未點名 fits a phone cell */
 .csc-label--warn { color: var(--ds-warning); }
