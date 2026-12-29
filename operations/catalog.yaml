@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 25
+version: 26
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -1160,6 +1160,33 @@ operations:
     parameter_keys: [campus_id, decision_reference, expected_digest]
     tags: [repair, session, history-pin, issue-4901]
     notes: GitHub #4901 (in-app #499). Deletes the second history pin (anchor and child schedule rows) the legacy contract-teacher-change pin pass added over a past slot that already had a live pin and a sign-in at the real teacher. Other slots where the winning pin disagrees with the sign-in are only listed. Execute is pinned to the dry-run digest; rollback re-inserts exactly the deleted rows. Pi-local POP only.
+
+  return-cancelled-plan-debit:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-return-cancelled-plan-debit
+    founder_approval_required: true
+    runbook: docs/pop/return-cancelled-plan-debit.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, rollback, snapshot, audit]
+    risk: critical
+    reversible: true
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: true
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: one_cancelled_lesson_plan_debit
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\CancelledLessonDebitReturnStrategy
+    parameter_keys: [campus_id, bug_id, issue_number, lesson_id, course_id, package_id]
+    notes: GitHub #6663. Requester may only propose a single return and preview it. Separate explicit HQ approval per request. No standing or batch approval, no change to course or billing.
 
   taught-lesson-signin-repair-20261105:
     lifecycle: active
