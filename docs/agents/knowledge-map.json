@@ -1,7 +1,7 @@
 {
   "schema": "alltrue-knowledge-map.v1",
   "purpose": "Single machine-readable entrypoint for local and cloud AI agents working inside AllTrue_System. Contains only public-safe engineering rules, architecture links, and preventive invariants (no PII, credentials, or production incident details).",
-  "private_companion": "Local/authorized operators also have alltrue-offsite-heartbeat/knowledge/map.json and `python3 -B tools/knowledge.py <keywords>` for cross-repo operational memory.",
+  "private_companion": "Local/authorized operators also have alltrue-offsite-heartbeat/knowledge/map.json, knowledge/learning/absorption-map.json, and `python3 -B tools/knowledge.py --gaps` / `<keywords>` for cross-repo operational memory and learning absorption tracking.",
   "start_here": [
     {
       "id": "rules-index",
@@ -65,6 +65,16 @@
       "id": "proactive-sibling-sweep",
       "source": "Root-Cause Delivery",
       "rule": "When fixing one reported bug, sweep sibling entrypoints and dead-ends in the same family so directors do not hit the next trap and lose trust."
+    },
+    {
+      "id": "clean-context-independent-verification",
+      "source": "Anthropic Harness / Founder 2026-12-29 Policy",
+      "rule": "Verify complex changes in a fresh, uncontaminated context reading original requirements and exact-head evidence directly; do not inherit author chat memory or rely on self-attestation."
+    },
+    {
+      "id": "event-driven-wakeup-and-source-receipts",
+      "source": "OpenAI Performance Factory / Desk & Cairn (2026-12-29 Study Pack)",
+      "rule": "Keep ticket state on the GitHub issue/PR, stop polling loops when blocked on external events, and attach verifiable source receipts and supersession links rather than repeating stale chat summaries."
     }
   ],
   "preventive_invariants": [
@@ -98,8 +108,8 @@
       "id": "dynamic-import-offline-retry",
       "domain": "frontend+release",
       "rule": "On-demand staff controls must stay out of parent startup bundles and recover from offline JS/CSS failures in real Chromium (bypassing module-map negative cache only on the verified preloaded chunk).",
-      "unit_test_scope": "AppLazyControls.test.js covers Vitest lazy mount/render only; it does NOT verify post-build JS/CSS offline retry in a real browser.",
-      "browser_harness_status": "Real Chromium retry harness is not yet on main (pending PR #6803). Do not treat check_knowledge_map.py or Vitest as real-browser proof; add the versioned harness path and command here after #6803 merges.",
+      "unit_test_scope": "AppLazyControls.test.js covers Vitest lazy mount/render; production parent startup bundle verified at 218,754 / 230,000 bytes on deploy 52551511476 (8187f25f9) after #6803 merged.",
+      "browser_harness_status": "#6803 merged and deployed on 2026-12-29 (8187f25f9); keep parent startup bundle below 230,000 bytes and verify real-browser offline retry whenever lazy staff-control chunks change.",
       "tests": [
         "frontend/src/components/__tests__/AppLazyControls.test.js"
       ]
