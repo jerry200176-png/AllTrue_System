@@ -925,7 +925,7 @@ import Login from './pages/Login.vue';
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
 const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
 const reportAttempt = ref(0);
-const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'), { retryLabel: '回報工具', onRetry: () => reportAttempt.value++ });
+const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'), { retryLabel: '回報工具', retryChunk: 'BugReportLauncher', onRetry: () => reportAttempt.value++ });
 const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));

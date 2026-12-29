@@ -29,6 +29,7 @@ async function checkRetry(ext) {
   let online = false;
   let boots = 0;
   let loaded = 0;
+  const requests = new Set();
   let writes = 0;
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -45,6 +46,7 @@ async function checkRetry(ext) {
     if (path.startsWith('/api/')) return route.fulfill({ json: path === '/api/v1/me' ? user : { data: [] } });
     if (path === '/') boots++;
     if (targets(path)) {
+      requests.add(url.href);
       if (!online) {
         await hold;
         return route.abort('failed');
@@ -82,20 +84,24 @@ async function checkRetry(ext) {
     });
     assert.ok(exposed, 'Retry notice or action obscured at ' + width + 'px');
   }
-  if (ext === 'css') {
-    // Failing twice catches Vite's cached preload even if the JS is available.
-    await Promise.all([nextDownload(), retry.click()]);
-    await retry.waitFor();
-    assert.equal(await area.count(), 0);
-  }
+  // Fail twice. A previous Chrome module-map failure must not short-circuit
+  // the second download, and Vite must not skip a failed CSS preload.
+  await Promise.all([nextDownload(), retry.click()]);
+  await retry.waitFor();
+  assert.equal(await area.count(), 0);
+  assert.match(await retry.locator('..').innerText(), /先儲存/);
   online = true;
-  await retry.click();
+  await Promise.all([nextDownload(), retry.click()]);
   await area.waitFor();
   assert.equal(await area.inputValue(), '最後一份');
   assert.equal(await page.evaluate(() => window.pendingDraft), '保留原稿');
   assert.equal(await page.evaluate(() => Array.from(document.styleSheets)
     .some(s => s.href?.includes('BugReportLauncher-') && s.cssRules.length > 0)), true);
   assert.deepEqual({ boots, loaded, writes, forms: await area.count() }, { boots: 1, loaded: 1, writes: 0, forms: 1 });
+  if (ext === 'js') {
+    assert.equal(requests.size, 3);
+    assert.equal(new Set(Array.from(requests, url => new URL(url).pathname)).size, 1);
+  }
   await page.close();
   console.log(engine.name(), ext, 'passed');
 }

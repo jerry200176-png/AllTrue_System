@@ -26,22 +26,37 @@ function retryPreload(error) {
   });
 }
 
+// Some browsers remember a failed import for the lifetime of the tab. Only
+// retry the hashed chunk Vite preloaded next to this module. Never import a
+// URL from an error message, a different origin or an ambiguous set of links.
+function retryUrl(chunk, attempt) {
+  const base = new URL(/* @vite-ignore */ '.', import.meta.url).href;
+  const links = document.head.querySelectorAll('link[rel="modulepreload"], link[rel="preload"][as="script"]');
+  const matches = Array.from(links, link => link.href)
+    .filter(url => url.startsWith(base + chunk + '-') && /^[\w-]+\.js$/.test(url.slice(base.length + chunk.length + 1)));
+  if (matches.length === 1) return matches[0] + '?retry=' + attempt;
+}
+
 // Several optional controls can share a page. They should not each replace
 // their space with a full-page skeleton while the user is already working.
-export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry } = {}) {
+export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry, retryChunk } = {}) {
   let styleError;
+  let failures = 0;
   const load = async () => {
     try {
       if (styleError) {
         await retryPreload(styleError);
         styleError = null;
       }
-      const module = await loader();
+      const url = failures && retryChunk && retryUrl(retryChunk, failures);
+      const module = await (url ? import(/* @vite-ignore */ url) : loader());
+      failures = 0;
       return module.default ?? module;
     } catch (error) {
       // Keep the current page and any drafts. Only a failed page navigation
       // should automatically reload the application after a deploy.
       markOptionalAssetFailure(error);
+      failures++;
       if (onRetry && error?.message?.startsWith('Unable to preload CSS for ')) styleError = error;
       throw error;
     }
@@ -56,7 +71,7 @@ export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry 
       role: 'alert',
       class: 'tw:mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-card tw:p-4 tw:text-tpl-body tw:text-foreground tw:shadow-tpl-card',
     }, [
-      h('span', `${retryLabel}載入失敗，請檢查網路。`),
+      h('span', `${retryLabel}載入失敗，請檢查網路。` + (failures > 1 ? '若持續失敗，請先儲存工作再重新整理頁面。' : '')),
       h(Button, { size: 'lg', class: 'tw:min-h-11', onClick: onRetry }, () => '重新載入工具'),
     ]),
   });
