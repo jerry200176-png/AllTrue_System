@@ -2991,7 +2991,7 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
-const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+const { links: manualPackageLinks, state: packageLookup, open: reviewSharedCourse } = useSharedBookingReview({
   scope() {
     if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
       || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
@@ -3002,22 +3002,13 @@ const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse
   },
   sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
   today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+  navigation: {
+    managerOpen: () => courseManagerOpen.value, narrowed: handoffNarrowedList,
+    deferRestore: () => { restoreAfterSharedReview = true; },
+    close: closeManualSessionModal, openList: openUsageReviewSessions,
+    openManager: course => openCourseManager(course, 'sessions'),
+  },
 });
-
-function reviewSharedCourse(id) {
-  const course = findPackageCourse(id);
-  if (!course) return;
-  // A handoff restores its old filters on close. A sibling can also be outside those filters.
-  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
-  // Returning to the original list now could close the sibling drawer before anyone can read it.
-  if (handoffNarrowedList.value) {
-    restoreAfterSharedReview = true;
-    handoffNarrowedList.value = false;
-  }
-  closeManualSessionModal();
-  if (useDialog) return openCourseManager(course, 'sessions');
-  return openUsageReviewSessions(course);
-}
 
 const showPackageConversionModal = ref(false);
 const packageConversionCourse = ref(null);
