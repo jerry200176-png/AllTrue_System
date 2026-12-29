@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-29-refund-preview-scope
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 退費前核對課程與金額
+    summary: 換課會重新查詢。傳送結果不明時請先核對帳務。
+    items:
+      - category: fixed
+        text: 切換課程後，退費金額和原因會重新填寫，不會帶入上一門課的資料。
+      - category: fixed
+        text: 退費結果待確認時，請先到帳務中心核對收款紀錄，避免重複退費。
+    source_refs:
+      - "changelog:2026-12-29:refund-preview-scope"
