@@ -169,11 +169,16 @@ final class DuplicateSessionManualResolveService
 
                 $deduction = $this->inspectSessionDeductions($scId, $sid, $studentId, $studentCampusId, $course instanceof StudentClass ? $course : null, (string) ($row->SessionDate ?? ''), (string) ($row->StartTimeHM ?? ''));
                 $groupPlan = null;
+                $why = [];
                 if ($pair !== null && $refusals === [] && $sid === $pair['drop'] && $course instanceof StudentClass
                     && $deduction['refusal_code'] === 'unsupported_group_package_debit'
                     && ($keeper = $lockedCourses->get($keepScId)) instanceof StudentClass) {
                     $groupPlan = ClassSessionHqGroupPair::inspect($pair, $course, $keeper, $studentCampusId);
-                    if ($groupPlan !== null) {
+                    if (isset($groupPlan['reason'])) {
+                        $deduction['refusal_message'] = $groupPlan['message'];
+                        $why = array_diff_key($groupPlan, ['message' => 0]);
+                        $groupPlan = null;
+                    } else {
                         $versions[] = $groupPlan['version'];
                         unset($groupPlan['version']);
                         $deduction['refusal_code'] = null;
@@ -182,7 +187,7 @@ final class DuplicateSessionManualResolveService
                 }
                 $deductionFingerprints[] = $deduction['fingerprint'];
                 if ($deduction['refusal_code'] !== null) {
-                    $addRefusal($deduction['refusal_code'], $deduction['refusal_message'] ?? "堂次 #{$sid} 扣堂帳本不符合自動回補安全條件", ['class_session_id' => $sid, 'student_class_id' => $scId]);
+                    $addRefusal($deduction['refusal_code'], $deduction['refusal_message'] ?? "堂次 #{$sid} 扣堂帳本不符合自動回補安全條件", ['class_session_id' => $sid, 'student_class_id' => $scId] + $why);
                 } elseif ($deduction['will_reverse']) {
                     $deductionsToReverse[] = ['class_session_id' => $sid, 'student_class_id' => $scId, 'course_ledger_ids' => $deduction['course_ledger_ids'], 'package_ledger_ids' => $deduction['package_ledger_ids'], 'will_reverse' => true]
                         + ($groupPlan === null ? [] : ['group_plan' => $groupPlan]);
