@@ -12,6 +12,8 @@ const courses = [1, 2, 3].map(i => ({
 }));
 
 async function begin(page, baseURL, lost) {
+  // This scenario mounts the local Vite fixture and supplies synthetic API responses.
+  expect(new URL(baseURL).origin).toBe('http://127.0.0.1:5177');
   const confirms = [], previews = [], unexpected = [];
   await page.addInitScript(user => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
