@@ -649,6 +649,7 @@ test('review gate workflows: default-branch script only; auto-merge waits on the
   assert.doesNotMatch(wf, /head\.sha|head\.ref|pull_request\.head/);
   assert.match(wf, /run: node \.github\/scripts\/review-gate\.mjs/);
   assert.match(wf, /checks: write/);
+  assert.match(wf, /actions: read/); // the Claude App lane reads the cited run and its jobs
   assert.match(wf, /if: \$\{\{ steps\.installation\.outputs\.installed == 'true' \}\}/);
   const am = fs.readFileSync(new URL('../../.github/workflows/auto-merge-safe.yml', import.meta.url), 'utf8');
   assert.ok(am.includes(`index("${REVIEW_CHECK}")`));
@@ -1493,7 +1494,15 @@ test('claude review: decide runs once per green, non-draft, same-repo head', () 
   skip({ states: {} }, /required checks/);
   skip({ states: null }, /required checks/);
   skip({ comments: null }, /comments/);
-  for (const verdict of ['pass', 'fail']) skip({ comments: [bot(`<!-- independent-review:v1 sha=${H} verdict=${verdict} -->`)] }, /already reviewed/);
+  // one review per head: a fail settles it; a pass settles it only once its run is verified. A pass comment whose
+  // verification failed (lost structured output, a failed verdict job) is retried on the same head, not locked.
+  skip({ comments: [bot(failMarker)] }, /already reviewed.*fail/);
+  skip({ comments: [bot(failMarker, { reviewRun: false, unedited: false })] }, /already reviewed.*fail/);
+  skip({ comments: [bot(reviewMarker(H))] }, /already reviewed.*verified pass/);
+  for (const reviewRun of [false, undefined, 'true']) assert.equal(d({ comments: [bot(reviewMarker(H), { reviewRun })] }).run, true, String(reviewRun));
+  skip({ comments: [bot(reviewMarker(H), { reviewRun: false }), bot(reviewMarker(H))] }, /verified pass/); // the retry passed: no further run
+  skip({ comments: [bot(reviewMarker(H), { reviewRun: false }), bot(failMarker)] }, /fail/);
+  assert.equal(d({ comments: [{ ...posted(reviewMarker(H), 'meta-muse-ai'), reviewRun: true }] }).run, true); // not the Claude App's verdict
   assert.equal(d({ comments: [bot(reviewMarker('b'.repeat(40))), posted(reviewMarker(H), 'meta-muse-ai')] }).run, true); // another head, another reviewer
 });
 
@@ -1512,7 +1521,10 @@ test('claude review: verify succeeds only for a pass whose claude[bot] comment m
   no({ comments: [] }, /no comment/);
   no({ comments: null }, /no comment/);
   no({ comments: [bot(body('pass', RUN + 1))] }, /no comment/);
-  no({ comments: [bot(body()), bot(body())] }, /2 comments/);
+  // a re-run of a failed attempt posts again under the same run id: fine when every such comment holds up
+  assert.equal(v({ comments: [bot(body()), bot(body())] }).ok, true);
+  no({ comments: [bot(body()), bot(body('fail'))] }, /does not match/);
+  no({ comments: [bot(body()), posted(body(), 'chatgpt-codex-connector')] }, /identity/);
   no({ comments: [posted(body(), 'chatgpt-codex-connector')] }, /identity .*jerry200176-png.*chatgpt-codex-connector/); // tells the live test what GitHub recorded
   no({ comments: [bot(body(), { performed_via_github_app: null })] }, /identity/);
   no({ pr: { head: { sha: 'b'.repeat(40) } } }, /head moved/);

@@ -48,6 +48,7 @@ jobs:
       issues: read
       checks: read
       statuses: read
+      actions: read         # is the run an earlier pass comment cites verified? (an unverified one is retried)
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
