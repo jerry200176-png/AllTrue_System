@@ -24,7 +24,12 @@ export const CODEX_LOGIN = 'chatgpt-codex-connector[bot]';
 // owner token (gh CLI: no app) or through Claude's own app is the author reviewing itself and never passes.
 // Fail markers keep counting from any owner comment (blocking is always safe).
 const CODEX_APP = 'chatgpt-codex-connector';
-export const REVIEWER_APPS = [CODEX_APP, 'meta-muse-ai'];
+const MUSE_APP = 'meta-muse-ai';
+export const REVIEWER_APPS = [CODEX_APP, MUSE_APP];
+// Connectors known to strip `<!-- ... -->` HTML comment wrappers when posting to GitHub.
+// Only these apps may pass with a standalone plain-text `independent-review:v1` line outside fenced code blocks;
+// all other viaReviewer invariants (owner login, GitHub-recorded app slug, unedited, not authorApp) remain mandatory.
+const PLAIN_PASS_APPS = new Set([MUSE_APP]);
 // The owner token can edit any owner comment and the app field survives the edit, so an edited comment is never pass
 // evidence: created_at must be a readable time and equal updated_at (a reviewer posts a new comment per verdict).
 // Timestamps have one-second resolution, so `unedited` must also be true: readReview sets it from GitHub's own edit
@@ -37,23 +42,51 @@ const viaReviewer = (c, authorApp = null) => {
 const SHA40 = /^[0-9a-f]{40}$/;
 const STATE = /<!-- codex-review-state:v1 ([\s\S]*?) -->/g;
 export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verdict=pass -->`;
+export const plainReviewMarker = (sha) => `independent-review:v1 sha=${sha} verdict=pass`;
+
+// Lines outside CommonMark fenced code blocks (``` or ~~~). Unclosed fences stay closed (fail closed).
+const stripFenced = (s) => {
+  const out = [];
+  let fenceChar = '';
+  let fenceLen = 0;
+  for (const line of String(s || '').split(/\r?\n/)) {
+    if (!fenceChar) {
+      const open = line.match(/^\s*(`{3,}|~{3,})/);
+      if (open) { fenceChar = open[1][0]; fenceLen = open[1].length; continue; }
+      out.push(line);
+    } else {
+      const close = line.match(/^\s*(`{3,}|~{3,})\s*$/);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) { fenceChar = ''; fenceLen = 0; }
+    }
+  }
+  return out;
+};
+const hasPlainStandaloneLine = (body, line) => stripFenced(body).some((l) => l.trim() === line);
+const hasReviewPass = (c, sha, authorApp) => {
+  if (!viaReviewer(c, authorApp)) return false;
+  const body = c?.body || '';
+  if (body.includes(reviewMarker(sha))) return true;
+  return PLAIN_PASS_APPS.has(c?.performed_via_github_app?.slug) && hasPlainStandaloneLine(body, plainReviewMarker(sha));
+};
 
 const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
 export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|amp|lt|gt|apos));/gi,
   (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(parseInt(d ?? h, d ? 10 : 16))));
 
 const failOf = (sha) => new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
+const plainFailOf = (sha) => new RegExp(`^(?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail$`);
+const hasFail = (body, sha) => failOf(sha).test(body || '') || stripFenced(body).some((l) => plainFailOf(sha).test(l.trim()));
 // Gerrit copyCondition changekind:TRIVIAL_REBASE. mine = owner comment bodies, oldest first. Newest pass marker
 // (per `pass(body, sha)`) on an earlier head whose samePatch(old) holds, or null. Any fail marker on that sha, or any
 // later owner FAIL, vetoes the candidate; a throwing samePatch means no carry. pass also gets the index into mine.
 function carried(mine, head, pass, samePatch) {
   const seen = new Set();
   for (let i = mine.length - 1; i >= 0; i--) {
-    for (const m of mine[i].matchAll(/sha=([0-9a-f]{40}) verdict=pass -->/g)) {
+    for (const m of mine[i].matchAll(/sha=([0-9a-f]{40}) verdict=pass(?: -->|[ \t]*\r?$)/gm)) {
       const old = m[1];
       if (old === head || seen.has(old) || !pass(mine[i], old, i)) continue;
       seen.add(old);
-      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail'))) continue;
+      if (mine.some((b) => hasFail(b, old)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail'))) continue;
       try { if (samePatch(old)) return old; } catch { /* fail closed */ }
     }
   }
@@ -80,8 +113,8 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
-  const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
-  if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
+  const r3Pass = (b, sha, i) => (viaReviewer(own[i], authorApp) && b.includes(gateMarker('security-data-reviewer', sha))) || hasReviewPass(own[i], sha, authorApp);
+  if (mine.some((b) => hasFail(b, head))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok || scope === 'lower') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
   const old = carried(mine, head, r3Pass, samePatch);
@@ -147,7 +180,7 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
-  if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
+  if (mine.some((_b, i) => hasReviewPass(own[i], head, authorApp))) return { ok: true, via: 'independent-review' };
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
   // One exception (#5210): a usage-limited Codex writes {status:'failed', has_unresolved_findings:true} without
@@ -159,7 +192,7 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // flag is copied from the previous state, which may be real findings on the reviewed SHA.
   const notRun = vetoes.every((r) => r.cr.status === 'failed' && r.cr.has_unresolved_findings === true && r.cr.commit_sha !== head);
   const seenAll = (i) => vetoes.every((r) => isoMs(own[i].created_at) > r.at); // NaN compares false
-  const isMarker = (b, sha, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(sha));
+  const isMarker = (_b, sha, i) => hasReviewPass(own[i], sha, authorApp);
   const old = !codexVeto ? carried(mine, head, isMarker, samePatch)
     : notRun ? carried(mine, head, (b, sha, i) => isMarker(b, sha, i) && seenAll(i), (sha) => samePatch(sha, [...new Set(vetoes.map((r) => r.cr.commit_sha))]))
       : null;

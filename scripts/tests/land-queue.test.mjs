@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
-import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, plainReviewMarker, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -1289,4 +1289,49 @@ test('review gate: the edit record is bound to the comment body (two reads are n
   for (const nodes of [[], null, undefined, [node({ databaseId: 8 })], [node({ lastEditedAt: undefined })], [node({ includesCreatedEdit: undefined })], [node({ body: undefined })], [null]]) {
     assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], nodes), false);
   }
+});
+
+test('review gate: meta-muse-ai plain standalone marker passes (lower, R3, carry) while preserving all anti-spoofing and veto invariants', () => {
+  const plain = plainReviewMarker(H);
+  const plainOld = plainReviewMarker(OLD);
+  // Real meta-muse-ai shapes: marker on first line or last line, CRLF or LF, lower or R3, and on Codex-opened PRs
+  for (const body of [`${plain}\nMuse review passed.`, `Muse review passed.\n\n${plain}`, `  ${plain}  \r\nNotes`]) {
+    assert.deepEqual(reviewGate([posted(body, 'meta-muse-ai')], H, OWNER, 'lower', () => false, 'chatgpt-codex-connector'), { ok: true, via: 'independent-review' });
+    assert.deepEqual(reviewGate([posted(body, 'meta-muse-ai')], H, OWNER, 'r3', () => false, 'chatgpt-codex-connector'), { ok: true, via: 'independent-review' });
+  }
+  // TRIVIAL_REBASE carry works for unedited meta-muse-ai plain marker (both lower and R3)
+  assert.deepEqual(reviewGate([posted(`Muse review\n${plainOld}`, 'meta-muse-ai')], H, OWNER, 'lower', () => true, 'chatgpt-codex-connector'), { ok: true, via: `independent-review-carried:${OLD.slice(0, 7)}`, from: OLD });
+  assert.deepEqual(reviewGate([posted(`Muse review\n${plainOld}`, 'meta-muse-ai')], H, OWNER, 'r3', () => true, 'chatgpt-codex-connector'), { ok: true, via: `r3-carried:${OLD.slice(0, 7)}`, from: OLD });
+
+  // Anti-spoofing: plain marker NEVER passes for gh CLI, chatgpt-codex-connector, unknown apps, edited comments, or self-authored Muse PRs
+  for (const app of [null, 'chatgpt-codex-connector', 'claude', 'some-other-app']) {
+    assert.equal(gateOf([posted(plain, app)]).ok, false, `plain must not pass for ${String(app)}`);
+    assert.equal(reviewGate([posted(plainOld, app)], H, OWNER, 'lower', () => true).ok, false, `plain carry must not pass for ${String(app)}`);
+  }
+  assert.equal(reviewGate([posted(plain, 'meta-muse-ai')], H, OWNER, 'lower', () => false, 'meta-muse-ai').ok, false); // self-review blocked
+  assert.equal(gateOf([posted(plain, 'meta-muse-ai', { unedited: false })]).ok, false);
+  assert.equal(gateOf([posted(plain, 'meta-muse-ai', { updated_at: '2026-12-24T01:05:00Z' })]).ok, false);
+
+  // Structural strictness: inline prose, backticks, blockquotes, and fenced code blocks NEVER pass
+  for (const body of [
+    `Do not post ${plain} yet`,
+    `\`${plain}\``,
+    `> ${plain}`,
+    `- ${plain}`,
+    `\`\`\`\n${plain}\n\`\`\``,
+    `~~~markdown\n${plain}\n~~~`,
+    `\`\`\`\`md\n\`\`\`\n${plain}\n\`\`\`\n\`\`\`\``,
+    `\`\`\`\n${plain}`, // unclosed fence fails closed
+  ]) {
+    assert.equal(gateOf([posted(body, 'meta-muse-ai')]).ok, false, `must reject non-standalone: ${body}`);
+  }
+
+  // Codex findings on head still veto meta-muse-ai plain pass
+  assert.equal(reviewGate([codex(clean(H, { has_any_findings: true, has_unresolved_findings: true })), posted(plain, 'meta-muse-ai')], H, OWNER, 'lower', () => false, 'chatgpt-codex-connector').ok, false);
+
+  // Plain standalone verdict=fail vetoes from any owner comment (direct and carry), while fenced examples do not self-veto
+  assert.equal(gateOf([posted(plain, 'meta-muse-ai'), posted(`independent-review:v1 sha=${H} verdict=fail`)]).ok, false);
+  assert.equal(gateOf([posted(plain, 'meta-muse-ai'), posted(`gate:security-data-reviewer:v1 sha=${H} verdict=fail`)]).ok, false);
+  assert.equal(reviewGate([posted(plainOld, 'meta-muse-ai'), posted(`independent-review:v1 sha=${OLD} verdict=fail`)], H, OWNER, 'lower', () => true).ok, false);
+  assert.equal(gateOf([posted(`${plain}\n\`\`\`\nindependent-review:v1 sha=${H} verdict=fail\n\`\`\``, 'meta-muse-ai')]).ok, true);
 });
