@@ -3,12 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\{ClassSession, Payment, PaymentReport, StudentLineBinding};
-use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\{DB, Http};
+use Illuminate\{Foundation\Testing\RefreshDatabase, Http\Client\ConnectionException, Support\Facades\DB, Support\Facades\Http};
 use PHPUnit\Framework\Attributes\TestWith;
-use Tests\Support\ReceiptReassignFixtures;
-use Tests\TestCase;
+use Tests\{Support\ReceiptReassignFixtures, TestCase};
 
 final class ReceiptParentDeliveryTest extends TestCase
 {
@@ -121,6 +118,9 @@ final class ReceiptParentDeliveryTest extends TestCase
         $this->postJson($this->send, $before)->assertConflict();
         $route->block = ['code' => 'route_blocked', 'message' => '尚未設定'];
         $this->postJson($this->send, $before)->assertStatus(422)->assertJsonPath('code', 'route_blocked');
+        $route->total = 0;
+        $this->postJson($this->send, $before)->assertStatus(422)->assertJsonPath('code', 'route_blocked');
+        $route->total = 2;
         $route->block = null;
         $body = $this->version();
         $this->postJson($this->send, $body)->assertStatus(502)->assertJsonPath('code', 'delivery_unknown');

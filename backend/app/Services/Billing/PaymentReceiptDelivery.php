@@ -30,7 +30,7 @@ final class PaymentReceiptDelivery
         if (!$sourceVerified || !$payment || $campusId <= 0 || $receipt['billing_mode_changed']
             || in_array('日期未記錄', array_column($receipt['session_dates'], 'date'), true)) {
             $block = ['code' => 'receipt_needs_review', 'message' => '請先核對收據、原帳單與實收款項，再傳給家長。'];
-        } elseif (!$total) {
+        } elseif (!$total && !$block) {
             $block = ['code' => 'no_verified_campus_parent', 'message' => '尚未查到這位學生在本校已驗證的家長聯絡方式。若剛綁定，請重新查詢。'];
         } elseif (!$route && trim($channel) === '') {
             $block = ['code' => 'campus_line_unavailable', 'message' => '家長已綁定。請洽管理員確認分校 LINE 發送設定，不用重新綁定。'];
