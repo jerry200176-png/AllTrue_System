@@ -73,6 +73,126 @@ class PopInappFollowupCommentTest extends TestCase
         self::assertSame(2, BugReportComment::where('bug_report_id', $this->bug->id)->count());
     }
 
+    private function firstReply(): array
+    {
+        $this->bug->forceFill(['status' => 'new'])->save();
+        return $this->params(['expected_status' => 'new']);
+    }
+
+    private function humanApproval(string $id): void
+    {
+        $this->service->approve($id, 'first-reply-after-review', 'user:'.$this->admin,
+            'super_admin', str_repeat('d', 40), $this->admin);
+    }
+
+    public function test_new_case_is_never_standing_approved_and_human_review_adds_one_answer_without_triage(): void
+    {
+        $params = $this->firstReply();
+        $before = $this->bug->fresh()->getAttributes();
+        $id = $this->draft($params);
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok']);
+        self::assertSame(['first_reply_requires_human_review'], $plan['policy_blockers']);
+        $decision = $this->policy->approvePending($this->service);
+        self::assertSame([], $decision['approved']);
+        self::assertSame([$id], $decision['denied']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame('awaiting_approval', DB::table('pop_operation_requests')->where('id', $id)->value('status'));
+
+        $this->humanApproval($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($before, $this->bug->fresh()->getAttributes());
+        self::assertSame(0, BugReportStatusLog::where('bug_report_id', $this->bug->id)->count());
+        $reply = BugReportComment::where('bug_report_id', $this->bug->id)->where('author_user_id', $this->admin)->sole();
+        self::assertSame($params['public_reply'], $reply->body);
+        self::assertFalse((bool) $reply->is_internal_note);
+        self::assertArrayHasKey((int) $reply->id, InappSupportCommentOrigin::receipts($this->bug, [$reply]));
+
+        $next = $this->params(['expected_status' => 'new', 'request_id' => 'different-reply',
+            'public_reply' => '還有一個補充說明。'.$params['public_reply']]);
+        $second = $this->draft($next, 'second-attempt');
+        self::assertContains('first_reply_already_answered', $this->dryPlan($second)['errors']);
+    }
+
+    public function test_new_case_with_a_legacy_ack_still_needs_review_and_new_activity_cancels_it(): void
+    {
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT, 'is_internal_note' => false, 'created_at' => now()]);
+        $id = $this->draft($this->firstReply());
+        self::assertTrue($this->dryPlan($id)['ok']);
+        $this->humanApproval($id);
+        BugReportService::addComment($this->bug->id, $this->bug->reporter_user_id, '補充其他時間。', false);
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(3, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame('new', $this->bug->fresh()->status);
+    }
+
+    public function test_new_case_cannot_be_shipped_by_a_direct_execution_or_with_a_wrong_status(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok']);
+        $result = app(\App\Operations\Strategies\InappReportFollowupCommentStrategy::class)
+            ->execute($plan, ['operation_id' => $id]);
+        self::assertFalse($result['ok']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        $wrong = $this->draft($this->params(['request_id' => 'wrong-state']), 'wrong-state-id');
+        self::assertContains('status_mismatch', $this->dryPlan($wrong)['errors']);
+    }
+
+    public function test_first_reply_shares_the_daily_budget_with_other_replies(): void
+    {
+        config(['pop_inapp.daily_cap' => 1]);
+        $id = $this->draft($this->firstReply());
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertTrue($this->policy->capAvailable($request));
+        $this->humanApproval($id);
+        self::assertFalse($this->policy->capAvailable($request));
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_exhausted_budget_blocks_manual_first_reply(): void
+    {
+        $id = $this->draft($this->firstReply());
+        config(['pop_inapp.daily_cap' => 0]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('daily cap');
+        $this->humanApproval($id);
+    }
+
+    public function test_first_reply_cannot_be_approved_by_a_policy_call_or_unrelated_identity(): void
+    {
+        $id = $this->draft($this->firstReply());
+        foreach ([
+            fn () => $this->service->recordPolicyDecision($id, $this->policy, []),
+            fn () => $this->service->approve($id, 'wrong-user', 'user:'.$this->bug->reporter_user_id, 'super_admin',
+                str_repeat('d', 40), $this->bug->reporter_user_id),
+        ] as $attempt) {
+            try { $attempt(); self::fail('unexpected first reply approval'); }
+            catch (\RuntimeException $e) { self::assertStringContainsString('first reply', $e->getMessage()); }
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->count());
+    }
+
+    public function test_revoked_requester_stops_first_answer_even_after_admin_review(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $this->humanApproval($id);
+        InappAgentClients::revoke((int) InappAgentClients::forActor($this->actor)->id);
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_first_answer_still_rejects_private_text_and_unknown_source_state(): void
+    {
+        $params = $this->firstReply();
+        $params['public_reply'] = '請在這裡聯絡 0912345678。'.$params['public_reply'];
+        self::assertFalse($this->dryPlan($this->draft($params))['ok']);
+        $unknown = $this->params(['expected_status' => 'unknown', 'request_id' => 'unknown-type']);
+        self::assertContains('expected_status_invalid', $this->dryPlan($this->draft($unknown, 'unknown-request'))['errors']);
+    }
+
     public function test_a_new_reporter_comment_after_approval_prevents_stale_reply_execution(): void
     {
         $id = $this->draft($this->params());
@@ -95,14 +215,24 @@ class PopInappFollowupCommentTest extends TestCase
 
     public function test_http_requester_can_only_draft_and_dry_run_in_its_existing_campus_scope(): void
     {
+        $this->httpRequester($this->params());
+    }
+
+    public function test_http_first_answer_rejects_other_campuses_and_machine_approval(): void
+    {
+        $this->httpRequester($this->firstReply());
+    }
+
+    private function httpRequester(array $parameters): void
+    {
         $path = '/api/v1/pop/machine/operations/'.self::OP.'/draft';
         $draft = $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
-            ['idempotency_key' => 'http-followup', 'parameters' => $this->params()])->assertCreated()->json('data');
+            ['idempotency_key' => 'http-followup', 'parameters' => $parameters])->assertCreated()->json('data');
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/machine/operations/requests/'.$draft['id'].'/dry-run')
             ->assertOk()->assertJsonPath('data.result', 'succeeded');
         $other = (int) Campus::factory()->create()->id;
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
-            ['idempotency_key' => 'http-foreign', 'parameters' => $this->params(['campus_id' => $other])])->assertForbidden();
+            ['idempotency_key' => 'http-foreign', 'parameters' => array_replace($parameters, ['campus_id' => $other])])->assertForbidden();
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/operations/requests/'.$draft['id'].'/approvals',
             ['phrase' => 'not-an-approval'])->assertUnauthorized();
         self::assertSame(0, DB::table('pop_approval_events')->count());

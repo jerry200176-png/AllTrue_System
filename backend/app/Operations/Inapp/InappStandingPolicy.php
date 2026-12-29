@@ -164,6 +164,11 @@ final class InappStandingPolicy
     }
 
     /** Decide each undecided request of a governed operation once. Output is IDs and counts only. */
+    public static function decisionLockName(): string
+    {
+        return PopLockName::for('alltrue:pop:standing-policy');
+    }
+
     public function approvePending(PopOperationService $service, int $limit = 1): array
     {
         if (!$this->active()) return ['status' => 'disabled', 'approved' => [], 'denied' => []];
@@ -175,7 +180,7 @@ final class InappStandingPolicy
         }
         // One lock for every policy decision (a superset of a per-operation/day lock): the daily cap is
         // counted and reserved by recordApproval()'s transaction while it is held.
-        $lockName = PopLockName::for('alltrue:pop:standing-policy');
+        $lockName = self::decisionLockName();
         $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName], false);
         if ((int) ($lock->acquired ?? 0) !== 1) return ['status' => 'busy', 'approved' => [], 'denied' => []];
         $out = ['status' => 'ok', 'approved' => [], 'denied' => []];
@@ -204,7 +209,14 @@ final class InappStandingPolicy
     {
         $units = fn ($p): int => count((array) (json_decode((string) $p, true)['bug_ids'] ?? [1]));
         $used = DB::table('pop_approval_events as e')->join('pop_operation_requests as r', 'r.id', '=', 'e.operation_id')
-            ->where('e.event_type', 'approved')->where('e.approver_role', 'policy')->where('r.operation_id', $request->operation_id)
+            ->where('e.event_type', 'approved')->where('r.operation_id', $request->operation_id)
+            ->where(function ($q) use ($request) {
+                $q->where('e.approver_role', 'policy');
+                if ($request->operation_id === InappReportFollowupCommentStrategy::OPERATION) {
+                    $q->orWhere(fn ($manual) => $manual->where('e.approver_role', 'super_admin')
+                        ->where('r.parameters->expected_status', 'new'));
+                }
+            })
             ->where('e.created_at', '>=', now('Asia/Taipei')->startOfDay()->setTimezone(config('app.timezone')))->pluck('r.parameters')->sum($units);
 
         return $used + $units($request->parameters) <= (int) config('pop_inapp.daily_cap', 20);

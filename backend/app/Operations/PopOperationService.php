@@ -293,14 +293,24 @@ final class PopOperationService
             if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException("{$operation} review no longer eligible.");
         }
 
-        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation, $answerProof): array {
+        // A first response is reviewed by a person. It still spends the same daily reply budget.
+        $firstReply = $request->operation_id === Strategies\InappReportFollowupCommentStrategy::OPERATION
+            && ($parameters['expected_status'] ?? null) === 'new';
+        if ($firstReply) {
+            if ($byStandingPolicy || $approverRole !== 'super_admin'
+                || app(Inapp\InappRequesterGuard::class)->attributionUserId($request) !== $approverId || !$approverId)
+                throw new RuntimeException('POP first reply requires review by the issuing super admin.');
+            if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false))
+                throw new RuntimeException('POP first reply requires a current preview.');
+        }
+        $record = function () use ($firstReply, $requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation, $answerProof): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
             }
             // Withdrawn by its requester or revoked: no approval path may bring it back.
             if ((string) $locked->status === 'cancelled') throw new RuntimeException('POP request already cancelled; create a new draft.');
-            if ($byStandingPolicy && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
+            if (($byStandingPolicy || $firstReply) && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
@@ -427,7 +437,16 @@ final class PopOperationService
                 'token' => $token,
                 'expires_at' => $expiresAt?->toIso8601String(),
             ];
-        });
+        };
+        if (!$firstReply) return DB::transaction($record);
+        $lockName = InappStandingPolicy::decisionLockName();
+        $lock = DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName], false);
+        if ((int) ($lock->acquired ?? 0) !== 1) throw new RuntimeException('POP reply approval is busy.');
+        try {
+            return DB::transaction($record);
+        } finally {
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName], false);
+        }
     }
 
     /** One current proposal per close across both actions. Old clients can only see a decline. */
