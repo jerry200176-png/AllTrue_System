@@ -243,7 +243,28 @@ class LineParentMessageLogTest extends TestCase
         );
 
         $this->assertSame(0, LineParentMessage::count());
-        Http::assertSentCount(2); // e1 and e3 get today's guidance; e2 never matched a command
+        Http::assertSentCount(3); // e1 and e3 get today's guidance; e2 (no spaces) now gets the format hint (#6828)
+    }
+
+    /** #6828: a parent who clearly tried to bind is never left without an answer, and the text is never kept. */
+    public function test_a_bind_attempt_in_an_unreadable_format_gets_the_format_hint_and_is_not_kept(): void
+    {
+        $this->child($this->campus);
+        $attempts = ['綁定王小明0912345678', '綁定：王小明 0912345678', '「綁定 王小明 0912345678」', '我要綁定 王小明 0912345678', '綁定 王小明 ０９１２３４５６７８ 謝謝'];
+        foreach ($attempts as $i => $text) {
+            $this->deliver($this->campus, $this->event($text, ['message' => ['id' => "n{$i}"], 'webhookEventId' => "01EVENT000000000000000N{$i}"]));
+        }
+        Http::assertSentCount(count($attempts));
+        Http::assertSent(fn ($request) => str_contains($request['messages'][0]['text'] ?? '', '各欄之間留一個空格'));
+        $this->assertSame(0, LineParentMessage::count());
+    }
+
+    public function test_ordinary_chat_that_mentions_binding_stays_silent(): void
+    {
+        foreach (['請問上次綁定好了嗎', '謝謝老師，已經綁定了', '明天 18:30 可以補課嗎 0912'] as $i => $text) {
+            $this->deliver($this->campus, $this->event($text, ['message' => ['id' => "c{$i}"], 'webhookEventId' => "01EVENT000000000000000C{$i}"]));
+        }
+        Http::assertNothingSent();
     }
 
     public function test_groups_stickers_and_images_are_not_kept(): void

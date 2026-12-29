@@ -120,7 +120,7 @@ class LineWebhookController extends Controller
                 try {
                     $this->handleMessage($lineUserId, $text, $replyToken, $campus);
                 } catch (\Throwable $e) {
-                    if (is_string($text) && str_starts_with(trim($text), '綁定')) {
+                    if (is_string($text) && (str_starts_with(trim($text), '綁定') || \App\Services\Line\BindAttempt::nearMiss($text))) {
                         BindingReply::interrupted((int) $campus->id);
                     }
                     throw $e;
@@ -221,6 +221,13 @@ class LineWebhookController extends Controller
 
         if (preg_match('/^綁定(?:$|\s)/u', $trimmed)) {
             $this->replyMessage($replyToken, '請在一則訊息中輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格。', $campus);
+            return;
+        }
+
+        // #6828: a bind attempt the patterns above cannot read (no space, a colon, quotes, words in front) used to get
+        // no answer at all, so the parent and the campus could not tell it from a lost message.
+        if (\App\Services\Line\BindAttempt::nearMiss($trimmed)) {
+            $this->replyMessage($replyToken, '還差一點，請只輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格，例如：綁定 王小明 0912345678。', $campus);
             return;
         }
 
