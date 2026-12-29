@@ -23,6 +23,143 @@ const sessions = ['2026-08-05', '2026-08-12'].map((session_date, index) => ({
 
 test.use({ serviceWorkers: 'block' });
 
+test.describe('6686: single-lesson cancellation on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', isMobile: true, hasTouch: true });
+
+  for (const [entry, action] of [
+    ['calendar', 'confirm'], ['course', 'confirm'], ['calendar', 'refusal'],
+    ['calendar', 'teacher'], ['calendar', 'exit preview'], ['course', 'exit preview'],
+    ['calendar', 'reschedule later'], ['course', 'reschedule later'],
+  ]) {
+    test(`${entry} — ${action}`, async ({ page, context, baseURL }, info) => {
+      test.setTimeout(90_000); // Two complete mobile views and a cold build on shared CI.
+      const teacher = action === 'teacher';
+      const origin = new URL(baseURL).origin;
+      expect(new URL(origin).hostname).toBe('127.0.0.1');
+      await page.clock.setFixedTime(new Date('2030-01-07T09:00:00+08:00'));
+      const active = { ...course, Stop: 0, status: 'active', is_active_course: true, closed_reason: null,
+        start_date: '2029-12-26', first_class_date: '2029-12-26', payment_status: 'unpaid', charge: 6400,
+        rate_unit: 'session', rate_per_30min: 1600 };
+      if (teacher) active.teacher_id = 9001;
+      const lessons = sessions.map((row, i) => ({ ...row, teacher_id: active.teacher_id, branch_id: 1, student_name: active.student_name,
+        session_date: i ? '2030-01-16' : '2030-01-09', status: 'scheduled' }));
+      const target = lessons[0]; // The selected lesson, not the contract's last reservation.
+      const path = `/api/v1/student-classes/${active.id}/contract-amendment/lesson`;
+      const refusal = '這堂課已有出席、課程紀錄或扣堂，無法直接減堂。';
+      const preview = {
+        student_class_id: active.id, student_id: active.student_id, original_session_count: 4, new_session_count: 3,
+        completed_sessions: 2, original_remaining_sessions: 2, new_remaining_sessions: 1, forfeited_sessions: 1,
+        original_charge: 6400, new_charge: 4800, financial_mutation: 'charge', executable: true, preview_token: 'local-lesson-preview',
+        affected_future_scheduled_count: 1, affected_future_scheduled: [{ session_id: target.id, date: target.session_date,
+          start_time: target.start_time, end_time: target.end_time }], affected_future_schedules_count: 0, affected_future_schedules: [],
+      };
+      const writes = [];
+      await context.route('**/*', route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.origin !== origin) return route.abort('blockedbyclient');
+        const p = url.pathname;
+        if (!p.startsWith('/api/v1/')) return route.continue();
+        const reply = json => route.fulfill({ json });
+        if (request.method() === 'POST' && p === SESSION_DATES_PATH) return reply({ [active.id]: { materialized: lessons, projected: [] } });
+        if (request.method() === 'POST' && p === '/api/v1/adoption/events') return route.fulfill({ status: 204, body: '' });
+        if (!['GET', 'HEAD'].includes(request.method())) {
+          writes.push([request.method(), p, request.postDataJSON()]);
+          if (p === '/api/v1/class-sessions/' + target.id) return reply({ session: { ...target, status: 'cancelled' } });
+          if (p === path + '/preview') return action === 'refusal' ? route.fulfill({ status: 422, json: { message: refusal } }) : reply(preview);
+          if (p !== path) return route.abort('blockedbyclient');
+          target.status = 'cancelled';
+          Object.assign(active, { sessions_purchased: 3, remaining_sessions: 1, charge: 4800 });
+          return reply({ message: '已取消選取的課程，合約改為 3 堂、剩餘 1 堂。', preview,
+            cancelled_session_ids: [target.id], cancelled_schedule_ids: [], financial_mutation: 'charge',
+            after: { ID: active.id, SessionCount: 3, Charge: 4800, UsedSessions: 2, RemainingSessions: 1 } });
+        }
+        if (p === '/api/v1/me') return reply({ id: 9001, role: teacher ? 'teacher' : 'director',
+          name: teacher ? active.teacher_name : '合成主任', campuses: [1], must_change_password: false });
+        if (p === '/api/v1/campuses' || p === '/api/v1/branches') return reply([{ id: 1, name: '合成分校' }]);
+        if (p === '/api/v1/class-sessions/projection') return reply({ api_kind: 'projection', completeness: 'full',
+          data: lessons, by_class: { [active.id]: lessons } });
+        const data = p === '/api/v1/student-classes' ? [active] : p === '/api/v1/class-sessions' ? lessons
+          : p === '/api/v1/teachers' ? [{ id: active.teacher_id, username: active.teacher_name, name: active.teacher_name, branch_ids: [1] }]
+          : p === '/api/v1/students' ? [{ id: active.student_id, name: active.student_name }] : [];
+        return reply({ data, total: data.length, current_page: 1, last_page: 1 });
+      });
+      if (entry === 'calendar') {
+        await page.goto('/pilot-mount.html?page=calendar&role=' + (teacher ? 'teacher' : 'director'));
+        if (!teacher) await page.getByRole('button', { name: '週檢視', exact: true }).click();
+        await page.getByRole('button', { name: /2030-01-09 17:00.*合成堂數課程學生/ }).click();
+      } else {
+        await page.goto(`/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=${active.student_id}&course_id=${active.id}`);
+        await dismissOverlays(page);
+        const manager = page.getByTestId('course-manager');
+        await manager.getByRole('tab', { name: '堂次', exact: true }).click();
+        await manager.getByTestId('course-manager-view-list').click();
+        await manager.locator('.cmw__session-row').filter({ hasText: '01/09' }).click();
+      }
+      const editor = page.locator('.session-edit-modal');
+      await expect(editor).toContainText(target.session_date);
+      if (teacher) {
+        await expect(page.getByRole('dialog', { name: '單堂詳細資訊' })).toBeVisible();
+        await expect(page.getByRole('button', { name: /取消本堂|之後再排|少算一堂/ })).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath('teacher.png'), animations: 'disabled' });
+        expect(writes).toEqual([]);
+        return;
+      }
+      await editor.getByRole('button', { name: /取消本堂|取消堂次/ }).click();
+      const later = page.getByRole('button', { name: '之後再排', exact: true });
+      const reduce = page.getByRole('button', { name: '不上了，少算一堂', exact: true });
+      for (const choice of [later, reduce]) {
+        await expect(choice).toBeVisible();
+        await expect(choice).toBeEnabled();
+      }
+      await reduce.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath(entry + '-choices.png'), animations: 'disabled' });
+      expect(writes).toEqual([]);
+      if (action === 'reschedule later') {
+        await later.click();
+        await expect(editor).toBeHidden();
+        expect(writes).toEqual([['PATCH', '/api/v1/class-sessions/' + target.id, expect.objectContaining({
+          status: 'cancelled', expected: { student_class_id: active.id, session_date: target.session_date,
+            start_time: target.start_time, end_time: target.end_time, status: 'scheduled' },
+        })]]);
+        return;
+      }
+      await reduce.click();
+      const confirm = page.getByRole('button', { name: '確認少算一堂', exact: true });
+      const request = ['POST', path + '/preview', { class_session_id: target.id }];
+      if (action === 'refusal') {
+        const reason = page.getByText(refusal, { exact: true });
+        await expect(reason).toBeVisible();
+        await reason.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: info.outputPath(entry + '-refusal.png'), animations: 'disabled' });
+        await expect(confirm).toHaveCount(0);
+        expect(writes).toEqual([request]);
+        return;
+      }
+      const summary = page.getByTestId('lesson-reduction-preview');
+      await expect(summary).toContainText(/4\s*堂?[\s\S]*3\s*堂/);
+      await expect(summary).toContainText(/6,?400[\s\S]*4,?800/);
+      expect(writes).toEqual([request]);
+      await confirm.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath(entry + '-preview.png'), animations: 'disabled' });
+      if (action === 'exit preview') {
+        if (entry === 'course') {
+          await editor.getByRole('button', { name: '返回選擇' }).click();
+          await editor.getByRole('button', { name: '不取消' }).click();
+        }
+        await editor.getByRole('button', { name: '關閉', exact: true }).click();
+        await expect(editor).toBeHidden();
+        expect(writes).toEqual([request]);
+        return;
+      }
+      await confirm.dblclick();
+      await expect(editor).toBeHidden();
+      expect(writes).toEqual([request, ['POST', path, { class_session_id: target.id,
+        preview_token: preview.preview_token, reason: expect.stringMatching(/\S/) }]]);
+    });
+  }
+});
+
 for (const { width, joining } of [...[375, 1280].map(width => ({ width })), { width: 390, joining: true }]) {
   test(`manual package calendar ${joining ? 'joins a full group' : 'checks an alternating draft and commits it once'} @${width}`, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;

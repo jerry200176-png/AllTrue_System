@@ -6,3 +6,8 @@ const DIRECTOR_ROLES = new Set(['director', 'admin', 'super_admin']);
 export function isDirectorRole(role) {
   return DIRECTOR_ROLES.has(role);
 }
+
+// Match the stricter contract amendment permission, excluding legacy admin sessions.
+export function canReduceContract(role) {
+  return role === 'director' || role === 'super_admin';
+}

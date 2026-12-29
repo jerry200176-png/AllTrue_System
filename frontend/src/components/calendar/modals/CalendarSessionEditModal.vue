@@ -11,7 +11,7 @@
     content-class="session-edit-modal"
     :close-button-attrs="{ 'aria-label': '關閉單堂檢視', 'data-testid': 'calendar-session-close', class: 'tw:flex tw:size-11 tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:bg-transparent' }"
     @close-auto-focus="$emit('close-auto-focus', $event)"
-    @update:open="open => { if (!open) $emit('close'); }"
+    @update:open="open => { if (!open && !locked) $emit('close'); }"
   >
     <div class="session-edit-body">
       <div v-if="session.actionDate" class="session-info-card">
@@ -65,7 +65,7 @@
 
       <div class="schedule-actions-box">
         <div class="schedule-actions-title">{{ session.isTeacher ? '快速前往' : '單堂操作' }}</div>
-        <div class="schedule-actions-btns">
+        <div v-if="!session.cancelState?.show" class="schedule-actions-btns">
           <template v-if="!session.isTeacher">
             <Button type="button" variant="outline" :class="control.row" class="action-btn leave" @click="$emit('leave')">📋 請假</Button>
             <Button type="button" variant="outline" :class="control.row" class="action-btn reschedule" @click="$emit('reschedule')">{{ session.featureSubstituteV2 ? '調課或換老師' : '🔄 調課' }}</Button>
@@ -91,7 +91,7 @@
             @click="$emit('open-move-contract')"
           >↪ 改到其他合約</Button>
         </div>
-        <div v-if="!session.isTeacher && session.moveContract?.open" class="session-recovery" data-testid="calendar-move-contract-panel">
+        <div v-if="!session.isTeacher && session.moveContract?.open && !session.cancelState?.show" class="session-recovery" data-testid="calendar-move-contract-panel">
           <strong>把本堂改到同學生的其他合約</strong>
           <span v-if="session.moveContract.loading">載入合約中…</span>
           <span v-else-if="!session.moveContract.targets.length">沒有其他可選的合約</span>
@@ -113,15 +113,10 @@
             >{{ session.moveContract.submitting ? '處理中...' : '確認改派' }}</button>
           </template>
         </div>
-        <div v-if="!session.isTeacher && session.cancelState.show" class="cancel-session-confirm">
-          <p data-testid="calendar-cancel-target">確定取消 {{ session.cancelTargetLabel }} 這堂課？<br><small>取消後仍可從本視窗安全復原；系統會先檢查是否有新變更或衝堂。</small></p>
-          <div class="cancel-session-confirm-btns">
-            <button class="action-btn" style="background:var(--ds-canvas-soft);color:var(--ds-ink);" @click="$emit('dismiss-cancel-confirm')">不取消</button>
-            <button class="action-btn cancel-session" :disabled="session.cancelState.loading" @click="$emit('confirm-cancel')">
-              {{ session.cancelState.loading ? '處理中...' : '確定取消本堂' }}
-            </button>
-          </div>
-        </div>
+        <LessonCancellation v-if="show && !session.isTeacher && session.cancelState?.show"
+          :label="session.cancelTargetLabel" :lesson="session.cancelLesson" :can-reduce="session.canReduce"
+          :saving="session.cancelState.loading" @keep="$emit('confirm-cancel')" @dismiss="$emit('dismiss-cancel-confirm')"
+          @writing="writing = $event" @refresh="$emit('refresh-lesson')" @reduced="$emit('lesson-reduced', $event)" />
         <template v-if="!session.isTeacher">
           <div v-if="session.recovery?.loading" class="session-recovery session-recovery--loading">正在檢查是否可安全復原…</div>
           <div v-else-if="session.recovery?.available" class="session-recovery" role="status">
@@ -286,14 +281,14 @@
         {{ session.exceptionDeleteError }}
       </Alert>
       <div class="actions session-edit-actions">
-        <template v-if="!session.isTeacher">
+        <template v-if="!session.isTeacher && !session.cancelState?.show">
           <button v-if="session.editingException && session.editingExceptionIsExtra" class="danger" @click="$emit('cancel-makeup')">取消補課</button>
           <button v-if="session.canDeleteException && !session.editingExceptionIsExtra" class="danger" :disabled="session.deletingException" @click="$emit('delete-exception')">
             {{ session.deletingException ? '刪除中…' : '刪除此調課' }}
           </button>
         </template>
         <div style="flex:1"></div>
-        <Button type="button" variant="outline" :class="control.row" class="ghost" @click="$emit('close')">關閉</Button>
+        <Button type="button" variant="outline" :class="control.row" class="ghost" :disabled="locked" @click="$emit('close')">關閉</Button>
       </div>
     </template>
   </DetailSheet>
@@ -301,6 +296,7 @@
 
 <script setup>
 import { computed, ref } from 'vue';
+import LessonCancellation from '../LessonCancellation.vue';
 import { Alert } from '../../ui/alert';
 import { Button } from '../../ui/button';
 import { control } from '../../ui/page/tones.js';
@@ -344,6 +340,8 @@ const props = defineProps({
     }),
   },
 });
+const writing = ref(false);
+const locked = computed(() => writing.value || props.session.cancelState?.loading);
 const evaluationSection = ref(null);
 const parentFeedbackRecords = computed(() =>
   (props.session?.evalRecords || []).filter((ev) => Boolean(ev?.parent_feedback?.content))
@@ -354,7 +352,7 @@ const isFeedbackUnread = (ev) =>
     : Boolean(ev?.parent_feedback?.unread_for_director);
 defineEmits([
   'close', 'close-auto-focus', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'goto-parent-messages', 'all-lessons', 'history',
-  'show-cancel-confirm', 'dismiss-cancel-confirm', 'confirm-cancel',
+  'show-cancel-confirm', 'dismiss-cancel-confirm', 'confirm-cancel', 'lesson-reduced', 'refresh-lesson',
   'restore-session', 'open-move-contract', 'submit-move-contract',
   'delete-exception', 'cancel-makeup', 'teacher-change', 'retry-evaluations',
 ]);
@@ -550,18 +548,6 @@ defineEmits([
 .rc-leave { background: var(--ds-ink-mute); color: var(--ds-canvas); }
 .rc-cancelled { background: var(--ds-ink-secondary); color: var(--ds-canvas); }
 .rc-pending { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.cancel-session-confirm {
-  margin-top: 10px;
-  padding: 12px 14px;
-  background: var(--ds-danger-wash);
-  border: 1.5px solid var(--ds-danger);
-  border-radius: 8px;
-  font-size: var(--tpl-text-caption);
-  color: var(--ds-danger-text);
-}
-.cancel-session-confirm p { margin: 0 0 10px; line-height: 1.5; }
-.cancel-session-confirm small { color: var(--ds-ink); }
-.cancel-session-confirm-btns { display: flex; gap: 8px; }
 .session-recovery {
   display: grid;
   gap: 6px;

@@ -35,7 +35,7 @@
         <p class="tw:m-0 tw:flex tw:items-center tw:justify-center tw:gap-3 tw:text-tpl-list tw:tabular-nums"><strong>{{ preview.original_session_count }} 堂</strong><span aria-hidden="true">→</span><strong>{{ preview.new_session_count }} 堂</strong></p>
         <dl class="tw:m-0 tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:gap-x-4 tw:gap-y-2 tw:text-tpl-body">
           <dt>剩餘堂數</dt><dd class="tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums">{{ preview.original_remaining_sessions }} → {{ preview.new_remaining_sessions }}</dd>
-          <dt>會取消的 ClassSession</dt><dd class="tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums">{{ preview.affected_future_scheduled_count }}</dd>
+          <dt>會取消的堂次</dt><dd class="tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums">{{ preview.affected_future_scheduled_count }}</dd>
           <dt>會取消的排程投影</dt><dd class="tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums">{{ preview.affected_future_schedules_count ?? 0 }}</dd>
         </dl>
         <p v-if="preview.affected_future_scheduled?.length" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">

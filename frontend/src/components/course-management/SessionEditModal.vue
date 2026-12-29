@@ -3,7 +3,7 @@
     <div class="modal course-modal session-edit-modal" style="max-width: 520px;" role="dialog" aria-modal="true" :aria-label="title">
       <h3 class="modal-title">{{ title }}</h3>
       <p class="modal-desc">{{ form.student_name }} — {{ subjectLabel }}</p>
-      <LessonPickerSelect :picker="submitting && lessonPicker ? { ...lessonPicker, busy: true } : lessonPicker" @pick="$emit('pick-lesson', $event)" />
+      <LessonPickerSelect :picker="(submitting || writing) && lessonPicker ? { ...lessonPicker, busy: true } : lessonPicker" @pick="$emit('pick-lesson', $event)" />
 
       <div class="session-edit-info">
         <div class="se-row"><span class="se-label">本堂日期</span><span>{{ form.session_date }}</span></div>
@@ -17,7 +17,11 @@
         <div v-if="form.lr_status && form.lr_status !== 'missing'" class="se-row"><span class="se-label">評量</span><span>{{ form.lr_status }}</span></div>
       </div>
 
-      <div v-if="mode === 'menu'" class="session-edit-actions">
+      <LessonCancellation v-if="cancelLesson && mode === 'menu'" :lesson="cancelLesson" :label="cancelTargetLabel(cancelLesson)"
+        :saving="submitting" :can-reduce="canReduce && !form.attendance_time" @writing="writing = $event"
+        @keep="emit('confirm-cancellation', $event)" @dismiss="cancelLesson = null"
+        @refresh="emit('refresh-lesson')" @reduced="emit('lesson-reduced', $event)" />
+      <div v-else-if="mode === 'menu'" class="session-edit-actions">
         <h4 class="se-section-title">單堂操作</h4>
         <div class="se-action-grid se-action-grid-compact">
           <button v-if="canTransition('scheduled')" class="se-action-btn se-btn-scheduled" :disabled="submitting" @click="$emit('status-change', 'scheduled')">
@@ -27,7 +31,7 @@
           <button v-if="canTransition('leave') || canTransition('leave_adjusted')" class="se-action-btn se-btn-leave" @click="canTransition('leave_adjusted') ? $emit('start-retro-leave') : $emit('status-change', 'leave')">標記請假</button>
           <button v-if="canTransition('absent')" class="se-action-btn se-btn-absent" @click="$emit('status-change', 'absent')">缺席</button>
           <button v-if="canTransition('late')" class="se-action-btn se-btn-late" @click="$emit('status-change', 'late')">遲到</button>
-          <button v-if="canTransition('cancelled')" class="se-action-btn se-btn-cancelled" @click="$emit('status-change', 'cancelled')">取消堂次</button>
+          <button v-if="canTransition('cancelled')" class="se-action-btn se-btn-cancelled" :disabled="submitting" @click="askCancel">取消堂次</button>
           <button
             class="se-action-btn se-btn-reschedule"
             title="搬到不同日期／時段上課（例如星期六改星期四），原堂次紀錄會保留"
@@ -181,7 +185,7 @@
         </div>
       </div>
 
-      <div v-if="mode === 'menu'" class="actions" style="margin-top: 16px; justify-content: space-between;">
+      <div v-if="mode === 'menu' && !cancelLesson" class="actions" style="margin-top: 16px; justify-content: space-between;">
         <button class="ghost" @click="$emit('close')">關閉</button>
       </div>
 
@@ -193,7 +197,9 @@
 <script setup>
 import { Button } from '@/components/ui/button';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import LessonCancellation from '../calendar/LessonCancellation.vue';
+import { cancelTargetLabel, lessonSnapshot } from '../../lib/classSessionPick';
 import LessonPickerSelect from './LessonPickerSelect.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { getSubjectLabel } from '../../lib/constants';
@@ -205,6 +211,7 @@ import { requestLeaveReview } from '../../lib/leaveUndo';
 
 const props = defineProps({
   show: Boolean,
+  canReduce: Boolean,
   form: Object,
   mode: String,
   submitting: Boolean,
@@ -218,6 +225,7 @@ const props = defineProps({
   lessonPicker: { type: Object, default: null },
 });
 const emit = defineEmits([
+  'confirm-cancellation', 'lesson-reduced', 'refresh-lesson',
   'close', 'set-mode', 'status-change', 'start-retro-leave', 'do-retro-leave',
   'start-reschedule', 'do-reschedule', 'fetch-makeup',
   'start-substitute', 'do-substitute', 'open-substitute-v2',
@@ -225,8 +233,17 @@ const emit = defineEmits([
 ]);
 
 const title = computed(() => props.lessonEdit ? '改這堂課' : '單堂檢視');
+const cancelLesson = ref(null);
+const writing = ref(false);
+watch(() => [props.show, props.mode, props.form, props.form.session_id, props.form.current_status,
+  props.form.session_date, props.form.start_time, props.form.end_time, props.form.student_class_id],
+() => { cancelLesson.value = null; }, { flush: 'sync' });
+function askCancel() {
+  const f = props.form;
+  cancelLesson.value = lessonSnapshot({ ...f, id: f.session_id, status: f.current_status }, f.course?.id);
+}
 function dismiss() {
-  if (!props.submitting) emit('close');
+  if (!props.submitting && !writing.value) emit('close');
 }
 const makeupQueryLabel = MAKEUP_SLOT_QUERY_LABEL;
 const undoLabel = computed(() => {

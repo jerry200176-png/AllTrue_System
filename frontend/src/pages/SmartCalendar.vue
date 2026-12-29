@@ -489,6 +489,7 @@
       @show-cancel-confirm="openCancelConfirm"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
+      @lesson-reduced="refreshAfterReduction" @refresh-lesson="refreshAfterReduction()"
       @restore-session="restoreCancelledSession"
       @open-move-contract="openMoveContract"
       @submit-move-contract="submitMoveContract"
@@ -646,7 +647,8 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
-import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { captureRequestScope } from '../lib/requestScope';
+import { canReduceContract, isDirectorRole } from '../lib/roleCapabilities.js';
 import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
@@ -2736,6 +2738,9 @@ const sessionEditSession = computed(() => {
     canCancelSession: canCancelSelectedSession.value,
     cancelTargetLabel: cancelTargetLabel(cancelTargetSession.value),
     cancelState: cancelState.value,
+    cancelLesson: lessonSnapshot(cancelTargetSession.value, editingCourseId.value),
+    canReduce: canReduceContract(props.userRole) && !cancelTargetSession.value?.attendance_sign_in_at
+      && sameLessonAsConfirmed(cancelTargetSession.value, cancelConfirmedLesson.value, editingCourseId.value),
     recovery: sessionRecovery.value,
     canMoveContract: isDirectorRole(props.userRole) && !!cancelTargetSession.value?.id,
     canViewHistory: isDirectorRole(props.userRole) && !!editingCourseId.value && !!historySessionId.value,
@@ -2795,6 +2800,12 @@ const openCancelConfirm = () => {
   cancelConfirmedLesson.value = lessonSnapshot(row, editingCourseId.value);
   cancelState.value = { show: !!row?.id, loading: false };
 };
+async function refreshAfterReduction(result) {
+  cancelState.value = { show: false, loading: false };
+  showModal.value = false;
+  if (result) calendarToast.success('已少算一堂，合約改為 ' + result.after.SessionCount + ' 堂。');
+  await loadCourses();
+}
 const doConfirmCancelSession = async () => {
   const row = cancelTargetSession.value;
   if (cancelState.value.loading) return;
@@ -2803,11 +2814,20 @@ const doConfirmCancelSession = async () => {
     calendarToast.warning('這堂課剛剛有變動，請關閉視窗後重新點選。');
     return;
   }
-  cancelState.value.loading = true;
+  const confirmed = cancelConfirmedLesson.value;
+  const current = captureRequestScope();
+  const state = cancelState.value;
+  const owns = () => current() && state === cancelState.value && showModal.value && confirmed === cancelConfirmedLesson.value;
+  state.loading = true;
   try {
-    const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
-    const token = session?.access_token || '';
-    const { id: _confirmedId, ...expected } = cancelConfirmedLesson.value;
+    const token = await getToken();
+    if (!owns()) return;
+    if (!token) throw new Error('請重新登入');
+    if (!sameLessonAsConfirmed(cancelTargetSession.value, confirmed, editingCourseId.value)) {
+      state.show = false;
+      return calendarToast.warning('這堂課剛剛有變動，請重新點選。');
+    }
+    const { id: _confirmedId, ...expected } = confirmed;
     const res = await trackedFetch(`/api/v1/class-sessions/${row.id}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -2818,17 +2838,19 @@ const doConfirmCancelSession = async () => {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.message || `HTTP ${res.status}`);
     }
-    const cid = String(editingCourseId.value);
+    if (!owns()) return;
+    const cid = String(confirmed.student_class_id);
     const rows = sessionDatesByCourseId.value[cid];
     if (Array.isArray(rows)) {
-      const idx = rows.findIndex((r) => r.id === row.id);
+      const idx = rows.findIndex(r => sameLessonAsConfirmed(r, confirmed, cid));
       if (idx >= 0) rows[idx] = { ...rows[idx], status: 'cancelled' };
     }
     cancelState.value = { show: false, loading: false };
     showModal.value = false;
   } catch (e) {
-    cancelState.value.loading = false;
-    alert(e.message || '取消失敗，請重試');
+    if (owns()) calendarToast.warning(e.message || '取消失敗，請重新核對課表。');
+  } finally {
+    state.loading = false;
   }
 };
 
