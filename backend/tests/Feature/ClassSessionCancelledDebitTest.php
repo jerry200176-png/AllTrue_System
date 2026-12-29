@@ -549,6 +549,38 @@ final class ClassSessionCancelledDebitTest extends TestCase
         $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_preview_timeout_after_ledger_write_leaves_no_simulated_debit_return(bool $execute): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $preview = fn () => $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+        $sha = str_repeat('b', 40);
+        if ($execute) {
+            self::assertSame('succeeded', $preview()['result']);
+            $token = $service->approve($id, 'founder-go-return-test', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id, [], 15)['token'];
+        }
+        $before = $this->state();
+        $level = DB::transactionLevel();
+        $written = $injected = false;
+        DB::connection()->listen(static function ($event) use (&$written, &$injected): void {
+            if (!$injected && str_starts_with(strtolower($event->sql), 'insert') && str_contains($event->sql, 'package_session_ledger')) {
+                $written = true;
+            }
+        });
+        DB::connection()->beforeExecuting(static function (string $sql) use (&$written, &$injected): void {
+            if (!$written || $injected) return;
+            $injected = true;
+            throw new \Illuminate\Database\QueryException('mysql', $sql, [],
+                new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+        });
+        $result = $execute ? $service->run($id, 'execute', $token, $sha, 'pop-pi-local') : $preview();
+        self::assertTrue($injected);
+        self::assertSame('failed', $result['result']);
+        self::assertSame($level, DB::transactionLevel());
+        self::assertSame($before, $this->state());
+    }
+
     public static function invalidReturns(): array
     {
         return [['description'], ['closed'], ['revoked'], ['attendance'], ['receipt'], ['approval expiry']];

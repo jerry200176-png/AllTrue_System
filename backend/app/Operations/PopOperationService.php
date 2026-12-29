@@ -769,10 +769,8 @@ final class PopOperationService
             return $this->coCommitsWithRecord($strategy, $request)
                 ? DB::transaction($complete, 3) : $complete();
         } catch (Throwable $error) {
-            // Only a top-level run() can retry. With an existing caller transaction, Laravel unwraps
-            // a lock timeout without rolling back the savepoint. Throw PopPhaseAborted instead (#5236).
-            if ($this->phaseFailure !== null && DB::transactionLevel() === 1 && $this->dbOnlyExactRepair((string) $entry['strategy_class'])
-                && \App\Support\DeadlockRetry::causedBy($error)) throw $error;
+            // Nested lock timeouts must use PopPhaseAborted to undo the savepoint. Only run() at level one can retry (#5236).
+            if ($this->phaseFailure !== null && DB::transactionLevel() === 1 && $this->dbOnlyExactRepair((string) $entry['strategy_class']) && \App\Support\DeadlockRetry::causedBy($error)) throw $error;
             if ($this->phaseFailure !== null) throw new PopPhaseAborted($failed);
             return $failed();
         }

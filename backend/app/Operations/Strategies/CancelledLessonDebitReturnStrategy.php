@@ -69,7 +69,13 @@ final class CancelledLessonDebitReturnStrategy
         return DB::transaction(function () use ($p, $issuer, $request): array {
             $report = $this->source($p);
             if ($report === null) return ['ok' => false, 'errors' => ['cancelled_debit_source_changed']];
-            $preview = $this->debits->giveBack($p['lesson_id'], $this->basis($p), true, null, $issuer)['body'];
+            try {
+                $preview = $this->debits->giveBack($p['lesson_id'], $this->basis($p), true, null, $issuer)['body'];
+            } catch (\Throwable $error) {
+                // safePlan converts errors to a result. Force this savepoint to roll back first:
+                // Laravel otherwise unwraps a nested lock timeout while leaving the simulated writes pending.
+                throw new RuntimeException('Cancelled debit preview aborted.', 0, $error);
+            }
             if (!$this->exactReturn($preview, $p)) return ['ok' => false, 'errors' => ['not_one_plan_debit']];
             // Do not expose a usable HQ confirmation token in the machine response.
             return ['ok' => true, 'before' => $preview['before'], 'after' => $preview['after'],
