@@ -223,6 +223,22 @@ class MonthlyRenewAdoptTest extends TestCase
         $this->renew($overcharged, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
         $this->assertSame($overcharged->ID, (int) $overStray->fresh()->StudentClassID);
 
+        // Codex P1 guard: active pricing amendment on SessionCount = 4 source must stay blocked (renewMonthly does not copy amendments).
+        [$amended, $amendInv, $amendStray] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4]);
+        $amendInv->update(['TotalAmount' => 7200]);
+        InvoiceItem::where('InvoiceID', $amendInv->id)->update(['Amount' => 7200]);
+        \App\Models\StudentClassPricingAmendment::create(['student_class_id' => $amended->ID, 'effective_from' => '2026-11-01', 'rate' => 2000, 'rate_unit' => 'session', 'source_reference' => 'x', 'reason' => 'x', 'created_at' => now()]);
+        $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$amended->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
+            ->assertJsonPath('blockers.1.code', 'adopt_source_discounted');
+        $this->renew($amended, 422);
+        $this->assertSame($amended->ID, (int) $amendStray->fresh()->StudentClassID);
+
+        // Codex P2 guard: hourly course with SessionCount = 4 must stay blocked (actual per-lesson durations may differ from SessionDuration).
+        [$hourlyPaid, $hourlyInv, $hourlyStray] = $this->fixture(['Charge' => 5000, 'SessionCount' => 4, 'Rate' => 1000, 'rate_unit' => 'hour', 'Paid' => 1, 'Pay' => 5000]);
+        $hourlyInv->update(['TotalAmount' => 5000, 'PaidAmount' => 5000, 'Status' => 'paid']);
+        $this->renew($hourlyPaid, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
+        $this->assertSame($hourlyPaid->ID, (int) $hourlyStray->fresh()->StudentClassID);
+
         [$pkg] = $this->fixture(['PackageID' => 5]);
         $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$pkg->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
             ->assertJsonPath('blockers.1.code', 'adopt_package_course');

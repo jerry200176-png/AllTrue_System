@@ -230,24 +230,13 @@ final class ContractRenewal
                 }
             }
 
-            $periodReview = app(\App\Services\MonthlyRenewalPeriodService::class)->inspect($studentClass, $newEnd);
+            $periodSvc = app(\App\Services\MonthlyRenewalPeriodService::class);
+            $periodReview = $periodSvc->inspect($studentClass, $newEnd);
             $blockers = array_merge($blockers, $periodReview['blockers']);
             $billingPeriod = $periodReview['billing_period'];
             $dueDate = $periodReview['due_date'];
-            if ($periodReview['adoptable']) {
-                $moveOnly = ($periodReview['adopt_mode'] ?? null) === 'move_only';
-                $adoptCharge = $moveOnly
-                    ? (int) $studentClass->Charge
-                    : (int) $studentClass->Charge - (int) round((float) $studentClass->Rate * count($periodReview['adoptable']));
-                $warnings[] = [
-                    'code' => 'adopt_outside_lesson',
-                    'message' => $moveOnly
-                        ? '合約之外已上的課（舊期未計費）會一起移到新合約，舊期帳單維持 $' . number_format($adoptCharge) . ' 不變。'
-                        : '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。',
-                    'adopted_session_ids' => $periodReview['adoptable'],
-                    'source_new_charge' => $adoptCharge,
-                    'adopt_mode' => $moveOnly ? 'move_only' : 'adjust_source',
-                ];
+            if ($adoptWarning = $periodSvc->previewWarning($studentClass, $periodReview)) {
+                $warnings[] = $adoptWarning;
             }
             $previewRate = (float) ($studentClass->Rate ?? 0);
             $previewRateUnit = strtolower(trim((string) ($studentClass->rate_unit ?? 'session')));

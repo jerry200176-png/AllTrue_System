@@ -47,6 +47,27 @@ final class MonthlyRenewalPeriodService
             'adopt_mode' => $reason === null ? $plan['mode'] : null];
     }
 
+    /** Preview warning payload for adoptable outside lessons (keeps ContractRenewal lean). */
+    public function previewWarning(StudentClass $course, array $periodReview): ?array
+    {
+        if (empty($periodReview['adoptable'])) {
+            return null;
+        }
+        $moveOnly = ($periodReview['adopt_mode'] ?? null) === 'move_only';
+        $adoptCharge = $moveOnly
+            ? (int) $course->Charge
+            : (int) $course->Charge - (int) round((float) $course->Rate * count($periodReview['adoptable']));
+        return [
+            'code' => 'adopt_outside_lesson',
+            'message' => $moveOnly
+                ? '合約之外已上的課（舊期未計費）會一起移到新合約，舊期帳單維持 $' . number_format($adoptCharge) . ' 不變。'
+                : '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。',
+            'adopted_session_ids' => $periodReview['adoptable'],
+            'source_new_charge' => $adoptCharge,
+            'adopt_mode' => $moveOnly ? 'move_only' : 'adjust_source',
+        ];
+    }
+
     /** Null when the source can give lessons away; 'paid' (no extra blocker) or an adopt_* code otherwise. */
     private function adoptionBlocker(StudentClass $c, $rows, string $oldEnd, string $end): ?string
     {
@@ -71,25 +92,24 @@ final class MonthlyRenewalPeriodService
             return ['blocker' => 'adopt_has_substitute', 'mode' => null];
         }
         $invoices = Invoice::query()->notVoided()->where('StudentClassID', $c->getKey())->get();
+        $hasAmendment = StudentClassPricingAmendment::query()->where('student_class_id', $c->getKey())->whereNull('voided_at')->exists();
 
         // Check whether the stray lessons were never priced in the source (all billed lessons already sit inside [StartDate, oldEnd]).
+        // Require no active pricing amendment (renewMonthly does not copy amendments) and session-based rate (hourly durations may vary per lesson).
         $held = $c->StartDate
             ? ClassSession::where('StudentClassID', $c->getKey())->whereDate('SessionDate', '>=', Carbon::parse($c->StartDate)->toDateString())
                 ->whereDate('SessionDate', '<=', $oldEnd)->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '<>', 'cancelled'))->count()
             : null;
-        if ($held !== null && $held > 0 && $held === (int) $c->SessionCount && (int) ($c->PackageID ?? 0) === 0) {
+        if ($held !== null && $held > 0 && $held === (int) $c->SessionCount && (int) ($c->PackageID ?? 0) === 0
+            && !$hasAmendment && strtolower(trim((string) ($c->rate_unit ?? 'session'))) === 'session' && (float) $c->Rate > 0) {
             $slots = ContractSessionSchedule::buildSessionsFromWeeklySchedule((int) $c->getKey(), Carbon::parse($oldEnd)->addDay()->toDateString(), $end,
                 ContractSessionSchedule::resolveScheduleSlotsForRebuild($c), max(30, (int) ($c->SessionDuration ?? 120)));
             $keys = array_map(fn ($x) => substr((string) $x['SessionDate'], 0, 10) . '|' . substr((string) $x['StartTime'], 0, 5), $slots);
             if ($rows->contains(fn ($r) => !in_array($r['date'] . '|' . $r['start'], $keys, true))) {
                 return ['blocker' => 'adopt_off_timetable', 'mode' => null];
             }
-            $rate = (float) ($c->Rate ?? 0);
-            $rateUnit = strtolower(trim((string) ($c->rate_unit ?? 'session')));
-            $maxSourceCharge = $rateUnit === 'hour'
-                ? (int) round($rate * (int) round(($held * max(30, (int) ($c->SessionDuration ?? 120))) / 60))
-                : (int) round($rate * $held);
-            $chargeWithinHeld = $rate > 0 ? (int) $c->Charge <= $maxSourceCharge : (int) $c->Charge === 0;
+            $maxSourceCharge = (int) round((float) $c->Rate * $held);
+            $chargeWithinHeld = (int) $c->Charge <= $maxSourceCharge;
             $invoiceExceedsCharge = (int) $invoices->sum('TotalAmount') > (int) $c->Charge;
             if ($chargeWithinHeld && !$invoiceExceedsCharge) {
                 return ['blocker' => null, 'mode' => 'move_only'];
@@ -101,7 +121,7 @@ final class MonthlyRenewalPeriodService
             || DB::table('payment_reports')->where('StudentClassID', $c->getKey())->where('status', '<>', 'rejected')->exists()) {
             return ['blocker' => 'paid', 'mode' => null];
         }
-        if (StudentClassPricingAmendment::query()->where('student_class_id', $c->getKey())->whereNull('voided_at')->exists()) {
+        if ($hasAmendment) {
             return ['blocker' => 'adopt_source_discounted', 'mode' => null];
         }
         if (strtolower(trim((string) ($c->rate_unit ?? 'session'))) !== 'session' || (float) $c->Rate <= 0) {
