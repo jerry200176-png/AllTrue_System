@@ -595,9 +595,9 @@ class ContractSessionSchedule
      *         only these "Y-m-d|H:i" slots (array, from fillSharedPool). Null: a shared count package member is capped at
      *         the pool's unplanned remainder, anything else is uncapped.
      */
-    public function extendSessionsIfNeeded(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions = null, int|array|null $futureCap = null, ?array $attendanceBookings = null): void
+    public function extendSessionsIfNeeded(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions = null, int|array|null $futureCap = null, ?array $attendanceBookings = null, ?int $priorProjections = null): void
     {
-        $plan = self::extensionPlan($studentClass, $newCount, $preloadedExistingSessions, $futureCap, attendanceBookings: $attendanceBookings);
+        $plan = self::extensionPlan($studentClass, $newCount, $preloadedExistingSessions, $futureCap, attendanceBookings: $attendanceBookings, priorProjections: $priorProjections);
         if ($plan === null) {
             return;
         }
@@ -615,9 +615,9 @@ class ContractSessionSchedule
      * @param \Illuminate\Support\Collection<int, ClassSession> $history All rows, including cancellations.
      * @return array{sessions:list<array<string,mixed>>, check:array}
      */
-    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings, ?int $room = null): array
+    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings, ?int $room = null, ?int $priorProjections = null): array
     {
-        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings, $room);
+        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings, $room, $priorProjections);
 
         return ['sessions' => $plan['newSessions'] ?? [], 'check' => $plan['check'] ?? []];
     }
@@ -628,7 +628,7 @@ class ContractSessionSchedule
      * @param int|array<string, true>|null $futureCap
      * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array, poolCap: ?int}|array{}|null
      */
-    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null, ?int $room = null): ?array
+    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null, ?int $room = null, ?int $priorProjections = null): ?array
     {
         if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
             return null;
@@ -715,9 +715,12 @@ class ContractSessionSchedule
         // #6673: $newCount is what the whole pool bought, so a pool member is short of what the pool has unplanned, whatever its own row count.
         $poolCap = $futureCap === null ? self::sharedPoolUnplanned($studentClass) : null;
         $futureCap ??= $poolCap; // auto-fill never pre-plans past what was bought; a director can still add by hand
-        $quotaShortfall = max(0, $newCount - $currentCount, $poolCap ?? 0);
+        // #6802: single-course extensions use the same budget as batched attendance and its preview.
+        $priorProjections ??= $currentCount >= $newCount ? 0
+            : FixedWeekdayHistory::projectedForCourse($studentClass, $existingSessions, $attendanceBookings ?? []);
+        $quotaShortfall = max(0, $newCount - $currentCount - $priorProjections, $poolCap ?? 0);
         if ($quotaShortfall === 0
-            && ($attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
+            && ($priorProjections > 0 || $attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
             return [];
         }
 

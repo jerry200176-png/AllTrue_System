@@ -6595,19 +6595,7 @@ class StudentClassController extends Controller
         array $previousScheduleSlots = [],
         bool $keepPastWeekdays = false
     ): array {
-        $scheduleFields = [
-            'week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6',
-            'time', 'time1', 'time2', 'time3', 'time4', 'time5', 'time6',
-            'duration1', 'duration2', 'duration3', 'duration4', 'duration5', 'duration6',
-            'SessionDuration',
-        ];
-        $scheduleUpdated = false;
-        foreach ($scheduleFields as $field) {
-            if (array_key_exists($field, $mapped)) {
-                $scheduleUpdated = true;
-                break;
-            }
-        }
+        $scheduleUpdated = ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped);
 
         if ($scheduleUpdated && $studentClass->scheduling_policy === ManualSessionBookingService::POLICY) {
             return ['rebuilt' => false, 'reason' => 'manual_occurrence_policy'];
@@ -6949,6 +6937,7 @@ class StudentClassController extends Controller
             }
         }
 
+        FixedWeekdayHistory::resetAfterRebuild($studentClass);
         $this->retargetScheduleAnchors((int) $studentClass->ID, $oldAnchors);
         if ($sessionCount > 0) {
             SessionDeductionService::syncCounters($studentClass);

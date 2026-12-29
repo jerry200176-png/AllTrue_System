@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\ContractSlotGuard;
+use App\Services\Scheduling\FixedWeekdayHistory;
 use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\SessionStatus;
@@ -78,8 +79,9 @@ final class TodayClassSessionPreviews
                 'OriginalSessionDate', 'OriginalStartTimeHM'])
             ->groupBy('StudentClassID') : collect();
         LessonNotHeld::flag($history->toBase()->collapse());
-        \App\Services\Scheduling\FixedWeekdayHistory::load($counted);
+        FixedWeekdayHistory::load($counted);
         $pending = TeacherClassCalendar::pendingCountReservations($weekly);
+        $prior = FixedWeekdayHistory::projectedBeforeEdit($counted->only($weekly), $history->all(), $pending);
         $room = ContractScheduleQuota::roomForNewLessons($counted->only($weekly), $history->toBase()->only($weekly)->collapse());
         $plans = $checks = [];
         $now = Carbon::now();
@@ -87,7 +89,9 @@ final class TodayClassSessionPreviews
             if (!$counted->has($id)) {
                 continue;
             }
-            $extension = ContractSessionSchedule::previewAttendanceExtension($courses[$id], $history->get($id, collect()), $pending[$id] ?? [], $room[$id] ?? null);
+            $extension = ContractSessionSchedule::previewAttendanceExtension(
+                $courses[$id], $history->get($id, collect()), $pending[$id] ?? [], $room[$id] ?? null, $prior[$id] ?? 0
+            );
             if (!in_array($date, array_column($extension['sessions'], 'SessionDate'), true)) continue;
             $plans[$id] = $extension['sessions'];
             if ($extension['check']) $checks[$id] = $extension['check'];

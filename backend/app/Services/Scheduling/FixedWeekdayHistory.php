@@ -4,6 +4,7 @@ namespace App\Services\Scheduling;
 
 use App\Models\StudentClass;
 use App\Services\ManualSessionBookingService;
+use App\Services\TeacherClassCalendar;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Collection;
@@ -37,6 +38,65 @@ final class FixedWeekdayHistory
             self::load(collect([$course]));
         }
         return !empty($course->fixedWeekdayHistory);
+    }
+
+    /** A single-course extension (e.g. a change in purchased count) has no attendance preload. */
+    public static function projectedForCourse(StudentClass $course, Collection $rows, array $pending): int
+    {
+        if ($course->isPartOfPackage() || !self::hasEdits($course)) {
+            return 0;
+        }
+        $id = (int) $course->ID;
+        return self::projectedBeforeEdit(collect([$course]), [$id => $rows], [$id => $pending])[$id] ?? 0;
+    }
+
+    /**
+     * A projected past lesson can still be marked. Keep its place when attendance
+     * fills the tail. Rows and dated reservations already hold their own places.
+     *
+     * @param Collection<int, StudentClass> $courses Already authorized, with history loaded.
+     * @param array<int, iterable> $sessionsByCourse Includes cancelled and moved lessons.
+     * @param array<int, array> $pendingByCourse Dated calendar bookings awaiting repair.
+     * @return array<int, int>
+     */
+    public static function projectedBeforeEdit(Collection $courses, array $sessionsByCourse, array $pendingByCourse): array
+    {
+        $edited = $courses->filter(fn (StudentClass $course) => !empty($course->fixedWeekdayHistory)
+            && $course->ScheduleMode === 'count' && !$course->isPartOfPackage() && $course->StartDate);
+        if ($edited->isEmpty()) {
+            return [];
+        }
+        $reserved = [];
+        [$leave, $scheduled] = TeacherClassCalendar::countProjectionMarkers($edited->pluck('ID')->all());
+        $moved = ContractSessionSchedule::movedAwayDatesByClass($edited, $scheduled);
+        foreach ($edited as $course) {
+            $id = (int) $course->ID;
+            $rows = $sessionsByCourse[$id] ?? [];
+            $history = $course->fixedWeekdayHistory;
+            $dates = ContractSessionSchedule::computeEffectiveSessionDates(
+                Carbon::parse($course->StartDate)->toDateString(), (int) $course->SessionCount, array_keys(self::weekdaySlots($course)),
+                $leave[$id] ?? [], $scheduled[$id] ?? [], ContractSessionSchedule::cancelledDateSet($rows),
+                $moved[$id] ?? [], $history
+            );
+            $cutoff = max(array_keys($history));
+            $unmarked = array_fill_keys(array_filter($dates, fn (string $date) => $date < $cutoff), true);
+            foreach ([$rows, $pendingByCourse[$id] ?? []] as $existing) {
+                foreach ($existing as $row) {
+                    unset($unmarked[substr((string) $row->SessionDate, 0, 10)]);
+                }
+            }
+            $reserved[$id] = count($unmarked);
+        }
+        return $reserved;
+    }
+
+    /** Only a full rebuild replaces the old contract. A partial sync still needs the old weekdays. */
+    public static function resetAfterRebuild(StudentClass $course): void
+    {
+        if (Schema::hasTable(self::TABLE)) {
+            DB::table(self::TABLE)->where('student_class_id', $course->ID)->delete();
+        }
+        $course->fixedWeekdayHistory = [];
     }
 
     /** Called under the course row lock; returns true for an edit or retry that must retain past lessons. */

@@ -367,6 +367,112 @@ class MovedLessonOriginProjectionTest extends TestCase
         $this->assertSame(4, (int) $course->fresh()->RemainingSessions);
     }
 
+    /** #6802: merely opening attendance must not displace a past projection with a new lesson. */
+    #[TestWith([4, ['2026-04-22']])]
+    #[TestWith([3, []])]
+    public function test_daily_attendance_reserves_the_unmarked_dates_before_a_weekday_edit(int $bought, array $future): void
+    {
+        $course = $this->course('count', ['SessionCount' => $bought, 'RemainingSessions' => $bought]);
+        $this->editWeekdays($course, [1, 3]);
+        $past = ['2026-04-06', '2026-04-13', '2026-04-20'];
+        $this->assertSame([...$past, ...$future], $this->listed($course));
+        foreach (['2026-04-22', '2026-04-27'] as $day) {
+            $this->withHeaders($this->headers)->getJson("/api/v1/class-sessions?branch_id=1&start={$day}&end={$day}")->assertOk();
+            $this->assertSame($past, $this->listed($course));
+            $this->assertSame($past, $this->posted($course));
+            $this->assertSame($future, ClassSession::where('StudentClassID', $course->ID)->pluck('SessionDate')->all());
+        }
+        $this->assertDatabaseMissing('LearningRecord', ['StudentClassID' => $course->ID]);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['student_class_id' => $course->ID]);
+        $this->assertSame($bought, (int) $course->fresh()->RemainingSessions);
+    }
+
+    public function test_edited_count_preview_reserves_only_still_projected_dates(): void
+    {
+        $course = $this->course('count', ['RemainingSessions' => 3]);
+        $this->lesson($course, '2026-04-14', '2026-04-13');
+        $this->lesson($course, '2026-04-06', null, 'cancelled');
+        $this->editWeekdays($course, [1, 3]);
+        $rows = ClassSession::where('StudentClassID', $course->ID)->get();
+        $this->assertSame(['2026-04-20', '2026-04-22', '2026-04-27'], $this->posted($course));
+        $plan = ContractSessionSchedule::previewAttendanceExtension($course, $rows, []);
+        $this->assertSame(['2026-04-22', '2026-04-27'], array_column($plan['sessions'], 'SessionDate'));
+        $this->scheduleRow($course, '2026-04-20', 'leave');
+        $plan = ContractSessionSchedule::previewAttendanceExtension($course, $rows, []);
+        $this->assertSame(['2026-04-22', '2026-04-27', '2026-04-29'], array_column($plan['sessions'], 'SessionDate'));
+        $this->assertSame(2, ClassSession::where('StudentClassID', $course->ID)->count());
+    }
+
+    public function test_an_attended_lesson_and_a_pending_calendar_repair_each_hold_only_one_place(): void
+    {
+        $course = $this->course('count', ['RemainingSessions' => 3]);
+        $attended = $this->lesson($course, '2026-04-06', null);
+        $this->editWeekdays($course, [1, 3]);
+        $this->scheduleRow($course, '2026-04-13', 'scheduled');
+        $pending = \App\Services\TeacherClassCalendar::pendingCountReservations([$course->ID]);
+        $this->assertCount(1, $pending[$course->ID]);
+        $plan = ContractSessionSchedule::previewAttendanceExtension($course, collect([$attended]), $pending[$course->ID]);
+        $this->assertSame(['2026-04-22'], array_column($plan['sessions'], 'SessionDate'));
+        $this->withHeaders($this->headers)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-04-22&end=2026-04-22')->assertOk();
+        $this->assertSame(['2026-04-13', '2026-04-20'], $this->posted($course));
+        $this->assertSame(['2026-04-06', '2026-04-22'], $this->listed($course, 'materialized'));
+        $this->assertSame('attended', $attended->fresh()->Status);
+    }
+
+    public function test_past_count_reservations_load_calendar_exceptions_in_one_campus_checked_batch(): void
+    {
+        $first = $this->course('count', ['RemainingSessions' => 4]);
+        $second = $this->course('count', ['TeacherID' => 88, 'RemainingSessions' => 4]);
+        $this->editWeekdays($first, [1, 3]);
+        $this->editWeekdays($second, [1, 3]);
+        $this->scheduleRow($first, '2026-04-13', 'leave');
+        $this->scheduleRow($second, '2026-04-13', 'leave');
+        Schedule::where('student_course_id', $second->ID)->update(['branch_id' => 2]);
+        $courses = collect([$first, $second]);
+        FixedWeekdayHistory::load($courses);
+        $queries = 0;
+        DB::listen(function ($query) use (&$queries) {
+            if (str_contains($query->sql, 'from `schedules`')) {
+                $queries++;
+            }
+        });
+        $this->assertSame([$first->ID => 2, $second->ID => 3], FixedWeekdayHistory::projectedBeforeEdit($courses, [], []));
+        $this->assertSame(1, $queries);
+    }
+
+    #[TestWith(['date'])]
+    #[TestWith(['count'])]
+    public function test_opening_date_rebuild_retires_the_old_weekday_cutoffs(string $mode): void
+    {
+        $course = $this->course($mode, ['RemainingSessions' => 4]);
+        $this->editWeekdays($course, [3]);
+        $this->assertNotEmpty($this->history($course));
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'first_class_date' => '2026-04-01', 'force_rebuild_if_mismatch' => true,
+        ])->assertOk();
+        $course->refresh();
+        $this->assertSame([], $this->history($course));
+        $this->assertSame([], $this->listed($course));
+        $this->assertSame([], $this->posted($course));
+        $this->assertSame(array_slice(['2026-04-01', '2026-04-08', '2026-04-15', '2026-04-22', '2026-04-29'], 0, $mode === 'date' ? 5 : 4), $this->listed($course, 'materialized'));
+    }
+
+    public function test_opening_date_partial_sync_keeps_the_cutoffs_for_protected_history(): void
+    {
+        $course = $this->course('date');
+        $old = $this->lesson($course, '2026-04-06', null);
+        $this->editWeekdays($course, [3]);
+        $prior = $this->history($course);
+        $this->assertNotEmpty($prior);
+        $this->withHeaders($this->headers)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'first_class_date' => '2026-04-01', 'force_rebuild_if_mismatch' => true,
+        ])->assertOk();
+        $course->refresh();
+        $this->assertSame($prior, $this->history($course));
+        $this->assertSame('attended', $old->fresh()->Status);
+        $this->assertSame(['2026-04-13', '2026-04-20'], $this->listed($course));
+    }
+
     public function test_a_past_monthly_slot_can_be_booked_only_at_the_pre_edit_time(): void
     {
         $course = $this->course('date', ['week1' => 1, 'time1' => '15:00:00']);
