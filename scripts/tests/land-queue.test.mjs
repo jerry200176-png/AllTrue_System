@@ -1294,8 +1294,8 @@ test('review gate: the edit record is bound to the comment body (two reads are n
 test('review gate: meta-muse-ai plain standalone marker passes (lower, R3, carry) while preserving all anti-spoofing and veto invariants', () => {
   const plain = plainReviewMarker(H);
   const plainOld = plainReviewMarker(OLD);
-  // Real meta-muse-ai shapes: marker on first line or last line, CRLF or LF, lower or R3, and on Codex-opened PRs
-  for (const body of [`${plain}\nMuse review passed.`, `Muse review passed.\n\n${plain}`, `  ${plain}  \r\nNotes`]) {
+  // Real meta-muse-ai shapes: marker at column 0 on first or last line, optional trailing whitespace/CRLF, lower or R3, and on Codex-opened PRs
+  for (const body of [`${plain}\nMuse review passed.`, `Muse review passed.\n\n${plain}`, `${plain}  \r\nNotes`, `- \`\`\`\n  example\n  \`\`\`\n\n${plain}`]) {
     assert.deepEqual(reviewGate([posted(body, 'meta-muse-ai')], H, OWNER, 'lower', () => false, 'chatgpt-codex-connector'), { ok: true, via: 'independent-review' });
     assert.deepEqual(reviewGate([posted(body, 'meta-muse-ai')], H, OWNER, 'r3', () => false, 'chatgpt-codex-connector'), { ok: true, via: 'independent-review' });
   }
@@ -1312,15 +1312,23 @@ test('review gate: meta-muse-ai plain standalone marker passes (lower, R3, carry
   assert.equal(gateOf([posted(plain, 'meta-muse-ai', { unedited: false })]).ok, false);
   assert.equal(gateOf([posted(plain, 'meta-muse-ai', { updated_at: '2026-12-24T01:05:00Z' })]).ok, false);
 
-  // Structural strictness: inline prose, backticks, blockquotes, and fenced code blocks NEVER pass
+  // Structural strictness: inline prose, backticks, blockquotes, indented code blocks, and top-level or list/blockquote-nested fenced code blocks NEVER pass
   for (const body of [
     `Do not post ${plain} yet`,
     `\`${plain}\``,
     `> ${plain}`,
     `- ${plain}`,
+    `  ${plain}`,
+    `    ${plain}`,
+    `\t${plain}`,
     `\`\`\`\n${plain}\n\`\`\``,
     `~~~markdown\n${plain}\n~~~`,
     `\`\`\`\`md\n\`\`\`\n${plain}\n\`\`\`\n\`\`\`\``,
+    `- \`\`\`\n  ${plain}\n  \`\`\``,
+    `- \`\`\`\n${plain}\n  \`\`\``,
+    `1. \`\`\`\n   ${plain}\n   \`\`\``,
+    `- Example:\n  \`\`\`\n  ${plain}\n  \`\`\``,
+    `> \`\`\`\n> ${plain}\n> \`\`\``,
     `\`\`\`\n${plain}`, // unclosed fence fails closed
   ]) {
     assert.equal(gateOf([posted(body, 'meta-muse-ai')]).ok, false, `must reject non-standalone: ${body}`);

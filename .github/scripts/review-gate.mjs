@@ -44,29 +44,32 @@ const STATE = /<!-- codex-review-state:v1 ([\s\S]*?) -->/g;
 export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verdict=pass -->`;
 export const plainReviewMarker = (sha) => `independent-review:v1 sha=${sha} verdict=pass`;
 
-// Lines outside CommonMark fenced code blocks (``` or ~~~). Unclosed fences stay closed (fail closed).
+// Lines outside CommonMark fenced code blocks (``` or ~~~), including fences nested inside lists or blockquotes.
+// Unclosed fences stay closed (fail closed).
 const stripFenced = (s) => {
   const out = [];
   let fenceChar = '';
   let fenceLen = 0;
   for (const line of String(s || '').split(/\r?\n/)) {
     if (!fenceChar) {
-      const open = line.match(/^\s*(`{3,}|~{3,})/);
+      const open = line.match(/^(?:\s*(?:>|[-+*]|\d+[.)]))*\s*(`{3,}|~{3,})/);
       if (open) { fenceChar = open[1][0]; fenceLen = open[1].length; continue; }
       out.push(line);
     } else {
-      const close = line.match(/^\s*(`{3,}|~{3,})\s*$/);
+      const close = line.match(/^(?:\s*>)*\s*(`{3,}|~{3,})[ \t]*$/);
       if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) { fenceChar = ''; fenceLen = 0; }
     }
   }
   return out;
 };
-const hasPlainStandaloneLine = (body, line) => stripFenced(body).some((l) => l.trim() === line);
+// Plain pass markers must start at column 0 (no leading indentation), rejecting CommonMark indented code blocks
+// and lines nested inside Markdown lists or blockquotes.
+const hasPlainPassLine = (body, line) => stripFenced(body).some((l) => l.replace(/[ \t]+$/, '') === line);
 const hasReviewPass = (c, sha, authorApp) => {
   if (!viaReviewer(c, authorApp)) return false;
   const body = c?.body || '';
   if (body.includes(reviewMarker(sha))) return true;
-  return PLAIN_PASS_APPS.has(c?.performed_via_github_app?.slug) && hasPlainStandaloneLine(body, plainReviewMarker(sha));
+  return PLAIN_PASS_APPS.has(c?.performed_via_github_app?.slug) && hasPlainPassLine(body, plainReviewMarker(sha));
 };
 
 const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
