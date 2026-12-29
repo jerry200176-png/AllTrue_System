@@ -100,6 +100,10 @@ class StudentClassPurchaseBatchTest extends TestCase
 
         $count = StudentClass::count();
         $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($token)->postJson("$base/renewal-preview", [
+            'mode' => 'purchase_batch', 'sessions' => 2, 'start_date' => '2026-06-01',
+        ])->assertOk()->assertJsonMissingPath('source_course.billing_campus_id')
+            ->assertJsonPath('source_course.id', (int) $source->ID);
         $payload = ['sessions' => 2, 'start_date' => '2026-06-01', 'teacher_id' => (int) $source->TeacherID];
         $preview = $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
             ->assertOk()->assertJsonPath('source_course.billing_campus_id', 1)
