@@ -390,7 +390,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, watch, computed, nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { isPaymentNoticeStatus, paymentCenterIntentFor } from '../lib/paymentStatus.js';
 import { getBranchName } from '../lib/useBranches';
@@ -1543,6 +1543,9 @@ const requestEvaluationChanges = async (evalItem) => {
 
 const sendingPaymentId = ref(null);
 const paymentConfirmation = useScopedConfirm(() => props.branchId);
+// The old request loses ownership when KeepAlive hides the page. Its finally must
+// not unlock the next request after return, so release this visit's busy state here.
+onDeactivated(() => { sendingPaymentId.value = null; });
 const sendPaymentMessageToParents = async (student) => {
   const studentId = student.student_id;
   if (!studentId || sendingPaymentId.value) return;
@@ -1583,17 +1586,19 @@ const sendPaymentMessageToParents = async (student) => {
 };
 
 const copyPaymentMessage = async (student) => {
-  const scope = campusVersion;
+  const { owns } = paymentConfirmation();
+  const sameRequest = captureRequestScope();
+  const active = () => owns() && sameRequest();
   const token = getToken();
   const baseUrl = getBaseUrl();
   const studentId = student.student_id;
   const copy = async (message, success = '繳費通知已複製到剪貼簿！') => {
-    if (scope !== campusVersion) return;
+    if (!active()) return;
     try {
       await navigator.clipboard.writeText(message);
-      if (scope === campusVersion) alert(success);
+      if (active()) alert(success);
     } catch {
-      if (scope === campusVersion) prompt('請手動複製以下訊息：', message);
+      if (active()) prompt('請手動複製以下訊息：', message);
     }
   };
 
@@ -1631,7 +1636,7 @@ const copyPaymentMessage = async (student) => {
     if (!res.ok) throw new Error(data.message || '取得失敗');
     return copy(data.message);
   } catch (e) {
-    if (scope === campusVersion) alert('無法取得繳費通知：' + (e.message || ''));
+    if (active()) alert('無法取得繳費通知：' + (e.message || ''));
   }
 };
 
