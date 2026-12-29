@@ -6,7 +6,6 @@
     submit-label="確認提前結束"
     submit-testid="amendment-submit"
     :loading="submitting || loadingPreview"
-    :dirty="!!reason.trim()"
     :submit-disabled="loadingPreview || !preview || !cleanReason || preview.new_session_count !== newSessionCount"
     data-testid="contract-amendment-dialog"
     @update:open="(isOpen) => { if (!isOpen) $emit('close'); }"

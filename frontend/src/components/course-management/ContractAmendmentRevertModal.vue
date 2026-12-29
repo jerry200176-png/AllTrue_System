@@ -6,7 +6,6 @@
     submit-label="確認撤銷調整"
     submit-testid="revert-submit"
     :loading="submitting"
-    :dirty="!!reason.trim()"
     :submit-disabled="loadingPreview || !preview || !reason.trim()"
     data-testid="contract-revert-dialog"
     @update:open="(isOpen) => { if (!isOpen) $emit('close'); }"
