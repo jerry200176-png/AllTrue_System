@@ -164,6 +164,7 @@ class ContractSessionSchedule
     {
         $historyById = [];
         $slotsById = []; // course id => contract weekday => fixed times
+        $individualCount = [];
         foreach ($classes as $class) {
             $slots = [];
             foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
@@ -173,25 +174,17 @@ class ContractSessionSchedule
                     $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
                 }
             }
+            $individualCount[(int) $class->ID] = ($class->ScheduleMode ?? null) === 'count' && (int) ($class->PackageID ?? 0) === 0;
             $slotsById[(int) $class->ID] = $slots;
             $historyById[(int) $class->ID] = $class->fixedWeekdayHistory ?? [];
         }
         if ($slotsById === []) {
             return [];
         }
-        $rows = ClassSession::query()
-            ->whereIn('StudentClassID', array_keys($slotsById))
-            ->whereNotNull('OriginalSessionDate')
-            ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
-            ->toBase()
-            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
-
+        [$rows, $singleException] = MovedLessonRecords::forClasses($individualCount);
         $movedTimes = [];
         $newDays = [];
         foreach ($rows as $row) {
-            if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
-                continue;
-            }
             $classId = (int) $row->StudentClassID;
             $newDay = substr((string) $row->SessionDate, 0, 10);
             $destination = FixedWeekdayHistory::beforeCutoff($historyById[$classId], $newDay) ?? $slotsById[$classId];
@@ -214,6 +207,10 @@ class ContractSessionSchedule
                 $prior = FixedWeekdayHistory::beforeCutoff($historyById[$classId], $date);
                 $slots = $prior !== null ? array_flip(array_column($prior[$day] ?? [], 'start')) : ($slotsById[$classId][$day] ?? []);
                 if ($slots !== [] && array_diff_key($slots, $times) === [] && !isset($scheduledByClass[$classId][$date])) {
+                    $out[$classId][$date] = $newDays[$classId][$date];
+                } elseif (count($slots) === 1 && $singleException[$classId][$date] && !isset($scheduledByClass[$classId][$date])) {
+                    // A single exception with only a date accounts for this day's only slot.
+                    // This is a display rule. Never persist an inferred minute or use it to move a lesson.
                     $out[$classId][$date] = $newDays[$classId][$date];
                 }
             }

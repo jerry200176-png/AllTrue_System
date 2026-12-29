@@ -684,11 +684,13 @@ class AddSessionConflictTest extends TestCase
             'first gap' => ['2027-02-26'],
             'after moving the last lesson' => ['2027-02-19'],
             'after two moves' => ['2027-02-12'],
+            'legacy exception then one move' => ['2027-02-19', null],
+            'legacy exception then two moves' => ['2027-02-12', null],
         ];
     }
 
     #[DataProvider('projectedGaps')]
-    public function test_confirming_the_sixth_projected_lesson_preserves_the_other_five(string $gap): void
+    public function test_confirming_the_sixth_projected_lesson_preserves_the_other_five(string $gap, ?string $originTime = '17:00'): void
     {
         Carbon::setTestNow(Carbon::parse('2027-01-25 20:15:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
@@ -704,7 +706,7 @@ class AddSessionConflictTest extends TestCase
             'IsContractException' => $hour !== 17,
         ]);
         $lesson('2027-01-25', 13, 'attended');
-        $lesson('2027-01-30', 11)->update(['OriginalSessionDate' => '2027-01-29', 'OriginalStartTimeHM' => '17:00']);
+        $lesson('2027-01-30', 11)->update(['OriginalSessionDate' => '2027-01-29', 'OriginalStartTimeHM' => $originTime]);
         $lesson('2027-02-05');
         foreach (['2027-02-12', '2027-02-19'] as $origin) {
             $moved = $origin >= $gap;

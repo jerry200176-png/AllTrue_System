@@ -9,6 +9,7 @@
     { "context": "billing",        "match": "^CancelledSessionDebitCensus$" },
     { "context": "billing",        "match": "OrdinaryCloseEvidence|OrdinaryCloseCapture|OrdinaryCloseActivityCensus" },
     { "context": "billing",        "match": "PopOperationController|MonthlyContract|ContractRenewal|MonthlyRenewalPeriod|ContractSessionCoverage" },
+    { "context": "scheduling",     "match": "^MovedLessonRecords$" },
     { "context": "scheduling",     "match": "^PastUnmarkedLessonCensus$" },
     { "context": "scheduling",     "match": "^FixedWeekdayHistory$" },
     { "context": "scheduling",     "match": "^(Director|Teacher)TodaySessions(Controller)?$|^AssistantSentenceController$" },

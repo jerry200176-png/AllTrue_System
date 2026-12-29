@@ -840,6 +840,7 @@ class StudentClassController extends Controller
                         'StudentID',
                         'PackageID',
                         'scheduling_policy',
+                        'ScheduleMode',
                         'StartDate',
                         'Stop',
                         'week',
