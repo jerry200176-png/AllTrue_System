@@ -78,10 +78,8 @@ final class PaymentReceiptDelivery
         };
         $kind = 'payment_receipt_manual';
         if ($route) {
-            $result = $route->deliver($kind, $messages, null, $stillCurrent);
-            $sent = $result['sent'];
-            $attempted = $result['attempted'];
-            $uncertain = $result['uncertain'] ? max(1, $attempted - $sent) : 0;
+            ['sent' => $sent, 'attempted' => $attempted, 'uncertain' => $unknown] = $route->deliver($kind, $messages, null, $stillCurrent);
+            $uncertain = $unknown ? max(1, $attempted - $sent) : 0;
         } else {
             $uncertain = $attempted = 0;
             $stopped = false;

@@ -6,6 +6,7 @@ use App\Models\{ClassSession, Payment, PaymentReport, StudentLineBinding};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\{DB, Http};
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\ReceiptReassignFixtures;
 use Tests\TestCase;
 
@@ -188,24 +189,15 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_automatically_backfilled_legacy_cash_with_an_inferred_payment_date_is_not_deliverable(): void
+    #[TestWith([['PaidAt' => '2026-11-11']]), TestWith([['Method' => 'cash']])]
+    #[TestWith([['Method' => 'cash'], ['confirmed_by' => null, 'payment_method' => 'cash', 'backfill_note' => 'legacy import']])]
+    public function test_mismatched_or_automatically_inferred_payments_are_not_receipts(array $fields, array $report = []): void
     {
         $snapshot = $this->version();
-        $this->report->update(['confirmed_by' => null, 'payment_method' => 'cash', 'backfill_note' => 'legacy import']);
-        Payment::whereKey($this->report->payment_id)->update(['Method' => 'cash']);
+        if ($report) $this->report->update($report);
+        Payment::whereKey($this->report->payment_id)->update($fields);
         $this->getJson($this->url)->assertOk()->assertJsonPath('parent_delivery.code', 'receipt_needs_review');
         $this->postJson($this->send, $snapshot)->assertStatus(422);
-        Http::assertNothingSent();
-    }
-
-    public function test_payment_date_and_method_must_still_match_the_previewed_receipt(): void
-    {
-        $snapshot = $this->version();
-        foreach ([['PaidAt' => '2026-11-11'], ['PaidAt' => '2026-11-10', 'Method' => 'cash']] as $change) {
-            Payment::whereKey($this->report->payment_id)->update($change);
-            $this->getJson($this->url)->assertOk()->assertJsonPath('parent_delivery.code', 'receipt_needs_review');
-            $this->postJson($this->send, $snapshot)->assertStatus(422);
-        }
         Http::assertNothingSent();
     }
 
@@ -244,10 +236,13 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_receipt_cannot_send_a_combined_count_payment_as_only_the_header_course(): void
+    #[TestWith(['count']), TestWith(['date'])]
+    public function test_combined_payment_cannot_be_sent_as_only_the_header_course(string $mode): void
     {
+        $this->report->studentClass->update(['ScheduleMode' => $mode, 'StartDate' => '2026-11-01']);
+        $this->report->invoice->update(['billing_period' => $mode === 'date' ? '2026-11' : null]);
         $before = $this->version();
-        $other = $this->bill($this->report->student, 5300, 'unpaid', 0, ['SubjectID' => 2])['course'];
+        $other = $this->bill($this->report->student, 5300, 'unpaid', 0, ['SubjectID' => 2, 'ScheduleMode' => $mode])['course'];
         foreach ([[$this->report->StudentClassID, 3200], [$other->ID, 5300]] as [$course, $value]) {
             $this->report->invoice->items()->create(['StudentClassID' => $course, 'Amount' => $value, 'Description' => '學費']);
         }
@@ -256,10 +251,10 @@ final class ReceiptParentDeliveryTest extends TestCase
         Http::assertNothingSent();
     }
 
-    private function packageForReceipt(): \App\Models\CoursePackage
+    private function packageForReceipt(array $options = []): \App\Models\CoursePackage
     {
         $package = $this->package($this->report->student);
-        $package->update(['total_sessions' => 3]);
+        $package->update($options + ['total_sessions' => 3]);
         DB::table('Subject')->updateOrInsert(['id' => 1], ['Subject_Name' => '英文', 'School_id' => 1, 'Grade_no' => 1]);
         DB::table('Subject')->updateOrInsert(['id' => 2], ['Subject_Name' => '國文', 'School_id' => 1, 'Grade_no' => 1]);
         $this->report->studentClass->update(['PackageID' => $package->id]);
@@ -271,8 +266,7 @@ final class ReceiptParentDeliveryTest extends TestCase
 
     public function test_group_receipt_reserves_each_minute_once_across_subjects_and_keeps_the_last_lesson(): void
     {
-        $package = $this->packageForReceipt();
-        $package->update(['class_type' => 'one_on_two']);
+        $package = $this->packageForReceipt(['class_type' => 'one_on_two']);
         $peer = $this->bill($this->report->student, 8500, 'unpaid', 0, ['PackageID' => $package->id, 'SubjectID' => 2])['course'];
         foreach ([['09:10:25', '10:30', 'attended'], ['18:30', '20:00', 'scheduled'], ['20:30', '22:00', 'leave_requested']] as [$start, $end, $status]) {
             ClassSession::create(['StudentClassID' => $peer->ID, 'Status' => $status, 'SessionDate' => '2026-11-10', 'StartTime' => $start, 'EndTime' => $end]);
@@ -328,30 +322,38 @@ final class ReceiptParentDeliveryTest extends TestCase
 
     public function test_monthly_package_label_and_lesson_numbers_cover_the_whole_receipt(): void
     {
-        $this->report->studentClass->update(['ScheduleMode' => 'date']);
+        $package = $this->packageForReceipt(['billing_mode' => 'date']);
         $invoice = $this->report->invoice;
-        $sessions = [
-            ['class_session_id' => 15, 'date' => '2026-11-08', 'subject' => '英文', 'lesson' => 1, 'start_time' => '10:00', 'status' => 'attended'],
-            ['class_session_id' => 16, 'date' => '2026-11-15', 'subject' => '英文', 'lesson' => 2, 'start_time' => '10:00', 'status' => 'attended'],
-            ['class_session_id' => 17, 'date' => '2026-11-08', 'subject' => '國文', 'lesson' => 1, 'start_time' => '14:00', 'status' => 'completed'],
-        ];
-        $invoice->update(['billing_snapshot' => ['period_sessions' => 3, 'sessions' => $sessions]]);
+        $member = ['ScheduleMode' => 'date', 'PackageID' => $package->id];
+        $this->report->studentClass->update($member);
+        $peer = $this->bill($this->report->student, 5300, 'unpaid', 0, $member + ['SubjectID' => 2])['course'];
+        $invoice->items()->create(['StudentClassID' => $peer->ID, 'Amount' => 5300, 'Description' => '國文']);
+        $stamp = ['source' => 'monthly_package_obligation', 'package_id' => $package->id];
+        $sessions = [];
+        foreach ([['英文', 1, '08', '10:00'], ['英文', 2, '15', '10:00'], ['國文', 1, '08', '14:00']] as [$subject, $lesson, $day, $time]) {
+            $date = "2026-11-$day";
+            $id = ClassSession::create(['StudentClassID' => $subject === '英文' ? $this->report->StudentClassID : $peer->ID,
+                'SessionDate' => $date, 'StartTime' => $time, 'EndTime' => $time === '10:00' ? '12:00' : '16:00', 'Status' => 'completed'])->getKey();
+            $sessions[] = compact('date', 'subject', 'lesson') + ['class_session_id' => $id, 'start_time' => $time, 'status' => 'completed'];
+        }
+        $invoice->update(['billing_snapshot' => $stamp + ['period_sessions' => 3, 'sessions' => $sessions]]);
         $this->getJson($this->url)->assertOk()->assertJsonPath('subject', '英文、國文')
             ->assertJsonPath('session_dates.1.subject', '國文')->assertJsonPath('session_dates.2.lesson', 3);
         $snapshot = $this->version();
-        foreach ([['class_session_id' => 15], ['status' => 'cancelled'], ['status' => 'scheduled']] as $change) {
+        foreach ([['class_session_id' => $sessions[0]['class_session_id']], ['status' => 'cancelled'], ['status' => 'scheduled']] as $change) {
             $invalid = $sessions;
             $invalid[2] = $change + $invalid[2];
-            $invoice->update(['billing_snapshot' => ['period_sessions' => 3, 'sessions' => $invalid]]);
+            $invoice->update(['billing_snapshot' => $stamp + ['period_sessions' => 3, 'sessions' => $invalid]]);
             $this->postJson($this->send, $snapshot)->assertStatus(422);
         }
-        $invoice->update(['billing_snapshot' => ['period_sessions' => 4, 'sessions' => $sessions]]);
-        $this->postJson($this->send, $snapshot)->assertStatus(422);
+        foreach ([4 => $sessions, 2 => array_slice($sessions, 0, 2)] as $total => $rows) {
+            $invoice->update(['billing_snapshot' => $stamp + ['period_sessions' => $total, 'sessions' => $rows]]);
+            $this->postJson($this->send, $snapshot)->assertStatus(422);
+        }
         Http::assertNothingSent();
     }
 
-    #[\PHPUnit\Framework\Attributes\TestWith(['unbind'])]
-    #[\PHPUnit\Framework\Attributes\TestWith(['void'])]
+    #[TestWith(['unbind']), TestWith(['void'])]
     public function test_changes_during_the_first_line_response_stop_further_sends(string $change): void
     {
         $this->bindParent('Usecond');

@@ -1930,7 +1930,6 @@ class PaymentReportApiTest extends TestCase
         $report = $this->createConfirmedReport($student, $sc);
         $this->withToken($token)->getJson("/api/v1/payment-reports/{$report->id}/receipt")->assertOk()
             ->assertJsonPath('attended_dates', ['2026/05/08', '2026/05/08'])
-            ->assertJsonCount(3, 'session_dates')
             ->assertJsonPath('session_dates', [
                 ['date' => '2026/05/08', 'expected' => false, 'start_time' => '00:00', 'end_time' => '01:30'],
                 ['date' => '2026/05/08', 'expected' => false, 'start_time' => '15:00', 'end_time' => '16:20'],

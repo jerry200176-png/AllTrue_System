@@ -2117,12 +2117,18 @@ class PaymentReportController extends Controller
         $receiptSubject = implode('、', array_filter($subjects)) ?: $subjectName;
         $sourceVerified = $invoice && $sc && (int) $invoice->StudentClassID === (int) $sc->ID;
         $sharedCalendar = null;
-        $billed = $invoice && $sc?->ScheduleMode === 'count' ? BillingController::collectStudentClassIdsFromInvoice($invoice) : [];
+        $billed = $invoice ? BillingController::collectStudentClassIdsFromInvoice($invoice) : [];
         if ($invoice && $sc && (!$sourceVerified || count($billed) > 1 || in_array($billingSnapshot['source'] ?? null,
             ['package_obligation', PackageMonthBill::SOURCE], true))) {
             $package = $this->receiptPackage($invoice, $sc, $studentCampusId);
             $sourceVerified = $package !== null;
-            if ($package && $sc->ScheduleMode !== 'date') {
+            if ($package && $sc->ScheduleMode === 'date') {
+                $covered = ClassSession::whereIn('id', array_column($snapshotSessionRows, 'class_session_id'))
+                    ->whereIn('StudentClassID', $billed)->whereHas('studentClass', fn ($q) => $q
+                        ->where('StudentID', $sc->StudentID)->where('PackageID', $package->id)->where('ScheduleMode', 'date'))
+                    ->pluck('StudentClassID')->all();
+                $sourceVerified = count($covered) === count($snapshotSessionRows) && !array_diff($billed, $covered);
+            } elseif ($package) {
                 $sharedCalendar = app(CountCourseReceiptCalendar::class)->readShared($package, $sc, $billed);
                 $sourceVerified = $sharedCalendar !== null;
             }
@@ -2168,9 +2174,7 @@ class PaymentReportController extends Controller
                     'subject' => $session['subject'] ?? $subjectName,
                     'expected' => false,
                 ])
-                ->when(count($subjects) > 1, fn ($rows) => $rows->sortBy(
-                    fn ($session) => [$session['date'], $session['start_time'] ?? '']
-                ))
+                ->when(count($subjects) > 1, fn ($rows) => $rows->sortBy([['date'], ['start_time']]))
                 ->values()
                 ->map(fn ($session, $index) => $session + ['lesson' => $index + 1])
                 ->all();
