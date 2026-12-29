@@ -1240,12 +1240,18 @@ class ProfileController extends Controller
                     $main = (int) DB::table('UserCampus')->where('UserID', $user->id)->value('CampusID');
                     $map = [$main => $input['rfid']];
                 }
-                $allowed = array_intersect($allowed, array_map('intval', array_keys($map)));
-                foreach ($allowed as $campus) {
-                    if (trim((string) ($map[$campus] ?? '')) !== '') {
+                // An unchanged card is a no-op; only a blank returns it and only a different value is a new claim.
+                $current = DB::table('UserCampus')->where('UserID', $user->id)->pluck('RFID', 'CampusID');
+                $returned = [];
+                foreach (array_intersect($allowed, array_map('intval', array_keys($map))) as $campus) {
+                    $val = trim((string) ($map[$campus] ?? ''));
+                    if ($val === '') {
+                        $returned[] = $campus;
+                    } elseif ($val !== trim((string) ($current[$campus] ?? ''))) {
                         return response()->json(['message' => '停用中的老師只能退卡，請先啟用帳號再綁定。'], 422);
                     }
                 }
+                $allowed = $returned;
             }
             if ($allowed !== []) {
                 DB::table('UserCampus')

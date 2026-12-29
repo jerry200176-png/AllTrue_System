@@ -180,6 +180,26 @@ class SuspendedTeacherRfidReleaseTest extends TestCase
         $this->assertSame('OLD-B', $this->card($teacher, $b));
     }
 
+    public function test_resending_an_unchanged_retained_card_saves_other_fields_but_a_new_card_is_refused(): void
+    {
+        $a = $this->campusA->id;
+        $b = $this->campusB->id;
+        $teacher = $this->makeUser('T', [$a, $b], ['status' => 'suspended'], [$a => 'OLD-A', $b => 'OLD-B']);
+        $admin = $this->makeUser('S', [$a, $b]);
+        $url = "/api/v1/profiles/{$teacher->id}";
+        foreach ([['rfid_by_branch' => [$a => 'OLD-A', $b => 'OLD-B']], ['rfid' => 'OLD-A']] as $cards) {
+            $this->asUser($admin)->putJson($url, ['phone' => '0900000000', 'status' => 'suspended'] + $cards)->assertOk();
+            $this->assertSame('OLD-A', $this->card($teacher, $a));
+            $this->assertSame('OLD-B', $this->card($teacher, $b));
+        }
+        $this->asUser($admin)->putJson($url, ['rfid_by_branch' => [$a => 'NEW-A', $b => '']])->assertStatus(422);
+        $this->assertSame('OLD-A', $this->card($teacher, $a));
+        $this->assertSame('OLD-B', $this->card($teacher, $b));
+        $this->asUser($admin)->putJson($url, ['rfid_by_branch' => [$a => 'OLD-A', $b => '']])->assertOk();
+        $this->assertSame('OLD-A', $this->card($teacher, $a));
+        $this->assertNull($this->card($teacher, $b));
+    }
+
     public function test_reactivation_with_a_retained_card_in_another_campus_keeps_distinct_campus_ownership(): void
     {
         $a = $this->campusA->id;
