@@ -1753,6 +1753,44 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const width of [360, 1280]) {
+    test(`teacher punch history explains missing hours without creating a punch at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      let state = 'error';
+      await page.route('**/api/v1/teacher-attendance?**', route => {
+        if (state === 'error') return route.fulfill({ status: 503, json: {} });
+        const data = state === 'empty' ? [] : [{
+          id: 42, teacher_id: 19, teacher_name: '測試老師', sign_in_dt: '2026-09-14 09:00:00', status: 'normal',
+        }];
+        return route.fulfill({ json: { data, total: data.length, days: [] } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const history = page.locator('[data-guide="teacher-punch-history"]');
+      await history.locator('summary').click();
+      const explanation = history.getByText(/整天沒打卡/);
+      await expect(history.getByText('所選日期的打卡紀錄暫時無法載入。')).toBeVisible();
+      await expect(explanation).toHaveCount(0);
+      state = 'empty';
+      await history.getByLabel('查詢老師打卡日期').fill('2026-09-13');
+      await expect(history.getByText('所選日期無老師打卡紀錄')).toBeVisible();
+      await expect(explanation).toBeVisible();
+      await expect(history).toContainText('實際上下班時間');
+      await expect(history).toContainText('行政');
+      await expect(history.getByText('漏刷退')).toHaveCount(0);
+      expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expect(history.getByRole('button', { name: '補卡' })).toHaveCount(0);
+      state = 'one';
+      await history.getByLabel('查詢老師打卡日期').fill('2026-09-14');
+      await expect(history.getByRole('button', { name: '補卡' })).toHaveCount(1);
+      await expect(explanation).toBeVisible();
+      await expect(history).toContainText('漏刷退');
+      expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
+
   test('ambiguous teacher punch opens history without choosing a record', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const diagnostics = await installAttendanceMocks(page, 'empty');

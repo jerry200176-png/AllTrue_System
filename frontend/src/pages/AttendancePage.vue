@@ -114,6 +114,10 @@
               </Button>
             </div>
           </div>
+          <div v-if="branchId && !teacherLoading && !teacherRecordsError" class="tw:grid tw:gap-1 tw:px-4 tw:pb-4 tw:text-tpl-body tw:wrap-anywhere tw:md:px-5">
+            <p class="tw:m-0"><strong>整天沒打卡</strong>　請將老師姓名、日期和實際上下班時間交給行政核對。這裡只能修改已有的紀錄。</p>
+            <p v-if="teacherRecords.length" class="tw:m-0"><strong>漏刷退</strong>　找到當天的上班紀錄，按「補卡」填寫下班時間與原因。</p>
+          </div>
           <p v-if="!branchId" role="status">請先選擇分校。</p>
           <p v-else-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</p>
           <p v-else-if="teacherRecordsError" role="status">所選日期的打卡紀錄暫時無法載入。</p>
