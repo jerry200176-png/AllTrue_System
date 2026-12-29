@@ -1,5 +1,5 @@
 <?php
-// ABOUTME: Synthetic seed for the full-stack browser acceptance job (.github/workflows/fullstack-acceptance.yml).
+// ABOUTME: Synthetic seed for the full-stack browser acceptance job (`fullstack_acceptance` in .github/workflows/ci.yml).
 // ABOUTME: Fills a throwaway local MySQL with fake people only, so Playwright can click the real app against real Laravel.
 //
 // For the next reviewer:

@@ -171,6 +171,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       ci_config: ${{ steps.filter.outputs.ci_config }}
       ui_foundation: ${{ steps.filter.outputs.ui_foundation }}
+      fullstack: ${{ steps.filter.outputs.fullstack }}
     steps:
       - name: PR dispatch guard (fail closed)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number != '' }}
@@ -207,6 +208,13 @@ jobs:
               - '.github/workflows/ci.yml'  # #4916: a change to these jobs runs them on its own PR
               - 'backend/tests/Fixtures/slip_receipt_states_3894.json'
               - 'scripts/check-no-public-ui-fixtures.sh'
+            # Full-stack acceptance (#6866): backend changes, plus that environment's own files.
+            fullstack:
+              - 'backend/**'
+              - 'frontend/e2e-fullstack/**'
+              - 'frontend/playwright.fullstack-acceptance.config.js'
+              - 'frontend/vite.fullstack-acceptance.config.js'
+              - '.github/workflows/ci.yml'
 
   # Visual regression (#4952). ADVISORY: not in the required-check ruleset (adding it needs a ruleset change by Jerry).
   # Runs scripts/visual-docker.sh, which picks the mcr.microsoft.com/playwright image matching package-lock.
@@ -236,6 +244,142 @@ jobs:
           path: frontend/test-results-visual/
           if-no-files-found: warn
           retention-days: 14
+
+  # Full-stack browser acceptance (#6866). ADVISORY: not in the required-check ruleset (adding it needs a ruleset change).
+  # Why: the other PR screen checks (UI foundation, calendar/course acceptance, ui-preview) use a fake backend, so a fix
+  # that lives only in the backend could be removed without any screen check going red. Here a real browser logs in as a
+  # director and clicks the real app against real Laravel + MySQL. Each case was shown to fail when its fix is removed.
+  # Data: only what backend/tests/Acceptance/fullstack_seed.php makes up, in this job's own MySQL service container,
+  # which disappears with the job. Do not add a repository secret, a remote host, or a dump/import step to this job, and
+  # do not make it pass with retries or by faking an API in the specs. See frontend/e2e-fullstack/README.md.
+  fullstack_acceptance:
+    name: Full-stack acceptance (real Laravel + MySQL, advisory)
+    needs: changes
+    # Advisory: a red job here must not turn the CI workflow red (deploy.yml requires CI success).
+    continue-on-error: true
+    # PRs only: a backend change, or a change to this environment's own files. Never on main or land-queue batches.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.fullstack == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Same throwaway values as the PHPUnit job below; they only exist inside this job's service container.
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_DATABASE: AllTrue_e2e
+      DB_USERNAME: admin
+      DB_PASSWORD: ci-ephemeral
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: AllTrue_e2e
+          MYSQL_USER: admin
+          MYSQL_PASSWORD: ci-ephemeral
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.2"
+          extensions: mbstring, pdo, pdo_mysql, bcmath, json, tokenizer, xml, ctype
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/vendor
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
+
+      - name: Install PHP dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # The app imports these git-ignored bundles; the UI foundation job generates them the same way.
+      - name: Generate in-app release notes
+        working-directory: frontend
+        run: npm run sync-release-notes
+
+      - name: Resolve Playwright version
+        id: playwright-version
+        working-directory: frontend
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright browser (chromium)
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: bash ../.github/scripts/install-playwright-chromium.sh
+
+      - name: Save Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      # No --force: APP_ENV is testing and the target is this job's own empty service container.
+      - name: Create the tables in the throwaway database
+        working-directory: backend
+        run: |
+          for i in $(seq 1 30); do
+            mysqladmin ping -h 127.0.0.1 -u admin -p"$DB_PASSWORD" --silent && break
+            sleep 2
+          done
+          APP_KEY="$(php artisan key:generate --show)" php artisan migrate --database=mysql
+
+      # Refuses to run unless APP_ENV=testing, the host is local and the database is AllTrue_e2e.
+      - name: Seed synthetic data
+        working-directory: backend
+        run: APP_KEY="$(php artisan key:generate --show)" php tests/Acceptance/fullstack_seed.php
+
+      - name: Click through the app as a director (real Laravel + MySQL)
+        working-directory: frontend
+        run: npx playwright test -c playwright.fullstack-acceptance.config.js
+
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fullstack-acceptance-evidence
+          path: |
+            frontend/test-results/fullstack/
+            frontend/playwright-report/fullstack/
+            backend/storage/logs/
+          if-no-files-found: warn
+          retention-days: 7
 
   # PR diff → Golden § 對照表（全自動；取代人工勾選 QA_GOLDEN_SCENARIOS）
   golden_scenarios:

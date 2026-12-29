@@ -6,7 +6,7 @@ screen checks use a fake backend, so removing such a fix did not turn any screen
 
 | Piece | File |
 |---|---|
-| CI job (advisory, not a required check) | `.github/workflows/fullstack-acceptance.yml` |
+| CI job (advisory, not a required check) | `fullstack_acceptance` in `.github/workflows/ci.yml` |
 | Synthetic data | `backend/tests/Acceptance/fullstack_seed.php` |
 | Servers and browser settings | `frontend/playwright.fullstack-acceptance.config.js`, `frontend/vite.fullstack-acceptance.config.js` |
 | Cases | `frontend/e2e-fullstack/*.fullstack.js` |
@@ -24,6 +24,9 @@ screen checks use a fake backend, so removing such a fix did not turn any screen
 
 - The specs stay out of `frontend/e2e/`. `playwright.config.js` scans that folder for the production smoke, and
   these cases write data.
+- The job stays inside `ci.yml`. The risk classifier (`scripts/governance/autonomy_gate.py`) treats every other
+  workflow that runs Playwright as a production one; a separate workflow file made it count all of `frontend/e2e`
+  as production-facing (seen on the first version of #6868).
 - Loopback only: no remote host, no secret, no `.env`, no real data, in any of the files above.
 - No `page.route()` fakes, retries or skipped cases to get green.
 
