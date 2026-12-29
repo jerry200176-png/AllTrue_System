@@ -114,10 +114,6 @@
               </Button>
             </div>
           </div>
-          <div v-if="branchId && !teacherLoading && !teacherRecordsError" class="tw:grid tw:gap-1 tw:px-4 tw:pb-4 tw:text-tpl-body tw:wrap-anywhere tw:md:px-5">
-            <p class="tw:m-0"><strong>整天沒打卡</strong>　請將老師姓名、日期和實際上下班時間交給行政核對。這裡只能修改已有的紀錄。</p>
-            <p v-if="teacherRecords.length" class="tw:m-0"><strong>漏刷退</strong>　找到當天的上班紀錄，按「補卡」填寫下班時間與原因。</p>
-          </div>
           <p v-if="!branchId" role="status">請先選擇分校。</p>
           <p v-else-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</p>
           <p v-else-if="teacherRecordsError" role="status">所選日期的打卡紀錄暫時無法載入。</p>
@@ -164,6 +160,11 @@
           <div v-else-if="branchId && !teacherLoading && !teacherRecordsError && teacherHistoryChanged" class="tw:grid tw:justify-items-start tw:gap-2 tw:p-4">
             <p role="status">打卡紀錄已變更，請重新載入完整清單。</p>
             <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入打卡紀錄</Button>
+          </div>
+          <div v-if="isDirectorOrAdmin && branchId && punchSheet && !teacherAdjustBlocked && !teacherRecordsError && !adjustModal.visible" class="tw:px-4 tw:py-4 tw:md:px-5">
+            <Button as="a" variant="outline" :class="[control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal']" :href="punchSheet.href" :download="punchSheet.filename">
+              下載 {{ exportMonthRef }} 缺卡工時核對表
+            </Button>
           </div>
         </SectionCard>
       </details>
@@ -1108,6 +1109,7 @@
 <script setup>
 import { trackedFetch as fetch, quietly } from '../lib/loadingBar';
 import { ymdInTaipei, recentDaysRangeTaipei } from '@/lib/sessionDates.js';
+import { missingPunchSheet } from '../lib/missingPunchSheet.js';
 import { withPoolNotice } from '../lib/sharedPoolNotice.js';
 import { ref, computed, reactive, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { supabase } from '../supabase';
@@ -1318,6 +1320,7 @@ function showTeacherToast(text) {
 // ── 月報匯出 refs ──
 const exportMonthRef    = ref(ymdInTaipei().slice(0, 7));
 const exportMonthLoading = ref(false);
+const punchSheet = computed(() => missingPunchSheet(exportMonthRef.value));
 
 async function exportTeacherMonthly() {
   if (exportMonthLoading.value) return;

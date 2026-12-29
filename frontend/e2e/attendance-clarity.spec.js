@@ -1,4 +1,5 @@
 // @ts-check
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { ymdInTaipei } from '../src/lib/sessionDates.js';
 import { installVisualFonts } from './visual-fonts/install.js';
@@ -1754,7 +1755,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
   }
 
   for (const width of [360, 1280]) {
-    test(`teacher punch history explains missing hours without creating a punch at ${width}`, async ({ page }) => {
+    test(`teacher punch history downloads a blank sheet without creating a punch at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       const diagnostics = await installAttendanceMocks(page, 'empty');
       let state = 'error';
@@ -1769,23 +1770,34 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await page.getByRole('tab', { name: '老師打卡' }).click();
       const history = page.locator('[data-guide="teacher-punch-history"]');
       await history.locator('summary').click();
-      const explanation = history.getByText(/整天沒打卡/);
+      const sheet = history.getByRole('link', { name: /缺卡工時核對表/ });
       await expect(history.getByText('所選日期的打卡紀錄暫時無法載入。')).toBeVisible();
-      await expect(explanation).toHaveCount(0);
+      await expect(sheet).toHaveCount(0);
       state = 'empty';
       await history.getByLabel('查詢老師打卡日期').fill('2026-09-13');
       await expect(history.getByText('所選日期無老師打卡紀錄')).toBeVisible();
-      await expect(explanation).toBeVisible();
-      await expect(history).toContainText('實際上下班時間');
-      await expect(history).toContainText('行政');
-      await expect(history.getByText('漏刷退')).toHaveCount(0);
+      const exportMonth = history.getByLabel('選擇匯出月份');
+      await exportMonth.fill('');
+      await expect(sheet).toHaveCount(0);
+      await exportMonth.fill('2028-02');
+      await expect(sheet).toHaveAccessibleName('下載 2028-02 缺卡工時核對表');
+      const pending = page.waitForEvent('download');
+      await sheet.click();
+      const download = await pending;
+      expect(download.suggestedFilename()).toBe('缺卡工時核對表-2028-02.csv');
+      const text = await readFile(await download.path(), 'utf8');
+      expect(text).toContain('實際分校,實際上班時間,實際下班時間');
+      expect(text).toContain('2028-02-29,二,,,,,,');
+      expect(text).not.toContain('2028-03');
       expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await expect(history.getByRole('button', { name: '補卡' })).toHaveCount(0);
       state = 'one';
       await history.getByLabel('查詢老師打卡日期').fill('2026-09-14');
       await expect(history.getByRole('button', { name: '補卡' })).toHaveCount(1);
-      await expect(explanation).toBeVisible();
-      await expect(history).toContainText('漏刷退');
+      await expect(sheet).toBeVisible();
+      const second = page.waitForEvent('download');
+      await sheet.click();
+      expect(await readFile(await (await second).path(), 'utf8')).toBe(text);
       expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       expect(diagnostics.mutations).toEqual([]);
     });
