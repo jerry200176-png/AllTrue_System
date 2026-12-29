@@ -13,6 +13,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\PackageTotalSessionsService;
+use App\Services\Scheduling\ContractSessionSchedule;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -256,12 +257,28 @@ class PackageTotalSessionsServiceTest extends TestCase
         $before = $this->snapshot();
         $active = $this->activeCount($pkg->id);
 
-        $preview = $service->preview($pkg, 8);
+        // The edit screen's refill step; the service adds no lessons of its own.
+        $refill = static fn (CoursePackage $package, array $members, int $total) => app(ContractSessionSchedule::class)->fillSharedPool($package, $members, $total);
+
+        $preview = $service->preview($pkg, 8, $refill);
 
         $this->assertSame($before, $this->snapshot(), 'a preview writes nothing');
-        $this->assertSame($preview, $service->apply($pkg, 8));
+        $this->assertSame($preview, $service->apply($pkg, 8, 0, $refill));
         $this->assertSame([], $preview['cancelled_sessions']);
+        $this->assertGreaterThan(0, $preview['extended_count']);
         $this->assertSame($this->activeCount($pkg->id) - $active, $preview['extended_count']);
+    }
+
+    public function test_without_a_refill_step_the_service_adds_no_lessons(): void
+    {
+        [$pkg, $course] = $this->singlePackage(4);
+        $rows = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+
+        $result = app(PackageTotalSessionsService::class)->apply($pkg, 8);
+
+        $this->assertSame(['cancelled_sessions' => [], 'extended_count' => 0], $result);
+        $this->assertSame($rows, DB::table('ClassSession')->orderBy('id')->get()->toJson());
+        $this->assertSame([8, 8], [(int) $pkg->total_sessions, (int) $course->fresh()->SessionCount]);
     }
 
     public function test_the_service_refuses_what_the_screen_refuses(): void

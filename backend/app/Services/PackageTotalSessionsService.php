@@ -1,7 +1,7 @@
 <?php
 
-// ABOUTME: Changes a lesson-count package's total: syncs its members, cancels planned lessons past the new total, trims a shared pool, extends on a raise.
-// ABOUTME: preview() reports what apply() would cancel and add without writing; the package edit screen and managed operations share these rules.
+// ABOUTME: Changes a lesson-count package's total: syncs its members, cancels planned lessons past the new total and trims a shared pool.
+// ABOUTME: preview() reports what apply() would do without writing. It never adds lessons itself: a caller that wants them passes a refill step.
 
 namespace App\Services;
 
@@ -9,6 +9,7 @@ use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ContractSessionSchedule;
+use Closure;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -39,18 +40,18 @@ class PackageTotalSessionsService
 
     /**
      * What apply() would do, with nothing written: the same steps run on a fresh copy of the package inside a
-     * transaction that is always rolled back, so the two cannot drift apart.
+     * transaction that is always rolled back, so the two cannot drift apart. Pass the same `$refill` as apply().
      *
      * @return array{cancelled_sessions: list<array{student_class_id: int, session_id: int}>, extended_count: int}
      */
-    public function preview(CoursePackage $pkg, int $newTotal): array
+    public function preview(CoursePackage $pkg, int $newTotal, ?Closure $refill = null): array
     {
         $this->assertAllowed($pkg, $newTotal);
         $copy = CoursePackage::findOrFail($pkg->getKey());
 
         DB::beginTransaction();
         try {
-            return $this->change($copy, $newTotal, (int) $copy->total_sessions);
+            return $this->change($copy, $newTotal, (int) $copy->total_sessions, $refill);
         } finally {
             DB::rollBack();
         }
@@ -60,14 +61,18 @@ class PackageTotalSessionsService
      * Change the total in one transaction, then recount the members' remaining lessons from the ledger.
      * `$pkg` is refreshed. `$byUserId` is only written to the log.
      *
+     * This service adds no lessons (FIT-24: lessons appear by a person's action or the nightly job). The edit screen
+     * passes `$refill`, called as `$refill($pkg, $activeCountMembers, $newTotal)` right after the new total is saved
+     * and before the shared pool is trimmed; without it `extended_count` is 0.
+     *
      * @return array{cancelled_sessions: list<array{student_class_id: int, session_id: int}>, extended_count: int}
      */
-    public function apply(CoursePackage $pkg, int $newTotal, int $byUserId = 0): array
+    public function apply(CoursePackage $pkg, int $newTotal, int $byUserId = 0, ?Closure $refill = null): array
     {
         $this->assertAllowed($pkg, $newTotal);
         $oldTotal = (int) $pkg->total_sessions;
 
-        $result = DB::transaction(fn (): array => $this->change($pkg, $newTotal, $oldTotal));
+        $result = DB::transaction(fn (): array => $this->change($pkg, $newTotal, $oldTotal, $refill));
 
         // in-app #208: the bulk update above only cascades SessionCount /
         // PackageTotalSessions to members (RISK-002 guard — never blind-write
@@ -105,7 +110,7 @@ class PackageTotalSessionsService
      *
      * @return array{cancelled_sessions: list<array{student_class_id: int, session_id: int}>, extended_count: int}
      */
-    private function change(CoursePackage $pkg, int $newTotal, int $oldTotal): array
+    private function change(CoursePackage $pkg, int $newTotal, int $oldTotal, ?Closure $refill): array
     {
         $cancelledSessions = [];
         $extendedCount = 0;
@@ -165,8 +170,10 @@ class PackageTotalSessionsService
         $pkg->remaining_sessions = max(0, $newTotal - (int) $pkg->used_sessions);
         $pkg->save();
 
-        // Pool-wide, after the new total is saved, so the added lessons alternate subjects by date.
-        $this->schedule->fillSharedPool($pkg, $countMembers, $newTotal);
+        // The caller's refill step, if any, runs here: after the new total is saved and before the pool is trimmed.
+        if ($refill !== null) {
+            $refill($pkg, $countMembers, $newTotal);
+        }
         // A cut trims the pool, not each subject: cancel the latest planned lessons past what is left (#4734).
         // Only a cut: a raise never cancels (old over-planned pools are cleaned by a POP operation, #4734).
         foreach ($newTotal < $oldTotal ? $this->planning->sharedPoolExcess($pkg, true)['rows'] : [] as $excess) {

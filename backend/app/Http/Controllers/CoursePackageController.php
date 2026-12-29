@@ -1556,6 +1556,8 @@ class CoursePackageController extends Controller
                 $pkg,
                 (int) $data['total_sessions'],
                 (int) ($request->attributes->get('auth_user')?->id ?? 0),
+                // Pool-wide, after the new total is saved, so the added lessons alternate subjects by date.
+                static fn (CoursePackage $package, array $countMembers, int $newTotal) => app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($package, $countMembers, $newTotal),
             );
             $planning = app(SharedPackagePlanningService::class)->summarize($pkg);
         }
