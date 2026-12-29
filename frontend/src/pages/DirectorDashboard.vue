@@ -3398,8 +3398,8 @@ onBeforeUnmount(endDashboardScope);
 .director-evaluation-row span, .director-payment-row span, .director-notification-list span { color: var(--ds-ink-mute); font-size: 11px; }
 .director-evaluation-row > div:last-child { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .director-payment-row span { display: inline-block; margin-top: 2px; }
-.director-payment-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin: 4px 0 12px; background: var(--ds-canvas); border-left: 3px solid var(--ds-success); color: var(--ds-ink); overflow-wrap: anywhere; }
-.director-payment-result[role="alert"] { border-color: var(--ds-warning, currentColor); }
+.director-payment-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin: 4px 0 12px; background: var(--ds-success-wash); border-radius: var(--ds-radius-sm, 8px); color: var(--ds-ink); overflow-wrap: anywhere; }
+.director-payment-result[role="alert"] { background: var(--ds-warning-wash); }
 .director-payment-result button { flex: none; min-height: 44px; }
 .director-payment-row__actions { display: flex !important; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .director-other-work-list { padding: 0 22px 8px; }
