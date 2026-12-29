@@ -16,7 +16,8 @@ const controls = {
 
 describe('staff controls loaded on demand by App.vue', () => {
   it.each(Object.keys(controls))('%s is not a static import and renders after its download', async (name) => {
-    expect(app).toContain(`const ${name} = defineAsyncControl(() => import('./components/${name}.vue'));`);
+    const options = name === 'BugReportLauncher' ? ", { retryLabel: '回報工具', onRetry: () => reportAttempt.value++ }" : '';
+    expect(app).toContain(`const ${name} = defineAsyncControl(() => import('./components/${name}.vue')${options});`);
     expect(app).not.toMatch(new RegExp(`^import ${name} from`, 'm'));
 
     const [loader, props] = controls[name];

@@ -12,7 +12,7 @@ const errorComponent = () => h('div', { role: 'alert', 'data-testid': 'page-load
 
 // Several optional controls can share a page. They should not each replace
 // their space with a full-page skeleton while the user is already working.
-export function defineAsyncControl(loader, { panel = false } = {}) {
+export function defineAsyncControl(loader, { panel = false, retryLabel, onRetry } = {}) {
   const load = async () => {
     try {
       const module = await loader();
@@ -24,7 +24,17 @@ export function defineAsyncControl(loader, { panel = false } = {}) {
       throw error;
     }
   };
-  return panel ? defineAsyncPage(load) : defineAsyncComponent({ loader: load, errorComponent });
+  if (panel) return defineAsyncPage(load);
+  if (!retryLabel || !onRetry) return defineAsyncComponent({ loader: load, errorComponent });
+
+  // Let the parent remount only this control. A page reload would lose unsaved work.
+  return defineAsyncComponent({
+    loader: load,
+    errorComponent: () => h('div', { role: 'alert', class: 'tw:flex tw:items-center tw:gap-3 tw:p-3' }, [
+      h('span', `${retryLabel}載入失敗，請檢查網路。`),
+      h(Button, { size: 'lg', class: 'tw:min-h-11', onClick: onRetry }, () => '重新載入工具'),
+    ]),
+  });
 }
 
 export function defineAsyncPage(loader) {

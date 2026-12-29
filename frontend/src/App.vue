@@ -279,6 +279,7 @@
 
     <!-- Bug Report Launcher (floating button, all staff pages) -->
     <BugReportLauncher
+      :key="reportAttempt"
       v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
       :reporter-id="getSessionUserId(session)"
       :teacher-campus-ids="teacherCampusIds"
@@ -289,6 +290,8 @@
       :branch-id="currentBranch"
       :current-page-key="active"
       @open-bugs="openSubmittedBug"
+      @ready="heldReport.launcherReady"
+      @gone="heldReport.launcherGone"
     />
 
     <!-- Mobile Bottom Nav (5 tabs + More) -->
@@ -921,7 +924,8 @@ import Login from './pages/Login.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
 const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
-const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'));
+const reportAttempt = ref(0);
+const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'), { retryLabel: '回報工具', onRetry: () => reportAttempt.value++ });
 const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
@@ -965,6 +969,7 @@ import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
 import { trackLoader, quietly } from './lib/loadingBar';
 import { useDelayedLoading } from './composables/useDelayedLoading';
 import { useToast } from './composables/useToast';
+import { useHeldReportRequest } from './composables/useHeldReportRequest';
 import { fetchChatUnreadCount } from './lib/chatApi';
 import { buildInboxDeepLinkQuery, deepLinkTargetPage, hasInboxDeepLink, inboxScopeKey, mergeInboxCountState, parseInboxCount, parseInboxDeepLinkSearch, resolveAuthorizedBranchId } from './lib/actionInboxContract.js';
 import perfFlags from './lib/perfFlags';
@@ -2198,6 +2203,10 @@ function onUnreadChange(count) {
 const role = computed(() => session.value?.user?.role ?? userProfile.value?.role ?? 'student');
 const isDirector = computed(() => isDirectorRole(role.value));
 const isTeacher = computed(() => role.value === 'teacher');
+const heldReport = useHeldReportRequest(() => {
+  if (!session.value || isStandaloneParent.value || !(isDirector.value || isTeacher.value)) return null;
+  return [getSessionUserId(session.value), role.value, currentBranch.value, active.value].join('|');
+});
 const showStaffModeSwitch = computed(() => canSwitchStaffMode(staffCapabilities.value));
 
 const branchNameById = computed(() => Object.fromEntries(
