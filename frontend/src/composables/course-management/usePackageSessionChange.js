@@ -11,6 +11,10 @@ const receipt = r => positive(r?.revision) && ['renew', 'set', 'adjust'].include
   && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && [r.total_before, r.total_after, r.remaining_before, r.remaining_after].every(count)
   && r.total_after - r.total_before === r.amount && (r.kind !== 'renew' || r.amount > 0);
 const inactive = '方案已異動，請重新核對';
+// Only the known, public-safe ownership conflict may replace a generic error.
+const ledgerConflict = '方案扣堂歸屬不一致，請先核對';
+const conflictMessage = (error, fallback) =>
+  error?.status === 409 && error.message === ledgerConflict ? ledgerConflict : fallback;
 const blank = () => ({ loading: false, error: '', data: null });
 
 export function usePackageSessionChange(activeCourse, campus, role) {
@@ -53,8 +57,8 @@ export function usePackageSessionChange(activeCourse, campus, role) {
       }
       if (data.remaining_sessions !== Math.max(0, data.total_sessions - data.used_sessions)) throw new Error();
       history.value.data = data;
-    } catch {
-      if (owns()) history.value.error = '暫時無法核對各期堂數';
+    } catch (error) {
+      if (owns()) history.value.error = conflictMessage(error, '暫時無法核對各期堂數');
     } finally {
       if (current === owns) {
         history.value.loading = false;
@@ -102,7 +106,7 @@ export function usePackageSessionChange(activeCourse, campus, role) {
       if (!scope() || !ownsForm()) return null;
       if ([403, 404, 409, 422].includes(error?.status)) {
         operation = null;
-        state.error = error.status === 422 ? error.message : inactive;
+        state.error = error.status === 422 ? error.message : conflictMessage(error, inactive);
         state.data = null;
         throw new Error(state.error);
       }

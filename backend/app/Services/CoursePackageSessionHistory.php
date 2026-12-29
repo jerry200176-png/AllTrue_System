@@ -161,7 +161,9 @@ final class CoursePackageSessionHistory
                     409, '方案已異動，請重新核對');
                 abort_if($before === $after, 422, '總堂數未變更');
             } else {
-                abort_unless($editable, 422, '請先核對方案狀態及所有科目的計費方式，再調整總堂數');
+                abort_unless($editable, 422, $pkg->billing_mode === CoursePackage::BILLING_MODE_MONTHLY
+                    ? '月結方案不支援修改總堂數'
+                    : '請先核對方案狀態及所有科目的計費方式，再調整總堂數');
                 // An older form has no revision. It cannot overwrite a newer, itemised renewal.
                 abort_if($last && $last->request_id !== null, 409, '已有分期紀錄，請重新開啟續課畫面');
             }

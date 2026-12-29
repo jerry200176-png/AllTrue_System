@@ -56,6 +56,28 @@ describe('shared plan receipts', () => {
     expect(updatePackage.mock.calls[0]).toEqual(updatePackage.mock.calls[1]);
   });
 
+  it('#6672 shows the known ledger conflict without enabling a stale adjustment', async () => {
+    const message = '方案扣堂歸屬不一致，請先核對';
+    const conflict = Object.assign(new Error(message), { status: 409 });
+    getPackageSessionHistory.mockRejectedValueOnce(conflict);
+    const model = await start();
+    expect(model.history.value).toMatchObject({ error: message, data: null });
+    await expect(model.submit('add', 1, owns)).rejects.toThrow(message);
+    expect(updatePackage).not.toHaveBeenCalled();
+
+    await model.reload();
+    updatePackage.mockRejectedValueOnce(conflict);
+    await expect(model.submit('add', 1, owns)).rejects.toThrow(message);
+    expect(model.history.value).toMatchObject({ error: message, data: null });
+    expect(updatePackage).toHaveBeenCalledOnce();
+  });
+
+  it.each([403, 409, 500])('#6672 keeps unrecognized server details private on a %i read', async status => {
+    getPackageSessionHistory.mockRejectedValueOnce(Object.assign(new Error('internal details'), { status }));
+    const model = await start();
+    expect(model.history.value).toMatchObject({ error: '暫時無法核對各期堂數', data: null });
+  });
+
   it('requires a fresh review after a conflict and never resubmits automatically', async () => {
     const model = await start();
     updatePackage.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
