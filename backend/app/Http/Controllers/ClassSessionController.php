@@ -36,6 +36,7 @@ use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\PoolLessonAttendance;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
+use App\Services\Scheduling\FixedWeekdayHistory;
 use App\Support\TeacherProfileDirectory;
 use App\Support\TeachingCampus;
 use App\Support\AttendanceStatus;
@@ -166,6 +167,21 @@ class ClassSessionController extends Controller
         }
         if ($request->filled('student_class_ids')) {
             $requestedClassIds = array_merge($requestedClassIds, $this->normalizeIds($request->input('student_class_ids')));
+        }
+        if ($requestedClassIds !== []) {
+            $candidates = StudentClass::whereIn('ID', $requestedClassIds);
+            $campus = (int) ($request->input('branch_id') ?? $request->input('campus_id') ?? 0);
+            $campuses = $campus ? [$campus] : $request->attributes->get('auth_campus_ids', []);
+            if ($campuses && ($campus || $request->attributes->get('auth_role') !== 'super_admin')) {
+                // Match contract-detail access in ClassSessionIndexReadService, including partner teaching and billing campuses.
+                $candidates->where(fn ($q) => $q->whereIn('teaching_campus_id', $campuses)
+                    ->orWhereHas('student', fn ($student) => $student->whereIn('CampusID', $campuses))
+                    ->orWhere(fn ($own) => $own->whereNull('teaching_campus_id')->whereIn(DB::raw(StudentClass::listCampusSubquery()), $campuses)));
+            }
+            if ($request->attributes->get('auth_role') === 'teacher') {
+                $candidates->visibleToTeacher((int) $request->attributes->get('auth_teacher_id'));
+            }
+            $requestedClassIds = $candidates->pluck('ID')->all();
         }
         $projectedByClass = $this->buildProjectedByClassForIndex($byClass, $rangeStart, $rangeEnd, $requestedClassIds);
 
@@ -546,13 +562,16 @@ class ClassSessionController extends Controller
         }
 
         $contractSchedule = app(\App\Services\Scheduling\ContractSessionSchedule::class);
+        FixedWeekdayHistory::load($classes);
         $pending = TeacherClassCalendar::pendingCountReservations($classIds);
+        $now = Carbon::now();
+        $prior = FixedWeekdayHistory::elapsedProjectionCounts($classes, $existingSessionsByClass, $pending, $now);
         foreach ($classes as $studentClass) {
             $id = (int) $studentClass->ID;
             $preloaded = collect($existingSessionsByClass[$id] ?? []);
             try {
                 $contractSchedule->extendSessionsIfNeeded($studentClass, (int) $studentClass->SessionCount,
-                    $preloaded, attendanceBookings: $pending[$id] ?? []);
+                    $preloaded, attendanceBookings: $pending[$id] ?? [], priorProjections: $prior[$id] ?? 0, now: $now);
             } catch (SlotOccupiedException $e) {
                 // This is a best-effort read-side projection. A legacy or
                 // cross-course student overlap must not make the whole branch's
@@ -715,6 +734,7 @@ class ClassSessionController extends Controller
         if ($startDate && $sessionDate < $startDate) {
             return response()->json(['message' => '堂次日期早於課程開始日'], 422);
         }
+        FixedWeekdayHistory::load(collect([$studentClass]));
         $scheduledException = $this->findScheduledExceptionSlot(
             $studentClass,
             $sessionDate,
@@ -728,7 +748,7 @@ class ClassSessionController extends Controller
         // intentionally use a different time from the recurring contract.
         $slot = $scheduledException ?: $this->resolveProjectedMonthlySlot(
             $studentClass,
-            (int) Carbon::parse($sessionDate)->dayOfWeekIso,
+            $sessionDate,
             isset($data['start_time']) ? substr((string) $data['start_time'], 0, 5) : null
         );
         if (!$slot) {
@@ -828,7 +848,7 @@ class ClassSessionController extends Controller
             && $schedules->every(fn (Schedule $sc): bool => !$this->isMaterializableScheduledException($sc, $sessionDate))
             && $this->resolveProjectedMonthlySlot(
             $studentClass,
-            (int) Carbon::parse($sessionDate)->dayOfWeekIso,
+            $sessionDate,
             $requestedStart
         )) {
             return null;
@@ -2008,9 +2028,9 @@ class ClassSessionController extends Controller
     /**
      * @return array{start_time:string,end_time:string}|null
      */
-    private function resolveProjectedMonthlySlot(StudentClass $studentClass, int $isoWeekday, ?string $requestedStart): ?array
+    private function resolveProjectedMonthlySlot(StudentClass $studentClass, string $date, ?string $requestedStart): ?array
     {
-        $slots = app(MonthlyClassSessionPlan::class)->slotsForWeekday($studentClass, $isoWeekday);
+        $slots = app(MonthlyClassSessionPlan::class)->slotsForDate($studentClass, $date);
         if (empty($slots)) {
             return null;
         }
