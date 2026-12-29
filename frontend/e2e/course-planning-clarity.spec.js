@@ -577,6 +577,8 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
     const revisit = entry === 'reopen';
     const deepLink = entry === 'pinned' || entry === 'unavailable';
     const lookups = [];
+    // Two visible courses still do not prove the list is complete.
+    const hiddenSubject = entry === 'list';
     const first = { ...course, PackageID: 7020, status: 'active', Stop: 0, closed_reason: null,
       is_active_course: true, package_remaining_sessions: 2, package_future_planned_sessions: 2 };
     if (entry === 'pinned') Object.assign(first, { branch_id: 2, student: { id: first.student_id, CampusID: 1 } });
@@ -621,6 +623,10 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
         lookups.push([params.get('campus_id'), params.get('student_id')]);
         if (entry === 'unavailable') return route.fulfill({ status: 503, json: {} });
       }
+      if (hiddenSubject && path === '/api/v1/student-classes' && params.has('campus_id') && !pinned) {
+        const third = { ...first, id: course.id + 10, subject: '音樂', subject_name: '音樂' };
+        return route.fulfill({ json: { data: [first, sibling, unrelated, third], total: 4, current_page: 1, last_page: 1 } });
+      }
       const filtered = pinned || (revisit && !params.has('campus_id'));
       const data = path === '/api/v1/student-classes' ? (filtered ? [first] : [first, sibling, unrelated]) : [];
       return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
@@ -662,8 +668,12 @@ for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [3
     await expect(modal.getByRole('button', { name: '建立這一堂' })).toBeDisabled();
     expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     if (entry === 'unavailable') await expect(modal).toContainText('其他科目暫時無法載入', { timeout: 5000 });
-    await expect(modal.getByTestId('review-shared-lesson')).toHaveCount(entry === 'unavailable' ? 1 : 2, { timeout: 5000 });
-    expect(lookups).toEqual(deepLink || revisit ? [['1', String(first.student_id)]] : []);
+    await expect.poll(() => lookups).toEqual([['1', String(first.student_id)]]);
+    await expect(modal.getByTestId('review-shared-lesson')).toHaveCount(entry === 'unavailable' ? 1 : hiddenSubject ? 3 : 2, { timeout: 5000 });
+    if (hiddenSubject) {
+      await expect(modal.getByRole('button', { name: /查看音樂堂次/ })).toBeVisible();
+      expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
     await expect(modal).not.toContainText('地理');
     const subject = entry === 'unavailable' ? '數學' : '歷史';
     await modal.getByRole('button', { name: new RegExp('查看' + subject + '堂次') }).click();
