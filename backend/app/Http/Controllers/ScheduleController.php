@@ -1724,7 +1724,7 @@ class ScheduleController extends Controller
                     $course = StudentClass::query()->whereKey($lesson->StudentClassID)->lockForUpdate()->firstOrFail();
                     CancelledLessonCapacity::lockPlan($course);
                     $lesson->update(['Status' => 'cancelled']);
-                    ReleasedClassSession::mark($course, $lesson);
+                    ReleasedClassSession::mark($course, $lesson, (int) $schedule->getKey());
                 }
             }
         }, DeadlockRetry::ATTEMPTS);

@@ -14,13 +14,14 @@ final class ReleasedClassSession
     public const REBOOKED_BY = 'rebooked_by';
     private const SPENT = 'released_spent';
 
-    public static function mark(StudentClass $course, ClassSession $session): void
+    public static function mark(StudentClass $course, ClassSession $session, ?int $makeupId = null): void
     {
         // An orphaned lesson can still be cancelled locally. It cannot release a place in a foreign pool.
         if ((int) $course->PackageID > 0 && !CancelledLessonCapacity::lockPlan($course, forRelease: true)) return;
         $audit = ScheduleAuditLog::query()->where('session_id', $session->getKey())
             ->where('action_type', 'update')->latest('id')->first();
         if (!$audit?->recordsNamedCancellation() || data_get($audit->new_data, 'source') !== null) return;
+        if ($makeupId !== null) self::write([$audit], ['cancelled_makeup_id' => $makeupId]);
         $restorable = $audit->recordsRestorableCancellation();
         if (!self::settleReplacement($course, $session, $restorable) && $restorable && self::wouldRefill($course)) {
             self::write([$audit], ['source' => self::SOURCE]);

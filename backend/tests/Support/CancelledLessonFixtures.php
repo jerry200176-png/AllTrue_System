@@ -179,8 +179,9 @@ trait CancelledLessonFixtures
     }
 
     /** @return list<string> the scheduled lessons, "m-d" */
-    private function planned(StudentClass $course): array
+    private function planned(StudentClass $course, bool $reload = false): array
     {
+        if ($reload) $this->reload();
         return ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->orderBy('SessionDate')->pluck('SessionDate')
             ->map(static fn ($date): string => substr((string) $date, 5, 5))->all();
     }

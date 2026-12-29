@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\{ClassSession, CoursePackage};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\{CancelledLessonFixtures, CleansCommittedRows, PaymentReportRaceWorker};
 use Tests\TestCase;
 
@@ -16,16 +16,11 @@ final class CancelledLessonConcurrencyTest extends TestCase
 
     protected array $connectionsToTransact = [];
 
-    public static function contenders(): array
-    {
-        return [
-            ['calendar', 'attendance'], ['calendar', 'convert'], ['attendance', 'calendar'], ['convert', 'calendar'],
-            ['add', 'calendar'], ['manual', 'calendar'], ['add', 'attendance'], ['manual', 'convert'],
-            ['add', 'convert', true], ['manual', 'attendance', true],
-        ];
-    }
-
-    #[DataProvider('contenders')]
+    #[TestWith(['calendar', 'attendance']), TestWith(['calendar', 'convert'])]
+    #[TestWith(['attendance', 'calendar']), TestWith(['convert', 'calendar'])]
+    #[TestWith(['add', 'calendar']), TestWith(['manual', 'calendar'])]
+    #[TestWith(['add', 'attendance']), TestWith(['manual', 'convert'])]
+    #[TestWith(['add', 'convert', true]), TestWith(['manual', 'attendance', true])]
     public function test_only_one_request_can_use_the_last_place(string $first, string $second, bool $shared = false): void
     {
         [$course, $lesson] = $this->weekly(1);

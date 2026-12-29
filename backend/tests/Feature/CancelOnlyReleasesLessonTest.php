@@ -14,8 +14,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
 {
     use CancelledLessonFixtures, RefreshDatabase;
 
-    #[TestWith([false])]
-    #[TestWith([true])]
+    #[TestWith([false]), TestWith([true])]
     public function test_cancel_and_retry_do_not_book_a_replacement(bool $paused): void
     {
         [$course, $first, $second] = $this->weekly(2);
@@ -45,12 +44,10 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->http()->patchJson("/api/v1/class-sessions/{$second->id}", ['status' => 'leave'])->assertOk();
         $this->assertSame(['01-15', '01-22', '01-29'], $this->planned($course));
         $this->http()->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $third->id])->assertOk();
-        $this->reload();
         $expected = ['01-22', '01-29', '02-05'];
-        $this->assertSame($expected, $this->planned($course));
+        $this->assertSame($expected, $this->planned($course, reload: true));
         $this->cancelLessons($second);
-        $this->reload();
-        $this->assertSame($expected, $this->planned($course));
+        $this->assertSame($expected, $this->planned($course, reload: true));
         $this->assertSame([$first->id], $this->held($course));
         $this->assertSame('scheduled', $fourth->refresh()->Status);
 
@@ -70,8 +67,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(['12-30', '12-31', '01-08'], $this->planned($course));
         $this->http()->putJson("/api/v1/student-classes/{$course->ID}", ['sessions_purchased' => 5])->assertOk();
         $this->assertCount(5, $this->planned($course));
-        $this->reload();
-        $this->assertCount(5, $this->planned($course));
+        $this->assertCount(5, $this->planned($course, reload: true));
     }
 
     public function test_a_restore_at_a_new_time_takes_the_original_group_release(): void
@@ -84,9 +80,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertCount(5, $this->groupSlots($members));
     }
 
-    #[TestWith([4, 0])]
-    #[TestWith([6, 0])]
-    #[TestWith([6, 1])]
+    #[TestWith([4, 0]), TestWith([6, 0]), TestWith([6, 1])]
     public function test_group_releases_follow_whole_slots(int $purchased, int $firstToCancel): void
     {
         [$plan, $members, $rows] = $this->groupPlan($purchased);
@@ -115,12 +109,8 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(1, LessonNotHeld::inPool($plan), 'rejoining a released slot must not spend the other slot');
     }
 
-    #[TestWith(['one_on_three', [], 5, null])]
-    #[TestWith(['one_on_three', [0], 6, 1])]
-    #[TestWith(['one_on_three', [1], 6, 1])]
-    #[TestWith(['one_on_three', [0, 1], 6, 0])]
-    #[TestWith(['one_on_one', [], 8, null])]
-    #[TestWith(['one_on_one', [0], 9, 2])]
+    #[TestWith(['one_on_three', [], 5, null]), TestWith(['one_on_three', [0], 6, 1]), TestWith(['one_on_three', [1], 6, 1])]
+    #[TestWith(['one_on_three', [0, 1], 6, 0]), TestWith(['one_on_one', [], 8, null]), TestWith(['one_on_one', [0], 9, 2])]
     public function test_restored_subjects_count_toward_the_plan(string $classType, array $restored, int $planned, ?int $releasedAgain): void
     {
         $isGroup = $classType !== 'one_on_one';
@@ -159,9 +149,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertCount(4, $this->groupSlots($members));
     }
 
-    #[TestWith([['duration_minutes' => 120], false])]
-    #[TestWith([['end_time' => '20:00'], false])]
-    #[TestWith([[], false])]
+    #[TestWith([['duration_minutes' => 120], false]), TestWith([['end_time' => '20:00'], false]), TestWith([[], false])]
     #[TestWith([['duration_minutes' => 60], true])]
     public function test_a_lesson_still_running_is_a_planned_one_in_a_full_group_plan(array $length, bool $ended): void
     {

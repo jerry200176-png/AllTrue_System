@@ -80,14 +80,17 @@ final class CancelledLessonCapacity
         $others = $others->whereNull('releaseMark');
         $id = (int) $course->getKey();
         // The calendar writes the makeup before materializing its lesson, in this same transaction.
-        $extras = TeacherClassCalendar::activeMakeupSlots($id, (int) $course->StudentID);
+        $lessonIds = $others->where('Status', 'scheduled')->pluck('id')->push($lesson->getKey())->filter()->all();
+        $extras = TeacherClassCalendar::reservationMakeupSlots($id, (int) $course->StudentID, $lessonIds);
         $actual = SessionDeductionService::isActualDurationActive($course) && $course->resolvedStandardLessonMinutes() !== null;
         if (!$actual && $extras->isEmpty()) return (ContractScheduleQuota::roomForNewLessons([$course], $others)[$id] ?? 0) > 0;
 
         $unit = SessionDeductionService::billingStandardMinutes($course);
         $reserved = static function (ClassSession $row) use ($actual, $extras, $unit): int {
             $slot = substr((string) $row->SessionDate, 0, 10).'|'.substr((string) $row->StartTime, 0, 5);
-            if ((!$actual && !$extras->has($slot)) || !$row->StartTime || !$row->EndTime) return $unit;
+            if (!$row->StartTime || !$row->EndTime) return $unit;
+            $cancelledSlot = $row->getKey().'|'.$slot.'|'.substr($row->EndTime, 0, 5);
+            if (!$actual && !$extras->has($slot) && !$extras->has($cancelledSlot)) return $unit;
             return SessionDeductionService::durationMinutes($row->StartTime, $row->EndTime) ?: $unit;
         };
         $split = ContractScheduleQuota::split($others);

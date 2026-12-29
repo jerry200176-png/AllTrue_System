@@ -211,14 +211,30 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
-    /** Only active makeups of this student and contract may reserve less than a full lesson. */
-    public static function activeMakeupSlots(int $classId, int $studentId): \Illuminate\Support\Collection
+    /** A cancelled makeup belongs only to the exact lesson that cancelled it, never a new booking at its slot. */
+    public static function reservationMakeupSlots(int $classId, int $studentId, array $lessonIds): \Illuminate\Support\Collection
     {
-        return Schedule::query()->where('student_course_id', $classId)->where('student_id', $studentId)
+        $rows = Schedule::query()->where('student_course_id', $classId)->where('student_id', $studentId)
             ->where('branch_id', \App\Models\Student::query()->select('CampusID')->whereKey($studentId))
-            ->where('type', 'extra')->whereIn('status', ['scheduled', 'rescheduled'])
-            ->get(['schedule_date', 'start_time'])
-            ->keyBy(static fn (Schedule $row) => $row->schedule_date.'|'.substr($row->start_time, 0, 5));
+            ->whereIn('status', ['scheduled', 'rescheduled', 'cancelled'])
+            ->selectRaw('id, LOWER(type) AS type, LOWER(status) AS status, schedule_date, start_time, end_time')->get();
+        $slot = static fn (Schedule $row): string => $row->schedule_date.'|'.substr($row->start_time, 0, 5);
+        $active = $rows->where('status', '!=', 'cancelled');
+        $extras = $active->where('type', 'extra')->keyBy($slot);
+        $cancelled = $rows->where('status', 'cancelled')->where('type', 'extra')->keyBy('id');
+        if ($cancelled->isEmpty()) return $extras;
+        $normal = $active->where('status', 'scheduled')->where('type', '!=', 'extra')->keyBy($slot);
+        $latest = \App\Models\ScheduleAuditLog::whereIn('session_id', $lessonIds)->where('action_type', 'update')
+            ->where('old_data->Status', '!=', 'cancelled')->where('new_data->Status', 'cancelled')
+            ->orderBy('id')->pluck('new_data', 'session_id');
+        foreach ($latest as $lessonId => $then) {
+            $row = $cancelled->get($then['cancelled_makeup_id'] ?? null);
+            if (!$row || $normal->has($slot($row))) continue;
+            $original = ($then['SessionDate'] ?? '').'|'.substr($then['StartTime'] ?? '', 0, 5).'|'.substr($then['EndTime'] ?? '', 0, 5);
+            if ($original !== $slot($row).'|'.substr($row->end_time, 0, 5)) continue;
+            $extras->put($lessonId.'|'.$original, $row);
+        }
+        return $extras;
     }
 
     /**
