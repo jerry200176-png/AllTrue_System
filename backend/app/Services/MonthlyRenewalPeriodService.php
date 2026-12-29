@@ -68,12 +68,6 @@ final class MonthlyRenewalPeriodService
         ];
     }
 
-    /** Null when the source can give lessons away; 'paid' (no extra blocker) or an adopt_* code otherwise. */
-    private function adoptionBlocker(StudentClass $c, $rows, string $oldEnd, string $end): ?string
-    {
-        return $this->adoptionPlan($c, $rows, $oldEnd, $end)['blocker'];
-    }
-
     /**
      * Classifies how out-of-range attended lessons inside the new period can be adopted:
      * - 'move_only' (#6779 #8): the source already accounted for all its billed lessons inside [StartDate, oldEnd],

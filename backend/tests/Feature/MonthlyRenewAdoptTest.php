@@ -253,9 +253,9 @@ class MonthlyRenewAdoptTest extends TestCase
     {
         [$sc] = $this->fixture();
         $sc->StartDate = null;
-        $m = new \ReflectionMethod(\App\Services\MonthlyRenewalPeriodService::class, 'adoptionBlocker');
+        $m = new \ReflectionMethod(\App\Services\MonthlyRenewalPeriodService::class, 'adoptionPlan');
         $rows = collect([['id' => 1, 'date' => '2026-11-01', 'start' => '17:00']]);
-        $this->assertSame('adopt_not_priced_in_source', $m->invoke(app(\App\Services\MonthlyRenewalPeriodService::class), $sc, $rows, '2026-10-31', '2026-11-30'));
+        $this->assertSame('adopt_not_priced_in_source', $m->invoke(app(\App\Services\MonthlyRenewalPeriodService::class), $sc, $rows, '2026-10-31', '2026-11-30')['blocker']);
     }
 
     public function test_substitute_lesson_is_not_adopted_and_paused_source_stays_closed(): void
