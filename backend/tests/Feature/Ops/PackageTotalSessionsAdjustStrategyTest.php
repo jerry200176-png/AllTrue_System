@@ -285,9 +285,9 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertSame([$p['expected_cancel_session_ids'], 'human', 12, 8], [$result['cancelled_session_ids'], $result['approval_kind'], $result['snapshot']['from_total'], $result['to_total']]);
         $this->assertSame(['scheduled'], array_values(array_unique(array_column($result['snapshot']['sessions'], 'Status'))));
         $audit = DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->sole();
-        // Decoded, not matched as text: the database may store JSON with its own spacing.
-        $this->assertSame(['human', 12, 8, 4], array_values(array_intersect_key(json_decode((string) $audit->metadata, true),
-            array_flip(['verification_method', 'old_session_count', 'new_session_count', 'row_count']))));
+        // Decoded and read key by key: the database may store JSON with its own spacing and key order.
+        $meta = json_decode((string) $audit->metadata, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['human', 12, 8, 4], [$meta['verification_method'], $meta['old_session_count'], $meta['new_session_count'], $meta['row_count']]);
         $this->assertTrue($this->strategy()->verify($this->strategy()->plan($p), $result)['ok']);
     }
 
@@ -358,7 +358,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $result = $this->strategy()->execute($this->strategy()->plan($this->params($pkg, 8)), ['operation_id' => $request]);
 
         $this->assertSame('standing', $result['approval_kind']);
-        $this->assertSame('standing', json_decode((string) DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->value('metadata'), true)['verification_method']);
+        $this->assertSame('standing', json_decode((string) DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->value('metadata'), true, 512, JSON_THROW_ON_ERROR)['verification_method']);
     }
 
     /** Clauses 6 and 8 decide only whether a standing rule may approve; they are reported, and a person can still approve. */
