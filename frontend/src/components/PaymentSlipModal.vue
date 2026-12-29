@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
+  <Dialog :open="show && active" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
     <DialogContent
       data-testid="slip-modal-panel"
       aria-label="繳費單"
@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount, onDeactivated } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
 import { Copy, Download, FileText, Send } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
 import { Alert } from '@/components/ui/alert';
@@ -91,7 +91,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
 import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { captureRequestScope } from '../lib/requestScope.js';
 
 const props = defineProps({
@@ -102,11 +102,13 @@ const props = defineProps({
   // Where focus goes on close when the opener is gone (same as ReceiptModal).
   returnFocusTo: { type: Object, default: null },
 });
-defineEmits(['close']);
+const emit = defineEmits(['close']);
+const active = ref(true);
 
 const loading = ref(false);
 const error = ref('');
 const raw = ref(null);
+const confirmForSlip = useScopedConfirm(raw);
 const doc = computed(() => (raw.value ? paymentSlipView(raw.value) : null));
 const sharedEstimate = computed(() => !raw.value?.invoice_id && raw.value?.package_id > 0 && !(raw.value?.payable_invoice_id > 0));
 const recipientNote = ref('');
@@ -208,12 +210,19 @@ async function load(target = { invoiceId: props.invoiceId, studentClassId: props
     if (seq === loadSeq && props.show) nextTick(() => panelEl?.focus?.());
   }
 }
-watch(() => [props.show, props.invoiceId, props.studentClassId], () => {
-  if (props.show) load();
+watch(() => [active.value, props.show, props.invoiceId, props.studentClassId], () => {
+  if (active.value && props.show) load();
   else invalidate();
 }, { immediate: true });
 onBeforeUnmount(invalidate);
-onDeactivated(invalidate);
+// KeepAlive retains the owner's props, and the portal can outlive its page.
+// Close the dialog now. An owner that retains it must get a fresh preview on return.
+onDeactivated(() => {
+  active.value = false;
+  invalidate();
+  if (props.show) emit('close');
+});
+onActivated(() => { active.value = true; });
 
 async function downloadPng() {
   const slip = raw.value;
@@ -288,7 +297,8 @@ async function sendToParents() {
   notBound.value = slip.parent_line_bound === 0;
   if (notBound.value) return;
   const recipients = slip.parent_line_bound > 0 ? `${slip.parent_line_bound} 位已驗證的家長` : '已綁定的家長';
-  if (!await askConfirm({ title: '傳給家長？', message: `會用本校 LINE 把這張繳費單的圖片和金額傳給${recipients}，傳出後收不回。`, confirmLabel: '傳送' })) return;
+  const { ask } = confirmForSlip();
+  if (!await ask({ title: '傳給家長？', message: `會用本校 LINE 把這張繳費單的圖片和金額傳給${recipients}，傳出後收不回。`, confirmLabel: '傳送' })) return;
   if (raw.value !== slip || sending.value || exporting.value || !currentScope()) return;
   sending.value = true;
   actionError.value = '';

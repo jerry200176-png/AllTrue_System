@@ -6,7 +6,10 @@ import { domToBlob } from 'modern-screenshot';
 import { askConfirm } from '../../composables/useConfirmDialog';
 
 vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn() }));
-vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(async () => true) }));
+vi.mock('../../composables/useConfirmDialog', () => {
+  const askConfirm = vi.fn(async () => true);
+  return { askConfirm, useScopedConfirm: () => () => ({ ask: askConfirm }) };
+});
 
 const ok = (body) => ({ ok: true, json: async () => body });
 const INVOICE = {

@@ -6,7 +6,10 @@ import { askConfirm } from '../../composables/useConfirmDialog';
 import { invalidateRequestScope } from '../../lib/requestScope.js';
 
 vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn(async () => new Blob(['test'], { type: 'image/jpeg' })) }));
-vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(async () => true) }));
+vi.mock('../../composables/useConfirmDialog', () => {
+  const askConfirm = vi.fn(async () => true);
+  return { askConfirm, useScopedConfirm: () => () => ({ ask: askConfirm }) };
+});
 
 const ok = (data) => ({ ok: true, json: async () => data });
 const bill = {
@@ -37,6 +40,35 @@ describe('#6814 payment notice eligibility', () => {
     Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: Promise.resolve() } });
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])('invalidates the cached dialog and reloads only an open slip on return (owner closes: %s)', async (closes) => {
+    let finish;
+    global.fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const w = portalMount({
+      components: { PaymentSlipModal },
+      data: () => ({ active: true, open: true, billId: 12, closes }),
+      template: '<KeepAlive><PaymentSlipModal v-if="active" :show="open" :invoice-id="billId" @close="open = !closes" /></KeepAlive>',
+    });
+    await flushPromises();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await w.setData({ active: false });
+    await flushPromises();
+    expect(w.vm.open).toBe(!closes);
+    expect(w.find('[data-testid="slip-modal-panel"]').exists()).toBe(false);
+    global.fetch.mockResolvedValueOnce(ok({ ...bill, student_name: '重新查詢學生' }));
+    await w.setData({ active: true });
+    await flushPromises();
+    expect(global.fetch).toHaveBeenCalledTimes(closes ? 1 : 2);
+    if (closes) await w.setData({ open: true });
+    await flushPromises();
+    finish(ok({ ...bill, student_name: '過期學生' }));
+    await flushPromises();
+    expect(w.text()).toContain('重新查詢學生');
+    expect(w.text()).not.toContain('過期學生');
+    expect(w.find('[data-testid="slip-loading"]').exists()).toBe(false);
+    expect(posts()).toHaveLength(0);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
 
   it('rechecks a previously empty recipient list without sending or assuming the parent must rebind', async () => {
     const w = await open({ ...bill, parent_line_bound: 0 });

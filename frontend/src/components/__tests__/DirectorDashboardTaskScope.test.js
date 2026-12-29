@@ -109,6 +109,7 @@ describe('director payment notice review', () => {
     await flushPromises();
     expect(send().element.disabled).toBe(true);
     expect(confirmState.value).toBeNull();
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
     expect(alert).not.toHaveBeenCalled();
     next.resume(reply(preview));
     await flushPromises();
@@ -150,7 +151,12 @@ describe('director payment notice review', () => {
     const posts = fetch.mock.calls.filter(([url]) => url.endsWith('/91/send'));
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0][1].body)).toEqual({ snapshot: 'server-version' });
-    expect(alert).toHaveBeenCalledWith('已傳給 2 位家長');
+    expect(alert).not.toHaveBeenCalled();
+    const result = view.get('[data-testid="payment-delivery-result"]');
+    expect(result.text()).toContain('已傳給 2 位家長');
+    expect(result.attributes('role')).toBe('status');
+    await result.get('button').trigger('click');
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
   });
 
   it('closes the open confirmation on a campus change and never posts its previous version', async () => {
@@ -172,8 +178,14 @@ describe('director payment notice review', () => {
     await clickSend();
     await flushPromises();
     expect(confirmState.value).toBeNull();
-    expect(alert).toHaveBeenCalledWith('共用課待確認，請至帳務中心。');
+    expect(alert).not.toHaveBeenCalled();
+    const result = view.get('[data-testid="payment-delivery-result"]');
+    expect(result.text()).toContain('共用課待確認，請至帳務中心。');
+    expect(result.attributes('role')).toBe('alert');
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
   });
 });
 
