@@ -35,15 +35,39 @@ final class BillingRefundService
     /** @return array{paid:int,used_lessons:int,rate:int|float,refundable:int,kept_remainder:int} server-side truth; the UI shows exactly this. */
     public function preview(StudentClass $course): array
     {
+        return $this->inspect($course, false)['preview'];
+    }
+
+    /**
+     * Shared preview & refund calculation so both endpoints enforce the exact same refundable ceiling and
+     * per-invoice overpayment floor (never offering a preview that cannot be executed).
+     *
+     * @return array{
+     *   preview: array{paid:int,used_lessons:int,rate:int|float,refundable:int,kept_remainder:int},
+     *   rows: list<array{invoice:Invoice,netBefore:int,totalBefore:int,outstanding:int,overpaid:int}>,
+     *   total_overpaid: int
+     * }
+     */
+    private function inspect(StudentClass $course, bool $lock): array
+    {
         $this->assertRefundable($course);
+        $invoices = $this->invoices($course, $lock)->sortByDesc('id')->values();
         $paid = 0;
-        foreach ($this->invoices($course, false) as $invoice) {
+        $totalOverpaid = 0;
+        $rows = [];
+        foreach ($invoices as $invoice) {
             if (InvoiceItem::query()->where('InvoiceID', $invoice->getKey())->where('StudentClassID', '!=', $course->getKey())->exists()) {
                 throw ValidationException::withMessages(['course' => '這張帳單還包含別的課程，不能在這裡退費，請走帳務流程。']);
             }
             // #6779 item #9: partially paid and overpaid invoices are refundable directly from actual net cash received.
             $row = $this->amounts->resolve($invoice, $course);
-            $paid += (int) $row['net_applied'];
+            $netBefore = (int) $row['net_applied'];
+            $totalBefore = (int) $row['total_amount'];
+            $outstanding = (int) $row['outstanding_amount'];
+            $overpaid = max(0, $netBefore - $totalBefore);
+            $paid += $netBefore;
+            $totalOverpaid += $overpaid;
+            $rows[] = compact('invoice', 'netBefore', 'totalBefore', 'outstanding', 'overpaid');
         }
         $unmarked = ClassSession::query()->where('StudentClassID', $course->getKey())->where('Status', 'scheduled')
             ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())
@@ -72,29 +96,35 @@ final class BillingRefundService
         } // keep fractions; round only the consumed value
         // FSD-2026-12-19-BATCH item 1: what a cross-subject transfer left on this course is never refunded.
         $kept = SubjectCreditTransfer::keptRemainder((int) $course->getKey());
-        return ['paid' => $paid, 'used_lessons' => $used, 'rate' => $rate == floor($rate) ? (int) $rate : $rate,
-            'refundable' => max(0, $paid - (int) round($used * $rate) - $kept), 'kept_remainder' => $kept];
+        $refundable = max(0, $paid - (int) round($used * $rate) - $kept);
+        // Mixed-invoice / overpaid guard: clearing per-invoice overpayments cannot exceed the course's refundable ceiling
+        // without cross-invoice cash reallocation. Refuse in BOTH preview and refund with zero writes.
+        if ($totalOverpaid > $refundable) {
+            throw ValidationException::withMessages([
+                'course' => "這門課有單張帳單多收款項共 {$totalOverpaid} 元，但扣除已上課金額後最多只能退 {$refundable} 元（系統不會自動跨單挪款）。請先在帳務處理多收／未繳帳單，再辦理退費。",
+            ]);
+        }
+
+        return [
+            'preview' => [
+                'paid' => $paid,
+                'used_lessons' => $used,
+                'rate' => $rate == floor($rate) ? (int) $rate : $rate,
+                'refundable' => $refundable,
+                'kept_remainder' => $kept,
+            ],
+            'rows' => $rows,
+            'total_overpaid' => $totalOverpaid,
+        ];
     }
 
     public function refund(StudentClass $course, int $amount, string $method, string $date, string $reason, ?int $actorId): array
     {
         return DB::transaction(function () use ($course, $amount, $method, $date, $reason, $actorId): array {
             $locked = StudentClass::query()->where('ID', $course->getKey())->lockForUpdate()->firstOrFail();
-            $p = $this->preview($locked); // re-read under the lock: never trust the client's numbers
+            ['preview' => $p, 'rows' => $rows, 'total_overpaid' => $totalOverpaid] = $this->inspect($locked, true); // re-read under lock: never trust client numbers
             if ($amount <= 0 || $amount > $p['refundable']) {
                 throw ValidationException::withMessages(['amount' => '退費金額不能超過可退金額 ' . $p['refundable'] . ' 元。']);
-            }
-            $invoices = $this->invoices($locked, true)->sortByDesc('id')->values();
-            $rows = [];
-            $totalOverpaid = 0;
-            foreach ($invoices as $invoice) {
-                $row = $this->amounts->resolve($invoice, $locked);
-                $netBefore = (int) $row['net_applied'];
-                $totalBefore = (int) $row['total_amount'];
-                $outstanding = (int) $row['outstanding_amount'];
-                $overpaid = max(0, $netBefore - $totalBefore);
-                $totalOverpaid += $overpaid;
-                $rows[] = compact('invoice', 'netBefore', 'totalBefore', 'outstanding', 'overpaid');
             }
             if ($totalOverpaid > 0 && $amount < $totalOverpaid) {
                 throw ValidationException::withMessages([
