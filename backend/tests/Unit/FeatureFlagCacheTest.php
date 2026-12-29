@@ -72,6 +72,24 @@ class FeatureFlagCacheTest extends TestCase
         self::assertFalse(FeatureFlag::enabled('schedule-chain'));
     }
 
+    public function test_parent_messages_are_on_for_the_four_trial_campuses_only_and_the_environment_can_turn_one_off(): void
+    {
+        $name = 'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_15';
+        $on = static function (): array {
+            app()->instance('config', new Repository(['feature_flags' => require dirname(__DIR__, 2) . '/config/feature_flags.php']));
+
+            return array_values(array_filter(range(1, 40), fn (int $campus): bool => FeatureFlag::enabled('line_parent_messages', $campus)));
+        };
+        self::assertSame([9, 15, 16, 17], $on());
+        self::assertFalse(FeatureFlag::enabled('line_parent_messages'));
+        $_SERVER[$name] = 'false';
+        try {
+            self::assertSame([9, 16, 17], $on());
+        } finally {
+            unset($_SERVER[$name]);
+        }
+    }
+
     /** @dataProvider flagCases */
     #[DataProvider('flagCases')]
     public function test_configured_values_survive_fresh_cached_bootstrap(?string $global, ?string $override, int $campus, bool $expected): void

@@ -324,7 +324,8 @@ final class ParentIntent
     }
 
     /**
-     * Nobody can tell what is asked: the director answers without a draft, and headquarters sees the sentence.
+     * Nobody can tell what is asked: the director answers without a draft, and headquarters sees only a fixed
+     * topic and how many, never the sentence.
      *
      * @param array{intent: string, confidence: string, matched: list<string>} $read
      */

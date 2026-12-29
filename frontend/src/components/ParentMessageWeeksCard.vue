@@ -21,7 +21,7 @@
       </tbody>
     </table>
     <template v-if="unclear.length">
-      <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">看不懂的在說什麼</h4>
+      <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">看不懂的在說什麼（兩週合計）</h4>
       <ol class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0 tw:text-tpl-body" data-testid="unclear-topics">
         <li v-for="item in unclear" :key="item.topic" class="tw:flex tw:items-start tw:justify-between tw:gap-4">
           <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ item.topic }}</span>

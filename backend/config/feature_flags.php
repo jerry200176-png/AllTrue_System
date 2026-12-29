@@ -25,6 +25,11 @@ $values += [
     'FEATURE_SCHEDULE_CHAIN_CAMPUS_15' => true,
     'FEATURE_SCHEDULE_CHAIN_CAMPUS_16' => true,
     'FEATURE_SCHEDULE_CHAIN_CAMPUS_17' => true,
+    // #6440 step 6: keep parents' LINE messages and let directors answer them from a draft. 新店, 大安, 木柵, 興隆.
+    'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_9' => true,
+    'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_15' => true,
+    'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_16' => true,
+    'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_17' => true,
 ];
 
 return ['values' => $values];
