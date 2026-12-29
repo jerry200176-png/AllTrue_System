@@ -1193,8 +1193,12 @@ class ProfileController extends Controller
         ]);
     }
 
+    private const DISABLED_TEACHER_STATUSES = ['suspended', 'inactive'];
+
     /**
      * 寫入老師 RFID：UserCampus.RFID 是唯一權威來源。
+     * #6830 / in-app #701: 停用（離職）老師帳號不得佔用打卡卡號；
+     * 停用時自動釋放分校卡號，替在職老師綁卡時自動釋放同分校停用帳號遺留的舊卡號。
      *
      * @return \Illuminate\Http\JsonResponse|null 錯誤時回傳 JSON，成功為 null
      */
@@ -1214,6 +1218,19 @@ class ProfileController extends Controller
         if (request()->attributes->get('auth_role') !== 'super_admin') {
             $mine = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
             $allowed = array_values(array_intersect($allowed, $mine));
+        }
+
+        $isDisabled = Schema::hasColumn('User', 'status')
+            && in_array(strtolower(trim((string) ($user->status ?? ''))), self::DISABLED_TEACHER_STATUSES, true);
+        if ($isDisabled) {
+            if ($allowed !== []) {
+                DB::table('UserCampus')
+                    ->where('UserID', $user->id)
+                    ->whereIn('CampusID', $allowed)
+                    ->update(['RFID' => null]);
+            }
+
+            return null;
         }
 
         if (array_key_exists('rfid_by_branch', $input)) {
@@ -1245,6 +1262,9 @@ class ProfileController extends Controller
                 $writes[$cid] = $val;
             }
             foreach ($writes as $cid => $val) {
+                if ($val !== null) {
+                    $this->releaseDisabledTeacherRfidAtCampus($cid, $val, (int) $user->id);
+                }
                 DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $cid)->update(['RFID' => $val]);
             }
         } elseif (array_key_exists('rfid', $input)) {
@@ -1258,6 +1278,9 @@ class ProfileController extends Controller
                 if ($val !== null && !$this->teacherRfidUniqueAtCampus($mainCampusId, $val, (int) $user->id)) {
                     return response()->json(['message' => 'RFID 於主分校已被其他老師使用'], 422);
                 }
+                if ($val !== null) {
+                    $this->releaseDisabledTeacherRfidAtCampus($mainCampusId, $val, (int) $user->id);
+                }
                 DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $mainCampusId)->update(['RFID' => $val]);
             }
         }
@@ -1267,11 +1290,44 @@ class ProfileController extends Controller
 
     private function teacherRfidUniqueAtCampus(int $campusId, string $rfid, int $excludeUserId): bool
     {
-        return !DB::table('UserCampus')
-            ->where('CampusID', $campusId)
-            ->where('RFID', $rfid)
-            ->where('UserID', '!=', $excludeUserId)
-            ->exists();
+        $query = DB::table('UserCampus as uc')
+            ->join('User as u', 'u.id', '=', 'uc.UserID')
+            ->where('uc.CampusID', $campusId)
+            ->where('uc.RFID', $rfid)
+            ->where('uc.UserID', '!=', $excludeUserId);
+        if (Schema::hasColumn('User', 'status')) {
+            $query->where(function ($q) {
+                $q->whereNull('u.status')
+                    ->orWhereNotIn('u.status', self::DISABLED_TEACHER_STATUSES);
+            });
+        }
+
+        return !$query->lockForUpdate()->exists();
+    }
+
+    /** Release stale RFID cards still left on suspended/inactive teacher rows at this campus only. */
+    private function releaseDisabledTeacherRfidAtCampus(int $campusId, string $rfid, int $excludeUserId): void
+    {
+        if (!Schema::hasColumn('User', 'status')) {
+            return;
+        }
+        $staleIds = DB::table('UserCampus as uc')
+            ->join('User as u', 'u.id', '=', 'uc.UserID')
+            ->where('uc.CampusID', $campusId)
+            ->where('uc.RFID', $rfid)
+            ->where('uc.UserID', '!=', $excludeUserId)
+            ->whereIn('u.status', self::DISABLED_TEACHER_STATUSES)
+            ->lockForUpdate()
+            ->pluck('uc.UserID')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        if ($staleIds !== []) {
+            DB::table('UserCampus')
+                ->where('CampusID', $campusId)
+                ->where('RFID', $rfid)
+                ->whereIn('UserID', $staleIds)
+                ->update(['RFID' => null]);
+        }
     }
 
     private function campusLabel(int $campusId): string
