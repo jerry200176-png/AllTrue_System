@@ -7380,67 +7380,23 @@ button.danger:disabled {
   background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
   border-color: var(--ds-hairline);
 }
-[data-theme="dark"] .empty-active-courses {
-  background: rgba(15, 23, 42, 0.88);
-}
-[data-theme="dark"] .empty-active-courses__inner {
-  border-color: var(--ds-hairline);
-  background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
-}
-[data-theme="dark"] .empty-active-courses__icon {
-  color: #475569;
-}
+[data-theme="dark"] .empty-active-courses { background: rgba(15, 23, 42, 0.88); }
+[data-theme="dark"] .empty-active-courses__inner { border-color: var(--ds-hairline); background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9)); }
+[data-theme="dark"] .empty-active-courses__icon { color: #475569; }
 [data-theme="dark"] .empty-active-courses__text,
-[data-theme="dark"] .empty-active-courses__hint {
-  color: var(--ds-ink-faint);
-}
-.cm-settings-footer {
-  position: sticky;
-  bottom: 0;
-  margin-top: 16px;
-  padding: 12px 0 4px;
-  background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%);
-  display: grid;
-  gap: 10px;
-}
-.cm-settings-footer__primary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
+[data-theme="dark"] .empty-active-courses__hint { color: var(--ds-ink-faint); }
+.cm-settings-footer { position: sticky; bottom: 0; margin-top: 16px; padding: 12px 0 4px; background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%); display: grid; gap: 10px; }
+.cm-settings-footer__primary { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .cm-settings-more,
-.cm-settings-danger {
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--ds-canvas);
-}
-.cm-settings-danger {
-  border-color: color-mix(in srgb, var(--ds-danger) 35%, white);
-}
+.cm-settings-danger { border: 1px solid var(--ds-hairline); border-radius: 8px; padding: 8px 10px; background: var(--ds-canvas); }
+.cm-settings-danger { border-color: color-mix(in srgb, var(--ds-danger) 35%, white); }
 .cm-settings-more summary,
-.cm-settings-danger summary {
-  cursor: pointer;
-  font-size: 0.88rem;
-  color: var(--ds-ink-mute);
-}
-.cm-settings-danger summary {
-  color: var(--ds-danger);
-}
+.cm-settings-danger summary { cursor: pointer; font-size: 0.88rem; color: var(--ds-ink-mute); }
+.cm-settings-danger summary { color: var(--ds-danger); }
 .cm-settings-more button,
-.cm-settings-danger button {
-  margin-top: 8px;
-}
+.cm-settings-danger button { margin-top: 8px; }
 .cm-settings-danger .danger,
-button.danger {
-  border: 1px solid var(--ds-danger);
-  background: var(--ds-canvas);
-  color: var(--ds-danger);
-  border-radius: 6px;
-  padding: 4px 10px;
-  cursor: pointer;
-}
+button.danger { border: 1px solid var(--ds-danger); background: var(--ds-canvas); color: var(--ds-danger); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 
 
 /* Course workbench: reuse template tokens without changing other pages or domain state. */
