@@ -162,9 +162,9 @@
             <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入打卡紀錄</Button>
           </div>
           <div v-if="isDirectorOrAdmin && branchId && punchSheet && !teacherAdjustBlocked && !teacherRecordsError && !adjustModal.visible" class="tw:px-4 tw:py-4 tw:md:px-5">
-            <Button as="a" variant="outline" :class="[control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal']" :href="punchSheet.href" :download="punchSheet.filename">
+            <a :href="punchSheet.href" :download="punchSheet.filename" :class="cn(buttonVariants({ variant: 'outline' }), control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal')">
               下載 {{ exportMonthRef }} 缺卡工時核對表
-            </Button>
+            </a>
           </div>
         </SectionCard>
       </details>
@@ -1125,7 +1125,8 @@ import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
 import PendingAttendanceStatus from '../components/PendingAttendanceStatus.vue';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
+import { cn } from '../lib/utils';
 import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
