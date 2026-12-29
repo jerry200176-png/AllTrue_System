@@ -255,7 +255,7 @@ function selfTest() {
   validateReport(makeReport(16), 16);
   validateReport(makeReport(9), 9);
   const synthetic = makeReport(9, 'calendar-synthetic');
-  if (synthetic.suites[0].specs.length !== 10) throw new Error('unexpected calendar fixture inventory');
+  if (synthetic.suites[0].specs.length !== 12) throw new Error('unexpected calendar fixture inventory');
   validateReport(synthetic, 9, 'calendar-synthetic');
   expectReject('calendar fixture at another campus', () => validateReport(synthetic, 16, 'calendar-synthetic'));
   synthetic.suites[0].specs[0].tests[0] = { projectName: 'chromium', status: 'skipped', results: [{ status: 'skipped' }] };
