@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-29-inapp-reporter-reply-activity
+    published_at: "2026-12-29"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 補充留言後更新回報時間
+    summary: 「意見與建議」依「最近更新」排序時，剛補充留言的回報會排到前面。
+    items:
+      - category: fixed
+        text: 回報人補充留言後，清單會顯示最新時間，方便接手的同事找到新回覆。
+      - category: improved
+        text: 老師和主任查看自己的回報時，留言數只計入公開留言。
+    source_refs:
+      - "changelog:2026-12-29:inapp-reporter-reply-activity"

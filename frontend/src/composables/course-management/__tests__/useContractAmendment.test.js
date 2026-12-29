@@ -173,13 +173,13 @@ describe('course adjustment preview ownership (#6189)', () => {
           onClose: () => { a.showRevertModal.value = false; }, onSubmit: a.submitRevert,
         });
       },
-    }));
+    }), { global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     try {
       const old = held();
       authedFetch.mockReturnValueOnce(old.promise).mockResolvedValueOnce(res(false, { message: '無法預覽第二筆' }));
       const request = a.openRevert(course);
       await flushPromises();
-      await wrapper.get('.ghost').trigger('click');
+      await wrapper.findAll('button').find((b) => b.text() === '取消').trigger('click');
       expect(a.showRevertModal.value).toBe(false);
       await a.openRevert({ id: 8, student_name: '乙' });
       await wrapper.get('textarea').setValue('核對');
@@ -188,8 +188,8 @@ describe('course adjustment preview ownership (#6189)', () => {
       await nextTick();
       expect(wrapper.text()).toContain('乙');
       expect(wrapper.get('[role="alert"]').text()).toBe('無法預覽第二筆');
-      expect(wrapper.find('.revert-preview').exists()).toBe(false);
-      const confirm = wrapper.get('.actions button:not(.ghost)');
+      expect(wrapper.find('[data-testid="revert-preview"]').exists()).toBe(false);
+      const confirm = wrapper.get('[data-testid="revert-submit"]');
       expect(confirm.element.disabled).toBe(true);
       await confirm.trigger('click');
       await a.submitRevert('核對');

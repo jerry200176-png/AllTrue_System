@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { ymdInTaipei } from '../../lib/sessionDates';
 import {
   fetchSessionDates as defaultFetchSessionDates,
   materializedSessionsOnly,
@@ -501,13 +502,24 @@ export function useCourseSessionsDisplay({
 
   const getSessionPlanningStatus = (course, { sessionLoadFailed = false } = {}) => {
     const rows = getCourseSessionRows(course);
+    const projectedDates = getCourseSessions(course).filter(r => r.isProjected).map(r => r.date);
+    const asOf = projectedDates.length ? ymdInTaipei() : null;
+    let confirmedSplit = null;
+    if (asOf && !sessionLoadFailed && !isPackageMember(course)) {
+      // Use the server's used count, and name its components only when all rows agree.
+      const held = ownUsedSessions(course);
+      const confirmed = rows.filter(rowOccupiesPurchasedQuota);
+      const scheduled = confirmed.filter(r => r.status === 'scheduled' && r.date > asOf).length;
+      if (held > 0 && scheduled > 0 && held === confirmed.filter(r => ATTENDED_SESSION_STATUSES.has(r.status)).length
+        && held + scheduled === confirmed.length) confirmedSplit = { held, scheduled };
+    }
     return buildSessionPlanningStatus({
       course,
       effectiveCount: effectiveSessionCount(course),
       leaveCount: leaveSessionCount(course),
       sessionLoadFailed,
       hasAnySessionRows: rows.length > 0,
-      hasProjectedDates: getCourseSessions(course).some((row) => row.isProjected),
+      projectedDates, confirmedSplit, asOf,
     });
   };
 

@@ -7,10 +7,13 @@ final class SessionStatus
     public const CANCELLED = 'cancelled';
     public const VOIDED = 'voided';
     public const SCHEDULED = 'scheduled';
+    public const RESCHEDULED = 'rescheduled';
     public const LEAVE_REQUESTED = 'leave_requested';
     public const LEAVE = 'leave';
     public const LEAVE_ADJUSTED = 'leave_adjusted';
     public const EXCUSED = 'excused';
+
+    public const PLANNED_STATUSES = [self::SCHEDULED, self::RESCHEDULED, self::LEAVE_REQUESTED];
 
     /** @return array<int, string> */
     public static function leaveFamily(): array

@@ -7,6 +7,7 @@ use App\Models\CoursePackage;
 use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -69,7 +70,7 @@ final class LessonBalance
             $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'ScheduleMode', 'SessionCount', 'UsedSessions', 'RemainingSessions']);
             $planned = ClassSession::query()->whereIn('StudentClassID', $ids)
                 ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested']) // as summarizeMany() counts a plan
+                ->whereIn('Status', SessionStatus::PLANNED_STATUSES) // as summarizeMany() counts a plan
                 ->groupBy('StudentClassID')->selectRaw('StudentClassID, COUNT(*) as c')->pluck('c', 'StudentClassID');
             foreach ($courses as $course) {
                 $id = (int) $course->ID;
@@ -143,12 +144,37 @@ final class LessonBalance
      */
     public static function lockedContractCounts(int $courseId): ?array
     {
-        $row = self::stored([$courseId], [])['StudentClass'][$courseId] ?? null;
+        return self::contractCounts(self::stored([$courseId], []), $courseId);
+    }
+
+    /**
+     * The same counts out of a stored() snapshot.
+     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $stored
+     * @return array{used:int,remaining:int}|null
+     */
+    public static function contractCounts(array $stored, int $courseId): ?array
+    {
+        $row = $stored['StudentClass'][$courseId] ?? null;
         if (!isset($row['UsedSessions'], $row['RemainingSessions'])) {
             return null;
         }
 
         return ['used' => (int) $row['UsedSessions'], 'remaining' => (int) $row['RemainingSessions']];
+    }
+
+    /**
+     * The plan's own locked counts, and whether they are what its ledger gives. A correction must not start from a plan
+     * whose counts already differ: recounting would hide that difference.
+     * @return array{used:int,remaining:int,matches_ledger:bool}
+     */
+    public static function lockedPlanCounts(CoursePackage $plan): array
+    {
+        $row = self::stored([], [(int) $plan->getKey()])['course_packages'][(int) $plan->getKey()] ?? [];
+        [$used, $remaining] = [(int) ($row['used_sessions'] ?? -1), (int) ($row['remaining_sessions'] ?? -1)];
+        $left = $plan->computeRemainingFromLedger(true);
+
+        return ['used' => $used, 'remaining' => $remaining,
+            'matches_ledger' => $remaining === $left && $used === max(0, (int) $plan->getAttribute('total_sessions') - $left)];
     }
 
     /**
