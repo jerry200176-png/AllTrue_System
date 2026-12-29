@@ -15,7 +15,7 @@ const open = async (ledger) => {
   authedFetch.mockResolvedValue(respond({ sessions: [], unscheduled_count: 0 }));
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
   vi.stubGlobal('fetch', vi.fn(async (url) => respond(String(url).includes('monthly-drafts') ? { data: [] } : ledger)));
-  const w = mount(Modal, { props: { show: true, studentClassId: 2 }, global: { stubs: { Transition: false } }, attachTo: document.body });
+  const w = mount(Modal, { props: { show: true, studentClassId: 2 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } }, attachTo: document.body });
   await flushPromises();
   await openAll(w);
   return w;

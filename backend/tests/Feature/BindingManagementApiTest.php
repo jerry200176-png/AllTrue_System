@@ -74,6 +74,28 @@ class BindingManagementApiTest extends TestCase
     }
 
     /** In-app #400: the binding page's paged list and stat cards. */
+    public function test_binding_reply_summary_is_scoped_recent_and_does_not_expose_identity_or_delivery(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $other = CampusFactory::new()->create();
+        $headers = $this->authHeaders($this->directorFor($campus));
+        $path = '/api/v1/bindings/stats';
+        $append = fn ($id, $status) => \App\Models\SecurityAuditEvent::append('line.reply.binding', $status, ['campus_id' => $id], ['method' => 'test']);
+        $this->travel(-25)->hours();
+        $append($campus->id, 'rejected');
+        $this->travelBack();
+        $append($other->id, 'rejected');
+        $this->getJson($path . '?campus_id=' . $campus->id, $headers)->assertOk()->assertJsonPath('recent_line_replies', []);
+        foreach (['limited', 'unknown', 'rejected', 'accepted'] as $status) {
+            $append($campus->id, $status);
+        }
+        $recent = $this->getJson($path . '?campus_id=' . $campus->id, $headers)->assertOk()->json('recent_line_replies');
+        $this->assertSame(['accepted', 'rejected', 'unknown'], array_column($recent, 'outcome'));
+        $this->assertEqualsCanonicalizing(['at', 'outcome'], array_keys($recent[0]));
+        $this->getJson($path, $headers)->assertOk()->assertJsonMissingPath('recent_line_replies');
+        $this->getJson($path . '?campus_id=' . $other->id, $headers)->assertForbidden();
+    }
+
     public function test_binding_page_list_and_stats_contract(): void
     {
         $campus = CampusFactory::new()->create();

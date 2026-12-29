@@ -19,7 +19,8 @@ final class AssistantModelUsage
     public static function reserve(): bool
     {
         return self::change(static function (array $usage): ?array {
-            if ($usage['requests'] >= (int) config('services.openai.monthly_requests') || $usage['tokens'] >= (int) config('services.openai.monthly_tokens')) {
+            $cap = AssistantPilot::limits();
+            if ($usage['requests'] >= $cap['requests'] || $usage['tokens'] >= $cap['tokens']) {
                 return null;
             }
 

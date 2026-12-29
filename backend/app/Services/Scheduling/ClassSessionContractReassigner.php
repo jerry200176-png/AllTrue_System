@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\AttendanceSubjectGuard;
 use App\Services\HeldClassSessionOverlap;
+use App\Services\LessonBalance;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
@@ -34,10 +35,15 @@ final class ClassSessionContractReassigner
 {
     public const STATUSES = ['attended', 'completed', 'late', 'absent', 'leave', 'scheduled', 'cancelled'];
 
+    /** #6665, head office only (ClassSessionWaivedMove): a held lesson leaves a 確認不收 contract, which counted it once whatever its evidence; so must the plan. */
+    public const OUT_OF_WAIVED = 'out';
+    /** The undo of OUT_OF_WAIVED: the lesson was there before, so its evaluation's teacher and its debits are not judged again. */
+    public const BACK_TO_WAIVED = 'back';
+
     /**
-     * @return array{error: string, conflict?: array<string, mixed>}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
+     * @return array{error: string, conflict?: array<string, mixed>, existing_lesson?: array{course_id: int, session_id: int|null}}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
      */
-    public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun, ?int $assignedTeacherId = null, bool $onlyIfTeaching = false): array
+    public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun, ?int $assignedTeacherId = null, bool $onlyIfTeaching = false, ?string $waived = null): array
     {
         DB::beginTransaction();
         try {
@@ -62,14 +68,15 @@ final class ClassSessionContractReassigner
                 $error = '找不到目標課程合約';
             } elseif ($newId === $oldId) {
                 $error = '目標課程合約與目前課程合約相同，無需改派。';
-            } elseif ($old->isTerminalMoneyClosure() || $new->isTerminalMoneyClosure()) {
+            } elseif (($old->isTerminalMoneyClosure() && !($waived === self::OUT_OF_WAIVED && $old->isWaived()))
+                || ($new->isTerminalMoneyClosure() && !($waived === self::BACK_TO_WAIVED && $new->isWaived()))) {
                 $error = '確認不收的合約不能改派堂次。';
             } elseif ((int) $new->getAttribute('StudentID') !== (int) $old->getAttribute('StudentID')) {
                 $error = '新舊課程合約的學生或科目不一致，拒絕改派。';
             } elseif ((int) $new->getAttribute('SubjectID') !== (int) $old->getAttribute('SubjectID')
                 && is_string($pair = self::poolSubjectMove($session, $old, $new, $assignedTeacherId, $onlyIfTeaching))) {
                 $error = $pair;
-            } elseif (($lockedLr = LearningRecordMutableOwnership::protectedRecordForSession((int) $session->id, true))
+            } elseif ($waived !== self::BACK_TO_WAIVED && ($lockedLr = LearningRecordMutableOwnership::protectedRecordForSession((int) $session->id, true))
                 && (int) $lockedLr->TeacherID !== (int) $new->getAttribute('TeacherID')) {
                 // #3824: compare the assessment's recorded teacher, not the two contract defaults (review r4247040032).
                 DB::rollBack();
@@ -77,12 +84,24 @@ final class ClassSessionContractReassigner
                 return ['locked' => true]; // #3824
             } elseif (!in_array(strtolower((string) $session->Status), self::STATUSES, true)) {
                 $error = '此堂次狀態（' . $session->Status . '）不支援改派合約。';
-            } elseif (strtolower((string) $session->Status) !== 'cancelled' && ClassSession::query()->where('StudentClassID', $newId)
+            } elseif (strtolower((string) $session->Status) !== 'cancelled' && ($sameSlot = ClassSession::query()->where('StudentClassID', $newId)
                 ->whereDate('SessionDate', $session->SessionDate)
                 ->where('StartTime', $session->StartTime)
                 ->where('id', '!=', $session->id)
                 ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'cancelled'))
-                ->exists()) {
+                ->limit(2)->pluck('id'))->isNotEmpty()) {
+                // #6783. Only after the teacher, student, subject and home-campus checks above. Never choose
+                // between duplicate rows. The director can open the course to compare them without a write.
+                if ($assignedTeacherId !== null && !$onlyIfTeaching && isset($pair)) {
+                    $subject = $new->displaySubjectName();
+                    $when = substr((string) $session->SessionDate, 0, 10) . ' ' . substr((string) $session->StartTime, 0, 5);
+                    DB::rollBack();
+
+                    return [
+                        'error' => "同方案的{$subject}在 {$when} 已有堂次。這次沒有換老師，請先核對原課。",
+                        'existing_lesson' => ['course_id' => $newId, 'session_id' => $sameSlot->count() === 1 ? (int) $sameSlot->first() : null],
+                    ];
+                }
                 $error = '目標合約同一日期／時段已有其他有效堂次，拒絕改派。';
             } elseif ($conflict = app(HeldClassSessionOverlap::class)->moveConflict($session, $oldId, $newId)) {
                 DB::rollBack(); // #6665: the update below goes past the model's guard
@@ -95,7 +114,8 @@ final class ClassSessionContractReassigner
                 return ['error' => $error];
             }
 
-            $before = ['old' => self::summary($old), 'new' => self::summary($new)];
+            $plan = static fn (): ?array => app(LessonBalance::class)->forPlans([$newPkgId ?: $oldPkgId])[$newPkgId ?: $oldPkgId] ?? null; // entered, else left
+            $before = ['old' => self::summary($old), 'new' => self::summary($new), 'plan' => $plan()];
             $stops = [$oldId => $old->getAttribute('Stop'), $newId => $new->getAttribute('Stop')];
             // Determine authoritative charge state before reversing anything (preserve uncharged `completed` lessons and
             // package-seeded `absent` lessons whose sole debit lives in package_session_ledger).
@@ -109,7 +129,7 @@ final class ClassSessionContractReassigner
                 ->where('SessionDeducted', 1)
                 ->exists();
             $hasOldPackageDebit = PackageDeductionService::hasPackageDebit($oldPkgId, (int) $session->id);
-            $isCharged = in_array(strtolower((string) $session->Status), ['attended', 'late'], true)
+            $isCharged = $waived === self::OUT_OF_WAIVED || in_array(strtolower((string) $session->Status), ['attended', 'late'], true)
                 || $hasDeductedSignIn
                 || $ledgerNet > 0
                 || $hasOldPackageDebit;
@@ -131,7 +151,7 @@ final class ClassSessionContractReassigner
             DB::table('session_deduction_ledger')->where('class_session_id', $session->id)->update(['student_class_id' => $newId]);
             // Preserve package-only charge evidence (e.g. creation-seeded absent lesson) when leaving the source package,
             // whether moving to a plain contract or to a group package whose target slot suppresses a duplicate debit.
-            if ($oldPkgId !== $newPkgId && $hasOldPackageDebit && $ledgerNet <= 0 && !$hasDeductedSignIn) {
+            if ($waived !== self::BACK_TO_WAIVED && $oldPkgId !== $newPkgId && $hasOldPackageDebit && $ledgerNet <= 0 && !$hasDeductedSignIn) {
                 DB::table('session_deduction_ledger')->insert([
                     'student_class_id' => $newId,
                     'class_session_id' => (int) $session->id,
@@ -167,6 +187,7 @@ final class ClassSessionContractReassigner
             $after = [
                 'old' => self::summary(StudentClass::query()->where('ID', $oldId)->first()),
                 'new' => self::summary(StudentClass::query()->where('ID', $newId)->first()),
+                'plan' => $plan(),
             ];
 
             $warnings = [];

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -58,6 +59,23 @@ class BugReport extends Model
     public function comments()
     {
         return $this->hasMany(BugReportComment::class, 'bug_report_id');
+    }
+
+    /**
+     * Public replies can predate the timestamp fix. Include them without rewriting legacy resolution dates.
+     * The ID also distinguishes two replies in the same second. Detail resolves reporter vs support.
+     *
+     * @param Builder<BugReport> $query
+     */
+    public function scopeWithPublicActivity(Builder $query): void
+    {
+        $comments = BugReportComment::query()->whereColumn('bug_report_id', 'bug_reports.id')->where('is_internal_note', false);
+        $query->addSelect([
+            'latest_public_comment_id' => (clone $comments)->selectRaw('MAX(id)'),
+            'activity_at' => $comments->selectRaw('COALESCE(MAX(bug_report_comments.created_at), bug_reports.updated_at)')
+                ->where(fn ($q) => $q->whereColumn('bug_report_comments.created_at', '>', 'bug_reports.updated_at')
+                    ->orWhereNull('bug_reports.updated_at')),
+        ])->withCasts(['activity_at' => 'datetime', 'latest_public_comment_id' => 'integer']);
     }
 
     /** @return \Illuminate\Database\Eloquent\Relations\HasMany<BugReportStatusLog, $this> */

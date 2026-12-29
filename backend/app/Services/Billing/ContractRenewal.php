@@ -7,7 +7,11 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\SiblingContractTransfer;
+use App\Models\SubjectCreditTransfer;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractAmendmentService;
+use App\Services\LessonBalance;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -227,13 +231,13 @@ final class ContractRenewal
                 }
             }
 
-            $periodReview = app(\App\Services\MonthlyRenewalPeriodService::class)->inspect($studentClass, $newEnd);
+            $periodSvc = app(\App\Services\MonthlyRenewalPeriodService::class);
+            $periodReview = $periodSvc->inspect($studentClass, $newEnd);
             $blockers = array_merge($blockers, $periodReview['blockers']);
             $billingPeriod = $periodReview['billing_period'];
             $dueDate = $periodReview['due_date'];
-            if ($periodReview['adoptable']) {
-                $adoptCharge = (int) $studentClass->Charge - (int) round((float) $studentClass->Rate * count($periodReview['adoptable']));
-                $warnings[] = ['code' => 'adopt_outside_lesson', 'message' => '合約之外已上的課會一起移到新合約，舊期帳單改為 $' . number_format($adoptCharge) . '。', 'adopted_session_ids' => $periodReview['adoptable'], 'source_new_charge' => $adoptCharge];
+            if ($adoptWarning = $periodSvc->previewWarning($studentClass, $periodReview)) {
+                $warnings[] = $adoptWarning;
             }
             $previewRate = (float) ($studentClass->Rate ?? 0);
             $previewRateUnit = strtolower(trim((string) ($studentClass->rate_unit ?? 'session')));
@@ -389,9 +393,9 @@ final class ContractRenewal
             'billing' => $stateBilling,
             'schedule' => $schedule,
             'blockers' => $blockers,
-            // An adoption changes the old invoice, so a lesson newly attended after the preview must force a fresh preview.
+            // An adoption moves sessions (and may adjust the old invoice), so a lesson newly attended after the preview must force a fresh preview.
             'adoption' => ($adopt = collect($warnings)->firstWhere('code', 'adopt_outside_lesson'))
-                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge']] : null,
+                ? ['session_ids' => $adopt['adopted_session_ids'], 'source_new_charge' => $adopt['source_new_charge'], 'mode' => $adopt['adopt_mode'] ?? 'adjust_source'] : null,
         ];
         $stateJson = json_encode($stateSource, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $stateHash = hash('sha256', $stateJson ?: '');
@@ -872,6 +876,58 @@ final class ContractRenewal
                 'Note' => DB::raw("CONCAT(COALESCE(Note,''), ' {$noteTag}')"),
                 'updated_at' => now(),
             ]);
+    }
+
+    /**
+     * Undo exactly what cancelFutureScheduledSessions() (or the FixOrphanScheduledSessions companion job, tag [孤兒停用取消])
+     * did on pause: restore the sessions it cancelled back to scheduled, scoped to our own note tags so a director's unrelated
+     * manual cancellation is never touched (in-app #219: resume only reset Stop/closed_reason, never the sessions the pause
+     * itself cancelled, so they silently stayed invisible on the calendar).
+     *
+     * #6778/#6779: this bulk update skips the ClassSession booking guard, so once lessons moved to another subject or a sibling it may restore only
+     * as many as the source still has: lessons whose attendance is still unknown, then the nearest upcoming. The rest keep their tag: undoing the transfer lifts the cap.
+     * Caller holds the course row lock. Reads here are current (locking) reads.
+     *
+     * @return array{restored: int, withheld: int}
+     */
+    public function restorePauseCancelledSessions(StudentClass $studentClass): array
+    {
+        $id = (int) $studentClass->getKey();
+        $today = Carbon::today()->toDateString();
+        // #6779: resume only brings back lessons that can still be taught (not yet ended) or that the pause cancelled after they started (#6778);
+        // a lesson that ended unstarted would become an overdue unmarked lesson and block refund / transfer.
+        $cancelled = ClassSession::query()->where('StudentClassID', $id)
+            ->where('Status', 'cancelled')
+            ->where(fn ($q) => collect(ClassSession::PAUSE_CANCEL_TAGS)->each(fn (string $tag) => $q->orWhere('Note', 'like', "%{$tag}%")));
+        app(ContractAmendmentService::class)->excludeSelectedLessonCancellations($studentClass, $cancelled);
+        $candidates = $cancelled
+            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->lockForUpdate()->get()
+            ->reject(fn (ClassSession $s) => !$s->pausedAfterItStarted() && ($d = substr((string) $s->SessionDate, 0, 10)) <= $today
+                && ($d < $today || (!empty($s->EndTime) && ContractSessionSchedule::sessionEndedByEndTime($d, (string) $s->EndTime))));
+        $withheld = 0;
+        $ids = $candidates->pluck('id');
+        // #6779: a sibling transfer takes lessons away just like a subject transfer does.
+        if (SubjectCreditTransfer::hasLiveTransferFrom($id)
+            || SiblingContractTransfer::query()->where('source_student_class_id', $id)->whereNull('reversed_at')->lockForUpdate()->first(['id']) !== null) {
+            $holding = ClassSession::query()->where('StudentClassID', $id)->lockForUpdate()->get(['id', 'SessionDate', 'Status'])
+                ->filter(fn (ClassSession $s) => !in_array(strtolower((string) $s->Status), SessionStatus::futureReservationExclusionStatuses(), true)
+                    // A lesson already taught is counted as used, not as remaining.
+                    && (!in_array(strtolower((string) $s->Status), ClassSession::HELD_STATUSES, true) || substr((string) $s->SessionDate, 0, 10) > $today))
+                ->count();
+            $ids = $candidates->sortBy(fn (ClassSession $s) => $s->pausedAfterItStarted() ? 0 : (substr((string) $s->SessionDate, 0, 10) >= $today ? 1 : 2))->pluck('id');
+            // An unknown count restores nothing.
+            $keep = $ids->take(max(0, (LessonBalance::lockedContractCounts($id)['remaining'] ?? 0) - $holding));
+            $withheld = $ids->count() - $keep->count();
+            $ids = $keep;
+        }
+        $cancelled = ClassSession::query()->whereIn('id', $ids->all());
+        $restored = $cancelled->update([
+            'Status' => 'scheduled',
+            'Note' => DB::raw("TRIM(REPLACE(REPLACE(REPLACE(COALESCE(Note,''), ' [暫停取消]', ''), ' [結案取消]', ''), ' [孤兒停用取消]', ''))"),
+            'updated_at' => now(),
+        ]);
+
+        return ['restored' => $restored, 'withheld' => $withheld];
     }
 
     /**

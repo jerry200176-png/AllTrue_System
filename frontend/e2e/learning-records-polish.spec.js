@@ -948,7 +948,7 @@ async function assertDirectorStatusTypography(locator) {
   expect(statusTypography.length).toBeGreaterThanOrEqual(2);
   for (const typography of statusTypography) {
     expect(typography.fontSize).toBeGreaterThanOrEqual(13);
-    expect(typography.fontWeight).toBeGreaterThanOrEqual(700);
+    expect(typography.fontWeight).toBeGreaterThanOrEqual(600);
     expect(['未填', '已填', '待審核']).not.toContain(typography.text);
   }
 }

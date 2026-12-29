@@ -66,6 +66,7 @@ const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-
 const ASSISTANT_COURSES = [[5101, 2000, '測試學生甲', 1, '10:00', '12:00'], [5102, 2002, '王小明', 3, '16:00', '18:00']]
   .map(([id, student_id, student_name, day_of_week, start_time, end_time]) => ({ id, student_id, student_name, day_of_week, start_time, end_time,
     subject: 'Math', class_type: 'one_on_one', teacher_id: 3000, teacher_name: '測試老師', duration_hours: 2, status: 'active', stop: 0 }));
+const ASSISTANT_TEACHERS = [[3000, '測試老師'], [3001, '陳示範'], [3002, '林示範']].map(([id, name]) => ({ id, name, username: name, status: 'active', branch_id: 1, branch_ids: [1, 2] }));
 function assistantLessons(url) {
   const day = new Date(`${url.searchParams.get('start')}T12:00:00Z`);
   const end = new Date(`${url.searchParams.get('end')}T12:00:00Z`);
@@ -118,6 +119,11 @@ export async function previewResponse(url, req) {
   // #6468 主任助理: one student whose Wednesday lesson matches the example sentences, on the home page and on the calendar.
   const appPage = new URLSearchParams(location.search).get('app_page') || '';
   if (role === 'director' && ['', 'director', 'calendar'].includes(appPage)) {
+    if (p === '/teachers') return ok({ data: ASSISTANT_TEACHERS });
+    if (p.startsWith('/teachers/')) {
+      return ok({ busy_slots: [], teachers: url.searchParams.getAll('teacher_ids[]').map((id) => ({ teacher_id: Number(id), busy_slots: [] })) });
+    }
+    if (/^\/student-classes\/\d+\/add-session\/check$/.test(p)) return ok({ can_add: true, is_ended: false, conflict_type: 'none' }); // a read sent as POST
     if (p === '/schedule-chain') return ok({ enabled: true, notes_count: 0 });
     if (p === '/class-sessions/projection') return ok({ api_kind: 'projection', completeness: 'full', data: assistantLessons(url), by_class: {} });
     if (p === '/schedules/leave-successor-shift/preview') return ok({ applicable: false }); // a read sent as POST

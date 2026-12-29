@@ -21,7 +21,7 @@ async function mountLedger({ studentClassId, studentId, invoices = [], courses }
   const w = mount(AccountingLedgerModal, {
     attachTo: document.body,
     props: { show: true, studentClassId, studentId, branchId: 1 },
-    global: { stubs: { Transition: false } },
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } },
   });
   await flushPromises();
   return w;
@@ -136,7 +136,7 @@ describe('帳務面板 · 整個學生開啟不標「其他課程」 (#3987)', (
     const payload = { summary: {}, scope: { student_class_id: 42 }, receipts: [], anomalies: [], invoices: [inv], courses: [course(11, '數學'), course(42, '英文')] };
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).startsWith('/api/v1/accounting/ledger')
       ? { ok: true, status: 200, json: async () => payload } : { ok: false, status: 500, json: async () => ({}) })));
-    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 42, branchId: 1, studentWide }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 42, branchId: 1, studentWide }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await openAll(w);
     return w;

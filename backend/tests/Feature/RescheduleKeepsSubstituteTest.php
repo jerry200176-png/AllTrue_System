@@ -178,6 +178,24 @@ class RescheduleKeepsSubstituteTest extends TestCase
         return $out;
     }
 
+    public function test_pool_substitution_with_a_new_time_also_references_the_existing_target_without_moving(): void
+    {
+        $this->sharedPlan();
+        $target = $this->poolCourse();
+        $occupied = ClassSession::create([
+            'StudentClassID' => $target->ID, 'SessionDate' => '2026-04-22',
+            'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
+        ]);
+        $this->api()->postJson("/api/v1/class-sessions/{$this->session->id}/substitute", [
+            'substitute_teacher_id' => $this->bId, 'new_date' => '2026-04-22', 'new_start_time' => '15:00', 'new_end_time' => '17:00',
+        ])->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict')
+            ->assertJsonPath('existing_lesson', ['course_id' => (int) $target->ID, 'session_id' => (int) $occupied->id]);
+        self::assertSame('2026-04-19', Carbon::parse($this->session->fresh()->SessionDate)->toDateString());
+        self::assertSame((int) $this->sc->ID, (int) $this->session->fresh()->StudentClassID);
+        self::assertSame(0, DB::table('class_session_reassignments')->count());
+        self::assertSame(0, DB::table('schedules')->count());
+    }
+
     /** #6530: the leak found on 2026-12-24. A lesson moved to another date AND given to the pool's other teacher. */
     #[\PHPUnit\Framework\Attributes\DataProvider('moves')]
     public function test_a_pool_lesson_moved_and_given_to_the_other_teacher_becomes_their_own_lesson(string $via, bool $v2, bool $scoped): void

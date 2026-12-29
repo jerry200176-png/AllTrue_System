@@ -166,7 +166,7 @@ for (const width of [390, 1280]) {
     await box.fill('Synthetic Move 週二 請假');
     await box.press('Enter');
     await expect(assistant.getByRole('log')).toContainText('11/10（週二）找不到課');
-    await expect(assistant.getByRole('button')).toHaveCount(1);
+    await expect(assistant.getByRole('button')).toHaveText(['送出', 'Synthetic Move 下週三 請假', '課表']);
 
     await box.fill('請假');
     await box.press('Enter');
@@ -233,12 +233,12 @@ async function openDemoHome(page, context, today) {
 }
 
 // A Thursday, a Sunday and a Wednesday: the examples say 下週三, so they must work whatever today is.
-for (const [today, wednesday, friday] of [['2026-12-24', '2026-12-30', '2027-01-01'], ['2027-02-28', '2027-03-03', '2027-03-05'], ['2027-06-09', '2027-06-16', '2027-06-18']]) {
-  test(`6468: each example works in the demo on ${today}`, async ({ page, context }) => {
+for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '2027-03-03'], ['2027-06-09', '2027-06-16']]) {
+  test(`6468: each example works in the demo on ${today}`, async ({ page, context }, info) => {
     await openDemoHome(page, context, today);
     const assistant = page.getByTestId('director-assistant');
     const examples = await assistant.locator('button[type="button"]').allInnerTexts();
-    expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 改 週五 18:00', '點名']);
+    expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 換老師', '找下週能排的時段']);
 
     await assistant.getByRole('button', { name: examples[0] }).click();
     const leave = page.getByRole('dialog').filter({ hasText: '王小明' });
@@ -248,15 +248,45 @@ for (const [today, wednesday, friday] of [['2026-12-24', '2026-12-30', '2027-01-
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
     await assistant.getByRole('button', { name: examples[1] }).click();
-    const move = page.getByRole('dialog', { name: '調課', exact: true });
-    await expect(move).toContainText('王小明');
-    await expect(move.getByLabel('新日期')).toHaveValue(friday);
-    await expect(move.getByLabel('新開始時間')).toHaveValue('18:00');
+    const substitute = page.getByRole('dialog', { name: '換代課老師' });
+    await expect(substitute).toContainText(`${wednesday} 16:00~18:00`);
+    await expect(substitute).toContainText('有空');
+    await page.screenshot({ path: info.outputPath('substitute.png') });
 
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
     await assistant.getByRole('button', { name: examples[2] }).click();
-    await expect(page).toHaveURL(/app_page=attendance/);
+    const slots = assistant.getByRole('log').getByRole('button');
+    await expect(slots).toHaveCount(5);
+    await assistant.screenshot({ path: info.outputPath('slots.png') });
+    const [, month, day] = /^(\d+)\/(\d+)/.exec(await slots.last().innerText());
+    await slots.last().click();
+    await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
+    const chosen = `${today.slice(0, 4) * 1 + (Number(month) < Number(today.slice(5, 7)) ? 1 : 0)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    await expect(page.locator('.course-start-info')).toContainText(`開課日：${chosen}`); // the day that was tapped, not today
+    await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('new-course.png') });
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    await assistant.getByRole('textbox').fill('下週 英文 找時段');
+    await assistant.getByRole('textbox').press('Enter');
+    await slots.first().click();
+    await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
+    await expect(page.locator('select').filter({ has: page.locator('option[value="English"]') }).first()).toHaveValue('English');
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    await assistant.getByRole('textbox').fill('王同學下週三晚上有沒有空');
+    await assistant.getByRole('textbox').press('Enter');
+    await slots.filter({ hasText: '測試老師' }).click();
+    const extra = page.getByRole('dialog', { name: '加課' });
+    await expect(extra).toContainText('王小明');
+    await expect(extra.getByLabel('日期')).toHaveValue(wednesday);
+    await expect(extra.getByLabel('開始時間')).toHaveValue('18:00');
+    await expect(extra).toContainText('20:00'); // the length the free teacher was checked for
+    await expect(extra.getByRole('button', { name: '確認加課' })).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('extra.png') });
   });
 }
 
@@ -292,6 +322,130 @@ test('6468: an unknown sentence, a wrong name, a cut line and a campus round tri
   await expect(answers).toContainText('什麼都沒有改，請再試一次');
 });
 
+test('6698: a rejected time can be corrected, a lost receipt cannot be resent', async ({ page, context }) => {
+  const { card, writes } = await installCalendar(page, context);
+  const attempts = [];
+  await page.route('**/api/v1/learning-records/reschedule-session', route => {
+    attempts.push(route.request().postDataJSON().start_time);
+    if (attempts.length === 1) return route.fulfill({ status: 409, json: { message: '時段已滿' } });
+    return route.abort('connectionclosed');
+  });
+  await card.click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '改這堂課' });
+  const submit = dialog.getByRole('button', { name: '確認調課', exact: true });
+  await dialog.getByLabel('新開始時間').selectOption('17:30');
+  await submit.click();
+  await expect(dialog).toContainText('時段已滿');
+  await dialog.getByLabel('新開始時間').selectOption('18:00');
+  await submit.click();
+  await expect(dialog).toContainText('未能確認結果');
+  await expect(submit).toBeDisabled();
+  await dialog.press('Enter');
+  expect(attempts).toEqual(['17:30', '18:00']);
+  expect(writes).toEqual([]);
+});
+
+test('#6783: a director can stay on the calendar and keep the attempted change without another write', async ({ page, context }) => {
+  const { card, writes } = await installCalendar(page, context);
+  let calls = 0;
+  await page.route('**/api/v1/teachers/availability?**', route => route.fulfill({ json: {
+    date: '2026-11-09', teachers: [{ teacher_id: 6, busy_slots: [] }],
+  } }));
+  await page.route('**/api/v1/class-sessions/7001/substitute', route => {
+    calls++;
+    return route.fulfill({ status: 422, json: {
+      code: 'lesson_subject_conflict', message: '同方案的物理在 2026-11-09 20:00 已有堂次。這次沒有換老師，請先核對原課。',
+      existing_lesson: { course_id: 111, session_id: null },
+    } });
+  });
+  await card.click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '改這堂課' });
+  await dialog.getByLabel(/不換老師/).uncheck();
+  await dialog.getByTestId('lesson-teacher').selectOption('6');
+  await dialog.getByLabel('原因（選填）').fill('先查這一堂');
+  await dialog.getByRole('button', { name: '確認換老師' }).click();
+  const prompt = page.getByRole('alertdialog');
+  await expect(prompt.getByRole('button', { name: '查看這門課的堂次' })).toBeVisible();
+  await prompt.getByRole('button', { name: '留在這裡' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(dialog.getByLabel('原因（選填）')).toHaveValue('先查這一堂');
+  await expect(dialog.getByTestId('lesson-teacher')).toHaveValue('6');
+  expect(calls).toBe(1);
+  expect(writes).toEqual([]);
+});
+
+for (const [move, legacy] of [[false, false], [true, false], [true, true]]) {
+  test('6698: a substituted lesson uses one write with time change = ' + move + (legacy ? ' on the legacy server' : ''), async ({ page, context }) => {
+    const { card, writes } = await installCalendar(page, context);
+    const calls = [];
+    const reads = [];
+    const revision = legacy ? undefined : 'dc69303c-7813-44a0-9641-9f69e6f03f50';
+    const undos = [];
+    await page.route('**/api/v1/class-sessions/7001/substitute/undo', route => {
+      undos.push(route.request().postDataJSON());
+      if (!move) return route.fulfill({ status: 409, json: { message: '這堂課已有更新' } });
+      return route.fulfill({ json: { class_session_id: 7001, substitution_revision: revision } });
+    });
+    let commit;
+    const proceed = new Promise(resolve => { commit = resolve; });
+    await page.route('**/api/v1/teachers/availability?**', route => {
+      const q = new URL(route.request().url()).searchParams;
+      reads.push(q.get('date'));
+      expect(q.get('exclude_student_id')).toBe('1');
+      expect(q.get('start_time')).toBe(move ? '17:30' : '20:00');
+      expect(q.getAll('teacher_ids[]')).toEqual(['6']);
+      return route.fulfill({ json: { date: q.get('date'), teachers: [{ teacher_id: 6, busy_slots: [] }] } });
+    });
+    await page.route('**/api/v1/class-sessions/*/substitute', async route => {
+      const body = route.request().postDataJSON();
+      calls.push([new URL(route.request().url()).pathname, body]);
+      await proceed;
+      return route.fulfill({ json: {
+        class_session_id: 7001, substitute_teacher_id: 6, rescheduled: move, substitution_revision: revision, undo_window_seconds: 25,
+        session_date: body.new_date || '2026-11-09',
+        start_time: body.new_start_time || '20:00', end_time: body.new_end_time || '22:00',
+      } });
+    });
+    await card.click();
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '改這堂課' });
+    await expect(dialog.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+    await expect(dialog.getByLabel(/不換老師/)).toBeChecked();
+    if (move) {
+      await dialog.getByLabel('新日期').fill('2026-11-11');
+      await dialog.getByLabel('新開始時間').selectOption('17:30');
+    }
+    expect(reads).toEqual([]);
+    await dialog.getByLabel(/不換老師/).uncheck();
+    await dialog.getByTestId('lesson-teacher').selectOption('6');
+    await dialog.getByLabel('原因（選填）').fill('合成測試');
+    await dialog.getByRole('button', { name: move ? '確認調課並換老師' : '確認換老師' }).click();
+    await expect.poll(() => calls.length).toBe(1);
+    await expect(dialog.getByTestId('lesson-teacher')).toBeDisabled();
+    await dialog.press('Enter');
+    commit();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([]);
+    expect(calls).toEqual([['/api/v1/class-sessions/7001/substitute', {
+      substitute_teacher_id: 6, reason: '合成測試',
+      ...(move ? { new_date: '2026-11-11', new_start_time: '17:30', new_end_time: '19:30' } : {}),
+    }]]);
+    const toast = page.getByRole('status').filter({ hasText: '已指派' });
+    if (legacy) {
+      await expect(toast).toBeVisible();
+      await expect(toast.getByRole('button', { name: '復原', exact: true })).toHaveCount(0);
+      expect(undos).toEqual([]);
+      return;
+    }
+    await toast.getByRole('button', { name: '復原', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: move ? '已復原' : '這堂課已有更新' })).toBeVisible();
+    expect(undos).toEqual([{ substitution_revision: revision }]);
+    expect(writes).toEqual([]);
+  });
+}
+
 test.describe('Calendar reschedule controls in portrait', () => {
   test.use({ hasTouch: true, isMobile: true });
 
@@ -300,9 +454,9 @@ test.describe('Calendar reschedule controls in portrait', () => {
       await page.setViewportSize(viewport);
       const { card, writes } = await installCalendar(page, context);
       await card.click();
-      await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+      await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
 
-      const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+      const dialog = page.getByRole('dialog', { name: '改這堂課', exact: true });
       const date = dialog.getByLabel('新日期');
       const time = dialog.getByLabel('新開始時間');
       const cancel = dialog.getByRole('button', { name: '取消', exact: true });
@@ -349,8 +503,8 @@ for (const width of [390, 820]) {
       return route.fulfill({ json: { committed: true } });
     });
     await card.click();
-    await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '改這堂課', exact: true });
     await expect(dialog.getByRole('button', { name: '幫我看怎麼挪' })).toHaveCount(0);
     await dialog.getByLabel('新開始時間').selectOption('17:00');
     await dialog.getByRole('button', { name: '幫我看怎麼挪' }).click();
@@ -376,7 +530,7 @@ for (const width of [390, 820]) {
 
 async function reschedule(page, card, date, start) {
   await card.click();
-  await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+  await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
   await page.locator('#cal-reschedule-date').fill(date);
   await page.locator('#cal-reschedule-start').selectOption(start);
   const completion = page.waitForEvent('dialog');
@@ -531,7 +685,7 @@ test('568: cancelled old contract cannot survive a fresh read after renewal resc
   await expect(card).toHaveCount(1);
   for(let i=0;i<2;i++)await page.getByRole('button',{name:'下一週',exact:true}).click();
   await expect(card).toHaveCount(1);await card.click();
-  await page.getByRole('button',{name:'🔄 調課',exact:true}).click();
+  await page.getByRole('button',{name:'調課或換老師',exact:true}).click();
   await page.locator('#cal-reschedule-date').fill('2026-11-21');
   await page.locator('#cal-reschedule-start').selectOption('10:00');
   const completion=page.waitForEvent('dialog');
@@ -547,3 +701,15 @@ test('568: cancelled old contract cannot survive a fresh read after renewal resc
 
   });
 }
+
+test('6468: a separate week and weekday only opens that date across a year boundary', async ({ page, context }) => {
+  await openDemoHome(page, context, '2026-12-24');
+  const assistant = page.getByTestId('director-assistant');
+  await assistant.getByRole('textbox').fill('下週的星期五 找時段');
+  await assistant.getByRole('textbox').press('Enter');
+  const slots = assistant.getByRole('log').getByRole('button');
+  await expect(slots.first()).toBeVisible();
+  for (const label of await slots.allInnerTexts()) expect(label).toMatch(/^0?1\/0?1(?:\D|$)/);
+  await slots.first().click();
+  await expect(page.locator('.course-start-info')).toContainText('開課日：2027-01-01');
+});

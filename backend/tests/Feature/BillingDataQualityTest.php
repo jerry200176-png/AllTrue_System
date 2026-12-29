@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\Campus;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Payment;
@@ -67,8 +68,17 @@ final class BillingDataQualityTest extends TestCase
         DB::table('Campus')->insert(['id' => $clean, 'name' => '乾淨分校', 'LineNotifyID' => '', 'Client_ID' => '', 'Client_Secret' => '', 'LIFFID' => '',
             'LIFF_URL' => '', 'URL' => '', 'TelegramURL' => '', 'TeachLIFFID' => '', 'TeachLIFF_URL' => '']);
 
+        // Switched off, or a test campus: off the scoreboard and out of the totals, even with a problem bill.
+        foreach ([78 => ['active' => 0], 79 => ['is_test' => 1]] as $id => $flag) {
+            DB::table('Campus')->insert(['id' => $id, 'name' => '不在用', 'LineNotifyID' => '', 'Client_ID' => '', 'Client_Secret' => '', 'LIFFID' => '',
+                'LIFF_URL' => '', 'URL' => '', 'TelegramURL' => '', 'TeachLIFFID' => '', 'TeachLIFF_URL' => ''] + $flag);
+            $this->bill($this->course($id), ['TotalAmount' => 0, 'Status' => 'paid', 'IssueDate' => '2026-11-01']);
+        }
+
         $data = $this->withToken($this->token('S'))->getJson('/api/v1/admin/billing-data-quality')->assertOk()->json('data');
 
+        $this->assertSame([], array_values(array_intersect([78, 79], array_column($data['campuses'], 'campus_id'))));
+        $this->assertSame(1, $data['totals']['zero_paid_bill']);
         $this->assertSame(['zero_paid_bill', 'unpaid_over_60_days', 'ended_money_pending', 'paid_flag_vs_bill', 'monthly_bill_without_month', 'advance_monthly_bill',
             'bill_course_deleted', 'receipt_payment_missing', 'receipt_on_void_bill', 'items_not_total', 'sessions_over_contract', 'report_pending_14_days'],
             array_column($data['rules'], 'key'));
@@ -86,6 +96,38 @@ final class BillingDataQualityTest extends TestCase
         $body = (string) json_encode($data, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('品質學生', $body);
         $this->assertStringNotContainsString('8800', $body);
+    }
+
+    /** Only a campus that exists, is on and is not a test campus is in use; an id with no Campus row is counted apart. */
+    public function test_a_campus_id_with_no_campus_row_is_out_of_the_totals_and_counted_apart(): void
+    {
+        $inUse = Campus::factory()->create(['active' => 1])->id;
+        $off = Campus::factory()->create(['active' => 0])->id;
+        $test = Campus::factory()->create(['active' => 1, 'is_test' => true])->id;
+        $missing = 9999;
+        $this->assertFalse(DB::table('Campus')->where('id', $missing)->exists());
+        $zero = ['TotalAmount' => 0, 'Status' => 'paid', 'IssueDate' => '2026-11-01'];
+        foreach ([$inUse, $off, $test, $missing] as $campusId) {
+            $this->bill($this->course($campusId), $zero);
+        }
+        $token = $this->token('S');
+        $read = fn (): array => $this->withToken($token)->getJson('/api/v1/admin/billing-data-quality')->assertOk()->json('data');
+
+        $data = $read();
+        $ids = array_column($data['campuses'], 'campus_id');
+        $this->assertContains($inUse, $ids);
+        $this->assertSame([], array_values(array_intersect([$off, $test, $missing], $ids)));
+        $this->assertSame(1, $data['totals']['zero_paid_bill']);
+        $this->assertSame(1, $data['unknown_campus_count']);
+
+        // A second problem shape adds to the same number; the totals stay as they were.
+        $this->bill($this->course($missing), ['TotalAmount' => 6000, 'Status' => 'unpaid', 'IssueDate' => '2026-08-01']);
+        $again = $read();
+        $this->assertSame(2, $again['unknown_campus_count']);
+        $this->assertSame($data['totals'], $again['totals']);
+
+        DB::table('Student')->where('CampusID', $missing)->update(['CampusID' => $off]);
+        $this->assertSame(0, $read()['unknown_campus_count']);
     }
 
     /** 2026-11-17 census rules: broken links and to-dos nobody picked up; the healthy twin of each is left out. */

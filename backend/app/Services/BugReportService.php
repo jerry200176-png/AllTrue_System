@@ -229,13 +229,14 @@ class BugReportService
     private const SORT_WHITELIST = [
         'created_at_desc' => ['created_at', 'DESC'],
         'created_at_asc'  => ['created_at', 'ASC'],
-        'updated_at_desc' => ['updated_at', 'DESC'],
+        'updated_at_desc' => ['activity_at', 'DESC'],
         'severity_desc'   => null, // handled specially
     ];
 
     public static function listForUser(int $userId, array $campusIds, array $filters = [], int $perPage = 20, ?int $page = null): array
     {
-        $query = BugReport::query()->where('reporter_user_id', $userId)->withCount(['attachments', 'comments']);
+        $query = BugReport::query()->where('reporter_user_id', $userId)
+            ->withCount(['attachments', 'comments' => fn ($q) => $q->where('is_internal_note', false)])->withPublicActivity();
 
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
@@ -252,7 +253,7 @@ class BugReportService
 
     public static function listForAdmin(array $campusIds, array $filters = [], int $perPage = 20): array
     {
-        $query = BugReport::query()->withCount(['attachments', 'comments']);
+        $query = BugReport::query()->withCount(['attachments', 'comments'])->withPublicActivity();
 
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
@@ -281,6 +282,7 @@ class BugReportService
             $commentsQuery->where('is_internal_note', false);
         }
         $commentModels = $commentsQuery->get();
+        $lastPublicReply = $commentModels->where('is_internal_note', false)->max('created_at');
         $support = InappSupportCommentOrigin::ids($bug, $commentModels);
         $comments = $commentModels->map(fn ($c) => [
             'id' => $c->id,
@@ -346,7 +348,7 @@ class BugReportService
             'url' => $bug->url,
             'client_info' => $bug->client_info,
             'created_at' => $bug->created_at?->toIso8601String(),
-            'updated_at' => $bug->updated_at?->toIso8601String(),
+            'updated_at' => max($bug->updated_at, $lastPublicReply)?->toIso8601String(),
             'comments' => $comments,
             'status_logs' => $statusLogs,
             'attachments' => $attachments,
@@ -998,6 +1000,7 @@ class BugReportService
             } else {
                 [$col, $dir] = self::SORT_WHITELIST[$sort];
                 $query->orderBy($col, $dir);
+                if ($sort === 'updated_at_desc') $query->orderByDesc('latest_public_comment_id');
             }
             return;
         }
@@ -1074,7 +1077,8 @@ class BugReportService
             'attachments_count' => (int) ($r['attachments_count'] ?? 0),
             'comments_count' => (int) ($r['comments_count'] ?? 0),
             'created_at' => $r['created_at'],
-            'updated_at' => $r['updated_at'],
+            'updated_at' => $r['activity_at'],
+            'latest_public_comment_id' => $r['latest_public_comment_id'],
         ])->all();
 
         return $payload;
@@ -1119,20 +1123,6 @@ class BugReportService
                 // Exclusion: production-unverified resolve (legacy / pre-enforcement)
                 continue;
             }
-            // #5498 (Founder GO 2026-12-05, individually reviewed applies only): on a self-filed report the account that
-            // resolved it is the reporter's, so the reply posted with that resolve carries the reporter's id and has no
-            // origin receipt (written before #5515). A comment within 2 seconds of a resolve logged by the same account
-            // is that resolve's own reply, not the reporter answering it; anything later still blocks.
-            $ownReply = static fn (BugReportComment $comment): bool => $ownResolveReply
-                && (int) $resolveLog->changed_by === $rawReporterId && (int) $comment->author_user_id === $rawReporterId
-                && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2;
-            $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
-                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)->get();
-            $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
-            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
-                continue;
-            }
-
             // The existing lifecycle posts the public reply just before resolve.
             // A bounded window prevents an old triage comment from qualifying.
             $public = BugReportComment::query()
@@ -1142,6 +1132,25 @@ class BugReportService
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->get();
+            // #5498 (Founder GO 2026-12-05): on a self-filed report the account that resolved it is the reporter's, so
+            // the reply posted with that resolve carries the reporter's id and has no origin receipt (written before
+            // #5515). That reply is the ONE comment by that account within 2 seconds of the resolve that asks for a
+            // retest. Two such comments cannot be told apart, so neither counts; any other comment by the reporter,
+            // inside the window or later, is the reporter answering and still blocks.
+            $ownReplies = !$ownResolveReply || (int) $resolveLog->changed_by !== $rawReporterId ? collect()
+                : $public->filter(static fn (BugReportComment $comment): bool => (int) $comment->author_user_id === $rawReporterId
+                    && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
+                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
+            $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
+            $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
+            $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
+                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)
+                ->where('is_internal_note', false)->get(); // a staff note the reporter never sees is not the reporter answering
+            $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
+            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
+                continue;
+            }
+
             $support = InappSupportCommentOrigin::ids($bug, $public);
             $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
                     && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
@@ -1212,14 +1221,25 @@ class BugReportService
         ];
     }
 
+    private static function addReporterReply(BugReport $bug, int $actorId, string $body): BugReportComment
+    {
+        $comment = self::addComment($bug->id, $actorId, $body);
+        // legacyResolvedRow uses updated_at as the resolution clock when the status log is missing.
+        if ($bug->status !== 'resolved' || $bug->statusLogs()->where('to_status', 'resolved')->exists()) {
+            $bug->touch();
+        }
+
+        return $comment;
+    }
+
     /**
      * Reporter public comment + timeout reopen in one locked transaction; a failed reopen rolls the comment back.
      */
     public static function addReporterCommentAndReopen(int $bugId, int $reporterId, string $body): BugReportComment
     {
         return DB::transaction(function () use ($bugId, $reporterId, $body) {
-            BugReport::query()->where('id', $bugId)->lockForUpdate()->first();
-            $comment = self::addComment($bugId, $reporterId, $body);
+            $bug = BugReport::query()->whereKey($bugId)->lockForUpdate()->firstOrFail();
+            $comment = self::addReporterReply($bug, $reporterId, $body);
             $res = self::reopenIfClosedByTimeout($bugId, $reporterId);
             if ($res !== null && !$res['ok']) {
                 throw new \RuntimeException($res['message'] ?? 'reopen failed');
@@ -1244,7 +1264,7 @@ class BugReportService
                 }
             }
 
-            return self::addComment($bugId, $actorId, $body, false);
+            return self::addReporterReply($bug, $actorId, $body);
         });
     }
 
@@ -1690,8 +1710,8 @@ class BugReportService
             return [
                 'ok' => false,
                 'action' => 'failed',
-                'code' => isset($result['code']) ? $result['code'] : 'close_failed',
-                'message' => isset($result['message']) ? $result['message'] : 'close failed',
+                'code' => $result['code'],
+                'message' => $result['message'],
             ];
         }
 

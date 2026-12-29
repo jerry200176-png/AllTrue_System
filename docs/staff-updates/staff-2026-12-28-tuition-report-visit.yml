@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-28-tuition-report-visit
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 換校後清除舊的帳務明細
+    summary: 在帳務中心換校，新回報不會帶入上一校開過的帳單。留在同校切頁，明細仍會保留。
+    items:
+      - category: fixed
+        text: 換校或換帳號時，舊頁還在準備的帳單與收據不會繼續下載或列印。
+      - category: improved
+        text: 若剛送出帳務操作就換校，請先回原校查結果，再決定是否需要操作。
+    source_refs:
+      - "changelog:2026-12-28:tuition-report-visit"

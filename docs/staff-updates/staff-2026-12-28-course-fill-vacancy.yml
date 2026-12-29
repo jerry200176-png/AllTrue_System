@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-28-course-fill-vacancy
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 還有空堂時，補排會保留原日期
+    summary: 單科堂數制課程尚未排滿時，補排一堂會保留其他已排好的日期。
+    items:
+      - category: fixed
+        text: 例如六堂課已排五堂，在預排日期按「補排此堂」並送出，就能補齊第六堂。
+    source_refs:
+      - "changelog:2026-12-28:course-fill-vacancy"

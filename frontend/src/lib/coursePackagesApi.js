@@ -134,13 +134,20 @@ export async function recomputePackage(id) {
   return handleResponse(res);
 }
 
-export async function rebalancePackage(id, dryRun) {
+export async function rebalancePackage(id, dryRun, previewToken) {
+  if (!dryRun && !previewToken) throw new Error('請重新預覽各科排課。');
   const res = await fetch(`${API_BASE}/course-packages/${id}/rebalance`, {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ dry_run: !!dryRun }),
+    body: JSON.stringify({ dry_run: !!dryRun, ...(dryRun ? {} : { preview_token: previewToken }) }),
   });
-  return handleResponse(res);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const error = new Error(data?.message || '無法取得排課結果，請重新預覽。');
+    error.rejected = res.status >= 400 && res.status < 500 && res.status !== 408;
+    throw error;
+  }
+  return data;
 }
 
 export async function bindCoursesToPackage(id, studentClassIds, dryRun = false) {

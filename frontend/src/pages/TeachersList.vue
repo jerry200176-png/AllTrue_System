@@ -207,8 +207,12 @@
                 <span v-if="teacher.rfid" class="rfid-tag">{{ teacher.rfid }}</span>
                 <span v-else class="no-support">—</span>
               </template>
-              <Button type="button" variant="outline" :class="teacherCardAction" class="tw:self-start" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
-                {{ teacherHasAnyRfid(teacher) ? '重新綁定' : '綁定' }}
+              <Button v-if="teacher.status !== 'suspended' || teacherHasCardHere(teacher)"
+                type="button" variant="outline" :class="teacherCardAction" class="tw:self-start"
+                :disabled="managementBlocked(teacher) || !teacherRosterReady"
+                :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined"
+                @click="editTeacher(teacher, $event, true)">
+                {{ teacher.status === 'suspended' ? '退卡' : teacherHasCardHere(teacher) ? '重新綁定' : '綁定' }}
               </Button>
             </div>
           </div>
@@ -255,10 +259,13 @@
       >
         <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
           <DialogTitle class="tw:text-tpl-unit">{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption">設定登入資料、可授課科目與分校。</DialogDescription>
+          <DialogDescription class="tw:text-tpl-caption">
+            {{ cardOnly ? `${form.username} · 打卡卡片` : '設定登入資料、可授課科目與分校。' }}
+          </DialogDescription>
         </DialogHeader>
         <form id="teacher-editor-form" class="tw:min-h-0 tw:min-w-0 tw:overflow-y-auto tw:px-5 tw:pb-4" @submit.prevent="submitForm">
           <fieldset :disabled="formSaving" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+            <template v-if="!cardOnly">
             <div class="form-group">
               <label class="tw:text-tpl-caption" for="teacher-editor-account">登入帳號</label>
               <input class="tw:text-tpl-body" id="teacher-editor-account" v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
@@ -305,10 +312,14 @@
                </div>
             </div>
 
-            <div class="form-group">
-              <label class="tw:text-tpl-caption">RFID 卡片（依分校）</label>
-              <p class="hint tw:text-tpl-caption">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
-              <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
+            </template>
+
+            <div v-if="isEditing" class="form-group">
+              <label class="tw:text-tpl-caption">打卡卡片（依分校）</label>
+              <p class="hint tw:text-tpl-caption">{{ form.status === 'suspended'
+                ? '核對分校與卡號，點「解除綁定」再儲存。退卡後請在新老師名下重新刷卡綁定。'
+                : '在該分校刷卡，五分鐘內點「讀取暫存」。核對卡號後再儲存。' }}</p>
+              <div v-for="bid in cardCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block" role="group" :aria-label="shortBranchName(bid)">
                 <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
                 <div class="rfid-bind-row">
                   <input
@@ -316,9 +327,9 @@
                     v-model="form.rfid_by_branch[String(bid)]"
                     :aria-label="`${getBranchName(bid).split('(')[0].trim()} RFID 卡片`"
                     readonly
-                    placeholder="刷卡後點「讀取暫存」"
+                    :placeholder="cardChanges[String(bid)] === '' ? '儲存後解除綁定' : form.status === 'suspended' ? '未顯示卡號' : '刷卡後點「讀取暫存」'"
                   />
-                  <button type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
+                  <button v-if="form.status !== 'suspended'" type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
                     {{ form.rfid_by_branch[String(bid)] ? '重新讀取' : '讀取暫存' }}
                   </button>
                   <!-- in-app #381: clear the card for this campus; saving the form releases it (backend writes NULL). -->
@@ -330,9 +341,12 @@
                   >解除綁定</button>
                 </div>
               </div>
-              <p v-if="formTeacherCampusIds.length === 0" class="hint tw:text-tpl-caption">請先選擇主分校（必要時加選跨校支援）。</p>
+              <p v-if="cardCampusIds.length === 0" class="hint tw:text-tpl-caption">{{ cardOnly ? '請先確認老師所屬的分校。' : '請先選擇主分校（必要時加選跨校支援）。' }}</p>
             </div>
 
+            <p v-else class="tw:text-tpl-body">儲存後，在老師名下點「綁定」配發打卡卡片。</p>
+
+            <template v-if="!cardOnly">
             <div class="form-group">
               <label class="tw:text-tpl-caption">可授課科目</label>
               <div class="branch-chip-group">
@@ -396,12 +410,13 @@
               </select>
             </div>
 
+            </template>
           </fieldset>
         </form>
         <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
           <Alert v-if="formError" tone="danger" class="tw:min-w-0 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ formError }}</Alert>
           <Button type="button" variant="outline" :class="control.row" :disabled="formSaving" @click="closeModal">取消</Button>
-          <Button type="submit" form="teacher-editor-form" :class="control.row" :disabled="formSaving" :aria-busy="formSaving">{{ formSaving ? '儲存中…' : '儲存' }}</Button>
+          <Button type="submit" form="teacher-editor-form" :class="control.row" :disabled="formSaving || (cardOnly && !hasCardChanges)" :aria-busy="formSaving">{{ formSaving ? '儲存中…' : '儲存' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -842,13 +857,31 @@ const formTeacherCampusIds = computed(() => {
   return Array.from(ids).sort((a, b) => a - b);
 });
 
-function teacherHasAnyRfid(teacher) {
-  if (teacher?.rfid) return true;
-  const rb = teacher?.rfid_by_branch;
-  if (rb && typeof rb === 'object' && Object.keys(rb).length > 0) return true;
-  return false;
+function teacherHasCardHere(teacher) {
+  const campusId = Number(props.branchId);
+  const cards = teacher?.rfid_by_branch;
+  if (cards && typeof cards === 'object') {
+    return campusId > 0 ? Boolean(cards[campusId]) : Object.values(cards).some(Boolean);
+  }
+  return Boolean(teacher?.rfid && (!campusId || Number(teacher.branch_id) === campusId));
 }
 
+// The campus map is authoritative. Only send intentional edits, never blank
+// placeholders for a hidden card or a copy of another campus's display value.
+const cardOnly = ref(false);
+const originalCards = ref({});
+const cardCampusIds = computed(() => cardOnly.value && Number(props.branchId) > 0
+  ? formTeacherCampusIds.value.filter((id) => id === Number(props.branchId))
+  : formTeacherCampusIds.value);
+const cardChanges = computed(() => {
+  const changes = {};
+  for (const bid of cardCampusIds.value) {
+    const next = String(form.value.rfid_by_branch[bid] ?? '').trim();
+    if (next !== (originalCards.value[bid] || '')) changes[bid] = next;
+  }
+  return changes;
+});
+const hasCardChanges = computed(() => Object.keys(cardChanges.value).length > 0);
 const formError = ref('');
 const isEditing = computed(() => !!editingId.value);
 const showModal = computed(() => !!editingId.value);
@@ -1319,8 +1352,9 @@ function restoreTeacherFormTrigger(event, fallbackSelector = '#teacher-create-ac
   (trigger?.isConnected && !trigger.disabled ? trigger : document.querySelector(fallbackSelector))?.focus();
 }
 
-const editTeacher = (teacher, event) => {
-  if (managementBlocked(teacher)) return;
+const editTeacher = (teacher, event, cards = false) => {
+  if (managementBlocked(teacher) || (cards && !teacherRosterReady.value)) return;
+  cardOnly.value = cards;
   teacherFormTrigger.value = event?.currentTarget || document.activeElement;
   editingId.value = teacher.id;
   const mainId = teacher.branch_id != null ? Number(teacher.branch_id) : null;
@@ -1331,11 +1365,10 @@ const editTeacher = (teacher, event) => {
     Object.entries(teacher.rfid_by_branch).forEach(([k, v]) => {
       if (v != null && String(v).trim() !== '') rb[k] = String(v).trim();
     });
+  } else if (teacher.rfid && mainId != null && Number.isFinite(mainId)) {
+    rb[String(mainId)] = String(teacher.rfid).trim();
   }
-  if (teacher.rfid && mainId != null && Number.isFinite(mainId)) {
-    const key = String(mainId);
-    if (!rb[key]) rb[key] = String(teacher.rfid).trim();
-  }
+  originalCards.value = { ...rb };
   form.value = {
     username: teacher.username,
     account: teacher.account || teacher.email || '',
@@ -1728,6 +1761,8 @@ async function submitBulkTeachers() {
 }
 
 const closeModal = () => {
+  cardOnly.value = false;
+  originalCards.value = {};
   showAddModal.value = false;
   editingId.value = null;
   formError.value = '';
@@ -1748,7 +1783,8 @@ function unbindRfidForCampus(campusId) {
 
 const bindRfidFromTempForCampus = async (campusId) => {
   const cid = Number(campusId);
-  if (!formTeacherCampusIds.value.includes(cid)) {
+  if (!isEditing.value || form.value.status === 'suspended') return;
+  if (!cardCampusIds.value.includes(cid)) {
     formError.value = '分校無效';
     return;
   }
@@ -1757,7 +1793,7 @@ const bindRfidFromTempForCampus = async (campusId) => {
   const request = Symbol();
   pendingRfidReads.set(cid, request);
   const isCurrent = () => form.value === targetForm && props.branchId === viewingCampus
-    && formTeacherCampusIds.value.includes(cid) && pendingRfidReads.get(cid) === request;
+    && targetForm.status !== 'suspended' && cardCampusIds.value.includes(cid) && pendingRfidReads.get(cid) === request;
   try {
     const headers = await getAuthHeaders();
     if (!isCurrent()) return;
@@ -1781,23 +1817,22 @@ const bindRfidFromTempForCampus = async (campusId) => {
   }
 };
 
+const cardStatusUnconfirmed = '無法確認分校卡片狀態，請重新整理後核對，先不要配發。';
+
 const submitForm = async () => {
-  if (formSaving.value) return;
+  if (formSaving.value || (cardOnly.value && !hasCardChanges.value)) return;
+  const target = form.value;
   formError.value = '';
   if (!form.value.username) { formError.value = '請輸入姓名'; return; }
   formSaving.value = true;
   try {
     const headers = await getAuthHeaders();
+    if (target !== form.value) return;
     const subjectIds = (form.value.subject_ids || []).map(Number).filter((sid) => Number.isFinite(sid));
     if (isEditing.value) {
-      if (!form.value.account) { formError.value = '請輸入登入帳號'; return; }
-      const rfidByBranch = {};
-      formTeacherCampusIds.value.forEach((bid) => {
-        const k = String(bid);
-        const raw = form.value.rfid_by_branch[k];
-        rfidByBranch[k] = raw == null || String(raw).trim() === '' ? '' : String(raw).trim();
-      });
-      const body = {
+      if (!cardOnly.value && !form.value.account) { formError.value = '請輸入登入帳號'; return; }
+      const changes = cardChanges.value;
+      const body = cardOnly.value ? {} : {
         username: form.value.username,
         account: form.value.account,
         branch_id: form.value.branch_id,
@@ -1806,10 +1841,10 @@ const submitForm = async () => {
         employment_type: form.value.employment_type || 'full_time',
         phone: form.value.phone || null,
         line_id: form.value.line_id || null,
-        rfid_by_branch: rfidByBranch,
       };
+      if (hasCardChanges.value) body.rfid_by_branch = changes;
       // Both fields replace stored assignments, so include them only after an explicit selection change.
-      if (formSubjectSelectionChanged.value) {
+      if (!cardOnly.value && formSubjectSelectionChanged.value) {
         body.subject_ids = subjectIds;
         body.subject_level_scopes = normalizedSubjectLevelScopesForSubmit();
       }
@@ -1819,8 +1854,16 @@ const submitForm = async () => {
         body: JSON.stringify(body)
       });
       const j = await res.json().catch(() => ({}));
+      if (target !== form.value) return;
       if (!res.ok) {
-        formError.value = j?.message || '更新失敗';
+        formError.value = res.status === 422 && /^RFID.*已被其他老師使用/.test(j?.message || '')
+          ? '這張卡仍綁在其他老師名下。先核對原持卡人與分校。若已停用，請到「停用」選「退卡」，解除綁定並儲存後再配發。'
+          : j?.message || '更新失敗';
+        return;
+      }
+      if (cardOnly.value && (Number(j?.id) !== Number(editingId.value) || !j?.rfid_by_branch
+        || Object.entries(changes).some(([bid, value]) => (j.rfid_by_branch[bid] || '') !== value))) {
+        formError.value = cardStatusUnconfirmed;
         return;
       }
     } else {
@@ -1857,13 +1900,16 @@ const submitForm = async () => {
     closeModal();
     await loadTeachers();
   } catch (err) {
-    formError.value = err?.message || '儲存失敗，請稍後再試';
+    if (target === form.value) {
+      formError.value = cardOnly.value ? cardStatusUnconfirmed : err?.message || '儲存失敗，請稍後再試';
+    }
   } finally {
     formSaving.value = false;
   }
 };
 
 watch(() => props.branchId, () => {
+  if (cardOnly.value) closeModal();
   teachers.value = [];
   teachersLoaded.value = false;
   confirmedTeacherCampus.value = null;

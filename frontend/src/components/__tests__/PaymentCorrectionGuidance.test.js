@@ -150,8 +150,8 @@ it.each(['accounting ledger', 'ledger inside collection'])('keeps mismatched pen
   const stubs = { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true,
     AccountingLedgerModal: owner === 'ledger inside collection' ? false : true };
   const w = owner === 'ledger inside collection'
-    ? portalMount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'all' }, global: { stubs } })
-    : portalMount(AccountingLedgerModal, { props: { show: true, studentClassId: 901, branchId: 1 }, global: { stubs: { Transition: false } } });
+    ? portalMount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'all' }, global: { renderStubDefaultSlot: true, stubs: { ...stubs, teleport: true } } })
+    : portalMount(AccountingLedgerModal, { props: { show: true, studentClassId: 901, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   try {
     await flushPromises();
     if (owner === 'ledger inside collection') {

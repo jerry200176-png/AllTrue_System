@@ -185,6 +185,65 @@ class SubstituteUxV2Test extends TestCase
     // ───────────────────────────────────────────────────────────
     // 3. Undo：回復 schedules / LearningRecord + voided 通知
     // ───────────────────────────────────────────────────────────
+    public function test_undo_is_bound_to_the_substitution_that_offered_the_action(): void
+    {
+        [$token, , $teacher, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $apply = fn () => $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $teacher])->assertOk()->json();
+        $undo = fn ($revision) => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $revision]);
+        $first = $apply();
+        $undo($first['substitution_revision'])->assertOk();
+        $this->travel(120)->seconds();
+        $next = $apply();
+        $this->assertSame($first['notification_id'], $next['notification_id']);
+        $undo($first['substitution_revision'])->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+        $this->assertNotSame($first['substitution_revision'], $next['substitution_revision']);
+        $undo(null)->assertStatus(422);
+        $this->assertDatabaseHas('schedules', ['student_course_id' => $session->StudentClassID,
+            'status' => 'scheduled', 'teacher_id' => $teacher]);
+        $row = Notification::findOrFail($next['notification_id']);
+        $this->assertArrayNotHasKey('voided', $row->Payload);
+        $undo($next['substitution_revision'])->assertOk()
+            ->assertJsonPath('substitution_revision', $next['substitution_revision'])
+            ->assertJsonPath('voided_notification_id', $next['notification_id']);
+        $undo($next['substitution_revision'])->assertStatus(409);
+    }
+
+    public function test_undo_rechecks_a_revision_that_changed_after_the_first_read(): void
+    {
+        [$token, , $teacher, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $applied = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $teacher])->assertOk()->json();
+        $replaced = false;
+        $replacement = (string) \Illuminate\Support\Str::uuid();
+        Notification::retrieved(function (Notification $row) use (&$replaced, $replacement, $applied): void {
+            if ($replaced || (int) $row->id !== $applied['notification_id']) return;
+            $replaced = true;
+            DB::table($row->getTable())->where('id', $row->id)->update([
+                'Payload' => json_encode(array_replace($row->Payload, ['substitution_revision' => $replacement]), JSON_THROW_ON_ERROR),
+            ]);
+        });
+
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $applied['substitution_revision']])
+            ->assertConflict()->assertJsonPath('code', 'substitution_changed');
+        $this->assertTrue($replaced);
+        $current = Notification::findOrFail($applied['notification_id']);
+        $this->assertSame($replacement, $current->Payload['substitution_revision']);
+        $this->assertNull($current->ResolvedAt);
+        $this->assertDatabaseHas('schedules', ['student_course_id' => $session->StudentClassID,
+            'status' => 'scheduled', 'teacher_id' => $teacher]);
+    }
+
+    public function test_an_exact_revision_still_expires(): void
+    {
+        [$token, , $teacher, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $applied = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $teacher])->assertOk()->json();
+        $this->travel(66)->seconds();
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $applied['substitution_revision']])
+            ->assertStatus(410);
+    }
+
     public function test_undo_restores_state_and_voids_notification(): void
     {
         [$dirToken, $oldId, $subId, $session] = $this->seedScenarioSingleCampus();

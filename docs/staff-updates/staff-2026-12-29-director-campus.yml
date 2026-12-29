@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-29-director-campus
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 催繳前確認分校
+    summary: 管理多所分校時，手動催繳前請先選擇一所分校。
+    items:
+      - category: improved
+        text: 只管理一所分校時，預設使用該校。催繳明細和統計使用相同的分校範圍。
+    source_refs:
+      - "changelog:2026-12-29:director-campus"

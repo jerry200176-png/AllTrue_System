@@ -14,7 +14,7 @@ it.each(['one_on_three', null])('retains the stored trial target %s when opening
   const ref = () => ({ value: null });
   const dependencies = {
     courses: { value: [base] }, modalForm, editingCourseId: ref(), editingActionDate: ref(),
-    editingException: ref(), exceptionDeleteError, sessionRecovery: ref(), moveContract: ref(), conflictWarning: ref(), showModal: ref(), historySessionId: ref(),
+    editingException: ref(), exceptionDeleteError, sessionRecovery: ref(), moveContract: ref(), conflictWarning: ref(), showModal: ref(), historySessionId: ref(), openedFromCell: ref(),
     canOpenLesson: row => row.student_id === base.student_id,
     findSessionRowForCell: () => null, resetSessionRecovery: vi.fn(), makeMoveContract: () => ({}),
     normalizeTimeTo30: value => value, computeEndTime: () => '18:00',

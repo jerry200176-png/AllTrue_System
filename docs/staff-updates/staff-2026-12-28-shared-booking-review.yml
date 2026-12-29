@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-shared-booking-review
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案加不了課時可查看各科堂次
+    summary: 排課畫面會分開顯示剩餘堂數和已排堂數。可從各科按鈕打開原本的課。
+    items:
+      - category: improved
+        text: 從單科連結進入或篩選老師、課程類型後，仍可查看同一方案的其他科目。點選科目就能查看堂次。
+      - category: improved
+        text: 有可讓出的週課時，排課畫面會顯示要換掉的日期、時間和科目。
+    source_refs:
+      - "changelog:2026-12-28:shared-booking-review"
