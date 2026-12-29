@@ -408,6 +408,8 @@ final class ContractRenewal
                 'id' => (int) $studentClass->ID,
                 'student_id' => (int) $studentClass->StudentID,
                 'student_name' => data_get($student, 'name'),
+                ...(isset($data['teacher_id']) && $mode === 'purchase_batch'
+                    ? ['billing_campus_id' => (int) $student?->CampusID] : []),
                 'subject_id' => (int) ($studentClass->SubjectID ?? 0),
                 'teacher_id' => (int) ($studentClass->TeacherID ?? 0),
                 'schedule_mode' => (string) ($studentClass->ScheduleMode ?? ''),
