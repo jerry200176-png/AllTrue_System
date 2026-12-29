@@ -260,6 +260,37 @@ describe('useCourseSessionsDisplay', () => {
     expect(display.getCompletedSessionCount(course)).toBe(5);
   });
 
+  it('explains one inferred date beside five real lessons, without using it as the sixth lesson', () => {
+    const course = { id: 8110, ScheduleMode: 'count', payment_type: 'session', sessions_purchased: 6, sessions_used: 1 };
+    const rows = ['2096-12-28', '2097-01-02', '2097-01-15', '2097-01-22', '2097-01-29'].map((date, i) =>
+      createSessionViewModel({ id: 900 + i, studentClassId: course.id, date, status: i ? 'scheduled' : 'attended', isContractException: i < 2 }));
+    const projected = (date) => createSessionViewModel({ kind: 'projected', studentClassId: course.id, date, startTime: '19:00' });
+    const sessionsByCourse = ref({ [course.id]: [...rows, projected('2097-01-08')] });
+    const display = useCourseSessionsDisplay({
+      sessionsByCourse, completedSessionDatesByCourse: ref({}), fetchClassSessionsFn: vi.fn(),
+      supabase: { auth: { getSession: vi.fn() } }, branchId: ref(1),
+    });
+    const read = () => display.getSessionPlanningStatus(course);
+    expect(read().counts).toMatchObject({ purchased: 6, courseScheduled: 5, unscheduled: 1 });
+    expect(read().message).toContain('已上 1 堂、已排未上 4 堂');
+    expect(read().message).toContain('01/08 是預排');
+    expect(read().message).toContain('改期');
+    expect(display.getSessionNumber(course, '2097-01-08', null)).toBeNull();
+    expect(display.getSessionPlanningStatus(course, { sessionLoadFailed: true }).message).not.toContain('01/08');
+    // Reported counters can disagree with rows during correction. Never invent a split.
+    course.sessions_used = 2;
+    expect(read().message).not.toContain('已排未上');
+    sessionsByCourse.value[course.id] = [...rows, projected('2000-01-09')];
+    expect(read().message).not.toContain('預排');
+    expect(read().message).toContain('未點名');
+    sessionsByCourse.value[course.id] = [...rows, projected('2097-03-14'), projected('2097-02-07'), projected('2097-02-07')];
+    expect(read().message).toContain('02/07 等 2 個日期');
+    sessionsByCourse.value[course.id] = [...rows, createSessionViewModel({
+      id: 905, studentClassId: course.id, date: '2097-02-07', status: 'scheduled' }),
+    ];
+    expect(read()).toMatchObject({ code: 'healthy', action: null, message: '', counts: { courseScheduled: 6 } });
+  });
+
   it.each([0, 1])('counts %i materialized sessions separately from projected dates', (scheduledCount) => {
     const course = { id: 9501, ScheduleMode: 'count', payment_type: 'session', sessions_purchased: 8 };
     const materialized = createSessionViewModel({ id: 801, studentClassId: course.id, date: '2026-12-01', status: 'scheduled' });
