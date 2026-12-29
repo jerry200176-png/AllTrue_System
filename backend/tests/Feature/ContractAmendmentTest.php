@@ -19,6 +19,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class ContractAmendmentTest extends TestCase
@@ -1048,6 +1049,80 @@ class ContractAmendmentTest extends TestCase
         $this->assertSame(7, (int) $course->fresh()->SessionCount);
     }
 
+    #[TestWith([0])]
+    #[TestWith([1])]
+    public function test_unrelated_cancellation_after_a_reduction_does_not_block_legacy_revert(int $used): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 3, 'UsedSessions' => $used, 'RemainingSessions' => 3 - $used,
+            'scheduling_policy' => 'manual_occurrence', 'Charge' => 3300, 'SessionDuration' => 60,
+            'PurchasedMinutes' => null, 'RemainingMinutes' => null]);
+        if ($used) {
+            $past = $this->createClassSession($course->ID, now()->subDays(2)->toDateString(), 'attended', '16:00');
+            SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $past->id,
+                'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 60]);
+        }
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled', '16:00');
+        $other = $this->createClassSession($course->ID, now()->addDays(3)->toDateString(), 'scheduled', '16:00');
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $input = ['class_session_id' => $target->id];
+        $preview = $this->withToken($token)->postJson("$url/lesson/preview", $input)->assertOk();
+        $this->assertSame([null, null], [$course->refresh()->PurchasedMinutes, $course->RemainingMinutes]);
+        $this->withToken($token)->postJson("$url/lesson", $input + ['preview_token' => $preview->json('preview_token'), 'reason' => '減堂'])->assertOk();
+        $this->assertSame([120, 120 - 60 * $used], [$course->refresh()->PurchasedMinutes, $course->RemainingMinutes]);
+        $this->withToken($token)->patchJson("/api/v1/class-sessions/{$other->id}", ['status' => 'cancelled'])->assertOk();
+        $course->refresh();
+        $this->assertSame([120, 120 - 60 * $used], [(int) $course->PurchasedMinutes, (int) $course->RemainingMinutes]);
+
+        $this->withToken($token)->postJson("$url/revert/preview")->assertOk();
+        $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertOk();
+        $course->refresh();
+        $this->assertSame([180, 180 - 60 * $used, 3, 3300], [(int) $course->PurchasedMinutes, (int) $course->RemainingMinutes,
+            (int) $course->SessionCount, (int) $course->Charge]);
+        $this->assertSame('scheduled', $target->fresh()->Status);
+        $this->assertSame('cancelled', $other->fresh()->Status);
+    }
+
+    #[TestWith(['PurchasedMinutes', 121])]
+    #[TestWith(['RemainingMinutes', 119])]
+    #[TestWith(['PurchasedMinutes', null])]
+    #[TestWith(['RemainingMinutes', null])]
+    public function test_reverting_a_legacy_reduction_never_overwrites_edited_minutes(string $column, ?int $edited): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 3, 'RemainingSessions' => 3,
+            'Charge' => 3300, 'SessionDuration' => 60, 'PurchasedMinutes' => null, 'RemainingMinutes' => null]);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled', '16:00');
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment";
+        $this->applySelectedLesson($token, $url, $target);
+        $course->refresh()->update([$column => $edited]);
+        $this->withToken($token)->postJson("$url/revert/preview")->assertConflict();
+        $this->withToken($token)->postJson("$url/revert", ['reason' => '撤銷減堂'])->assertConflict();
+        $this->assertSame($edited, $course->refresh()->getAttribute($column));
+        $this->assertSame(2, (int) $course->SessionCount);
+        $this->assertSame('cancelled', $target->fresh()->Status);
+    }
+
+    #[TestWith([180, null, 60])]
+    #[TestWith([null, 120, 60])]
+    #[TestWith([null, null, 40])]
+    public function test_selected_lesson_does_not_guess_incomplete_or_fractional_minutes(?int $purchased, ?int $remaining, int $debit): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['SessionCount' => 3, 'RemainingSessions' => 2, 'UsedSessions' => 1,
+            'Charge' => 3300, 'SessionDuration' => 60, 'PurchasedMinutes' => $purchased, 'RemainingMinutes' => $remaining]);
+        $past = $this->createClassSession($course->ID, now()->subDays(2)->toDateString(), 'attended', '16:00');
+        SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $past->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => $debit]);
+        $target = $this->createClassSession($course->ID, now()->addDays(2)->toDateString(), 'scheduled', '16:00');
+        $url = "/api/v1/student-classes/{$course->ID}/contract-amendment/lesson/preview";
+        $this->withToken($token)->postJson($url, ['class_session_id' => $target->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('class_session_id');
+        $course->refresh();
+        $this->assertSame([$purchased, $remaining], [$course->PurchasedMinutes, $course->RemainingMinutes]);
+        $this->assertSame('scheduled', $target->fresh()->Status);
+    }
+
     public function test_selected_lesson_adjusts_purchase_and_remaining_minutes_without_erasing_partial_usage(): void
     {
         [$token] = $this->director();
@@ -1131,8 +1206,8 @@ class ContractAmendmentTest extends TestCase
         return StudentClass::create(array_merge(['StudentID' => $studentId, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 4, 'StartDate' => '2026-09-01', 'Charge' => 8800, 'Paid' => 0, 'Rate' => 1100, 'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8, 'TotalHours' => 16, 'SessionDuration' => 120, 'RemainingSessions' => 8, 'ClassType' => 'one_on_one', 'UsedSessions' => 0], $overrides));
     }
 
-    private function createClassSession(int $courseId, string $date, string $status): ClassSession
+    private function createClassSession(int $courseId, string $date, string $status, string $end = '17:00'): ClassSession
     {
-        return ClassSession::create(['StudentClassID' => $courseId, 'SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => '17:00', 'Status' => $status]);
+        return ClassSession::create(['StudentClassID' => $courseId, 'SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => $end, 'Status' => $status]);
     }
 }

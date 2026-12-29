@@ -328,11 +328,11 @@ final class ContractAmendmentService
     {
         $standard = SessionDeductionService::billingStandardMinutes($course);
         $usage = SessionDeductionService::batchUsageMinutes([(int) $course->getKey() => $standard])[(int) $course->getKey()];
-        if ($course->PurchasedMinutes === null && $course->RemainingMinutes === null && !$usage['fractional']) {
-            return [];
-        }
-        $purchased = (int) $course->PurchasedMinutes;
-        $remaining = (int) $course->RemainingMinutes;
+        // A later recount fills both legacy fields. Use the same whole-lesson values on both sides
+        // of the snapshot so unrelated cancellations do not look like manual edits at revert time.
+        $legacyWhole = $course->PurchasedMinutes === null && $course->RemainingMinutes === null && !$usage['fractional'];
+        $purchased = $legacyWhole ? (int) $course->SessionCount * $standard : (int) $course->PurchasedMinutes;
+        $remaining = $legacyWhole ? $purchased - $storedUsed * $standard : (int) $course->RemainingMinutes;
         $newRemaining = $remaining - $standard;
         $usedMinutes = $usage['fractional'] ? $usage['net'] : $storedUsed * $standard;
         if ($purchased !== (int) $course->SessionCount * $standard || $remaining > $purchased || $newRemaining < 0
