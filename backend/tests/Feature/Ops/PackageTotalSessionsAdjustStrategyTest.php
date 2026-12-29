@@ -167,6 +167,8 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             'clause 4: a listed lesson has an assessment' => ['cancel_session_referenced', 'assessment'],
             'clause 4: a listed lesson is not in the future' => ['cancel_session_not_future', 'past'],
             'campus scope: package of another campus' => ['package_outside_campus', 'campus'],
+            'campus scope: a member student of another campus' => ['package_outside_campus', 'member_campus'],
+            'campus scope: the package row itself is of another campus' => ['package_outside_campus', 'package_row_campus'],
             'campus scope: report of another campus' => ['report_outside_campus', 'report_campus'],
             'reviewed total is stale' => ['expected_total_mismatch', 'total'],
         ];
@@ -175,7 +177,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
     /** @dataProvider hardRefusals */
     public function test_each_broken_hard_clause_is_refused_and_execute_writes_nothing(string $error, string $break): void
     {
-        $pkg = $this->package(12, 2, 10, 1, $break === 'monthly' ? 'monthly' : 'count');
+        $pkg = $this->package(12, 2, 10, 1, $break === 'monthly' ? 'date' : 'count');
         $p = $this->params($pkg, 8);
         $last = (int) end($p['expected_cancel_session_ids']);
         match ($break) {
@@ -185,7 +187,8 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             // The stored counter says 0 used; the ledger still holds 2 debits. The larger number decides.
             'below_ledger' => [CoursePackage::whereKey($pkg)->update(['used_sessions' => 0]), $p = $this->params($pkg, 1)],
             'list' => array_pop($p['expected_cancel_session_ids']),
-            'signin' => StudentSignIn::create(['StudentClassID' => ClassSession::find($last)->StudentClassID, 'StudentID' => 1, 'ClassSessionID' => $last, 'Status' => 'leave']),
+            'signin' => StudentSignIn::create(['StudentClassID' => ClassSession::find($last)->StudentClassID, 'StudentID' => 1, 'ClassSessionID' => $last, 'Status' => 'leave',
+                'SignInDT' => now()->toDateTimeString(), 'SignOutDT' => now()->toDateTimeString()]),
             'debit' => DB::table('package_session_ledger')->insert([['package_id' => $pkg, 'student_class_id' => ClassSession::find($last)->StudentClassID,
                 'class_session_id' => $last, 'delta' => -1, 'reason' => 'attendance', 'created_at' => now()], ['package_id' => $pkg,
                 'student_class_id' => ClassSession::find($last)->StudentClassID, 'class_session_id' => $last, 'delta' => 1, 'reason' => 'reversal', 'created_at' => now()]]),
@@ -193,6 +196,8 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
                 'TeacherID' => 1, 'Content' => '']),
             'past' => Carbon::setTestNow(now()->addWeeks(9)),
             'campus' => $p['campus_id'] = 2,
+            'package_row_campus' => CoursePackage::whereKey($pkg)->update(['campus_id' => 2]),
+            'member_campus' => DB::table('Student')->where('id', CoursePackage::find($pkg)->student_id)->update(['CampusID' => 2]),
             'report_campus' => $p = ['bug_id' => $this->openReport(2), 'github_issue_url' => 'https://github.com/acme/school/issues/' . self::ISSUE] + $p,
             'total' => $p['expected_total'] = 11,
             default => null,
@@ -247,7 +252,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $pkg = $this->package(12, 2, 10);
         $course = (int) StudentClass::where('PackageID', $pkg)->value('ID');
         DB::table('session_deduction_ledger')->insert(['student_class_id' => $course, 'class_session_id' => 0, 'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now()]);
-        $money = fn (): array => [DB::table('package_session_ledger')->orderBy('id')->get()->toArray(), DB::table('session_deduction_ledger')->orderBy('id')->get()->toArray(),
+        $money = fn (): array => [DB::table('package_session_ledger')->orderBy('id')->get()->toJson(), DB::table('session_deduction_ledger')->orderBy('id')->get()->toJson(),
             DB::table('Invoice')->count(), DB::table('InvoiceItem')->count(), DB::table('Payment')->count(), DB::table('payment_reports')->count(),
             StudentClass::find($course)->only(['Charge', 'Rate', 'Pay', 'Paid']), CoursePackage::find($pkg)->only(['rate', 'rate_unit', 'paid'])];
         $before = $money();
@@ -266,7 +271,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertSame([$p['expected_cancel_session_ids'], 'human', 12, 8], [$result['cancelled_session_ids'], $result['approval_kind'], $result['snapshot']['from_total'], $result['to_total']]);
         $this->assertSame(['scheduled'], array_values(array_unique(array_column($result['snapshot']['sessions'], 'Status'))));
         $audit = DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->sole();
-        $this->assertStringContainsString('"approval_kind":"human"', (string) $audit->metadata);
+        $this->assertStringContainsString('"verification_method":"human"', (string) $audit->metadata);
         $this->assertTrue($this->strategy()->verify($this->strategy()->plan($p), $result)['ok']);
     }
 
@@ -302,8 +307,28 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         DB::table('ClassSession')->where('id', $p['expected_cancel_session_ids'][0])->delete();
 
         $this->assertContains('cancelled_lessons_not_kept', $this->strategy()->verify($this->strategy()->plan($p), $result)['errors']);
+        DB::table('StudentClass')->where('PackageID', $pkg)->update(['SessionCount' => 9]);
+        $this->assertContains('member_counts_differ', $this->strategy()->verify($this->strategy()->plan($p), $result)['errors']);
         DB::table('course_packages')->where('id', $pkg)->update(['total_sessions' => 9]);
         $this->assertContains('total_not_applied', $this->strategy()->verify($this->strategy()->plan($p), $result)['errors']);
+    }
+
+    /** Clause 10 broken at the write: a lesson removed instead of kept as cancelled rolls the request back. */
+    public function test_a_lesson_deleted_during_the_cut_rolls_everything_back(): void
+    {
+        $pkg = $this->package(12, 2, 10);
+        $before = $this->state($pkg);
+        ClassSession::updated(fn (ClassSession $s) => $s->Status === 'cancelled' ? DB::table('ClassSession')->where('id', $s->id)->delete() : null);
+
+        try {
+            $this->strategy()->execute($this->strategy()->plan($this->params($pkg, 8)), ['operation_id' => 'none']);
+            $this->fail('a deleted lesson must stop the cut');
+        } catch (RuntimeException $e) {
+            $this->assertSame('package_total_adjust_cancel_result_mismatch', $e->getMessage());
+        } finally {
+            ClassSession::flushEventListeners();
+        }
+        $this->assertSame($before, $this->state($pkg));
     }
 
     /** Clause 10: a request a standing rule approved is marked so in its receipt and audit row, for the weekly correction list. */
@@ -317,7 +342,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $result = $this->strategy()->execute($this->strategy()->plan($this->params($pkg, 8)), ['operation_id' => $request]);
 
         $this->assertSame('standing', $result['approval_kind']);
-        $this->assertStringContainsString('"approval_kind":"standing"', (string) DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->value('metadata'));
+        $this->assertStringContainsString('"verification_method":"standing"', (string) DB::table('security_audit_events')->where('event_type', 'pop.package_total_sessions_adjust')->value('metadata'));
     }
 
     /** Clauses 6 and 8 decide only whether a standing rule may approve; they are reported, and a person can still approve. */
@@ -359,13 +384,14 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             $used = mt_rand(0, 6);
             $future = mt_rand(0, 12);
             $total = $used + $future + mt_rand(0, 3);
-            $new = mt_rand($used, max($used, $total - 1));
+            $new = mt_rand(max(1, $used), max(1, $used, $total - 1)); // a total of 0 is not a cut but ending the plan; refused as malformed
             $pkg = $this->package($total, $used, $future);
             $plan = $this->strategy()->plan($this->params($pkg, $new));
             if ($new >= $total) {
                 $this->assertFalse($plan['ok']);
                 continue;
             }
+            $this->assertTrue($plan['ok'], "case {$i}: " . json_encode($plan['errors']));
             $this->strategy()->execute($plan, ['operation_id' => 'none']);
             $course = StudentClass::where('PackageID', $pkg)->value('ID');
             $this->assertLessThanOrEqual($new, ClassSession::where('StudentClassID', $course)->whereNotIn('Status', ['cancelled'])->count(), "case {$i}");
@@ -380,6 +406,13 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $roles = new ReflectionMethod(PopOperationService::class, 'approvalRoles');
         $this->assertSame(['super_admin'], $roles->invoke($this->service, $catalog->operation(self::OP)));
         $this->assertFalse(InappStandingPolicy::governs($catalog->operation(self::OP)));
+        // The catalog entry is part of the contract: change any of these and no role can approve (fail closed).
+        foreach (['approval_policy' => 'x', 'founder_approval_required' => false, 'execution_authority' => 'x', 'approval_required' => false,
+            'transaction_required' => false, 'snapshot_required' => false, 'verification_required' => false, 'strategy_class' => 'x'] as $key => $value) {
+            $this->assertFalse(PackageTotalSessionsAdjustStrategy::governs([$key => $value] + $catalog->operation(self::OP)), $key);
+        }
+        // The write and its receipt commit together or not at all.
+        $this->assertTrue((new ReflectionMethod(PopOperationService::class, 'dbOnlyExactRepair'))->invoke($this->service, PackageTotalSessionsAdjustStrategy::class));
         $pkg = $this->package(12, 2, 10);
         $id = (string) $this->service->createDraft(self::OP, $this->params($pkg, 8), 'idem-total-1', 'machine:api-client:7', 'pop_machine', [1], 7)['id'];
         $this->service->runDryRun($id, 'machine:api-client:7', 7, 'pop_machine', [1]);
