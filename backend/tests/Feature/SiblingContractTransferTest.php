@@ -122,6 +122,64 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
     }
 
+    public function test_paused_source_can_be_transferred(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $src->forceFill(['Stop' => 1])->save();
+        $this->transfer($token, $src, $sibling)->assertCreated();
+        $this->assertSame(1, (int) $src->fresh()->Stop);
+    }
+
+    public function test_resume_after_a_transfer_restores_only_the_lessons_still_owned(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $this->pause($token, $src, 'pause')->assertOk()->assertJsonPath('cancelled_count', 4);
+        $this->transfer($token, $src, $sibling, ['sessions' => 3])->assertCreated();
+        $this->pause($token, $src, 'resume')->assertOk()->assertJsonPath('withheld_count', 3);
+
+        $this->assertSame(1, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
+    }
+
+    public function test_a_lesson_paused_after_it_started_blocks_the_transfer_until_resolved(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        Carbon::setTestNow(Carbon::parse('2026-09-30 23:10:00', 'Asia/Taipei'));
+        $this->pause($token, $src, 'pause')->assertOk();
+        foreach ([['preview' => true], []] as $extra) {
+            $this->transfer($token, $src, $sibling, $extra)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_unmarked_sessions');
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+
+        // The way out named in the message: resume, settle that lesson, transfer.
+        $this->pause($token, $src, 'resume')->assertOk();
+        DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'cancelled']);
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
+    public function test_a_lesson_that_ended_today_stays_unknown_through_resume_until_marked(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        Carbon::setTestNow(Carbon::parse('2026-09-30 23:59:30', 'Asia/Taipei'));
+        $this->pause($token, $src, 'pause')->assertOk();
+        $this->pause($token, $src, 'resume')->assertOk();
+        $today = DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30');
+        $this->assertSame('scheduled', $today->value('Status'));
+
+        foreach ([['preview' => true], []] as $extra) {
+            $this->transfer($token, $src, $sibling, $extra)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_unmarked_sessions');
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+
+        $today->update(['Status' => 'cancelled', 'Note' => '']);
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
+    private function pause(string $token, StudentClass $src, string $action)
+    {
+        return $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/student-classes/{$src->ID}/pause", ['action' => $action]);
+    }
+
     public function test_refuses_cross_campus_stopped_and_over_remaining_without_writing(): void
     {
         [$token, $src, , , $stranger] = $this->setUpFamily(withStranger: true);
@@ -130,8 +188,6 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling] = $this->setUpFamily();
         $this->transfer($token, $src, $sibling, ['sessions' => 5])->assertStatus(422)
             ->assertJsonPath('code', 'sibling_transfer_over_remaining')->assertJsonPath('remaining_sessions', 4);
-        $src->forceFill(['Stop' => 1])->save();
-        $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
         $src->forceFill(['Stop' => 0, 'closed_reason' => 'usage_settled'])->save();
         $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
 

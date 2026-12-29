@@ -115,6 +115,15 @@ final class SiblingContractTransferService
 
         [$invoice, $paid] = $this->assertSimplePaidContract($source);
         $purchased = (int) $source->getAttribute('SessionCount');
+        // #6779: same rule as 跨科轉用 — a lesson the pause cancelled after it started is unknown, not remaining.
+        // Read under the contract lock, so preview and confirm both see it.
+        $unsettled = ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'cancelled')->lockForUpdate()->get()
+            ->filter(fn (ClassSession $s) => $s->pausedAfterItStarted());
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            $this->refuse('sibling_transfer_unmarked_sessions', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再轉讓。');
+        }
         // Same canonical usage as the counters; a makeup deducted by real minutes, or usage artifacts to reconcile,
         // cannot be turned into whole transferable sessions here.
         $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$courseId])[$courseId] ?? null;
@@ -134,7 +143,7 @@ final class SiblingContractTransferService
             $this->refuse('sibling_transfer_source_would_be_empty', '這份合約還沒上過課，不能把堂數全部轉走；請改走取消合約／退費。');
         }
         if (ClassSession::query()->where('StudentClassID', $courseId)->where('Status', 'scheduled')
-            ->whereDate('SessionDate', '<', Carbon::today()->toDateString())->exists()) {
+            ->whereDate('SessionDate', '<=', Carbon::today()->toDateString())->get()->contains(fn (ClassSession $s) => $s->hasEnded())) {
             $this->refuse('sibling_transfer_unmarked_sessions', '這份合約有已過期但還沒點名的堂次，請先點名或取消後再轉讓。');
         }
         ['kept' => $kept, 'moved' => $amount] = self::split($paid, $purchased, $moving);
@@ -250,8 +259,8 @@ final class SiblingContractTransferService
         if ((string) ($c->deduction_basis ?? DeductionBasis::FIXED_SESSION) !== DeductionBasis::FIXED_SESSION) {
             $this->refuse('sibling_transfer_actual_duration', '依實際時數扣堂的合約可能剩下零碎堂數，暫不支援轉讓。');
         }
-        if ((int) ($c->Stop ?? 0) === 1 || (string) ($c->closed_reason ?? '') !== '') {
-            $this->refuse('sibling_transfer_source_closed', '這份合約已停課或已結案，不能轉讓。');
+        if ((string) ($c->closed_reason ?? '') !== '') {
+            $this->refuse('sibling_transfer_source_closed', '這份合約已結案，不能轉讓。');
         }
         if (PaymentReport::query()->where('StudentClassID', $id)->where('status', 'pending')->exists()) {
             $this->refuse('sibling_transfer_paid_locked', '這份合約有待處理的繳費回報，請先完成或作廢該筆回報。', 409);
@@ -329,6 +338,10 @@ final class SiblingContractTransferService
         $source->save();
         $this->schedule->cancelExcessScheduledSessions($srcId, $remainingAfter);
         SessionDeductionService::recomputeCounters($srcId);
+        if ((int) ($source->Stop ?? 0) === 1) {
+            // A paused source stays paused: a recount of a zero-lesson count contract would otherwise reopen it.
+            StudentClass::query()->where('ID', $srcId)->update(['Stop' => 1]);
+        }
         SessionDeductionService::recomputeCounters($newId);
 
         return SiblingContractTransfer::create([

@@ -2491,7 +2491,7 @@ const subjectCreditCourse = ref(null);
 const canSubjectCredit = c => ['director', 'super_admin'].includes(props.userRole) && isSessionMode(c);
 const openSubjectCredit = c => { subjectCreditCourse.value = c; };
 const canSiblingTransfer = (c) => ['director', 'super_admin'].includes(props.userRole)
-  && isSessionMode(c) && !isPackageMember(c) && c.status !== 'inactive' && !effectiveClosedReason(c)
+  && isSessionMode(c) && !isPackageMember(c) && !effectiveClosedReason(c)
   && c.payment_status === 'paid';
 const openSiblingTransfer = (c) => { siblingTransferCourse.value = c; };
 const onSiblingTransferDone = async () => {

@@ -586,7 +586,7 @@ class SubjectCreditTransferTest extends TestCase
         foreach ([1, 2] as $round) { // a second pause and resume must not find the held-back lessons either
             $this->toggle($token, $source, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 2)
                 ->assertJsonPath('withheld_count', 3)
-                ->assertJsonPath('message', '課程已恢復，可重新排課。已恢復 2 堂先前暫停時取消的堂次。另有 3 堂沒有恢復，因為這門課有堂數已轉到別科。');
+                ->assertJsonPath('message', '課程已恢復，可重新排課。已恢復 2 堂先前暫停時取消的堂次。另有 3 堂沒有恢復，因為這門課有堂數已經轉出。');
             $this->assertSame(['2026-10-01', '2026-10-02'], $this->scheduledDates($source), "round {$round}");
             $this->toggle($token, $source, ['action' => 'pause'])->assertOk()->assertJsonPath('cancelled_count', 2);
         }

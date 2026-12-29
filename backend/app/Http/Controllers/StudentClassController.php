@@ -7625,7 +7625,7 @@ class StudentClassController extends Controller
                     'message' => ($restored > 0
                         ? "課程已恢復，可重新排課。已恢復 {$restored} 堂先前暫停時取消的堂次。"
                         : '課程已恢復，可重新排課。')
-                        . ($withheld > 0 ? "另有 {$withheld} 堂沒有恢復，因為這門課有堂數已轉到別科。" : ''),
+                        . ($withheld > 0 ? "另有 {$withheld} 堂沒有恢復，因為這門課有堂數已經轉出。" : ''),
                     'restored_count' => $restored,
                     'withheld_count' => $withheld,
                 ]);

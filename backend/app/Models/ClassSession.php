@@ -212,6 +212,16 @@ class ClassSession extends Model
             || \Carbon\Carbon::parse(substr((string) $this->SessionDate, 0, 10) . ' ' . $this->StartTime)->lte(\Carbon\Carbon::parse($this->updated_at ?? now()));
     }
 
+    /** #6779: the lesson is over — an earlier day, or today past its end time (no end time today counts as over). */
+    public function hasEnded(): bool
+    {
+        $date = substr((string) $this->SessionDate, 0, 10);
+        $today = \Carbon\Carbon::today()->toDateString();
+
+        return $date < $today || ($date === $today && (empty($this->EndTime)
+            || \App\Services\Scheduling\ContractSessionSchedule::sessionEndedByEndTime($date, (string) $this->EndTime)));
+    }
+
     private function assertCourseIsMutable(): void
     {
         $courseId = (int) $this->getAttribute('StudentClassID');
