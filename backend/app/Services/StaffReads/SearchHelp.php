@@ -81,6 +81,18 @@ final class SearchHelp implements ReadOperation
      */
     private static function questionHits(array $cards, string $question): array
     {
+        // Counts describe the case. Keep every other number or identifier as a literal constraint.
+        $count = '(?:[0-9]{1,3}|[零〇一二兩三四五六七八九十百]{1,5})';
+        $balance = '(?:還有|尚有|還?剩[下餘]?)\h*(?:(?:最後)?'.$count.'|剩|餘|的|幾)?\h*堂(?:數)?';
+        $withoutBalance = (string) preg_replace('/'.$balance.'/u', ' ', $question, -1, $balances);
+        preg_match_all('/[a-z0-9_]+/', $withoutBalance, $literal);
+        $blocked = '(?:排不|(?:不能|無法|不讓我?)(?:再|繼續)?排)';
+        $sameSubject = false;
+        if ($balances && preg_match('/'.$blocked.'/u', $question)) {
+            // Use the reviewed scheduling and transfer vocabulary before counting Han pairs.
+            $sameSubject = self::sameSubjectScheduling($question, $balance, $blocked);
+            $question = (string) preg_replace('/'.$balance.'/u', $sameSubject ? '還有堂數' : '還有剩堂', $question);
+        }
         // Script extensions also match punctuation such as 。 which changes the coverage threshold.
         preg_match_all('/(?=(\p{sc=Han}{2}))/u', $question, $pairs);
         $terms = array_unique($pairs[1]);
@@ -89,21 +101,12 @@ final class SearchHelp implements ReadOperation
         }
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
-        // A code must match exactly. How many lessons are left describes the case, and no card lists it.
-        $statedBalance = '(?:還有|剩下|還剩|剩餘|剩)\h*[0-9]{1,3}\h*堂';
-        $withoutBalance = (string) preg_replace('/'.$statedBalance.'/u', ' ', $question, -1, $balances);
-        preg_match_all('/[a-z0-9_]+/', $withoutBalance, $literal);
-        // A monthly or same-subject scheduling question can mention credits without asking about a transfer.
-        $avoidTransfer = $balances > 0
-            && preg_match('/排不|(?:不能|無法)(?:再)?排/u', $question)
-            && !preg_match('/跨科|轉科|換科|另一科/u', $question)
-            && (str_contains($question, '月結') || preg_match('/(\p{sc=Han}{2})課?'.$statedBalance.'.{0,10}\1/u', $question));
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
         $hits = [];
         foreach ($cards as $card) {
-            if ($avoidTransfer && preg_match('/跨科轉用|給另一科用/u', $card['title'])) {
+            if ($sameSubject && preg_match('/跨科轉用|給另一科用/u', $card['title'])) {
                 continue;
             }
             $text = self::searchText($card, 300);
@@ -116,6 +119,18 @@ final class SearchHelp implements ReadOperation
         }
 
         return $hits;
+    }
+
+    private static function sameSubjectScheduling(string $question, string $balance, string $blocked): bool
+    {
+        if (preg_match('/跨科|轉科|換科|(?:另一|其他|不同|別的)科/u', $question)) {
+            return false;
+        }
+        // A balance can be unattributed, refer to the same subject, or precede the verb directly.
+        return preg_match('/(?:^|月結|學生|課程|合約)'.$balance.'/u', $question)
+            || preg_match('/[這同原本該]一?(?:個|門)?(?:科|課)/u', $question)
+            || preg_match('/(\p{sc=Han}{2})課?'.$balance.'.{0,10}\1/u', $question)
+            || preg_match('/'.$balance.'[\h，,]*(?:卻|但|可是|還是|系統|一直|怎麼|為什麼|為何)*'.$blocked.'/u', $question);
     }
 
     /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */
