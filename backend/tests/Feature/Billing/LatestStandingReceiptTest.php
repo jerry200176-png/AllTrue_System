@@ -63,6 +63,10 @@ class LatestStandingReceiptTest extends TestCase
             ['id' => 1, 'PaidAt' => '2026-09-05', 'Amount' => 1000],
             ['id' => 2, 'PaidAt' => '2026-09-05', 'Amount' => 2000],
         ]));
+        // a receipt without a payment date still stands, but gives no date to show
+        $undated = [['id' => 1, 'PaidAt' => null, 'Amount' => 1000]];
+        $this->assertNull($this->standing($undated));
+        $this->assertSame([1], array_column(app(BillingPayableResolver::class)->standingReceipts(collect([(object) ($undated[0] + ['Method' => 'cash', 'payment_report_id' => null])])), 'id'));
         // rows arrive in any order: reversals still apply in write (id) order
         $this->assertSame(['paid_at' => '2026-09-20', 'amount' => 6000], $this->standing([
             ['id' => 3, 'PaidAt' => '2026-09-20', 'Amount' => 6000],
