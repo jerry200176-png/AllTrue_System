@@ -215,7 +215,7 @@ function onCellClick(cell) {
 .csc-label { font-size: .8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ds-ink); }
 .csc-label--mat { white-space: normal; overflow: visible; font-variant-numeric: tabular-nums; }
 @container (max-width: 22rem) {
-  .csc-jump-date { display: block; padding-block: .45rem; min-height: 2rem; font-size: .8125rem; }
+  .csc-jump-date { display: block; padding-block: .45rem; min-height: 2rem; font-size: var(--ds-font-size-md); }
   .csc-grid, .csc-weekdays { gap: 2px; }
   .csc-cell { min-width: 0; padding-inline: 0; }
   .csc-day-num { min-width: min(100%, 2rem); }
