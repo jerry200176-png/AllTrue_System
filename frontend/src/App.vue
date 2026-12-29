@@ -277,20 +277,6 @@
       </section>
     </div>
 
-    <!-- Bug Report Launcher (floating button, all staff pages) -->
-    <BugReportLauncher
-      v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
-      :reporter-id="getSessionUserId(session)"
-      :teacher-campus-ids="teacherCampusIds"
-      :teacher-scope-loading="teacherScopeLoading"
-      :teacher-scope-failed="teacherScopeFailed"
-      :branch-name="currentBranchName"
-      :current-page-label="activeReportPageLabel"
-      :branch-id="currentBranch"
-      :current-page-key="active"
-      @open-bugs="openSubmittedBug"
-    />
-
     <!-- Mobile Bottom Nav (5 tabs + More) -->
     <nav class="mobile-bottom-nav" v-if="session && !isStandaloneParent">
       <button
@@ -534,6 +520,23 @@
         </select>
         <span v-else class="mobile-branch-label">{{ teacherBranches[0]?.name?.split('(')[0]?.trim() }}</span>
       </div>
+      <!-- Bug Report Launcher (floating button, all staff pages) -->
+      <BugReportLauncher
+        :key="reportAttempt"
+        v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
+        :reporter-id="getSessionUserId(session)"
+        :teacher-campus-ids="teacherCampusIds"
+        :teacher-scope-loading="teacherScopeLoading"
+        :teacher-scope-failed="teacherScopeFailed"
+        :branch-name="currentBranchName"
+        :current-page-label="activeReportPageLabel"
+        :branch-id="currentBranch"
+        :current-page-key="active"
+        @open-bugs="openSubmittedBug"
+        @ready="heldReport.launcherReady"
+        @gone="heldReport.launcherGone"
+      />
+
       <div v-if="isPasswordChangeLocked" class="card password-lock-card">
         為了帳號安全，請先到「右上角帳號選單 > 個人管理 > 安全性」完成初始密碼修改後再繼續使用系統。
       </div>
@@ -554,11 +557,11 @@
       </div>
       <div v-if="!isPasswordChangeLocked && teacherScopeFailed" class="card" role="alert">
         <p>無法確認任教分校，請檢查網路後重試。</p>
-        <button type="button" data-test="retry-teacher-scope" @click="retryTeacherScope">重新確認任教分校</button>
+        <button type="button" data-test="retry-teacher-scope" :class="buttonVariants({ variant: 'outline', class: 'tw:mt-3 tw:min-h-11 tw:text-tpl-body' })" @click="retryTeacherScope">重新確認任教分校</button>
       </div>
       <div v-if="!isPasswordChangeLocked && isDirector && !directorBranchReady && directorBranchScopedPages.has(active)" class="card" role="status">
         <p>{{ directorBranchStatus === 'failed' ? '無法載入授權分校，請重試或聯繫管理員。' : '正在確認您的分校權限…' }}</p>
-        <button v-if="directorBranchStatus === 'failed'" type="button" @click="retryDirectorBranches">重試載入分校</button>
+        <button v-if="directorBranchStatus === 'failed'" type="button" :class="buttonVariants({ variant: 'outline', class: 'tw:mt-3 tw:min-h-11 tw:text-tpl-body' })" @click="retryDirectorBranches">重試載入分校</button>
       </div>
       <HubTabBar
         v-if="activeHub"
@@ -921,6 +924,8 @@ import Login from './pages/Login.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
 const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
+const reportAttempt = ref(0);
+const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'), { retryLabel: '回報工具', retryChunk: 'BugReportLauncher', onRetry: () => reportAttempt.value++ });
 const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
@@ -958,13 +963,13 @@ const ReleaseNotesPage      = asyncPage(() => import('./pages/ReleaseNotesPage.v
 const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcilePanel.vue'));
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
-import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
 import ToastStack from './components/app-overlay/ToastStack.vue';
 import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
 import { trackLoader, quietly } from './lib/loadingBar';
 import { useDelayedLoading } from './composables/useDelayedLoading';
 import { useToast } from './composables/useToast';
+import { useHeldReportRequest } from './composables/useHeldReportRequest';
 import { fetchChatUnreadCount } from './lib/chatApi';
 import { buildInboxDeepLinkQuery, deepLinkTargetPage, hasInboxDeepLink, inboxScopeKey, mergeInboxCountState, parseInboxCount, parseInboxDeepLinkSearch, resolveAuthorizedBranchId } from './lib/actionInboxContract.js';
 import perfFlags from './lib/perfFlags';
@@ -2198,6 +2203,10 @@ function onUnreadChange(count) {
 const role = computed(() => session.value?.user?.role ?? userProfile.value?.role ?? 'student');
 const isDirector = computed(() => isDirectorRole(role.value));
 const isTeacher = computed(() => role.value === 'teacher');
+const heldReport = useHeldReportRequest(() => {
+  if (!session.value || isStandaloneParent.value || !(isDirector.value || isTeacher.value)) return null;
+  return [getSessionUserId(session.value), role.value, currentBranch.value, active.value].join('|');
+});
 const showStaffModeSwitch = computed(() => canSwitchStaffMode(staffCapabilities.value));
 
 const branchNameById = computed(() => Object.fromEntries(
