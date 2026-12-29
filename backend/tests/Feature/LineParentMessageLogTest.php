@@ -269,6 +269,17 @@ class LineParentMessageLogTest extends TestCase
         $this->assertSame(5, LineParentMessage::count());
     }
 
+    public function test_wrong_length_codes_are_not_mistaken_for_quoted_codes(): void
+    {
+        $this->child($this->campus);
+        foreach ([15, 17, 20] as $size) {
+            $text = '綁定碼 ' . str_repeat('A', $size);
+            $this->deliver($this->campus, $this->event($text, ['message' => ['id' => "bad{$size}"], 'webhookEventId' => "01BADCODE000000000000000{$size}"]));
+        }
+        Http::assertNothingSent();
+        $this->assertSame(0, LineParentMessage::count());
+    }
+
     public function test_quoted_binding_code_is_never_kept_or_echoed(): void
     {
         $this->child($this->campus);

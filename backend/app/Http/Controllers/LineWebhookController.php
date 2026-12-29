@@ -191,6 +191,9 @@ class LineWebhookController extends Controller
             return;
         }
 
+        // A bare code with the wrong length must stay silent. A 17th character is not a closing quote.
+        if (preg_match('/^綁定碼\s*[0-9A-Za-z]+$/u', $trimmed)) return;
+
         if (BindingAttempt::containsCode($trimmed)) {
             $this->replyMessage($replyToken, '請重新開啟分校提供的連結，直接送出綁定碼，不要加引號或其他文字。', $campus);
             return;
