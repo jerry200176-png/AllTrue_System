@@ -65,6 +65,16 @@ describe('逐門核對與切換', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('can renew a naturally completed paid contract, but not one closed or replaced', () => {
+    const done = { ...course(1), remaining_sessions: 0, remaining_minutes: 0, history_reason: 'completed', is_active_course: false };
+    const scope = { ...item(1), branchId: 5 };
+    expect(readRenewalCourse([done], scope)).toEqual(done);
+    for (const change of [{ Stop: 1 }, { payment_status: 'unpaid' }, { remaining_minutes: 30 },
+      { closed_reason: 'settled' }, { history_reason: 'closed' }, { renewed_by_newer_course: true }]) {
+      expect(() => readRenewalCourse([{ ...done, ...change }], scope)).toThrow('重新選取');
+    }
+  });
+
   it.each([{ id: 7 }, { student_id: 5 }, { student: { CampusID: 19 } }, { payment_type: 'monthly' },
     { status: 'inactive' }, { is_active_course: false }, { package_id: 4 }, { PackageID: 1 }, { payment_status: 'unpaid' },
     { usage_balance_status: 'review_required' }, { class_type: 'trial' }, { class_type: 'tutoring' }])('fails closed on %j', (change) => {

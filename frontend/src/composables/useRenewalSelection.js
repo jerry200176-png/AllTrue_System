@@ -10,10 +10,14 @@ const unavailable = '目前無法核對課程，請重查，或略過這一門�
 export function readRenewalCourse(payload, scope) {
   const list = Array.isArray(payload) ? payload : payload?.data;
   const c = Array.isArray(list) && list.length === 1 && list[0];
+  // A paid, still-running contract can move to history when the last lesson is used.
+  const completed = c?.history_reason === 'completed' && c.remaining_sessions === 0
+    && (c.remaining_minutes == null || c.remaining_minutes === 0);
   if (!c || c.id !== scope.courseId || c.student_id !== scope.studentId
     || Number(c.student?.CampusID) !== scope.branchId || !c.student_name || !(c.subject_name || c.subject)
     || !positive(c.teacher_id) || c.payment_type !== 'session' || c.ScheduleMode !== 'count'
-    || c.status !== 'active' || c.is_active_course === false || c.payment_status !== 'paid'
+    || c.status !== 'active' || c.closed_reason || c.renewed_by_newer_course || Number(c.Stop) > 0
+    || (c.is_active_course === false && !completed) || c.payment_status !== 'paid'
     || ['trial', 'tutoring'].includes(c.class_type) || isPackageMember(c)
     || c.usage_balance_status === 'review_required') throw new Error(stale);
   return c;

@@ -4,10 +4,10 @@ import { dismissOverlays } from './fixtures/dismissOverlays.js';
 const director = { id: 9001, role: 'director', name: '合成主任', campuses: [1], must_change_password: false };
 const slots = [{ day: 2, start_time: '16:15', duration_minutes: 60 }];
 const courses = [1, 2, 3].map(i => ({
-  id: 40 + i, student_id: 90 + i, student_name: '合成續課學生' + i, subject: 'Math', subject_name: '數學',
+  id: 40 + i, student_id: 90 + i, student_name: '合成續課學生' + i, subject: i === 2 ? 'Science' : 'Math', subject_name: ['作文', '自然', '數學'][i - 1],
   student: { CampusID: 1 }, branch_id: 1, class_type: 'one_on_one', schedule_mode: 'count', ScheduleMode: 'count',
   payment_type: 'session', payment_status: 'renew_needed', payable_outstanding: 0, status: 'active',
-  sessions_purchased: 8, sessions_used: 8 - i, remaining_sessions: i, rate_per_30min: 1000, rate_unit: 'session',
+  sessions_purchased: 8, sessions_used: 9 - i, remaining_sessions: i - 1, rate_per_30min: 1000, rate_unit: 'session',
   teacher_id: 35, teacher_name: '原老師', scheduling_policy: 'auto_recurrence', day_time_slots: slots,
 }));
 
@@ -33,7 +33,8 @@ async function begin(page, baseURL, lost) {
     if (path.endsWith('/teachers')) return json([{ id: 50, name: '新老師' }]);
     if (path.endsWith('/student-classes') && req.method() === 'GET') {
       const found = courses.find(c => c.id === Number(searchParams.get('course_id')));
-      return json({ data: found ? [{ ...found, payment_status: 'paid' }] : [], last_page: 1 });
+      return json({ data: found ? [{ ...found, payment_status: 'paid',
+        is_active_course: found.id !== 41, history_reason: found.id === 41 ? 'completed' : null }] : [], last_page: 1 });
     }
     const c = courses.find(x => path.includes('/student-classes/' + x.id + '/'));
     const dates = { first_session_date: '2027-01-05', last_session_date: '2027-02-23', created_sessions: 8 };
@@ -91,6 +92,7 @@ for (const width of [390, 1280]) {
       }
       const review = page.getByRole('alertdialog');
       await expect(review).toContainText('合成續課學生' + i);
+      await expect(review).toContainText(courses[i - 1].subject_name);
       await expect(review).toContainText(i === 2 ? '15:30' : '16:15');
       await expect(review).toContainText('8,000');
       expect(confirms).toHaveLength(i - 1);

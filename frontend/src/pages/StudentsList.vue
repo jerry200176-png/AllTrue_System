@@ -888,7 +888,7 @@
     <Dialog :open="showSessionsModal && studentsPageActive" @update:open="open => { if (!open) closeSessionForm(); }">
       <DialogContent data-private-clicks aria-modal="true" :class="STUDENT_TOOL_DIALOG" :show-close-button="false">
         <header :class="STUDENT_TOOL_HEADER">
-          <p v-if="renewals.scope" class="tw:mb-1 tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+          <p v-if="renewals.scope" class="tw:mb-1 tw:text-tpl-body tw:break-words tw:text-tpl-secondary" role="status">
             {{ renewals.scope.progress }} · {{ selectedStudent?.name }} · 已建立 {{ renewals.reviewed }} 門
           </p>
           <DialogTitle class="tw:text-tpl-list"><span id="sessions-modal-title">{{ isTutoringCourse(selectedCourse) ? '延續輔導課（不收費）' : RENEW_LESSONS_LABEL }} — {{ getStudentCourseSubjectDisplayLabel(selectedCourse) }}</span></DialogTitle>
@@ -3887,7 +3887,7 @@ const submitAddSessions = async () => {
     }
     const studentName = submittedStudent?.name || '';
     const newCourse = await submitRenewalBatch({
-      course: { ...course, student_name: studentName, subject_name: getSubjectLabel(course.subject || course.subject_name || '') },
+      course: { ...course, student_name: studentName, subject_name: getStudentCourseSubjectDisplayLabel(course) },
       body: {
         sessions: submittedCount, start_date: submittedStart,
         ...(times ? { day_time_slots: times } : {}),
