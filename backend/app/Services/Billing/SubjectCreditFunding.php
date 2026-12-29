@@ -25,10 +25,13 @@ final class SubjectCreditFunding
      *   paid: int
      * }|array{error: string}
      */
-    public function verifyCleanInvoices(Student $student, StudentClass $source, Collection $invoices): array
+    public function verifyCleanInvoices(Student $student, StudentClass $source, Collection $invoices, bool $strictSingleInvoice = false): array
     {
         if ($invoices->isEmpty()) {
             return ['error' => '這份合約還沒有帳單，請先登記收款並確認入帳。'];
+        }
+        if ($strictSingleInvoice && $invoices->count() !== 1) {
+            return ['error' => "這份合約有 {$invoices->count()} 張帳單（作廢的也算）；此流程只支援「只有一張已付清帳單」的合約。"];
         }
         $active = $invoices->filter(fn (Invoice $i) => (string) $i->Status !== 'void')->values();
         $voided = $invoices->filter(fn (Invoice $i) => (string) $i->Status === 'void')->values();
@@ -50,7 +53,7 @@ final class SubjectCreditFunding
         $allItems = InvoiceItem::query()->whereIn('InvoiceID', $invoiceIds)->orderBy('InvoiceID')->orderBy('id')->lockForUpdate()->get()->groupBy('InvoiceID');
         $allPayments = Payment::query()->whereIn('InvoiceID', $invoiceIds)->orderBy('InvoiceID')->orderBy('id')->lockForUpdate()->get()->groupBy('InvoiceID');
 
-        $correctionTransfers = $this->verifiedBillCorrectionTransfers($source, $invoices, $voided, $allPayments);
+        $correctionTransfers = $strictSingleInvoice ? [] : $this->verifiedBillCorrectionTransfers($source, $invoices, $voided, $allPayments);
         if ($correctionTransfers === null) {
             return ['error' => '這份合約的帳單更正或轉入轉出紀錄未能完整核對，不能直接跨科轉用。'];
         }
@@ -87,7 +90,7 @@ final class SubjectCreditFunding
 
         $activeItems = $allItems->get($invoice->id, collect())->values();
         $activePayments = $allPayments->get($invoice->id, collect())->values();
-        $offsetVoidIds = $this->verifiedOffsetVoidIds($activePayments);
+        $offsetVoidIds = $strictSingleInvoice ? [] : $this->verifiedOffsetVoidIds($activePayments);
         if ($offsetVoidIds === null) {
             return ['error' => '這張帳單有未完全抵銷的撤銷收款紀錄，請先在帳務核對後再轉用。'];
         }

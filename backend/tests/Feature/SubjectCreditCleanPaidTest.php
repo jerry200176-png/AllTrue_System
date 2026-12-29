@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{Invoice, InvoiceItem, Payment, PaymentReport, StudentClass};
-use App\Services\Billing\BillCorrection;
+use App\Services\Billing\{BillCorrection, ExistingCourseCreditPreview};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -230,6 +230,43 @@ final class SubjectCreditCleanPaidTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('code', 'subject_credit_unmarked')
             ->assertJsonPath('message', '來源合約有 2 堂（2026-09-25、2026-09-28）已結束但尚未點名，請先完成點名或取消。');
+    }
+
+
+    public function test_existing_course_allocation_caller_keeps_strict_single_invoice_restriction(): void
+    {
+        [$token, $source, $target] = $this->fixture();
+        $voided = Invoice::create([
+            'StudentID' => $source->StudentID,
+            'StudentClassID' => $source->ID,
+            'IssueDate' => '2026-08-28',
+            'TotalAmount' => 12000,
+            'PaidAmount' => 0,
+            'Status' => 'void',
+            'ScheduleModeAtIssue' => 'count',
+        ]);
+        Payment::create(['InvoiceID' => $voided->id, 'Amount' => 12000, 'PaidAt' => '2026-08-28', 'Method' => 'cash']);
+        Payment::create(['InvoiceID' => $voided->id, 'Amount' => -12000, 'PaidAt' => '2026-08-29', 'Method' => 'void']);
+
+        // Direct cross-subject credit transfer succeeds.
+        $this->postPreview($token, $source, $target, 2)->assertOk();
+
+        // Separate existing-course allocation caller keeps strict 1-invoice rule so its inverse contract remains intact.
+        // Remove target's pre-seeded unpaid bill so ExistingCourseCreditPreview reaches inspectSourceForAllocationLocked().
+        InvoiceItem::where('StudentClassID', $target->ID)->delete();
+        Invoice::where('StudentClassID', $target->ID)->delete();
+        $campusId = (int) DB::table('Student')->where('id', $source->StudentID)->value('CampusID');
+        try {
+            app(ExistingCourseCreditPreview::class)->run($source, [
+                'target_course_ids' => [(int) $target->ID],
+                'released_session_ids' => [],
+            ], [$campusId]);
+            $this->fail('Expected ExistingCourseCreditPreview to refuse a source with a voided prior invoice.');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            $this->assertSame(422, $e->getResponse()->getStatusCode());
+            $payload = json_decode((string) $e->getResponse()->getContent(), true);
+            $this->assertSame('subject_credit_paid_unclear', is_array($payload) ? ($payload['code'] ?? null) : null);
+        }
     }
 
     private function postPreview(string $token, StudentClass $source, StudentClass $target, int $sessions = 2)

@@ -108,7 +108,7 @@ final class SubjectCreditPreview
         })->orderBy('id')->lockForUpdate()->get();
         // #6779 item #4: clean 0-net voided bills, verified BillCorrection chains, and 1-to-1 offset receipt voids
         // no longer permanently block cross-subject credit transfers.
-        $verified = $this->funding->verifyCleanInvoices($student, $source, $invoices);
+        $verified = $this->funding->verifyCleanInvoices($student, $source, $invoices, $sourceEvidenceOnly);
         if (isset($verified['error'])) {
             $this->refusePaid($verified['error']);
         }
