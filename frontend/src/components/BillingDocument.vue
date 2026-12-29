@@ -132,7 +132,7 @@ const hasPeriod = computed(() => props.doc.items.some(i => i.period));
 const hasUnitPrice = computed(() => props.doc.items.some(i => i.unit_price));
 // Receipts account for every lesson. Payment slips keep their preview limit.
 const shownSessions = computed(() => props.doc.tone === 'receipt' ? props.doc.sessions : props.doc.sessions.slice(0, 40));
-const hiddenCount = computed(() => props.doc.sessions.length - shownSessions.value.length);
+const hiddenCount = computed(() => props.doc.sessions.slice(shownSessions.value.length).length);
 </script>
 
 <style scoped>
@@ -396,15 +396,15 @@ const hiddenCount = computed(() => props.doc.sessions.length - shownSessions.val
   .slip--receipt .slip-logo { width: 32px; height: 32px; }
   .slip--receipt .slip-doc, .slip--receipt .slip-meta > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
   .slip--receipt .slip-hero { flex-wrap: wrap; padding: 12px; gap: 8px; margin: 12px 0; }
-  .slip--receipt .slip-amount { font-size: 24px; }
+  .slip--receipt .slip-amount { font-size: var(--ds-font-size-2xl); }
   .slip--receipt .slip-hero-due { display: flex; align-items: baseline; gap: 8px; }
-  .slip--receipt .slip-due { font-size: 14px; }
+  .slip--receipt .slip-due { font-size: var(--ds-font-size-base); }
   .slip--receipt .slip-meta { grid-template-columns: 1fr; gap: 4px; }
   .slip--receipt .slip-meta dd { white-space: normal; }
   .slip--receipt .slip-section-title, .slip--receipt .slip-sign { flex-wrap: wrap; }
   .slip--receipt .slip-session-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 6px; padding: 8px 6px; }
   .slip--receipt .slip-session-date { grid-area: 1 / 2 / 2 / -1; width: auto; }
-  .slip--receipt .slip-session-time { grid-area: 2 / 2; width: auto; font-weight: 700; font-size: 16px; }
+  .slip--receipt .slip-session-time { grid-area: 2 / 2; width: auto; font-weight: 700; font-size: var(--ds-font-size-lg); }
   .slip--receipt .slip-session-subject { grid-column: 2 / -1; }
   .slip--receipt .slip-status { grid-area: 2 / 3; }
 }
