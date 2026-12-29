@@ -268,6 +268,36 @@ class MonthlyRenewAdoptTest extends TestCase
             ->assertJsonPath('blockers.1.code', 'adopt_source_invoice_ambiguous');
     }
 
+    public function test_move_only_blocks_when_in_period_slot_is_leave_rescheduled_or_scheduled(): void
+    {
+        // Astra regression (#6826): 3 attended + 1 non-billable (leave / rescheduled / scheduled) inside Oct
+        // with Rate=1800, Paid=7200 and a stray 11/01 attended lesson -> 4th paid slot is not confirmed billable in Oct,
+        // so both renewal-preview and renew-monthly must fail closed with zero mutation.
+        foreach (['leave', 'rescheduled', 'scheduled'] as $nonBillableStatus) {
+            [$sc, $inv, $stray, $signIn] = $this->fixture(['Charge' => 7200, 'SessionCount' => 4, 'Paid' => 1, 'Pay' => 7200]);
+            $inv->update(['TotalAmount' => 7200, 'PaidAmount' => 7200, 'Status' => 'paid']);
+            InvoiceItem::where('InvoiceID', $inv->id)->update(['Amount' => 7200]);
+            Payment::create(['InvoiceID' => $inv->id, 'Amount' => 7200, 'PaidAt' => now(), 'Method' => 'cash']);
+            ClassSession::where('StudentClassID', $sc->ID)->whereDate('SessionDate', '2026-10-25')
+                ->update(['Status' => $nonBillableStatus]);
+
+            $coursesBefore = StudentClass::where('StudentID', $sc->StudentID)->count();
+            $this->withHeaders($this->headers)->postJson("/api/v1/student-classes/{$sc->ID}/renewal-preview", ['mode' => 'renew_monthly', 'end_date' => '2026-11-30'])
+                ->assertStatus(422)
+                ->assertJsonPath('blockers.0.code', 'monthly_completed_sessions_outside_contract')
+                ->assertJsonMissing(['code' => 'adopt_outside_lesson']);
+            $this->renew($sc, 422)->assertJsonPath('code', 'monthly_completed_sessions_outside_contract');
+
+            $this->assertSame($coursesBefore, StudentClass::where('StudentID', $sc->StudentID)->count(), "status={$nonBillableStatus} must not create renewal course");
+            $this->assertSame($sc->ID, (int) $stray->fresh()->StudentClassID, "status={$nonBillableStatus} must not move stray session");
+            $this->assertSame($sc->ID, (int) $signIn->fresh()->StudentClassID, "status={$nonBillableStatus} must not move sign-in");
+            $this->assertSame(1, SessionDeductionLedger::netCount($sc->ID), "status={$nonBillableStatus} must keep deduction ledger");
+            $this->assertSame([7200, 4], [(int) $sc->fresh()->Charge, (int) $sc->fresh()->SessionCount]);
+            $this->assertSame([7200, 7200, 'paid'], [(int) $inv->fresh()->TotalAmount, (int) $inv->fresh()->PaidAmount, $inv->fresh()->Status]);
+            $this->assertSame(7200, (int) Payment::where('InvoiceID', $inv->id)->sum('Amount'));
+        }
+    }
+
     public function test_missing_start_date_is_never_priced(): void
     {
         [$sc] = $this->fixture();

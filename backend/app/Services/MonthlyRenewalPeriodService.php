@@ -94,7 +94,13 @@ final class MonthlyRenewalPeriodService
             ? ClassSession::where('StudentClassID', $c->getKey())->whereDate('SessionDate', '>=', Carbon::parse($c->StartDate)->toDateString())
                 ->whereDate('SessionDate', '<=', $oldEnd)->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '<>', 'cancelled'))->count()
             : null;
-        if ($held !== null && $held > 0 && $held === (int) $c->SessionCount && (int) ($c->PackageID ?? 0) === 0
+        // For move_only, only confirmed billable sessions (MonthlyBillingService::BILLABLE_STATUSES = ClassSession::HELD_STATUSES)
+        // prove the source period actually consumed its billed slots; leave/rescheduled/scheduled slots stay ambiguous -> fail closed.
+        $heldBillable = $c->StartDate
+            ? ClassSession::where('StudentClassID', $c->getKey())->whereDate('SessionDate', '>=', Carbon::parse($c->StartDate)->toDateString())
+                ->whereDate('SessionDate', '<=', $oldEnd)->whereIn('Status', ClassSession::HELD_STATUSES)->count()
+            : null;
+        if ($heldBillable !== null && $heldBillable > 0 && $heldBillable === (int) $c->SessionCount && (int) ($c->PackageID ?? 0) === 0
             && !$hasAmendment && strtolower(trim((string) ($c->rate_unit ?? 'session'))) === 'session' && (float) $c->Rate > 0) {
             $slots = ContractSessionSchedule::buildSessionsFromWeeklySchedule((int) $c->getKey(), Carbon::parse($oldEnd)->addDay()->toDateString(), $end,
                 ContractSessionSchedule::resolveScheduleSlotsForRebuild($c), max(30, (int) ($c->SessionDuration ?? 120)));
@@ -102,7 +108,7 @@ final class MonthlyRenewalPeriodService
             if ($rows->contains(fn ($r) => !in_array($r['date'] . '|' . $r['start'], $keys, true))) {
                 return ['blocker' => 'adopt_off_timetable', 'mode' => null];
             }
-            $maxSourceCharge = (int) round((float) $c->Rate * $held);
+            $maxSourceCharge = (int) round((float) $c->Rate * $heldBillable);
             $sourceChargeCap = min($maxSourceCharge, (int) $c->Charge);
             $chargeWithinHeld = (int) $c->Charge <= $maxSourceCharge;
             $invoiceExceedsCharge = (int) $invoices->sum('TotalAmount') > (int) $c->Charge;
