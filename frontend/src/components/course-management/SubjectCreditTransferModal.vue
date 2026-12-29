@@ -3,17 +3,17 @@
     <div ref="panel" class="modal credit-dialog" role="dialog" aria-modal="true" aria-labelledby="credit-title" tabindex="-1" @keydown="keydown">
       <h3 id="credit-title">跨科轉用與紀錄</h3>
       <p data-testid="credit-student"><strong>學生：{{ studentName || '學生資料未完整載入，請關閉後重開' }}</strong></p>
-      <p class="muted">{{ course.subject_name || '這科' }}的已付費剩餘堂數，轉到同一學生、同校區的另一科新批次。舊欠款不會抵銷，已上課與原收據保留。</p>
+      <p v-if="packageSide !== 'source'" class="muted">{{ course.subject_name || '這科' }}的已付費剩餘堂數，轉到同一學生、同校區的另一科新批次。舊欠款不會抵銷，已上課與原收據保留。</p>
       <label for="credit-target">轉到哪一科（沿用該合約教師）</label>
-      <select id="credit-target" v-model="form.target" :disabled="locked">
+      <select id="credit-target" v-model="form.target" :disabled="locked || packageSide === 'source'">
         <option value="">請選另一科合約</option>
         <option v-for="c in candidates" :key="c.id ?? c.ID" :value="c.id ?? c.ID">{{ creditCourseLabel(c) }}</option>
       </select>
-      <p v-if="!loading && !candidates.length" class="muted">這位學生還沒有另一科的正式課程可以轉入（試聽課不算）。請先幫學生開新科目的課程，再回來轉用。</p>
+      <p v-if="!loading && !packageSide && !candidates.length" class="muted">這位學生還沒有另一科的正式課程可以轉入（試聽課不算）。請先幫學生開新科目的課程，再回來轉用。</p>
       <label for="credit-sessions">轉用堂數（正整數）</label>
-      <input id="credit-sessions" v-model.number="form.sessions" type="number" min="1" max="10000" step="1" :disabled="locked" />
+      <input id="credit-sessions" v-model.number="form.sessions" type="number" min="1" max="10000" step="1" :disabled="locked || !!packageSide" />
       <label for="credit-reason">轉用原因（必填）</label>
-      <textarea id="credit-reason" v-model="form.reason" rows="2" maxlength="100" :disabled="locked" />
+      <textarea id="credit-reason" v-model="form.reason" rows="2" maxlength="100" :disabled="locked || !!packageSide" />
       <section v-if="quote" class="summary" data-testid="credit-preview" aria-label="本次轉用試算">
         <p>學生：{{ studentName || '學生資料未完整載入' }}</p>
         <p>已購 {{ quote.plan.purchased_sessions }} 堂，已用 {{ quote.plan.used_sessions }} 堂；保留排課 {{ quote.plan.reserved_sessions }} 堂，可轉 {{ quote.plan.available_sessions }} 堂。</p>
@@ -71,7 +71,7 @@ import { trapTab } from '../../lib/focusTrap.js';
 import { creditCourseLabel, useSubjectCreditTransfer } from '../../composables/course-management/useSubjectCreditTransfer.js';
 const props = defineProps({ show: Boolean, course: { type: Object, default: () => ({}) } });
 const emit = defineEmits(['close', 'changed']);
-const { form, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
+const { form, packageSide, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
   reversing, reverseReason, pending, valid, canConfirm, hint, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry } = useSubjectCreditTransfer(props, () => emit('changed'));
 const panel = ref(null);
 let opener;

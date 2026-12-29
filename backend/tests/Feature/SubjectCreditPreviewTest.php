@@ -228,6 +228,76 @@ class SubjectCreditPreviewTest extends TestCase
         $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", ['target_course_id' => $target->ID, 'sessions' => 2])->assertStatus(422);
     }
 
+    /** #6778: a plain pause already released the future lessons; nothing is written by the preview. */
+    public function test_a_plainly_paused_source_can_be_previewed(): void
+    {
+        [$token, $source, $target] = $this->fixture(used: 3);
+        $source->forceFill(['Stop' => 1, 'closed_reason' => null])->save();
+        $this->appendClassSession($source, '2026-10-07', 'cancelled');
+        $before = $this->businessSnapshot();
+        $this->preview($token, $source, $target, 5)->assertOk()->assertJsonPath('execution_available', true)
+            ->assertJsonPath('plan.available_sessions', 5)->assertJsonPath('plan.moved_sessions', 5)
+            ->assertJsonPath('plan.amount', 7500)->assertJsonPath('plan.source_keeps_amount', 4500);
+        $this->assertSame($before, $this->businessSnapshot());
+    }
+
+    /** #6778: only a plain pause is let through; every close stays refused and says what is left and what to do. */
+    public function test_closed_sources_stay_refused_with_the_lesson_count_and_next_step(): void
+    {
+        $closed = '這門課已經結案，還有 5 堂沒上，不能跨科轉用。如果是按錯結束：當天由按結束的本人按「恢復課程」；隔天之後請用「回報問題」通知系統管理員。';
+        $locked = '這門課已經結清，還有 5 堂沒上，不能恢復，也不能跨科轉用。有疑問請用「回報問題」通知系統管理員。';
+        foreach (['completed' => $closed, 'settled' => $closed, 'settled_pending' => $closed,
+            'usage_settled' => $locked, 'contract_amended' => $locked] as $reason => $message) {
+            foreach ([1, 0] as $stop) {
+                [$token, $source, $target] = $this->fixture(used: 3);
+                DB::table('StudentClass')->where('ID', $source->ID)->update(['Stop' => $stop, 'closed_reason' => $reason]);
+                $this->preview($token, $source, $target, 5)->assertStatus(422)->assertJsonPath('code', 'subject_credit_source_closed')->assertJsonPath('message', $message);
+            }
+        }
+        foreach (['refunded', 'waived'] as $reason) { // the route's own terminal guard answers these before the preview
+            [$token, $source, $target] = $this->fixture(used: 3);
+            DB::table('StudentClass')->where('ID', $source->ID)->update(['Stop' => 1, 'closed_reason' => $reason]);
+            $this->preview($token, $source, $target, 5)->assertStatus(422);
+        }
+        [$token, $source, $target] = $this->fixture(used: 3);
+        DB::table('StudentClass')->where('ID', $source->ID)->update(['Stop' => 1, 'closed_reason' => null, 'settlement_locked_at' => now()]);
+        $this->preview($token, $source, $target, 5)->assertStatus(422)->assertJsonPath('code', 'subject_credit_source_closed')->assertJsonPath('message', $locked);
+    }
+
+    /** #6778: the other refusals do not soften because the source is paused. */
+    public function test_a_paused_source_keeps_the_shared_bill_refund_and_unmarked_refusals(): void
+    {
+        foreach (['shared' => 'subject_credit_paid_unclear', 'refund' => 'subject_credit_paid_unclear', 'unmarked' => 'subject_credit_unmarked'] as $case => $code) {
+            [$token, $source, $target, $invoice] = $this->fixture(used: 3);
+            $source->forceFill(['Stop' => 1, 'closed_reason' => null])->save();
+            match ($case) {
+                'shared' => InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $target->ID, 'Description' => 'other', 'Amount' => 0]),
+                'refund' => Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -100, 'Method' => 'refund', 'PaidAt' => '2026-09-01']),
+                'unmarked' => $this->appendClassSession($source, '2026-09-29', 'scheduled'),
+            };
+            $this->preview($token, $source, $target, 5)->assertStatus(422)->assertJsonPath('code', $code);
+        }
+    }
+
+    /** #6778: a refusal for too few free lessons names the numbers and the step that frees them. */
+    public function test_too_few_free_lessons_says_how_many_are_booked_and_what_to_do(): void
+    {
+        $refused = fn ($r, string $message) => $r->assertStatus(422)->assertJsonPath('code', 'subject_credit_unavailable')->assertJsonPath('message', $message);
+
+        [$token, $source, $target] = $this->fixture(used: 3);
+        for ($day = 1; $day <= 5; $day++) $this->appendClassSession($source, "2026-10-0{$day}", 'scheduled');
+        $refused($this->preview($token, $source, $target, 5), '這門課還有 5 堂沒上，其中 5 堂已排在課表上，現在可以轉 0 堂。請先按「暫停課程」取消未來的排課，再回來轉用。');
+        $refused($this->preview($token, $source, $target, 6), '這門課只剩 5 堂沒上，不能轉 6 堂。請把轉用堂數改成 5 堂以內。');
+
+        // Pausing cancels scheduled lessons only, so it is not offered when another kind of booking is in the way.
+        [$token, $source, $target] = $this->fixture(used: 3);
+        $this->appendClassSession($source, '2026-10-07', 'leave_requested');
+        $manual = '這門課還有 5 堂沒上，其中 1 堂已排在課表上，現在可以轉 4 堂。請先處理或取消課表上的堂次，再回來轉用。';
+        $refused($this->preview($token, $source, $target, 5), $manual);
+        $source->forceFill(['Stop' => 1, 'closed_reason' => null])->save();
+        $refused($this->preview($token, $source, $target, 5), $manual);
+    }
+
     private function preview(string $token, StudentClass $source, StudentClass $target, mixed $sessions = 2)
     {
         return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview", ['target_course_id' => $target->ID, 'sessions' => $sessions]);

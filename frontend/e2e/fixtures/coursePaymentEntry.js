@@ -134,7 +134,8 @@ export async function expectCoursePaymentEntryOpensLedgerInPlace(page, { pageHea
   expect(studentName, 'ledger opened for a course of the clicked row\'s student').toBe(rowStudent);
   expect(clickedLabel, `action for course ${requestedId} matches its payment state`).toBe(expectedCoursePaymentActionLabel(course ?? {}));
   if (!sheetAction) await expect(ledger.locator('#ledger-modal-title')).toHaveText(`${studentName}的帳務`);
-  // A modal sheet marks the page behind it aria-hidden, so the heading is only reachable by role while no sheet is open; the callers check the list behind the sheet by its own selector.
+  // The billing panel is a modal sheet too, and a modal marks the page behind it aria-hidden: pageHeading must be a locator that includes hidden nodes (getByRole with includeHidden).
+  // The payment-entry sheet is not checked here; its callers check the list behind it by its own selector.
   if (!sheetAction) await expect(pageHeading, 'still on 課程查找 (billing opens in place)').toBeVisible();
   return { ledger, studentClassId: requestedId, paymentCell, sheet: sheetAction ? sheetDialog : null };
 }

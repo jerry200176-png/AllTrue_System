@@ -463,3 +463,90 @@ describe('BillList', () => {
     });
   });
 });
+
+describe('#6752 堂數制續課', () => {
+  const renew = '[data-testid="bill-filter-renew"]';
+  const shown = (w) => w.findAll('[data-testid^="bill-row-"]').map((r) => r.attributes('data-testid'));
+  const course = { ...ROWS[2], remaining_sessions: 2 };
+  const next = { ...course, id: 7, subject: '英文', remaining_sessions: 1 };
+
+  it('counts contracts with a 續課 action and exports just those rows in the displayed order', async () => {
+    const w = mountList({ canDocs: true, presetFilter: { key: 'issue' }, alertRows: [
+      course, next,
+      { ...course, id: 8, schedule_mode: 'date', payment_status: 'monthly_due_soon' },
+      { ...course, id: 9, package_id: 20 },
+      { ...course, id: 10, payment_status: 'unpaid', payable_status: 'unbilled', payable_outstanding: null },
+      { ...course, id: 11, renewed_by_newer_course: true },
+      { ...course, id: 12, payable_outstanding: 500 },
+      { ...course, id: 13, latest_payment_report_id: 19 },
+    ] });
+    expect(w.get('[data-testid="bill-filter-todo"]').text()).toBe('要處理 7');
+    expect(w.get('[data-testid="bill-filter-issue"]').text()).toBe('要開帳單 5');
+    expect(w.get(renew).text()).toBe('堂數制續課 2');
+    await w.get(renew).trigger('click');
+    expect(shown(w)).toEqual(['bill-row-c7', 'bill-row-c3']);
+    expect(w.get('[data-testid="bill-visible-total"]').text()).toBe('目前顯示 2 筆');
+    await w.get('[data-testid="bill-export"]').trigger('click');
+    expect(w.emitted('export')[0][0]).toEqual({
+      filter: 'renew', search: '', items: [{ id: 7, package_id: null }, { id: 3, package_id: null }],
+    });
+    await w.get('[data-testid="bill-action-c7"]').trigger('click');
+    expect(w.emitted('action')[0]).toEqual([expect.objectContaining({ class_id: 7, student_id: 3, kind: 'issue' }), 'renew']);
+  });
+
+  it('clears batch picks, searches all statuses and restores the selected sort after search and refresh', async () => {
+    const w = mountList({ canDocs: true, alertRows: [...ROWS, next] });
+    await w.get('[data-testid="bill-pick-c2"]').trigger('click');
+    expect(w.get('[data-testid="bill-batch"]').text()).toBe('登記 1 筆');
+    await w.get(renew).trigger('click');
+    expect(w.find('[data-testid="bill-batch"]').exists()).toBe(false);
+    expect(w.find('[data-testid="bill-select-all"]').exists()).toBe(false);
+    expect(w.get('[data-testid="bill-sort"]').element.value).toBe('remaining');
+    await w.get('[data-testid="bill-sort"]').setValue('name');
+    const search = w.get('[data-testid="bill-search"]');
+    await search.setValue('戊');
+    expect(shown(w)).toEqual(['bill-row-c5']);
+    await search.setValue('課程 000002');
+    expect(shown(w)).toEqual(['bill-row-c2']);
+    await w.get('[data-testid="bill-pick-c2"]').trigger('click');
+    await search.setValue('');
+    expect(w.find('[data-testid="bill-batch"]').exists()).toBe(false);
+    await w.setProps({ loading: true, alertRows: [] });
+    expect(w.find('[data-testid="bill-loading"]').exists()).toBe(true);
+    await w.setProps({ loading: false, alertRows: ROWS });
+    expect(w.get(renew).attributes('aria-pressed')).toBe('true');
+    expect(shown(w)).toEqual(['bill-row-c3']);
+    expect(w.get('[data-testid="bill-sort"]').element.value).toBe('name');
+  });
+
+  it('drops picks when switching to 續課 while the search still spans every status', async () => {
+    const w = mountList({ canDocs: true });
+    const search = w.get('[data-testid="bill-search"]');
+    await search.setValue('乙');
+    await w.get('[data-testid="bill-pick-c2"]').trigger('click');
+    expect(w.get('[data-testid="bill-batch"]').text()).toBe('登記 1 筆');
+    await w.get(renew).trigger('click');
+    expect(w.find('[data-testid="bill-batch"]').exists()).toBe(false);
+    expect(shown(w)).toEqual(['bill-row-c2']);
+    await search.setValue('');
+    expect(shown(w)).toEqual(['bill-row-c3']);
+  });
+
+  it('hides the filter when empty or unauthorized and returns to 要處理 if the last action goes away', async () => {
+    const w = mountList({ canDocs: true, alertRows: [] });
+    expect(w.find(renew).exists()).toBe(false);
+    await w.setProps({ canDocs: false, alertRows: ROWS });
+    expect(w.find(renew).exists()).toBe(false);
+    await w.setProps({ canDocs: true });
+    await w.get(renew).trigger('click');
+    await w.setProps({ canDocs: false });
+    expect(w.find(renew).exists()).toBe(false);
+    expect(w.get('[data-testid="bill-filter-todo"]').attributes('aria-pressed')).toBe('true');
+    await w.setProps({ canDocs: true });
+    await w.get(renew).trigger('click');
+    await w.setProps({ alertRows: [ROWS[1], { ...course, renewed_by_newer_course: true }] });
+    expect(w.find(renew).exists()).toBe(false);
+    expect(w.get('[data-testid="bill-filter-todo"]').attributes('aria-pressed')).toBe('true');
+    expect(shown(w)).toEqual(['bill-row-c2']);
+  });
+});

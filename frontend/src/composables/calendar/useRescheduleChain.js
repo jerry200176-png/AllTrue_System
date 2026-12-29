@@ -42,7 +42,7 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   };
   const wanted = () => {
     const f = form.value;
-    const start = normalizeTimeTo30(f.new_start);
+    const start = f.lesson_change ? f.new_start : normalizeTimeTo30(f.new_start);
     return {
       branch_id: Number(branchId.value), student_class_id: f.course_id, old_date: f.original_date, old_start_time: String(f.original_start).slice(0, 5),
       new_date: f.new_date, start_time: start, end_time: computeEndTime(start, f.duration_hours), subject: f.subject || null,

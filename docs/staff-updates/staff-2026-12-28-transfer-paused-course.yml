@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-28-transfer-paused-course
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 暫停的課也能跨科轉用
+    summary: 學生停掉一科時，先暫停，再把沒上的堂數轉到另一科。
+    items:
+      - category: fixed
+        text: 暫停中的課可以跨科轉用，不用先恢復再逐堂取消；已結案的課仍不能轉。
+      - category: improved
+        text: 轉完再恢復原本那科，最多只排回剩下的堂數。
+      - category: improved
+        text: 不能轉的時候，畫面會寫出還有幾堂，以及下一步怎麼做。
+    source_refs:
+      - "changelog:2026-12-28:transfer-paused-source"

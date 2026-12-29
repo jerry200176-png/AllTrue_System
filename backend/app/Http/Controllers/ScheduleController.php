@@ -304,7 +304,7 @@ class ScheduleController extends Controller
         // schedule_date (new date) differs from the original schedule's date. In that case,
         // the ClassSession is still on the original date and will be moved to the new date
         // by the subsequent reschedule-session API call. Firing here would block valid 調課.
-        if (($data['status'] ?? 'scheduled') === 'scheduled'
+        if ($data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && !empty($data['schedule_date'])
@@ -350,7 +350,7 @@ class ScheduleController extends Controller
         // Prevents the contract teacher's other classes from blocking a valid 調課 reschedule
         // operation when the frontend sends a stale (contract) teacher_id.
         if (
-            ($data['status'] ?? 'scheduled') === 'scheduled'
+            $data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && $effectiveTeacherId > 0
@@ -371,7 +371,7 @@ class ScheduleController extends Controller
         // FR-002: When replacing an existing substitute row, look up its id so we can
         // pass it as exclude_schedule_id to the guard — preventing self-referential conflicts.
         $excludeScheduledId = null;
-        if (($data['status'] ?? 'scheduled') === 'scheduled'
+        if ($data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && !empty($data['schedule_date'])
@@ -1031,7 +1031,7 @@ class ScheduleController extends Controller
                     'extended_end_date'   => $extendedEndDate,
                     'class_sessions'      => $rows,
                 ]);
-            });
+            }, \App\Support\DeadlockRetry::ATTEMPTS);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -1696,7 +1696,7 @@ class ScheduleController extends Controller
                 $session = ClassSession::where('StudentClassID', $schedule->student_course_id)
                     ->whereDate('SessionDate', $schedule->schedule_date)
                     ->where('StartTime', $schedule->start_time)
-                    ->whereNotIn('Status', ['attended', 'leave', 'leave_adjusted'])
+                    ->whereNotIn('Status', ['attended', 'completed', 'late', 'absent', 'leave', 'leave_adjusted'])
                     ->first();
 
                 if ($session) {

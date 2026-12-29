@@ -86,4 +86,9 @@ describe('#2677 complete request ownership',()=>{
   const one=api.submitExtraLesson();await settle();api.showExtraModal.value=false;api.showExtraModal.value=true;held.resolve(response({message:'old success'}));await one;
   expect(api.showExtraModal.value).toBe(true);expect(alert).not.toHaveBeenCalled();expect(api.extraSubmitting.value).toBe(false);
  });
+ it('6468: tells what was sent when an added lesson is saved, with the length the director chose',async()=>{
+  const {api,deps}=setup();deps.onExtraCommitted=vi.fn();const made=useCalendarLeaveExtra(deps);made.openExtraLesson();await settle();
+  made.extraForm.value.duration_hours=1;await settle();await made.submitExtraLesson();
+  expect(deps.onExtraCommitted.mock.calls).toEqual([[made.extraForm.value,expect.objectContaining({duration_minutes:60,teacher_id:5})]]);expect(api.showExtraModal.value).toBe(false);
+ });
 });

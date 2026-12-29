@@ -144,6 +144,18 @@ class PendingSwipeMatchDeductionTest extends TestCase
         $this->assertSame(0, PackageSessionLedger::where('package_id', $pkg->id)->count());
         $this->assertSame(10, (int) $pkg->refresh()->remaining_sessions);
         $this->assertFalse((bool) StudentSignIn::where('StudentClassID', $course->ID)->value('SessionDeducted'));
+
+        // #6590: the nightly under-debit check does not count this self-study row; the same row as an ordinary lesson counts.
+        $underDebit = function (): int {
+            \Illuminate\Support\Facades\Artisan::call('bugs:verify-reproductions', ['--json' => true]);
+
+            return (int) collect(json_decode(\Illuminate\Support\Facades\Artisan::output(), true)['conditions'])->firstWhere('key', 'package_under_debit')['count'];
+        };
+        $made = ClassSession::where('StudentClassID', $course->ID)->whereKeyNot($lesson->id);
+        $this->assertContains((string) $made->value('Status'), ['attended', 'late']);
+        $this->assertSame(0, $underDebit());
+        $made->update(['Note' => '']);
+        $this->assertSame(1, $underDebit());
     }
 
     public function test_matching_a_completed_lesson_keeps_todays_behaviour(): void

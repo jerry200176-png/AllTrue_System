@@ -21,7 +21,7 @@ async function open(courses, invoices = [], studentClassId = null, { receipts = 
       return { sessions: [] };
     },
   })));
-  const w = mount(AccountingLedgerModal, { props: { show: true, studentId: 99, studentClassId, branchId: 1 }, global: { stubs: { Transition: false } } });
+  const w = mount(AccountingLedgerModal, { props: { show: true, studentId: 99, studentClassId, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   wrappers.push(w); await flushPromises();
   return { w, payload, before, cards: () => w.findAllComponents(ContractCard) };
 }

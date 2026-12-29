@@ -342,6 +342,30 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('resolved', $fresh->fresh()->status);
     }
 
+    public function test_public_activity_keeps_the_resolution_clock_and_existing_close_rules(): void
+    {
+        Carbon::setTestNow('2026-12-07 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $old = Carbon::now()->subDays(60);
+        $resolved = $this->makeResolvedBug($admin->id, $reporter->id, $old, true);
+        $legacy = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'Legacy',
+            'description' => 'Synthetic report', 'severity' => 'low', 'status' => 'resolved']);
+        BugReport::whereKey([$resolved->id, $legacy->id])->update(['updated_at' => $old]);
+        foreach ([$resolved, $legacy] as $bug) {
+            BugReportService::addReporterCommentAndReopen($bug->id, $reporter->id, 'Still reproducible');
+            $this->assertSame('resolved', $bug->fresh()->status);
+        }
+        $this->assertTrue($resolved->fresh()->updated_at->eq(now()));
+        $this->assertTrue($legacy->fresh()->updated_at->eq($old));
+        $this->assertSame(now()->toIso8601String(), BugReportService::getDetail($legacy->id)['updated_at']);
+        $rows = BugReportService::listForAdmin([1], ['sort' => 'updated_at_desc'])['data'];
+        $this->assertSame($legacy->id, $rows[0]['id']);
+        $this->assertTrue(Carbon::parse($rows[0]['updated_at'])->eq(now()));
+        $this->assertSame([], BugReportService::listEligibleForReporterTimeout());
+        $this->assertSame([['bug_id' => $legacy->id, 'resolved_at' => $old->toIso8601String(), 'reporter_replied' => true]],
+            BugReportService::listLegacyResolvedWithoutEvidence());
+    }
+
     public function test_legacy_batch_closes_only_reviewed_old_resolves_without_evidence_and_a_reply_reopens(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-31 12:00:00'));
@@ -799,7 +823,7 @@ class BugReporterTimeoutTest extends TestCase
     }
 
     /** #5498 (Founder GO 2026-12-05): a reviewed manual apply closes a self-filed report whose only reporter-id comment is its own resolve reply. */
-    public function test_5498_reviewed_manual_apply_closes_a_self_filed_resolve_and_auto_stays_strict(): void
+    public function test_5498_self_filed_resolve_closes_only_on_reviewed_apply_and_any_reporter_reply_blocks(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
         [$admin, $reporter] = $this->seedUsers();
@@ -815,12 +839,36 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertContains($self->id, $ids);
         $this->assertNotContains($replied->id, $ids);
         $this->assertNotContains($other->id, $ids);
+        // Reviewer's counter-example: a second public comment by the same account inside the 2-second window is the
+        // reporter answering, at the same second as the resolve or after it.
+        foreach ([0, 1, 2] as $seconds) {
+            $again = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+            $this->comment($again, $admin->id, $resolvedAt->copy()->addSeconds($seconds), false, '仍然不能用');
+            $this->assertNotContains($again->id, array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id'), "+{$seconds}s");
+        }
+        $twice = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true); // two retest requests in the window: neither is provably the resolve's own
+        $this->comment($twice, $admin->id, $resolvedAt->copy()->addSecond(), false, (string) BugReportComment::query()->where('bug_report_id', $self->id)->where('is_internal_note', false)->latest('id')->value('body'));
+        $this->assertNotContains($twice->id, array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id'));
 
-        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
+        $noted = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true); // the fixer's own internal note is not a reporter reply
+        $this->comment($noted, $admin->id, $resolvedAt->copy()->addSeconds(20), true, '更正上線版本');
+        $manual = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $manual->id])->assertSuccessful();
+        $this->assertSame('closed', $manual->fresh()->status);
         $this->assertSame('resolved', $self->fresh()->status);
-        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $self->id])->assertSuccessful();
-        $this->assertSame('closed', $self->fresh()->status);
+        // Reviewer's second counter-example: no retest sentence from the fixer, and the reporter's one real reply happens to
+        // read like one. Nothing proves whose sentence it is, so --auto never treats a self-filed reply as its own.
+        $real = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        BugReportComment::query()->where('bug_report_id', $real->id)->delete();
+        $this->comment($real, $admin->id, $resolvedAt->copy()->addSecond(), false, '還是不行，請再確認');
+        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
+        foreach ([$self, $noted, $real] as $bug) {
+            $this->assertSame('resolved', $bug->fresh()->status); // self-filed: a person reviews each one
+        }
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $noted->id])->assertSuccessful();
+        $this->assertSame('closed', $noted->fresh()->status); // the fixer's internal note does not block the reviewed close
         $this->assertSame('resolved', $replied->fresh()->status);
+        $this->assertSame('resolved', $other->fresh()->status);
         Carbon::setTestNow();
     }
 

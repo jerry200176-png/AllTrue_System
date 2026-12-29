@@ -21,7 +21,8 @@ describe('page wiring (F-5a2)', () => {
   });
   it('撤銷收款 on a package row reverses the receipt the row shows (#4011)', () => {
     const fn = page.slice(page.indexOf('async function confirmVoid('), page.indexOf('async function findConfirmedReportForClass('));
-    expect(fn).toMatch(/package_id != null \? Number\(voidTarget\.value\.receipt_report_id/);
-    expect(fn).toMatch(/report_id \|\| 0\) \|\| pkgReceipt \|\| await findConfirmedReportForClass/);
+    expect(fn).toContain('const target = voidTarget.value;');
+    expect(fn).toMatch(/target\.package_id != null \? Number\(target\.receipt_report_id \|\| 0\) : 0/);
+    expect(fn).toMatch(/Number\(target\.report_id \|\| 0\) \|\| pkgReceipt \|\| await findConfirmedReportForClass\(target\)/);
   });
 });

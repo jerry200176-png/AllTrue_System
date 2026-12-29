@@ -1,10 +1,12 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invalidateRequestScope } from '../../../lib/requestScope';
 import FeeLedgerPanel from '../FeeLedgerPanel.vue';
 
 const mockFetch = vi.fn();
+const mockToken = vi.fn();
 vi.mock('../../../lib/authedFetch', () => ({
-  getAccessToken: async () => 'tok',
+  getAccessToken: () => mockToken(),
   authedFetch: (...a) => mockFetch(...a),
 }));
 const toast = { success: vi.fn(), error: vi.fn() };
@@ -38,13 +40,22 @@ const pickAll = () => dlg().querySelector('[data-testid="fee-pick-all"]');
 const posts = () => mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([u, init]) => [u, JSON.parse(init.body)]);
 const text = () => document.body.textContent;
 
+let previousSession;
 beforeEach(() => {
+  previousSession = localStorage.getItem('alltrue_session');
+  mockToken.mockReset().mockResolvedValue('tok');
   mockFetch.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
   mockFetch.mockImplementation(async (url, init) => (init?.method === 'POST' ? res({ charges: [{}, {}] }, true, 201) : res(ledger)));
 });
-afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; });
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = undefined;
+  document.body.innerHTML = '';
+  if (previousSession == null) localStorage.removeItem('alltrue_session');
+  else localStorage.setItem('alltrue_session', previousSession);
+});
 
 
 it('asks for a campus first and loads nothing without one', async () => {
@@ -184,4 +195,195 @@ it('blocks a charge for more than 200 students with a clear message', async () =
   await field(dlg().querySelector('input[type=number]'), '100');
   expect(text()).toContain('一次最多 200 位');
   expect(dlgBtn('建立代收款').disabled).toBe(true);
+});
+
+function deferNext(mock) {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  mock.mockReturnValueOnce(pending);
+  return resolve;
+}
+function session(id, role = 'director', token = 'first') {
+  localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, role }, access_token: token }));
+}
+async function readyToPay() {
+  wrapper = mountIt();
+  await flushPromises();
+  await click(btn('收款'));
+}
+async function switchTo(branchId) {
+  await wrapper.setProps({ branchId });
+  await flushPromises();
+}
+
+it('drops the old read before dispatch and starts a fresh visit on a new campus', async () => {
+  const finish = deferNext(mockToken);
+  wrapper = mountIt();
+  await flushPromises();
+  expect(wrapper.vm.loading).toBe(true);
+  await switchTo(null);
+  expect(wrapper.vm.loading).toBe(false);
+  invalidateRequestScope();
+  await switchTo(6);
+  finish('stale');
+  await flushPromises();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockFetch.mock.calls[0][0]).toContain('campus_id=6');
+  expect(text()).toContain('代收款（2）');
+});
+
+it('retires the dirty draft and its discard confirmation when switching campuses', async () => {
+  wrapper = mountIt();
+  await flushPromises();
+  await click(btn('新增代收款'));
+  await field(dlg().querySelector('input[type=search]'), '王');
+  await click(pickAll());
+  await click(dlgBtn('取消'));
+  expect(text()).toContain('放棄未儲存的變更');
+  await switchTo(6);
+  await switchTo(5);
+  expect(text()).not.toContain('放棄未儲存的變更');
+  expect(dlg()).toBeNull();
+  await click(btn('新增代收款'));
+  expect(dlg().querySelector('input[type=search]').value).toBe('');
+  expect(dlgBtn('建立代收款').disabled).toBe(true);
+  expect(posts()).toHaveLength(0);
+});
+
+it('never sends the first payment after a campus round trip during token lookup', async () => {
+  await readyToPay();
+  const finish = deferNext(mockToken);
+  await click(dlgBtn('登記收款'));
+  await switchTo(6);
+  await switchTo(5);
+  finish('late');
+  await flushPromises();
+  expect(posts()).toHaveLength(0);
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(dlg()).toBeNull();
+  await click(btn('收款'));
+  await click(dlgBtn('登記收款'));
+  expect(posts()).toHaveLength(1);
+  expect(toast.success).toHaveBeenCalledTimes(1);
+});
+
+it('does not start a pending payment or reload after unmount', async () => {
+  await readyToPay();
+  const finish = deferNext(mockToken);
+  await click(dlgBtn('登記收款'));
+  const reload = wrapper.vm.reload;
+  wrapper.unmount();
+  wrapper = undefined;
+  finish('late');
+  await reload();
+  await flushPromises();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockToken).toHaveBeenCalledTimes(2);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'role', 'revision'])('stops before dispatch on a changed %s even without a prop update', async (change) => {
+  session(1);
+  await readyToPay();
+  const finish = deferNext(mockToken);
+  await click(dlgBtn('登記收款'));
+  if (change === 'revision') invalidateRequestScope();
+  else if (change === 'account') session(2);
+  else session(1, 'teacher');
+  finish('late');
+  await flushPromises();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it('will not adopt a different account on the next campus', async () => {
+  session(1);
+  await readyToPay();
+  session(2);
+  await switchTo(6);
+  await wrapper.vm.reload();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(dlg()).toBeNull();
+  expect(text()).not.toContain(ledger.charges[0].student_name);
+});
+
+it('allows a token refresh for the same account and role', async () => {
+  session(1);
+  await readyToPay();
+  const finish = deferNext(mockToken);
+  await click(dlgBtn('登記收款'));
+  session(1, 'director', 'fresh');
+  finish('fresh');
+  await flushPromises();
+  expect(posts()).toHaveLength(1);
+  expect(mockFetch.mock.calls[1][2]).toBe('fresh');
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(dlg()).toBeNull();
+});
+
+it.each([true, false])('ignores a dispatched payment (ok=%s) without unlocking the next save', async (ok) => {
+  await readyToPay();
+  const first = deferNext(mockFetch);
+  await click(dlgBtn('登記收款'));
+  expect(posts()).toHaveLength(1);
+  invalidateRequestScope();
+  await switchTo(6);
+  await click(btn('收款'));
+  const second = deferNext(mockFetch);
+  await click(dlgBtn('登記收款'));
+  expect(posts()).toHaveLength(2);
+  first(res({ message: '舊校拒絕' }, ok, ok ? 200 : 409));
+  await flushPromises();
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(text()).not.toContain('舊校拒絕');
+  expect(dlg().querySelector('button[type=submit]').disabled).toBe(true);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
+  second(res({}));
+  await flushPromises();
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(5);
+  expect(mockFetch.mock.calls[4][0]).toContain('campus_id=6');
+  expect(dlg()).toBeNull();
+});
+
+it('drops a response after unmount even when payment already reached the server', async () => {
+  await readyToPay();
+  const finish = deferNext(mockFetch);
+  await click(dlgBtn('登記收款'));
+  wrapper.unmount();
+  wrapper = undefined;
+  finish(res({}));
+  await flushPromises();
+  expect(posts()).toHaveLength(1);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it('rejects a previous account response even if JSON becomes available before the storage event', async () => {
+  session(1);
+  await readyToPay();
+  const json = vi.fn();
+  const finish = deferNext(json);
+  mockFetch.mockResolvedValueOnce({ ok: true, json });
+  await click(dlgBtn('登記收款'));
+  expect(json).toHaveBeenCalledTimes(1);
+  session(2);
+  finish({});
+  await flushPromises();
+  expect(posts()).toHaveLength(1);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it('skips a superseded month read waiting for the same session', async () => {
+  wrapper = mountIt();
+  await flushPromises();
+  const finish = deferNext(mockToken);
+  await field(document.querySelector('#fee-month'), '2024-05');
+  await field(document.querySelector('#fee-month'), '2024-06');
+  finish('late');
+  await flushPromises();
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(mockFetch.mock.calls[1][0]).toContain('month=2024-06');
+  expect(wrapper.vm.loading).toBe(false);
 });

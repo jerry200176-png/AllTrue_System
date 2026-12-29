@@ -1,0 +1,5 @@
+/* The queue scrolls behind the modal. Only during the isolated dialog screenshot, composite
+   the real 30% scrim over a stable canvas so a fractional edge pixel cannot include row text. */
+[data-slot="alert-dialog-overlay"] {
+  background-color: color-mix(in srgb, var(--ui-foreground) 30%, var(--ui-background)) !important;
+}

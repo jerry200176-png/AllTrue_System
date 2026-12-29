@@ -18,7 +18,7 @@ async function open(range = {}, paid = false) {
   vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, status: 200, json: async () => String(url).startsWith('/api/v1/accounting/ledger') ? payload : {
     ...course, sessions: ['2024-01-06', '2024-01-13', '2024-02-03', '2024-02-10'].map((date, i) => ({ class_session_id: i + 1, date, status: 'attended', payment: 'unpaid' })), unscheduled_count: 0,
   } })));
-  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 9, branchId: 1 }, global: { stubs: { Transition: false } } });
+  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 9, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   wrappers.push(w); await flushPromises();
   return { w, payload, before, line: () => w.get('[data-testid="contract-month-pay"]').text() };
 }

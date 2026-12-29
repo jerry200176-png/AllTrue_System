@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-briefing-unpaid-same-as-billing
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: AI 班務總覽的未繳筆數修正
+    summary: 用自己的 AI 問班務總覽時，未繳和待確認入帳的筆數和帳務中心一樣。
+    items:
+      - category: fixed
+        text: 已繳費但快沒堂數的課，不再算成未繳。
+      - category: improved
+        text: 未繳和待確認入帳分成兩個數字。
+    source_refs:
+      - "changelog:2026-12-26:briefing-unpaid-same-as-billing"

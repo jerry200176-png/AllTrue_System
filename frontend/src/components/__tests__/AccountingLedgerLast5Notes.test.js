@@ -13,7 +13,7 @@ async function mountWith(payload) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => payload }));
   const w = mount(AccountingLedgerModal, {
     props: { show: true, studentClassId: 1, branchId: 1 },
-    global: { stubs: { Transition: false } },
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } },
   });
   await flushPromises();
   await openAll(w);

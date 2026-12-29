@@ -19,6 +19,24 @@ const focusedAction = () => document.activeElement?.getAttribute('data-action');
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('ActionMenu', () => {
+  it('opens inside the enclosing modal dialog, so its focus trap and pointer lock do not block the menu', async () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('data-slot', 'sheet-content');
+    document.body.appendChild(dialog);
+    wrapper = mount(ActionMenu, { props: { groups, label: '數學 的更多操作' }, attachTo: dialog });
+    await wrapper.get('.am__trigger').trigger('click');
+    await nextTick();
+    expect(dialog.querySelector('.am__menu')).not.toBeNull();
+    expect(document.body.querySelectorAll('.am__menu')).toHaveLength(1);
+    wrapper.unmount(); wrapper = null;
+    dialog.remove();
+    // outside any dialog it still goes to body
+    wrapper = mountMenu();
+    await wrapper.get('.am__trigger').trigger('click');
+    await nextTick();
+    expect(document.body.querySelector('.am__menu').parentElement).toBe(document.body);
+  });
   it('shares the breakpoint and only listens for outside interactions while open', async () => {
     const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     vi.stubGlobal('matchMedia', vi.fn(() => media));

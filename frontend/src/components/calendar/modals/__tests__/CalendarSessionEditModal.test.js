@@ -53,6 +53,22 @@ describe('CalendarSessionEditModal', () => {
     expect(call.slice(0, 200)).toContain('branchName: computed(() => props.branchName)');
   });
 
+  it('names the lesson a cancel will hit and SmartCalendar cancels the clicked one (in-app #690)', async () => {
+    const w = await mountSession({
+      props: { show: true, form, session: { ...session, cancelState: { show: true, loading: false }, cancelTargetLabel: '12/26 15:00–17:00（已點名）' }, options: {} },
+    });
+    expect(w.find('[data-testid="calendar-cancel-target"]').text()).toContain('確定取消 12/26 15:00–17:00（已點名） 這堂課？');
+    const src = readFileSync(resolve(process.cwd(), 'src/pages/SmartCalendar.vue'), 'utf8');
+    const target = src.slice(src.indexOf('const cancelTargetSession = computed'), src.indexOf('const canCancelSelectedSession'));
+    expect(target).toContain('resolveClickedSessionRow(');
+    expect(target).toContain('historySessionId.value');
+    expect(target).not.toContain('findSessionRowForCell(');
+    const confirm = src.slice(src.indexOf('const doConfirmCancelSession'), src.indexOf('/api/v1/class-sessions/${row.id}'));
+    expect(confirm).toContain('sameLessonAsConfirmed(row, cancelConfirmedLesson.value, editingCourseId.value)');
+    expect(src).toContain('@show-cancel-confirm="openCancelConfirm"');
+    expect(src).toContain('historySessionId.value != null ? lessonStatusBadge(cancelTargetSession.value)');
+  });
+
   it('shows conflict warning when provided', async () => {
     const w = await mountSession({
       props: { show: true, form, session: { ...session, conflictWarning: '教室已滿' }, options: {} },
@@ -92,12 +108,23 @@ describe('CalendarSessionEditModal', () => {
     expect(w.emitted('reschedule')).toHaveLength(1);
   });
 
-  it('emits substitute-v2 when feature flag on', async () => {
+  it('uses one time-first action for a change of time, teacher or both', async () => {
     const w = await mountSession({
       props: { show: true, form, session: { ...session, featureSubstituteV2: true }, options: {} },
     });
-    await w.find('.action-btn.substitute').trigger('click');
-    expect(w.emitted('substitute-v2')).toHaveLength(1);
+    expect(w.find('.action-btn.substitute').exists()).toBe(false);
+    const button = w.get('.action-btn.reschedule');
+    expect(button.text()).toContain('調課或換老師');
+    await button.trigger('click');
+    expect(w.emitted('reschedule')).toHaveLength(1);
+  });
+
+  it('still routes to the original picker when the feature is off', async () => {
+    const w = await mountSession({
+      props: { show: true, form, session: { ...session, featureSubstituteV2: false }, options: {} },
+    });
+    await w.get('.action-btn.substitute').trigger('click');
+    expect(w.emitted('substitute')).toHaveLength(1);
   });
 
   it('never exposes whole-course deletion from a single calendar session', async () => {

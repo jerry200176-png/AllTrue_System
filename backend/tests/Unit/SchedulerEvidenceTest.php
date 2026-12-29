@@ -305,7 +305,8 @@ class SchedulerEvidenceTest extends TestCase
                 +----------------------------+-------+-----------------------------------------+
                 | revenue_at_risk_sessions   | 12    | prepaid sessions owed                   |
                 | revenue_at_risk_amount     | 24000 | estimated NT$ owed                      |
-                | unpaid_active_courses      | 2     | active courses flagged unpaid           |
+                | unpaid_bills               | 2     | same count as the billing screen        |
+                | awaiting_confirmation_bills | 1    | reported paid, not confirmed            |
                 | retention_risk_students    | 5     | active students with no upcoming class  |
                 | dq_attended_no_LR          | 0     | attended sessions with no record        |
                 | dq_cross_sc_dup            | 1     | cross-contract duplicates               |
