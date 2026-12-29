@@ -5,7 +5,7 @@
 
 namespace App\Services\Line;
 
-final class BindAttempt
+final class BindingAttempt
 {
     /** How far into the sentence 「綁定」 may start and still count as the command ("我要綁定 …"). */
     private const LEAD = 6;

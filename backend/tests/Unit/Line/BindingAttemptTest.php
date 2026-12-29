@@ -5,11 +5,11 @@
 
 namespace Tests\Unit\Line;
 
-use App\Services\Line\BindAttempt;
+use App\Services\Line\BindingAttempt;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-final class BindAttemptTest extends TestCase
+final class BindingAttemptTest extends TestCase
 {
     /** @return array<string, array{string, bool}> */
     public static function texts(): array
@@ -34,6 +34,6 @@ final class BindAttemptTest extends TestCase
     #[DataProvider('texts')]
     public function test_near_miss(string $text, bool $expected): void
     {
-        $this->assertSame($expected, BindAttempt::nearMiss($text));
+        $this->assertSame($expected, BindingAttempt::nearMiss($text));
     }
 }
