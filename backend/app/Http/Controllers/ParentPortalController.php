@@ -6,6 +6,7 @@ use App\Exceptions\SessionAlreadyStartedException;
 use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\ParentSession;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\LineSubjectAccessLock;
 use App\Services\ParentBinding\LineSubjectLockTimeoutException;
@@ -710,9 +711,8 @@ class ParentPortalController extends Controller
         $lrTotal      = 0;
         $lrHasMore    = false;
         if (!empty($classIds)) {
-            $lrQuery = LearningRecord::active()
-                ->whereIn('StudentClassID', $classIds)
-                ->where('Status', 'approved');
+            $lrQuery = LearningRecord::query()->whereIn('id', LearningRecordFeedbackScope::approved()
+                ->whereIn('sc.ID', $classIds)->select('lr.id'));
             $lrTotal = $lrQuery->count();
             // In-app #625: by lesson date, not by when it was approved; a batch approval shuffled the parent's list.
             $recordsRaw = $lrQuery
@@ -725,6 +725,7 @@ class ParentPortalController extends Controller
 
             $sessionNumbers = LearningRecordController::batchSessionNumbers($recordsRaw);
             $feedbacks = LearningRecordFeedback::whereIn('learning_record_id', $recordsRaw->pluck('id'))
+                ->whereIn('id', LearningRecordFeedbackScope::feedbackIds())
                 ->get()
                 ->keyBy('learning_record_id');
             // 批次載入回覆串 + 員工姓名（避免 N+1），供家長端顯示老師/主任回覆與「有新回覆」紅點。
@@ -1311,13 +1312,10 @@ class ParentPortalController extends Controller
         $progressClassIds = $classes->pluck('ID')->filter()->values()->all();
         $unrepliedFeedbackCount = empty($progressClassIds)
             ? 0
-            : (int) LearningRecord::query()
-                ->whereNull('VoidedAt')
-                ->whereIn('StudentClassID', $progressClassIds)
-                ->where('LearningRecord.Status', 'approved')
-                ->leftJoin('learning_record_feedbacks as lf', 'lf.learning_record_id', '=', 'LearningRecord.id')
+            : (int) LearningRecordFeedbackScope::eligible()
+                ->whereIn('sc.ID', $progressClassIds)
                 ->whereNull('lf.id')
-                ->count('LearningRecord.id');
+                ->count('lr.id');
         if ($unrepliedFeedbackCount > 0) {
             $pendingActions[] = [
                 'key'   => 'feedback',
@@ -1421,31 +1419,25 @@ class ParentPortalController extends Controller
         $windowStart = Carbon::now()->subDays(89)->startOfDay();
         $windowEnd = Carbon::now()->endOfDay();
 
-        $approvedBase = LearningRecord::query()
-            ->where('StudentID', $student->id)
-            ->where('LearningRecord.Status', 'approved')
-            ->whereNotNull('LearningRecord.ApprovedAt')
-            ->whereBetween('LearningRecord.ApprovedAt', [$windowStart, $windowEnd]);
+        $approvedBase = LearningRecordFeedbackScope::eligible()
+            ->where('sc.StudentID', $student->id)
+            ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
 
         $approvedCount = (clone $approvedBase)->count();
-        $repliedCount = (clone $approvedBase)
-            ->join('learning_record_feedbacks as lf', 'lf.learning_record_id', '=', 'LearningRecord.id')
-            ->distinct('LearningRecord.id')
-            ->count('LearningRecord.id');
+        $repliedCount = (clone $approvedBase)->whereNotNull('lf.id')->count();
         $unrepliedCount = max(0, $approvedCount - $repliedCount);
         $replyRate = $approvedCount > 0 ? round(($repliedCount / $approvedCount) * 100, 1) : 0.0;
 
         $unrepliedPreview = (clone $approvedBase)
-            ->leftJoin('learning_record_feedbacks as lf', 'lf.learning_record_id', '=', 'LearningRecord.id')
-            ->leftJoin('User as u', 'u.id', '=', 'LearningRecord.TeacherID')
+            ->leftJoin('User as u', 'u.id', '=', 'lr.TeacherID')
             ->whereNull('lf.id')
-            ->orderByDesc('LearningRecord.ApprovedAt')
+            ->orderByDesc('lr.ApprovedAt')
             ->limit(3)
             ->get([
-                'LearningRecord.id as learning_record_id',
-                'LearningRecord.SessionDate as session_date',
-                'LearningRecord.Subject as subject',
-                'LearningRecord.ApprovedAt as approved_at',
+                'lr.id as learning_record_id',
+                'lr.SessionDate as session_date',
+                'lr.Subject as subject',
+                'lr.ApprovedAt as approved_at',
                 'u.Name as teacher_name',
             ])
             ->map(function ($row) {
