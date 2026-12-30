@@ -1,0 +1,304 @@
+<?php
+
+// ABOUTME: #6879 an hourly count contract is priced on the hours of its own lessons, not on the stored whole-hour total.
+// ABOUTME: Covers the stale and fractional shapes, contracts with money on them, untouched contract kinds and campus scope.
+
+namespace Tests\Feature\Billing;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\CoursePackage;
+use App\Models\Invoice;
+use App\Models\PaymentReport;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Services\Billing\HourlyContractHours;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\HourlyCourseFixture;
+use Tests\TestCase;
+
+final class HourlyContractActualHoursTest extends TestCase
+{
+    use RefreshDatabase;
+    use HourlyCourseFixture;
+
+    private const LOOKUP = '/api/v1/admin/student-classes/lookup';
+
+    /** 8 lessons bought at 825 an hour, 3 already taught; stored as 16 hours = 13,200. */
+    private function contract(array $overrides = []): array
+    {
+        return $this->makeDirectorAndCourse($overrides + [
+            'Rate' => 825, 'rate_unit' => 'hour', 'SessionCount' => 8, 'RemainingSessions' => 5, 'UsedSessions' => 3,
+            'TotalHours' => 16, 'SessionDuration' => 120, 'Charge' => 13200, 'StartDate' => '2026-12-01',
+        ]);
+    }
+
+    /**
+     * @param list<array{0:string,1:string,2?:string,3?:int|null}> $shape [start, end, status, session_charge] per lesson
+     * @return list<int> lesson ids
+     */
+    private function lessons(StudentClass $course, array $shape): array
+    {
+        $ids = [];
+        foreach ($shape as $i => $lesson) {
+            $status = $lesson[2] ?? 'scheduled';
+            $ids[] = DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => $status === 'scheduled' ? sprintf('2030-01-%02d', $i + 1) : sprintf('2026-12-%02d', $i + 1),
+                'StartTime' => $lesson[0], 'EndTime' => $lesson[1], 'Status' => $status, 'session_charge' => $lesson[3] ?? null,
+            ]);
+        }
+
+        return $ids;
+    }
+
+    /** Seven two-hour lessons and one one-hour lesson: 15 hours. */
+    private function fifteenHours(StudentClass $course): array
+    {
+        return $this->lessons($course, [
+            ...array_fill(0, 3, ['19:30', '21:30', 'attended']),
+            ...array_fill(0, 4, ['19:30', '21:30']),
+            ['20:00', '21:00'],
+        ]);
+    }
+
+    private function resave(string $token, StudentClass $course): void
+    {
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/student-classes/{$course->ID}", ['rate_per_30min' => (int) $course->Rate])->assertOk();
+    }
+
+    public function test_resaving_a_partly_taught_contract_prices_the_hours_of_its_lessons(): void
+    {
+        [$token, $course] = $this->contract();
+        $this->fifteenHours($course);
+
+        $this->resave($token, $course);
+
+        $course->refresh();
+        $this->assertSame(12375, (int) $course->Charge); // 825 x 15, not 825 x 16
+        $this->assertSame(-825, (int) $course->actual_hours_adjustment);
+        $this->assertSame(16, (int) $course->TotalHours); // the sold whole-hour figure is left for its other readers
+
+        $this->resave($token, $course); // settling twice changes nothing
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+    }
+
+    public function test_shortening_a_lesson_in_the_lesson_editor_ends_on_the_same_amount(): void
+    {
+        [$token, $course] = $this->contract();
+        $ids = $this->lessons($course, [...array_fill(0, 3, ['19:30', '21:30', 'attended']), ...array_fill(0, 5, ['19:30', '21:30'])]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])->patchJson('/api/v1/class-sessions/' . end($ids), [
+            'status' => 'scheduled', 'start_time' => '20:00', 'end_time' => '21:00',
+        ])->assertOk();
+
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+        $this->resave($token, $course);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+    }
+
+    public function test_moving_a_lesson_to_a_shorter_slot_reprices_the_contract(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, array_fill(0, 8, ['19:30', '21:30']));
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $course->ID, 'old_date' => '2030-01-08', 'old_start_time' => '19:30',
+            'new_date' => '2030-01-09', 'start_time' => '20:00', 'end_time' => '21:00',
+        ])->assertOk();
+
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+    }
+
+    public function test_ninety_minute_lessons_are_not_rounded_to_whole_hours(): void
+    {
+        // 3 x 1.5 h = 4.5 h was stored as 5 h (4,125). 825 x 4.5 = 3,712.5, rounded once on the total.
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 5, 'SessionDuration' => 90, 'Charge' => 4125]);
+        $this->lessons($course, array_fill(0, 3, ['18:00', '19:30']));
+
+        $this->resave($token, $course);
+
+        $this->assertSame(3713, (int) $course->refresh()->Charge);
+    }
+
+    public function test_a_fee_that_is_not_rate_times_stored_hours_is_left_for_a_person(): void
+    {
+        [, $course] = $this->contract(['Charge' => 12700]); // 500 off, or old wrong data: the system cannot tell which
+        $this->fifteenHours($course);
+
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertSame([true, false, -825], [$state['review'], $state['locked'], $state['adjustment']]);
+        $this->assertSame(12700, (int) $course->refresh()->Charge);
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+        $this->assertStringContainsString('實際上課時數與合約金額不同', $row['money_note']);
+    }
+
+    public function test_cancelled_and_leave_lessons_are_not_hours_and_their_replacement_is(): void
+    {
+        [, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, [
+            ...array_fill(0, 7, ['19:30', '21:30']),
+            ['19:30', '21:30', 'leave'], ['19:30', '21:30', 'cancelled'],
+            ['20:00', '21:00'], // the lesson appended after the leave
+        ]);
+
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+    }
+
+    public function test_a_lesson_not_scheduled_yet_keeps_the_length_it_was_sold_at(): void
+    {
+        [, $course] = $this->contract();
+        $this->lessons($course, [...array_fill(0, 3, ['19:30', '21:30', 'attended']), ['20:00', '21:00']]); // 4 of 8 exist
+
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertSame(12375, (int) $course->refresh()->Charge); // 3 x 2 h + 1 h + 4 unscheduled x 2 h
+    }
+
+    public function test_a_fee_typed_for_one_lesson_is_left_alone(): void
+    {
+        [, $course] = $this->contract(['Charge' => 12450]); // one lesson priced by hand at 900 instead of 1,650
+        $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00', 'scheduled', 900]]);
+
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertSame([0, true], [$state['adjustment'], $state['review']]);
+        $this->assertSame(12450, (int) $course->refresh()->Charge);
+    }
+
+    public static function moneyOnIt(): array
+    {
+        return [['open_invoice'], ['void_invoice'], ['paid_flag'], ['pending_report']];
+    }
+
+    #[DataProvider('moneyOnIt')]
+    public function test_a_contract_with_money_on_it_keeps_its_fee_and_says_the_hours_differ(string $state): void
+    {
+        [$token, $course] = $this->contract(['Paid' => $state === 'paid_flag' ? 1 : 0]);
+        $this->fifteenHours($course);
+        if (str_ends_with($state, 'invoice')) {
+            Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01',
+                'TotalAmount' => 13200, 'PaidAmount' => 0, 'Status' => $state === 'void_invoice' ? 'void' : 'unpaid']);
+        }
+        if ($state === 'pending_report') {
+            PaymentReport::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+                'reported_by_name' => 'Synthetic payer', 'payment_date' => '2026-12-01', 'payment_method' => 'cash',
+                'reported_amount' => 13200, 'status' => 'pending', 'report_token_hash' => hash('sha256', $state),
+                'token_expires_at' => now()->addDay()]);
+        }
+
+        $this->resave($token, $course);
+
+        $course->refresh();
+        $this->assertSame(13200, (int) $course->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+        $this->assertStringContainsString('實際上課時數與帳單不同', $row['money_note']);
+        $this->assertStringNotContainsString('單價×堂數不同', $row['money_note']);
+    }
+
+    public function test_the_lookup_shows_the_hours_the_fee_now_stands_on(): void
+    {
+        [, $course] = $this->contract();
+        $this->fifteenHours($course);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+
+        $this->assertSame([12375, 15, '尚未開帳單'], [$row['charge'], $row['quantity'], $row['money_note']]);
+    }
+
+    public static function notHourlyCountContracts(): array
+    {
+        return [['package'], ['manual'], ['per_session'], ['monthly'], ['actual_duration']];
+    }
+
+    #[DataProvider('notHourlyCountContracts')]
+    public function test_other_kinds_of_contract_are_not_touched(string $kind): void
+    {
+        [$token, $course] = $this->contract([
+            'rate_unit' => $kind === 'per_session' ? 'session' : 'hour',
+            'scheduling_policy' => $kind === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
+            'ScheduleMode' => $kind === 'monthly' ? 'date' : 'count',
+            'deduction_basis' => $kind === 'actual_duration' ? 'actual_duration' : 'fixed_session',
+            'UsedSessions' => 0, 'RemainingSessions' => 8,
+        ]);
+        if ($kind === 'package') {
+            $package = CoursePackage::create(['student_id' => $course->StudentID, 'campus_id' => 1, 'name' => 'Synthetic shared package',
+                'billing_mode' => 'count', 'total_sessions' => 8, 'remaining_sessions' => 8, 'used_sessions' => 0, 'rate' => 825,
+                'rate_unit' => 'hour', 'class_type' => 'one_on_one', 'paid' => false, 'stop' => false, 'enabled' => true]);
+            $course->update(['PackageID' => $package->id]);
+        }
+        $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+
+        $this->assertNull(app(HourlyContractHours::class)->settle((int) $course->ID));
+        $this->assertSame([], app(HourlyContractHours::class)->forCourses([$course->fresh()]));
+
+        $course->refresh();
+        $this->assertSame(13200, (int) $course->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+    }
+
+    public function test_more_lessons_than_were_bought_is_listed_and_not_charged(): void
+    {
+        [, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, array_fill(0, 9, ['19:30', '21:30']));
+
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertTrue($state['review']);
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+    }
+
+    public function test_the_inventory_lists_ids_and_numbers_for_one_campus_and_writes_nothing(): void
+    {
+        [, $stale] = $this->contract();
+        $this->fifteenHours($stale);
+        [, $exact] = $this->contract(['TotalHours' => 16, 'UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($exact, array_fill(0, 8, ['19:30', '21:30']));
+        [, $elsewhere] = $this->contract();
+        $this->fifteenHours($elsewhere);
+        $other = Campus::factory()->create();
+        $elsewhere->student->update(['CampusID' => $other->id]);
+
+        $this->artisan('billing:hourly-hours-audit', ['--campus' => 1, '--json' => true])
+            ->expectsOutput(json_encode(['read_only' => true, 'campus_id' => 1, 'rows' => [[
+                'student_class_id' => (int) $stale->ID, 'campus_id' => 1, 'stored_hours' => 16, 'actual_hours' => 15.0,
+                'amount_difference' => -825, 'money_on_it' => false, 'review' => false,
+            ]]]))->assertSuccessful();
+
+        $this->assertSame([13200, 13200, 13200], [(int) $stale->refresh()->Charge, (int) $exact->refresh()->Charge, (int) $elsewhere->refresh()->Charge]);
+        $this->assertNull($stale->actual_hours_adjustment);
+    }
+
+    public function test_a_director_of_another_campus_cannot_reprice_the_contract(): void
+    {
+        [$token, $course] = $this->contract();
+        $this->fifteenHours($course);
+        $course->student->update(['CampusID' => Campus::factory()->create()->id]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/student-classes/{$course->ID}", ['rate_per_30min' => 825])->assertForbidden();
+        $this->getJson(self::LOOKUP . "?ids={$course->ID}", ['Authorization' => "Bearer {$token}"])->assertForbidden();
+
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+    }
+
+    /** @return array<string, string> */
+    private function superAdmin(): array
+    {
+        $user = User::create(['LoginName' => 'hours-s-' . uniqid() . '@test.com', 'Name' => 'Synthetic S', 'PSW' => 'secret',
+            'type' => 'S', 'phone' => '09' . random_int(100000000, 999999999), 'MustChangePassword' => false]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return ['Authorization' => "Bearer {$token}"];
+    }
+}
