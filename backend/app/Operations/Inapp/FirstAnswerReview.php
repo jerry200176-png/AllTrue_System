@@ -12,6 +12,7 @@ final class FirstAnswerReview
 {
     public const INTAKE_MESSAGES = [BugAutoIntakeCommand::ACK_TEXT, BugAutoIntakeCommand::SAFETY_ACK_TEXT];
 
+    /** True for the replies that need the issuing super admin when a person approves them. A reissue may use the standing policy instead. */
     public static function required(object $request, array $parameters): bool
     {
         return $request->operation_id === InappReportFollowupCommentStrategy::OPERATION
@@ -20,10 +21,18 @@ final class FirstAnswerReview
 
     public static function check(object $request, string $role, ?int $approver, bool $byPolicy, Closure $preview): void
     {
+        // InappStandingPolicy::evaluate() has just run the same preview and every policy check.
+        if ($byPolicy && self::allowsStandingApproval($request)) return;
         if ($byPolicy || $role !== 'super_admin' || !$approver
             || app(InappRequesterGuard::class)->attributionUserId($request) !== $approver)
             throw new RuntimeException('POP first reply or retest reissue requires review by the issuing super admin.');
         if (!($preview()['ok'] ?? false)) throw new RuntimeException('POP first reply or retest reissue requires a current preview.');
+    }
+
+    /** Founder 2026-12-30 (#6886): only a replacement confirmation invitation, never a first answer. */
+    private static function allowsStandingApproval(object $request): bool
+    {
+        return (json_decode((string) $request->parameters, true)['expected_status'] ?? null) === 'resolved';
     }
 
     public static function hasExplanation(string $reply, string $url): bool
@@ -40,6 +49,11 @@ final class FirstAnswerReview
         if (!$client || InappAgentClients::denial($client, lockIssuer: true) !== null
             || (int) $client->IssuedByUserID !== $actor || !in_array($campusId, InappAgentClients::campusIds($client), true))
             throw new RuntimeException('inapp_followup_requester_changed');
+
+        // The caller has already checked the policy kill switches; this adds expiry and the live requester above.
+        if (self::allowsStandingApproval($request) && DB::table('pop_approval_events')->where('operation_id', $request->id)
+            ->where('event_type', 'approved')->where('approver_role', 'policy')
+            ->where('expires_at', '>', now())->sharedLock()->exists()) return;
 
         $human = DB::table('pop_approval_events')->where('operation_id', $request->id)
             ->where('event_type', 'approved')->where('approver_role', 'super_admin')->where('approver_id', $actor)

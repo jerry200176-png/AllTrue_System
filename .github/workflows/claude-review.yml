@@ -13,7 +13,7 @@ run-name: claude-review pr=${{ inputs.pr_number || github.event.workflow_run.pul
 # `gh` and runs no PR code.
 # R3/T3 only (#6872): the evidence job is the one place the PR head is checked out. It holds no secret, no write scope
 # and no id-token; the default-branch script review-evidence.mjs picks the changed test files (control-plane node tests,
-# backend PHPUnit, frontend vitest) and runs them on a throwaway copy inside containers without network; PHPUnit reaches only a throwaway
+# backend PHPUnit, frontend vitest, Python script tests) and runs them on a throwaway copy inside containers without network; PHPUnit reaches only a throwaway
 # MySQL over a shared loopback. When they pass, it runs them again with the fix taken out: the result is `pass` only if
 # they then fail (reverse acceptance). Its result is a job output written outside the container, and the
 # gate reads only whether the evidence_ok job succeeded in the run a pass comment cites.

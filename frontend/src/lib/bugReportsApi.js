@@ -147,6 +147,13 @@ export async function approveLoggedReview(bugId, approval) {
   return (await json(res)).data;
 }
 
+export async function approveCaseRequest(requestId, approval) {
+  const res = await fetch(`${API}/pop/operations/requests/${requestId}/approvals`, {
+    method: 'POST', headers: headers(), body: JSON.stringify(approval),
+  });
+  return (await json(res)).data;
+}
+
 export async function updateBugStatus(bugId, status, note = null, evidence = {}) {
   const res = await fetch(`${API}/bugs/${bugId}/status`, {
     method: 'POST',

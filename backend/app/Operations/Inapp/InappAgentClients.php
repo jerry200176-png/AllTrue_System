@@ -23,6 +23,7 @@ final class InappAgentClients
         \App\Operations\Strategies\InappReportMarkAnsweredStrategy::OPERATION,
         \App\Operations\Strategies\CancelledLessonDebitReturnStrategy::OPERATION,
         \App\Operations\Strategies\LessonDateCorrectionStrategy::OPERATION,
+        \App\Operations\Strategies\PackageTotalSessionsAdjustStrategy::OPERATION,
     ];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
