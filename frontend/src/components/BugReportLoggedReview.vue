@@ -12,7 +12,7 @@ const confirming = ref(false);
 const phase = ref('idle');
 const invalid = ref(false);
 const answered = ref(false);
-// A request on a report that is still open: 'debit_return', 'package_total_cut' or 'public_reply'. Empty for a logged report's review.
+// A request on a report that is still open: 'debit_return', 'lesson_date', 'package_total_cut' or 'public_reply'. Empty for a logged report's review.
 const caseKind = ref('');
 const notice = ref('');
 let sequence = 0;
@@ -31,6 +31,10 @@ const copy = computed(() => {
     description: `系統會再核對一次，資料沒變才會調降，並取消列出的 ${draft.value?.lessons.length ?? 0} 堂課。`,
     done: '已核准。系統會再核對一次，資料沒變才會調降。',
   };
+  if (caseKind.value === 'lesson_date') return {
+    form: '核准更正上課日期', heading: '待核准 · 更正上課日期', submit: '核准更正', title: '核准更正這堂課的日期？',
+    description: '系統會再核對一次，資料沒變才會更正。', done: '已核准。系統會再核對一次，資料沒變才會更正。',
+  };
   if (caseKind.value === 'public_reply') return {
     form: '核准公開回覆', heading: draft.value?.reissue ? '待核准 · 請回報人再確認一次' : '待核准 · 公開回覆',
     submit: '核准回覆', title: '核准送出這則回覆？', description: '系統核對後會公開回覆，送出後無法收回。',
@@ -46,6 +50,7 @@ const copy = computed(() => {
   };
 });
 
+const lessonTime = (side) => `${side.date.replaceAll('-', '/')} ${side.start}–${side.end}`;
 const filled = (value) => typeof value === 'string' && !!value.trim();
 function isCompleteCase(review) {
   if (review.state !== 'ready' || !review.request_id || !review.commit_sha) return false;
@@ -55,6 +60,8 @@ function isCompleteCase(review) {
       && [review.student, review.plan].every(filled) && Array.isArray(review.lessons)
       && review.lessons.every(lesson => [lesson.subject, lesson.date, lesson.start, lesson.end].every(filled));
   }
+  if (review.kind === 'lesson_date') return Number.isInteger(review.evaluations) && filled(review.student) && filled(review.subject)
+    && [review.before, review.after].every((side) => [side?.date, side?.start, side?.end].every(filled));
   const counts = [review.before?.used, review.before?.remaining, review.after?.used, review.after?.remaining];
   return review.kind === 'debit_return' && counts.every(Number.isInteger)
     && [review.student, review.subject, review.plan, review.lesson_date, review.lesson_start, review.lesson_end].every(filled);
@@ -180,6 +187,15 @@ onUnmounted(() => { sequence += 1; clearTimeout(deadlineTimer); });
           <li v-for="(lesson, index) in draft.lessons" :key="index">{{ lesson.date.replaceAll('-', '/') }} {{ lesson.start }}–{{ lesson.end }} <span class="tw:inline-block">{{ lesson.subject }}</span></li>
         </ul>
       </dd>
+    </dl>
+    <dl v-else-if="caseKind === 'lesson_date'" class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-4 tw:gap-y-1 tw:tabular-nums tw:[&_dd]:m-0 tw:[&_dd]:[overflow-wrap:anywhere]">
+      <dt>學生</dt><dd>{{ draft.student }} · {{ draft.subject }}</dd>
+      <dt>原時間</dt><dd>{{ lessonTime(draft.before) }}</dd>
+      <dt>新時間</dt><dd>{{ lessonTime(draft.after) }}</dd>
+      <dt>已用堂數</dt><dd>{{ draft.before.used ?? '未記錄' }} → {{ draft.after.used ?? '未記錄' }}</dd>
+      <dt>剩餘堂數</dt><dd>{{ draft.before.remaining ?? '未記錄' }} → {{ draft.after.remaining ?? '未記錄' }}</dd>
+      <dt>評量</dt><dd>{{ draft.evaluations }} 份</dd>
+      <dt>更正後</dt><dd>待補點名</dd>
     </dl>
     <p v-else class="tw:m-0 tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ answered ? draft.existing_answer : draft.public_reply }}</p>
     <p v-if="answered" class="tw:m-0 tw:text-tpl-body">{{ selfFiled ? '這是您提出的問題。' : '' }}確認後會保留原答覆，從「已記錄未做」移到「已回答」。不會重發訊息，也不會更動收款或課程。</p>

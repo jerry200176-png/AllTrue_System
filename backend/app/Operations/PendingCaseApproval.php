@@ -7,7 +7,7 @@ namespace App\Operations;
 
 use App\Models\{BugReport, ClassSession, CoursePackage, StudentClass};
 use App\Operations\Inapp\{FirstAnswerReview, InappRequesterGuard, InappSafetyHold};
-use App\Operations\Strategies\{CancelledLessonDebitReturnStrategy, InappReportFollowupCommentStrategy, PackageTotalSessionsAdjustStrategy};
+use App\Operations\Strategies\{CancelledLessonDebitReturnStrategy, InappReportFollowupCommentStrategy, LessonDateCorrectionStrategy, PackageTotalSessionsAdjustStrategy};
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +30,7 @@ final class PendingCaseApproval
 
     private const KINDS = [
         CancelledLessonDebitReturnStrategy::OPERATION => 'debit_return',
+        LessonDateCorrectionStrategy::OPERATION => 'lesson_date',
         InappReportFollowupCommentStrategy::OPERATION => 'public_reply',
         PackageTotalSessionsAdjustStrategy::OPERATION => 'package_total_cut',
     ];
@@ -77,6 +78,7 @@ final class PendingCaseApproval
         $plan = $this->currentPlan($request, $parameters);
         $content = $plan === null ? null : match ($kind) {
             'debit_return' => $this->debitReturn($request, $parameters),
+            'lesson_date' => $this->lessonDate($plan, $parameters),
             'package_total_cut' => $this->packageTotalCut($plan),
             default => $this->publicReply($parameters),
         };
@@ -135,6 +137,17 @@ final class PendingCaseApproval
 
         return ['reissue' => $parameters['expected_status'] === 'resolved', 'public_reply' => $parameters['public_reply'],
             'approve_before' => $deadline->setTimezone(config('app.timezone'))->toIso8601String()];
+    }
+
+    /** Whose lesson moves from when to when, and that no count changes with it. @param array<string,mixed> $preview @param array<string,mixed> $parameters @return array<string,mixed>|null */
+    private function lessonDate(array $preview, array $parameters): ?array
+    {
+        $course = StudentClass::query()->with('student')->whereKey($parameters['course_id'])->first();
+        if (!$course) return null;
+        $side = static fn (array $of): array => $of['time'] + $of['lessons'];
+
+        return ['student' => $course->student?->name, 'subject' => $course->displaySubjectName(),
+            'before' => $side($preview['before']), 'after' => $side($preview['after']), 'evaluations' => $preview['evaluations']];
     }
 
     /** Head office has to recognise the lesson, not only the numbers. @param array<string,mixed> $parameters @return array<string,mixed>|null */
