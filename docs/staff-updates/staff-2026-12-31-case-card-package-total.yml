@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-31-case-card-package-total
+    published_at: "2026-12-31"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 在回報裡就能核准調降方案總堂數
+    summary: 方案總堂數多了要改小時，等待核准的申請會直接出現在那一筆回報裡。
+    items:
+      - category: added
+        text: 開啟回報就能看到是哪位學生的方案、總堂數和剩餘堂數前後各是多少，以及會取消哪幾堂課，核對後再按核准。
+    source_refs:
+      - "changelog:2026-12-31:case-card-package-total"
