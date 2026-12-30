@@ -9,7 +9,7 @@ updates:
     summary: 還沒開帳單的堂數制課程，某一堂改短或改長後，學費會跟著實際總時數更新。
     items:
       - category: fixed
-        text: 每小時 NT$825、8 堂中有 1 堂只上 1 小時，學費是 15 小時 NT$12,375，不再是 16 小時 NT$13,200。
+        text: 每小時 NT$825、買八堂而其中一堂只上一小時，學費照十五小時算，是 NT$12,375。
       - category: fixed
         text: 每堂 1.5 小時的課照 1.5 小時算，不再進位成整數小時。
       - category: improved

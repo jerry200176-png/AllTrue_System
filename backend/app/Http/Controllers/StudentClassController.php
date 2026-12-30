@@ -2415,9 +2415,7 @@ class StudentClassController extends Controller
                 $studentClass->update(['Charge' => $charge]);
             }
             // #6879: last, once the lessons are final: an hourly count contract is priced on the hours of its lessons.
-            if (app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $studentClass->getKey()) !== null) {
-                $studentClass->refresh();
-            }
+            app(\App\Services\Billing\HourlyContractHours::class)->settleAndRefresh($studentClass);
         };
 
         // 若 SessionCount 被縮減，取消超出新堂數的 scheduled 堂次；若增加，補建新堂次。

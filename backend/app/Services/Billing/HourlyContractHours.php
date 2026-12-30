@@ -104,6 +104,14 @@ final class HourlyContractHours
         });
     }
 
+    /** settle(), then reload the caller's model so the response it builds carries the fee as stored. */
+    public function settleAndRefresh(StudentClass $course): void
+    {
+        if ($this->settle((int) $course->getKey()) !== null) {
+            $course->refresh();
+        }
+    }
+
     /**
      * @param list<object> $lessons this contract's lessons that count
      * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}
