@@ -3037,12 +3037,10 @@ class StudentClassController extends Controller
                 abort(response()->json($refusal, 422));
             }
             $locked->SessionCount = $newCount;
-            $locked->Charge = $newCharge;
             if ($newEndDate !== null) {
                 $locked->EndDate = $newEndDate;
             }
-            BillingCorrection::recordException($locked, (string) $payload['reason']);
-            $locked->save();
+            BillingCorrection::saveCorrectedCharge($locked, $newCharge, (string) $payload['reason']);
 
             $adjustedInvoiceCount = 0;
             $openInvoices = Invoice::query()
@@ -3252,9 +3250,7 @@ class StudentClassController extends Controller
                     ->update(['Amount' => $newCharge]);
             }
 
-            $locked->Charge = $newCharge;
-            BillingCorrection::recordException($locked, (string) $payload['reason']);
-            $locked->save();
+            BillingCorrection::saveCorrectedCharge($locked, $newCharge, (string) $payload['reason']);
 
             $actor = request()->attributes->get('auth_user');
             SecurityAuditEvent::append(

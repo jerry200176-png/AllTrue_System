@@ -33,7 +33,14 @@ final class BillingCorrection
     }
 
     /** Inside the correction transaction, before save. No invoice is replaced by this operation. */
-    public static function recordException(StudentClass $locked, string $reason): void
+    public static function saveCorrectedCharge(StudentClass $locked, int $amount, string $reason): void
+    {
+        $locked->Charge = $amount;
+        self::recordException($locked, $reason);
+        $locked->save();
+    }
+
+    private static function recordException(StudentClass $locked, string $reason): void
     {
         if (!self::canSetAgreedCharge() || (int) $locked->Charge === $locked->rateTimesQuantity()
             || !$locked->isDirty(['Charge', 'SessionCount'])) {
@@ -356,9 +363,7 @@ final class BillingCorrection
             // Even a full-price reduction cannot replace a total covering another course's line.
             self::requireSingleBill($classId, $openInvoices);
             $locked->SessionCount = $newCount;
-            $locked->Charge = $newCharge;
-            self::recordException($locked, $reason);
-            $locked->save();
+            self::saveCorrectedCharge($locked, $newCharge, $reason);
             foreach ($openInvoices as $invoice) {
                 if ((int) ($invoice->PaidAmount ?? 0) !== 0) {
                     abort(response()->json([
