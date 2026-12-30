@@ -1,4 +1,4 @@
-import { isSlotSearch, isTeacherChange } from './assistantRequests.js';
+import { isSlotSearch, isTeacherChange, isTeacherLeave } from './assistantRequests.js';
 import { mentionsLesson } from './scheduleSentence.js';
 
 /**
@@ -18,6 +18,7 @@ export function readAssistantSentence(text) {
   const sentence = String(text ?? '').normalize('NFKC').trim();
   const { leave, move, day } = mentionsLesson(sentence);
   if (leave && !sentence.replace(LEAVE_ONLY, '')) return { kind: 'leave-list', answer: '家長請假都在這裡。' };
+  if (leave && isTeacherLeave(sentence)) return { kind: 'teacher-leave' };
   if (!leave && isTeacherChange(sentence)) return { kind: 'teacher' };
   if (!leave && isSlotSearch(sentence)) return { kind: 'slots' };
   if (!leave && !(move && day)) {

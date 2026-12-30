@@ -19,6 +19,7 @@ use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractSlotParser;
 use App\Services\Scheduling\{CancelledLessonCapacity, LessonNotHeld, ReleasedClassSession};
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Support\DeadlockRetry;
@@ -142,12 +143,6 @@ class ScheduleController extends Controller
 
     /** @var (callable():mixed)|null test seam: runs between update()'s pre-check and its student lock */
     public static $beforeStudentLockForTests = null;
-
-    /** #3738: the per-student write lock shared with the forced renewal, so slot checks and bookings serialize. */
-    private static function lockStudentForWrite(int $studentId): void
-    {
-        CancelledLessonCapacity::lockStudentForWrite($studentId);
-    }
 
     private static function scheduleCourse(int $courseId, bool $lock = false): ?object
     {
@@ -593,7 +588,7 @@ class ScheduleController extends Controller
 
         // Student mutex -> current covering metadata -> occupancy -> row write/projection, under one retry boundary.
         return DB::transaction(function () use ($status, $courseId, $origId, $data, $ownerStudentId, $courseMeta, $capacityPayload, $standaloneMakeup) {
-            self::lockStudentForWrite($ownerStudentId);
+            StudentScheduleLock::acquire($ownerStudentId);
             if (strtolower((string) $data['status']) === 'scheduled') {
                 // Repeat the native capacity decision inside the write transaction. Student locks alone do not
                 // serialize different students taking the same teacher slot; metadata precedes occupancy/course X.
@@ -1397,7 +1392,7 @@ class ScheduleController extends Controller
         $hook && $hook();
 
         return DB::transaction(function () use ($schedule, $data, $conflict, $ownerId, $courseMeta) {
-            self::lockStudentForWrite($ownerId);
+            StudentScheduleLock::acquire($ownerId);
             $schedule = self::lockUnchangedSchedule($schedule);
             if ($protected = self::protectedScheduleEdit($schedule, $data, true)) {
                 return $protected;
@@ -1700,7 +1695,7 @@ class ScheduleController extends Controller
         }
 
         DB::transaction(function () use ($schedule, $courseMeta) {
-            if ($courseMeta) self::lockStudentForWrite((int) $courseMeta->StudentID);
+            if ($courseMeta) StudentScheduleLock::acquire((int) $courseMeta->StudentID);
             $schedule = self::lockUnchangedSchedule($schedule);
             self::checkScheduleCourse($courseMeta);
             if (\App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id,

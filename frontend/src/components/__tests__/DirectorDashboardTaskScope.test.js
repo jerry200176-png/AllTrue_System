@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import DirectorDashboard from '../../pages/DirectorDashboard.vue';
 import { useDuplicateReview } from '../../composables/useDuplicateReview.js';
+import { confirmState, settleConfirm } from '../../composables/useConfirmDialog.js';
 
 const clearDay = '今天沒有需要主任處理的事';
 const reviews = { groups: [{ id: 'pair-a' }, { id: 'pair-b', manual_review: true }], total: 2 };
@@ -33,7 +34,7 @@ function atRest(branch) {
 
 let view;
 let reads;
-async function open(overrides = {}) {
+async function open(overrides = {}, cached = false) {
   reads = [];
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     const { pathname, searchParams } = new URL(url, 'https://example.invalid');
@@ -43,8 +44,12 @@ async function open(overrides = {}) {
     reads.push([source, branch]);
     return overrides[source]?.(branch, options?.signal) ?? reply(atRest(branch)[source]);
   }));
-  view = mount(DirectorDashboard, {
-    props: { branchId: 1 },
+  view = mount(cached ? {
+    components: { DirectorDashboard },
+    data: () => ({ active: true }),
+    template: '<KeepAlive><DirectorDashboard v-if="active" :branch-id="1" /></KeepAlive>',
+  } : DirectorDashboard, {
+    props: cached ? {} : { branchId: 1 },
     global: { stubs: {
       teleport: true, OperationsQuickStart: true, TodayProgressCard: true, RecentSubstitutesCard: true,
       TeacherAssessmentFillRateCard: true, PaymentSlipModal: true,
@@ -62,10 +67,138 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-12T04:00:00Z'));
 });
 afterEach(() => {
+  settleConfirm(false);
   view?.unmount();
   view = null;
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('director payment notice review', () => {
+  const tuition = () => reply([{ id: 11, student_id: 91, student_name: '測試學生', payment_status: 'unpaid', alert_type: 'unpaid' }]);
+  const preview = { total_amount: 3600, student_name: '測試學生', parent_line_bound: 2, delivery_snapshot: 'server-version' };
+  const clickSend = async () => {
+    await view.get('button[role="tab"][aria-selected="false"]').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    await view.findAll('.director-payment-row button').find(el => el.text() === '傳給家長').trigger('click');
+  };
+
+  it.each(['preview', 'send'])('unlocks a kept dashboard without letting its late %s clear the new prompt', async (stage) => {
+    vi.stubGlobal('alert', vi.fn());
+    const old = pause();
+    const next = pause();
+    let count = 0;
+    await open({
+      tuition,
+      91: () => ++count > 1 ? next.pending : stage === 'preview' ? old.pending : reply(preview),
+      send: () => old.pending,
+    }, true);
+    await clickSend();
+    await flushPromises();
+    if (stage === 'send') settleConfirm(true);
+    await flushPromises();
+    await view.setData({ active: false });
+    await view.setData({ active: true });
+    await flushPromises();
+    const send = () => view.findAll('.director-payment-row button').find(el => el.text() === '傳給家長');
+    expect(send().element.disabled).toBe(false);
+    await send().trigger('click');
+    await flushPromises();
+    expect(count).toBe(2);
+    old.resume(reply(stage === 'preview' ? preview : { sent: 2, bound: 2 }));
+    await flushPromises();
+    expect(send().element.disabled).toBe(true);
+    expect(confirmState.value).toBeNull();
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
+    expect(alert).not.toHaveBeenCalled();
+    next.resume(reply(preview));
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('3,600');
+    settleConfirm(false);
+    await flushPromises();
+    expect(send().element.disabled).toBe(false);
+  });
+
+  it('does not copy a late notice after leaving and returning to the same dashboard', async () => {
+    const message = pause();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText }, userAgent: navigator.userAgent });
+    vi.stubGlobal('alert', vi.fn());
+    const request = vi.fn(() => message.pending);
+    await open({ tuition, 91: request }, true);
+    await view.get('button[role="tab"][aria-selected="false"]').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    await view.findAll('.director-payment-row button').find(el => el.text() === '複製通知').trigger('click');
+    expect(request).toHaveBeenCalledTimes(1);
+    await view.setData({ active: false });
+    await view.setData({ active: true });
+    message.resume(reply({ message: '先前的通知' }));
+    await flushPromises();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('shows both routes and counts each guardian once before sending a notice', async () => {
+    const routes = { ...preview, parent_line_bound: 1, recipient_count: 2,
+      delivery_channels: { telegram: 1, line: 1 } };
+    await open({ tuition, 91: () => reply(routes), send: () => reply({ sent: 2, bound: 2 }) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('2 位已驗證家長（Telegram 1 位、LINE 1 位）');
+    settleConfirm(true);
+    await flushPromises();
+    expect(view.text()).toContain('已傳給 2 位家長');
+  });
+
+  it('reviews the full notice and eligible recipients, posting only its opaque version', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    await open({ tuition, 91: () => reply(preview), send: () => reply({ sent: 2, bound: 2 }) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('3,600');
+    expect(confirmState.value?.message).toContain('2 位');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+    settleConfirm(true);
+    await flushPromises();
+    const posts = fetch.mock.calls.filter(([url]) => url.endsWith('/91/send'));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toEqual({ snapshot: 'server-version' });
+    expect(alert).not.toHaveBeenCalled();
+    const result = view.get('[data-testid="payment-delivery-result"]');
+    expect(result.text()).toContain('已傳給 2 位家長');
+    expect(result.attributes('role')).toBe('status');
+    await result.get('button').trigger('click');
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
+  });
+
+  it('closes the open confirmation on a campus change and never posts its previous version', async () => {
+    await open({ tuition, 91: () => reply(preview) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value).toBeTruthy();
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    settleConfirm(true);
+    await flushPromises();
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+  });
+
+  it('presents the explanation for a shared estimate before asking for consent', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    await open({ tuition, 91: () => reply({ message: '共用課待確認，請至帳務中心。' }, false) });
+    await clickSend();
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    expect(alert).not.toHaveBeenCalled();
+    const result = view.get('[data-testid="payment-delivery-result"]');
+    expect(result.text()).toContain('共用課待確認，請至帳務中心。');
+    expect(result.attributes('role')).toBe('alert');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/91/send'))).toBe(false);
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(view.find('[data-testid="payment-delivery-result"]').exists()).toBe(false);
+  });
 });
 
 describe('director home and the work behind each count', () => {

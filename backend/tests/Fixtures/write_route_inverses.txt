@@ -242,6 +242,7 @@ POST api/v1/payment-reports/director-record
 POST api/v1/payment-reports/director-record-batch
 POST api/v1/payment-reports/legacy-flag-clear
 POST api/v1/payment-reports/{id}/reassign
+POST api/v1/payment-reports/{id}/receipt/send-to-parents => none: a director sends a confirmed receipt to verified parents. LINE delivery cannot be recalled and changes no billing data (#6815)
 POST api/v1/pending-swipes/{pendingSwipe}/assign-student
 POST api/v1/pending-swipes/{pendingSwipe}/match
 POST api/v1/pop/machine/operations/requests/{requestId}/dry-run

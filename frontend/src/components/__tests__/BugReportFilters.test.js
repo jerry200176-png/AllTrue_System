@@ -1,10 +1,11 @@
 import { mount, flushPromises } from '@vue/test-utils';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from '../../pages/BugReportsPage.vue';
-import { fetchBugDetail, fetchBugReports, reporterVerifyBug } from '../../lib/bugReportsApi';
+import { addBugComment, fetchBugDetail, fetchBugReports, reporterVerifyBug } from '../../lib/bugReportsApi';
 
 vi.mock('../../lib/bugReportsApi', () => ({
   fetchBugReports: vi.fn(async () => ({ data: [] })),
+  addBugComment: vi.fn(),
   fetchBugDetail: vi.fn(),
   reporterVerifyBug: vi.fn(),
   getToken: () => '',
@@ -180,5 +181,178 @@ describe('feedback status selection', () => {
     expect(card.text()).toContain('已解決');
     expect(fetchBugDetail.mock.calls).toEqual([[3], [3]]);
     expect(reporterVerifyBug).not.toHaveBeenCalled();
+  });
+});
+
+async function openForStaff() {
+  const report = { ...feed.data[2], comments: [], resolve_reply_outcomes: { confirm: '確認已修好', reopen: '問題仍存在' } };
+  fetchBugReports.mockResolvedValue(feed);
+  fetchBugDetail.mockImplementation(async id => ({ ...report, id }));
+  page = mount(Page, { props: { branchId: 1, userRole: 'super_admin' } });
+  await flushPromises();
+  await page.get('#report-row-2').trigger('click');
+  await flushPromises();
+}
+const draft = () => page.get('#report-comment-draft');
+const submit = () => page.get('.comment-form button:not(#report-comment-complete)');
+
+async function submitAndCheck(body, internal = false) {
+  await submit().trigger('click');
+  await flushPromises();
+  expect(addBugComment.mock.calls).toEqual([[2, body, internal]]);
+}
+
+describe('staff resolution drafts', () => {
+  beforeEach(openForStaff);
+
+  it('keeps the exact legacy editor draft intact and rejects a misleading outcome', async () => {
+    await page.get('#report-status-next').setValue('resolved');
+    const body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「確認已修好」；若仍有問題，請按「問題仍存在」並簡述，我們會再追。';
+    await draft().setValue(body.replace('若已正常', '若未正常'));
+    expect(submit().element.disabled).toBe(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    for (const partial of [body.split('；若已正常')[0], body.split('；若仍有問題')[0]]) {
+      await draft().setValue(partial);
+      expect(submit().element.disabled).toBe(true);
+      await page.get('#report-comment-complete').trigger('click');
+      expect(draft().element.value).toBe(body);
+      expect(submit().element.disabled).toBe(false);
+      expect(page.find('#report-comment-complete').exists()).toBe(false);
+    }
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submitAndCheck(body);
+  });
+
+  it('keeps the issue footer last and submits the completed public draft only on request', async () => {
+    const text = '已修好並上線。請再試一次。';
+    const footer = '\n\n詳情：https://github.com/example/team/issues/123';
+    await draft().setValue(text + footer);
+    await page.get('#report-status-next').setValue('resolved');
+    const internal = page.get('.comment-form input[type="checkbox"]');
+    await internal.setValue(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(draft().element.value).toBe(text + footer);
+    await internal.setValue(false);
+    expect(submit().element.disabled).toBe(true);
+    await page.get('#report-comment-complete').trigger('click');
+    const result = text + '\n正常請按「確認已修好」。仍有問題請按「問題仍存在」。' + footer;
+    expect(draft().element.value).toBe(result);
+    expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submitAndCheck(result);
+  });
+
+  it('keeps the explicit invitation and only adds the missing outcome on request', async () => {
+    const text = '課表已更新。請再試一次。正常時按「確認已修好」。';
+    await draft().setValue(text);
+    await page.get('#report-status-next').setValue('resolved');
+    expect(draft().element.value).toBe(text);
+    expect(submit().element.disabled).toBe(true);
+    await page.get('#report-comment-complete').trigger('click');
+    const result = draft().element.value;
+    expect(result.startsWith(text)).toBe(true);
+    expect(result.split('確認已修好')).toHaveLength(2);
+    expect(result).toContain('問題仍存在');
+    expect(result.split('請再試一次')).toHaveLength(2);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submitAndCheck(result);
+  });
+
+  it.each([
+    '請先不要測了。',
+    '請再試一次。問題仍未解決。',
+    '已修好並上線。請再試一次。抱歉，目前仍然無法使用。',
+    '請再試一次。請先等工程師通知。',
+    '等我們處理好再試。',
+    '先不要再操作這個功能。',
+    '請待我們確認再操作。',
+    '今天的聯絡窗口是教務處。',
+    '正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+    '已修好並上線。功能已關閉，請重新整理頁面。正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+    '已修好並上線。請再試一次。更正：剛剛發錯單，請忽略。正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+  ])('does not append an invitation to an ambiguous update: %s', async text => {
+    await page.get('#report-status-next').setValue('resolved');
+    await draft().setValue(text);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(true);
+    expect(page.get('#report-comment-draft-hint').text()).toContain('依範本告訴對方現在可以重試');
+    expect(page.get('#report-comment-draft-hint').text()).not.toContain('請再試一次');
+    expect(draft().element.value).toBe(text);
+    await page.get('#report-status-next').setValue('');
+    expect(submit().element.disabled).toBe(false);
+    expect(draft().element.value).toBe(text);
+    expect(addBugComment).not.toHaveBeenCalled();
+  });
+
+  it('asks staff to revise a contradictory resolve reply before sending', async () => {
+    await page.get('#report-status-next').setValue('resolved');
+    const outcomes = '正常請按「確認已修好」，仍有問題請按「問題仍存在」。';
+    await draft().setValue(`已修好但尚未上線。請再試一次。${outcomes}`);
+    expect(page.get('#report-comment-draft-hint').text()).toContain('請確認修正已上線');
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(true);
+    expect(addBugComment).not.toHaveBeenCalled();
+
+    const corrected = `已修好並上線。請您確認堂數是否正確。${outcomes}`;
+    await draft().setValue(corrected);
+    expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
+    expect(submit().element.disabled).toBe(false);
+    await submitAndCheck(corrected);
+  });
+
+  it('keeps internal and progress replies separate and refuses an untouched public template', async () => {
+    await page.get('#report-status-next').setValue('resolved');
+    expect(submit().element.disabled).toBe(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    await draft().setValue('請先查核紀錄。');
+    await page.get('.comment-form input[type="checkbox"]').setValue(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    await submitAndCheck('請先查核紀錄。', true);
+    await page.get('#report-status-next').setValue('closed');
+    await draft().setValue('已收到。');
+    expect(submit().element.disabled).toBe(false);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+  });
+
+  it('submits once, preserves edits while pending, and allows an explicit retry after rejection', async () => {
+    let release;
+    addBugComment.mockImplementationOnce(() => new Promise(r => { release = r; }));
+    await draft().setValue('正在核對。');
+    await Promise.all([submit().trigger('click'), submit().trigger('click')]);
+    expect(submit().element.disabled).toBe(true);
+    expect(addBugComment).toHaveBeenCalledTimes(1);
+    await draft().setValue('下一段尚未完成。');
+    release();
+    await flushPromises();
+    expect(draft().element.value).toBe('下一段尚未完成。');
+    addBugComment.mockRejectedValueOnce(new Error('synthetic failure'));
+    await submit().trigger('click');
+    await flushPromises();
+    expect(draft().element.value).toBe('下一段尚未完成。');
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps requests separate across reports and refuses another send on returning to the first', async () => {
+    let release;
+    addBugComment.mockImplementationOnce(() => new Promise(r => { release = r; }));
+    await draft().setValue('第一張。');
+    await submit().trigger('click');
+    await page.get('#report-row-3').trigger('click');
+    await flushPromises();
+    await draft().setValue('第二張。');
+    expect(submit().element.disabled).toBe(false);
+    await page.get('#report-row-2').trigger('click');
+    await flushPromises();
+    await draft().setValue('回來後的草稿。');
+    expect(submit().element.disabled).toBe(true);
+    release();
+    await flushPromises();
+    expect(draft().element.value).toBe('回來後的草稿。');
+    expect(submit().element.disabled).toBe(false);
+    expect(addBugComment).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceSubjectGuard;
 use App\Models\ClassSession;
 use App\Models\Invoice;
@@ -4144,6 +4145,7 @@ class StudentClassController extends Controller
             // Manual lessons must never mint an automatic leave-tail creation receipt.
             'note' => ['nullable', 'string', 'max:255', 'not_regex:/' . CourseLeaveCascadeService::NOTE_AUTO_EXTENDED . '/i'],
             'auto_approve' => 'nullable|boolean',
+            'expected_is_ended' => 'sometimes|boolean',
         ]);
 
         $sessionDate = Carbon::parse($data['session_date'])->toDateString();
@@ -4171,8 +4173,7 @@ class StudentClassController extends Controller
                 'code' => 'session_crosses_midnight'], 422);
         }
 
-        $now = Carbon::now();
-        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime, $now);
+        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
         return [$data, $sessionDate, $startTime, $endTime, $isEnded];
     }
 
@@ -4184,7 +4185,8 @@ class StudentClassController extends Controller
     {
         $input = $this->addSessionInput($request, $studentClass);
         if (!is_array($input)) return $input;
-        [$data, $sessionDate, $startTime, $endTime, $isEnded] = $input;
+        [$data, $sessionDate, $startTime, $endTime] = $input;
+        $expectedEnded = $data['expected_is_ended'] ?? null;
         // Adding/making up a session must not silently approve an assessment
         // merely because the selected time is in the past. Approval is an
         // explicit director choice; omitted input fails closed to pending.
@@ -4202,12 +4204,12 @@ class StudentClassController extends Controller
             $sessionDate,
             $startTime,
             $endTime,
-            $isEnded,
+            $expectedEnded,
             $autoApprove,
             $selectedTeacher,
             $note
         ) {
-            CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
+            StudentScheduleLock::acquire((int) $studentClass->StudentID);
             // Keep the locking read for empty slots too. A retry must reload every row (#3593, #4939).
             $classId = (int) $studentClass->getKey();
             $lockedSlots = $this->addSessionSlot($classId, $sessionDate, $startTime)->lockForUpdate()->get();
@@ -4222,6 +4224,11 @@ class StudentClassController extends Controller
                     ->where('student_id', (int) $studentClass->getAttribute('StudentID'))
                     ->lockForUpdate()
                     ->first();
+            }
+            // A wait for the slot or a transaction retry can itself cross the end of the lesson.
+            $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
+            if ($expectedEnded !== null && (bool) $expectedEnded !== $isEnded) {
+                return response()->json(['error_code' => 'SESSION_TIME_CHANGED', 'message' => '這堂課的下課狀態已改變，請重新檢查後再送出。'], 409);
             }
             // Resolve the course teacher from the current row on every attempt, including a new slot with no ID.
             $teacherId = (int) ($selectedTeacher ?? $studentClass->TeacherID ?? 0);

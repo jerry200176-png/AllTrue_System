@@ -10,12 +10,6 @@ use Illuminate\Support\Facades\DB;
 /** Restoring an unmarked scheduled lesson reserves one place, just like a manual booking (#6686). */
 final class CancelledLessonCapacity
 {
-    /** Lock the student first. Even a scoped schema check can start a stale snapshot. Check campus after locking. */
-    public static function lockStudentForWrite(int $studentId): void
-    {
-        DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
-    }
-
     /** After the lesson and course locks, before the first snapshot read in the transaction. */
     public static function lockPlan(StudentClass $course, bool $forRelease = false): ?CoursePackage
     {

@@ -120,7 +120,7 @@ describe('paymentReportReceipt helpers (#1197 closeout)', () => {
     }, 123);
     expect(view.content_snapshot.items[0].description).toContain('4 堂');
     const text = buildReceiptCopyText(view.content_snapshot, view.receipt_number);
-    expect(text).toContain('第1堂 2026/07/03 18:00-20:00 · 英文');
+    expect(text).toContain('第1堂 2026/07/03 18:00–20:00 · 英文');
     expect(text).not.toContain('預計');
   });
 
@@ -131,10 +131,64 @@ describe('paymentReportReceipt helpers (#1197 closeout)', () => {
     expect(text).toContain('收據號碼：R-000123');
     expect(text).toContain('學生姓名：王小明');
     expect(text).toContain('合計：NT$ 12,000');
-    expect(text).toContain('上課日期：2026/07/03');
+    expect(text).toContain('上課日期與時間');
+    expect(text).toContain('第1堂 2026/07/03 時間未記錄');
     expect(text).not.toContain('（預計）');
     expect(text).toContain('收款方式：現金');
     expect(text).toContain('備註：8/23現金繳費收據號碼:016272');
+  });
+
+  it('keeps each lesson time in the printable image source and copied text, including partial historical records', async () => {
+    const api = { ...SAMPLE, session_dates: [
+      { date: '2026/07/03', start_time: '00:00:00', end_time: '01:15:00', expected: false },
+      { date: '2026/07/03', start_time: '18:45', end_time: '20:00', expected: true },
+      { date: '2026/07/04', start_time: '09:00', expected: true },
+      { date: '2026/07/05', end_time: '10:00', expected: true },
+      { date: '2026/07/06', expected: true },
+    ] };
+    global.fetch.mockResolvedValueOnce(ok(api));
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    await flushPromises();
+    const source = wrapper.get('.receipt-document');
+    expect(source.text()).toContain('上課日期與時間');
+    const rows = source.findAll('.slip-session-list li');
+    expect(rows).toHaveLength(5);
+    const text = buildReceiptCopyText(adaptPaymentReportReceipt(api, 123).content_snapshot);
+    ['00:00–01:15', '18:45–20:00', '09:00 起', '至 10:00', '時間未記錄'].forEach((time, i) => {
+      expect(rows[i].get('.slip-session-time').text()).toBe(time);
+      expect(rows[i].get('.slip-status').text()).toBe(i ? '預計' : '已到課');
+      expect(rows[i].get('.slip-session-subject').text()).toBe('英文');
+      expect(text).toContain(`第${i + 1}堂 ${api.session_dates[i].date} ${time} · 英文${i ? '（預計）' : ''}`);
+    });
+    wrapper.unmount();
+  });
+
+  it('copies later lessons and keeps a date-only legacy record without guessing its time', () => {
+    const session_dates = Array.from({ length: 17 }, (_, i) => ({
+      date: `2026/07/${i + 10}`, start_time: '15:10', end_time: '16:40',
+    }));
+    expect(buildReceiptCopyText({ session_dates })).toContain('第17堂 2026/07/26 15:10–16:40');
+    const legacy = adaptPaymentReportReceipt({ attended_dates: ['2026/07/03'] }, 123);
+    expect(buildReceiptCopyText(legacy.content_snapshot)).toContain('第1堂 2026/07/03 時間未記錄');
+  });
+
+  it('prints every lesson inside the receipt itself, including lessons after the 40th', async () => {
+    const session_dates = Array.from({ length: 41 }, (_, i) => ({
+      date: '2026/09/10', start_time: i < 40 ? '08:30' : '18:45', end_time: i < 40 ? '10:00' : '20:15', expected: i === 40,
+    }));
+    global.fetch.mockResolvedValueOnce(ok({ ...SAMPLE, session_dates }));
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    await flushPromises();
+    const document = wrapper.get('.receipt-document');
+    expect(document.text()).toContain(SAMPLE.student_name);
+    expect(document.text()).toContain('12,000');
+    const rows = document.findAll('.slip-session-list li');
+    expect(rows).toHaveLength(41);
+    expect(rows[40].text()).toContain('18:45–20:15');
+    expect(rows[40].text()).toContain('預計');
+    expect(wrapper.find('[data-testid="receipt-mobile-summary"], [data-testid="receipt-lesson-list"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('查看上課時間');
+    wrapper.unmount();
   });
 
   it('renders all eight expected sessions as 預計 in every receipt output', async () => {
@@ -404,7 +458,10 @@ describe('ReceiptModal payment-reports contract', () => {
   });
 
   it('captures the rendered receipt document without fetching web fonts', async () => {
-    global.fetch.mockResolvedValueOnce(ok(SAMPLE));
+    global.fetch.mockResolvedValueOnce(ok({ ...SAMPLE, session_dates: [
+      { date: '2026/07/03', start_time: '23:30:00', end_time: '00:00:00', subject: '高中英文閱讀與寫作加強課程' },
+      { date: '2026/07/04', start_time: '8:05', end_time: '9:25', subject: '數學', expected: true },
+    ] }));
     domToBlob.mockResolvedValue(pngBlob());
 
     const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
@@ -414,6 +471,11 @@ describe('ReceiptModal payment-reports contract', () => {
 
     expect(blob.type).toBe('image/png');
     expect(domToBlob).toHaveBeenCalledWith(source, expect.objectContaining({ font: false, type: 'image/png' }));
+    expect([...source.querySelectorAll('.slip-session-subject')].map(el => el.textContent)).toEqual(['高中英文閱讀與寫作加強課程', '數學']);
+    expect([...source.querySelectorAll('.slip-session-time')].map(el => el.textContent)).toEqual(['23:30–00:00', '08:05–09:25']);
+    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue({ height: 8192 });
+    await receiptImageBlob({ source });
+    expect(domToBlob).toHaveBeenLastCalledWith(source, expect.objectContaining({ scale: 1 }));
     await expect(receiptImageBlob({ source: null })).rejects.toMatchObject({ code: 'RECEIPT_NOT_READY' });
   });
 

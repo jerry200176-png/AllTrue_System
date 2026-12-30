@@ -134,6 +134,40 @@ exit "${GH_STATUS:-0}"
             self.assertEqual(output, "")
             self.assertNotIn("累計", log)
 
+    def test_slow_failure_reasons_reach_the_step_without_a_summary(self):
+        for data, reason in [("", "SLOW_QUERY_NO_INPUT"), (CANARY, "SLOW_QUERY_INVALID"),
+                             (dict(SLOW_DATA, enabled=0), "SLOW_QUERY_DISABLED")]:
+            with self.subTest(reason=reason):
+                rc, output, log, posts = self.collect(SLOW, data)
+                self.assertNotEqual(rc, 0)
+                self.assertEqual((output, posts, (self.dir / "summary").read_text()), ("", 0, ""))
+                self.assertIn(reason, log.splitlines())
+                raw = json.dumps(data).encode() if isinstance(data, dict) else data.encode()
+                self.assert_parser_failure("slow-query", raw, (reason + "\n").encode())
+
+    def test_only_a_complete_valid_slow_report_can_signal_disabled(self):
+        disabled = dict(SLOW_DATA, enabled=0)
+        valid = json.dumps(disabled).encode()
+        for data in [b" ", b"\xff", valid + valid, valid + b" " * 4097,
+                     valid[:-1] + b', "enabled": 0}', b"[" * 1200 + b"]" * 1200,
+                     dict(disabled, query=CANARY), dict(disabled, monitor=CANARY),
+                     dict(disabled, ok=False), dict(disabled, enabled=False), dict(disabled, enabled=2),
+                     dict(disabled, threshold_ms=-1), dict(disabled, slow_since_start=2**63),
+                     {k: v for k, v in disabled.items() if k != "active_over_3s"}]:
+            raw = json.dumps(data).encode() if isinstance(data, dict) else data
+            self.assert_parser_failure("slow-query", raw, b"SLOW_QUERY_INVALID\n")
+
+    def test_other_monitor_errors_keep_the_generic_message(self):
+        expected = b"Report unavailable. Check collection and configuration privately.\n"
+        for monitor in ["td059-decision-b", CANARY]:
+            for raw in [b"", CANARY.encode(), json.dumps(dict(SLOW_DATA, enabled=0)).encode()]:
+                self.assert_parser_failure(monitor, raw, expected)
+
+    def assert_parser_failure(self, monitor, raw, message):
+        result = subprocess.run(["python3", "-I", "scripts/report_metrics.py", monitor], input=raw,
+                                env=self.env, cwd=self.dir, capture_output=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", message))
+
     def test_remote_exit_wins_even_after_valid_json(self):
         for report, data in [(TD, TD_DATA), (SLOW, SLOW_DATA)]:
             rc, output, log, writes = self.collect(report, data, SSH_STATUS="23")

@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-29-payment-slip-delivery
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 傳送繳費單前核對家長與金額
+    summary: 剛綁定的家長可重新查詢。共用課請核對正式帳單。
+    items:
+      - category: fixed
+        text: 在繳費單按「重新查詢」，可以更新家長綁定狀態。這一步不會傳送。
+      - category: fixed
+        text: 傳送前核對金額及各管道人數。啟用後優先傳已驗證的 Telegram，其他家長沿用 LINE。
+      - category: fixed
+        text: 共用課還沒開帳單時，請到帳務中心核對各科帳單，再從正式帳單傳送。
+    source_refs:
+      - "changelog:2026-12-29:payment-slip-delivery"

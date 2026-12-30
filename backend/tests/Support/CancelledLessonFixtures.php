@@ -7,7 +7,7 @@ use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Testing\TestResponse;
 
-/** Shared by transactional capacity checks and the committed two-connection cases. */
+/** Courses, sign-ins and cancellations shared by the attendance, scheduling and two-connection capacity tests. */
 trait CancelledLessonFixtures
 {
     private Campus $campus;

@@ -8,6 +8,7 @@ use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\UserCampus;
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\ReleasedClassSession;
 use App\Support\SessionStatus;
@@ -282,7 +283,7 @@ class ManualSessionBookingService
         $expected = $expectedGivesUp === null ? null : $this->normalizeGivesUpSlots($expectedGivesUp);
 
         return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey, $expected) {
-            CancelledLessonCapacity::lockStudentForWrite((int) $course->StudentID);
+            StudentScheduleLock::acquire((int) $course->StudentID);
             $lockedCourse = StudentClass::query()->whereKey($course->ID)->where('StudentID', $course->StudentID)->lockForUpdate()->firstOrFail();
             $packageId = (int) $lockedCourse->getAttribute('PackageID');
             if ($packageId > 0) {

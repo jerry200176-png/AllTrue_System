@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceSubjectGuard;
 use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
@@ -1097,7 +1098,7 @@ class ClassSessionController extends Controller
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $campusIds, $request) {
                 // Both subjects may be cancelled together. Only the last one frees a group slot.
                 $changesCapacity = $newStatus === 'cancelled' || $currentStatus === 'cancelled';
-                if ($changesCapacity) CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
+                if ($changesCapacity) StudentScheduleLock::acquire((int) $studentClass->StudentID);
                 if ($currentStatus === 'cancelled') {
                     [$session, $studentClass] = $this->lockSessionForRecovery($request, $session);
                     $this->assertNotContractReduction($studentClass, $session);
@@ -1366,7 +1367,7 @@ class ClassSessionController extends Controller
         [$seen] = $found;
         $owner = (int) $found[1]->StudentID;
         return DB::transaction(function () use ($seen, $data, $reason, $request, $owner) {
-            CancelledLessonCapacity::lockStudentForWrite($owner);
+            StudentScheduleLock::acquire($owner);
             [$session, $studentClass, $billingCampus] = $this->lockSessionForRecovery($request, $seen);
             abort_if((int) $studentClass->StudentID !== $owner, 404, '找不到對應課程');
             $this->assertNotContractReduction($studentClass, $session);

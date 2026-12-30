@@ -17,7 +17,7 @@ alltrue_install_sql_pause($data['pause'] ?? null, 'Student lock did not resume')
 if (isset($data['attempt'])) {
     DB::connection()->beforeExecuting(static function (string $sql) use ($data): void {
         $sql = strtolower($sql);
-        if (str_contains($sql, 'from `student`') && str_contains($sql, 'for update')) touch($data['attempt']);
+        if (str_contains($sql, $data['attempt_match'] ?? 'from `student`') && str_contains($sql, 'for update')) touch($data['attempt']);
     });
 }
 touch($data['started']);

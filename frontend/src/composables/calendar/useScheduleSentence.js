@@ -17,7 +17,7 @@ export function useScheduleSentence({
   action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, tell,
   showModal, findSessionRow, selectLesson, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
   showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
-  openExtraLesson, showExtraModal, extraForm, openNewCourse, peopleLoaded,
+  openExtraLesson, showExtraModal, extraForm, openNewCourse, openTeacherLeaveBatch, showTeacherLeaveBatchModal, teacherLeavePrefill, peopleLoaded,
 }) {
   let waiting = null; // the action being placed
   let pending = false; // it has neither opened a dialog nor said why not
@@ -43,14 +43,15 @@ export function useScheduleSentence({
     byForm.set(form.value, wanted);
     return true;
   };
-  watch([showLeaveModal, showRescheduleModal, showSubstituteV2Modal, showExtraModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
+  watch([showLeaveModal, showRescheduleModal, showSubstituteV2Modal, showExtraModal, showTeacherLeaveBatchModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
   /** The form object tells this dialog from one the director opened by hand later. */
   const committed = (form, saved = {}) => {
     const wanted = byForm.get(form);
     if (!wanted) return;
     byForm.delete(form);
     if (opened?.wanted === wanted) opened = null;
-    const asAsked = wanted.intent === 'leave' ? form.schedule_date === wanted.date
+    const asAsked = wanted.intent === 'teacher-leave' ? Number(saved.teacher_id) === wanted.teacherId && saved.date_start === wanted.date && saved.date_end === wanted.dateEnd
+      : wanted.intent === 'leave' ? form.schedule_date === wanted.date
       : wanted.intent === 'substitute' ? !saved.new_date && (!wanted.newTeacherId || Number(saved.substitute_teacher_id) === Number(wanted.newTeacherId))
       : wanted.intent === 'add-lesson' ? saved.session_date === wanted.newDate && saved.start_time === wanted.newStart
         && saved.duration_minutes === wanted.minutes && Number(saved.teacher_id) === Number(wanted.newTeacherId)
@@ -116,10 +117,11 @@ export function useScheduleSentence({
     }
     // These windows copy the names and check every teacher as they open, so an empty list would stay empty.
     if (!peopleLoaded.value && !['leave', 'reschedule'].includes(wanted.intent)) return;
-    if (wanted.intent === 'new-course') { // no lesson to find: the empty add window, at that time
+    if (['new-course', 'teacher-leave'].includes(wanted.intent)) { // no lesson to find: the empty add window at that time, or the teacher's days
       if (calendarLoading.value || lastCalendarFetch.value === staleFetch) return;
       finish('');
-      openNewCourse(wanted);
+      if (wanted.intent === 'new-course') openNewCourse(wanted);
+      else openDialog(wanted, () => openTeacherLeaveBatch({ teacherId: wanted.teacherId, dateStart: wanted.date, dateEnd: wanted.dateEnd }), showTeacherLeaveBatchModal, teacherLeavePrefill);
       return;
     }
     const day = DAYS.find((dow) => dateOfDow(dow) === wanted.date);

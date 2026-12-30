@@ -126,6 +126,11 @@ export async function previewResponse(url, req) {
     if (/^\/student-classes\/\d+\/add-session\/check$/.test(p)) return ok({ can_add: true, is_ended: false, conflict_type: 'none' }); // a read sent as POST
     if (p === '/schedule-chain') return ok({ enabled: true, notes_count: 0 });
     if (p === '/class-sessions/projection') return ok({ api_kind: 'projection', completeness: 'full', data: assistantLessons(url), by_class: {} });
+    if (p === '/teacher-leaves/preview') { // a read sent as POST
+      const { teacher_id, date_start, date_end } = await req.clone().json();
+      const days = new URL(`?start=${date_start}&end=${date_end}`, url);
+      return ok({ truncated: false, sessions: assistantLessons(days).filter((x) => x.teacher_id === Number(teacher_id)).map((x) => ({ ...x, class_session_id: x.id, subject_name: '數學' })) });
+    }
     if (p === '/schedules/leave-successor-shift/preview') return ok({ applicable: false }); // a read sent as POST
     if (p === '/schedules/leave-cascade-preview') { // a read sent as POST
       const { schedule_date } = await req.clone().json();
