@@ -229,6 +229,72 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(13200, (int) $course->refresh()->Charge);
     }
 
+    public function test_leave_after_a_lesson_editor_retime_releases_the_recorded_delta_exactly_once(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, array_fill(0, 8, ['19:30', '21:30']));
+        $url = '/api/v1/class-sessions/' . end($ids);
+        $this->withToken($token)->patchJson($url, ['status' => 'scheduled', 'start_time' => '20:00', 'end_time' => '21:00'])
+            ->assertOk()->assertJsonPath('session.session_charge', 825);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+
+        $this->withToken($token)->patchJson($url, ['status' => 'leave'])->assertOk();
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertSame([960, false, false], [$state['actual_minutes'], $state['review'], $state['differs']]);
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+    }
+
+    public function test_variable_replacement_hours_and_leave_delta_agree_on_the_slip_and_lookup(): void
+    {
+        [$token, $course] = $this->contract(['Charge' => 12375]);
+        $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00', 'leave', 825], ['18:00', '19:30']]);
+        $hours = app(HourlyContractHours::class);
+        $hours->settle((int) $course->ID);
+        $this->assertSame(12788, (int) $course->refresh()->Charge); // 825 x 15.5
+        $this->assertFalse($hours->settle((int) $course->ID)['differs']);
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()->assertJsonPath('estimated_amount', 12788)->assertJsonPath('charged_sessions', 8);
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+        $this->assertSame([12788, 15.5, 12788, '尚未開帳單'], [$row['charge'], $row['quantity'], $row['rate_x_sessions'], $row['money_note']]);
+    }
+
+    public function test_a_hand_typed_fee_on_a_cancelled_lesson_cannot_explain_a_discount(): void
+    {
+        [, $course] = $this->contract(['Charge' => 12450]);
+        $this->lessons($course, [...array_fill(0, 8, ['19:30', '21:30']), ['20:00', '21:00', 'cancelled', 900]]);
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertTrue($state['review']);
+        $this->assertSame(12450, (int) $course->refresh()->Charge);
+    }
+
+    public function test_excluded_short_lesson_with_a_billed_delta_is_visible_to_the_audit_and_not_repriced(): void
+    {
+        [, $course] = $this->contract(['Charge' => 12375, 'Paid' => 1]);
+        $this->lessons($course, [...array_fill(0, 8, ['19:30', '21:30']), ['20:00', '21:00', 'leave', 825]]);
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertSame([960, true, true], [$state['actual_minutes'], $state['locked'], $state['differs']]);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+        $this->artisan('billing:hourly-hours-audit', ['--json' => true])
+            ->expectsOutputToContain('"amount_difference":825,"money_on_it":true')->assertSuccessful();
+    }
+
+    public function test_fractional_hour_slip_keeps_the_full_purchased_count_after_settlement(): void
+    {
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 1, 'UsedSessions' => 2,
+            'TotalHours' => 8, 'SessionDuration' => 150, 'Charge' => 6188]);
+        $this->lessons($course, [['18:00', '20:30', 'attended'], ['18:00', '20:30', 'attended'], ['18:00', '20:30']]);
+        $url = "/api/v1/alerts/tuition-slip/{$course->ID}";
+        foreach (['before', 'after'] as $when) {
+            if ($when === 'after') {
+                app(HourlyContractHours::class)->settle((int) $course->ID);
+                $this->assertSame(-412, (int) $course->refresh()->actual_hours_adjustment);
+            }
+            $this->withToken($token)->getJson($url)->assertOk()->assertJsonPath('estimated_amount', 6188)
+                ->assertJsonPath('charged_sessions', 3)->assertJsonPath('remaining_sessions', 1);
+        }
+    }
+
     public function test_unscheduled_lessons_on_slots_of_different_lengths_are_left_for_a_person(): void
     {
         // Monday 2 h, Wednesday 1 h, Monday 2 h = 5 h (4,125). The missing Monday is not the 90-minute average.

@@ -68,10 +68,8 @@ final class HourlyContractHours
             return [];
         }
         $ids = array_keys($governed);
-        $skip = [...ContractScheduleQuota::excludedStatuses(), SessionStatus::VOIDED];
         $lessons = DB::table('ClassSession')->whereIn('StudentClassID', $ids)
             ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge'])
-            ->reject(fn (object $row): bool => in_array(strtolower(trim((string) $row->Status)), $skip, true))
             ->groupBy('StudentClassID');
         // Money evidence as #5379 reads it: any bill naming the contract (void history included) and any payment report.
         $billed = array_flip(array_merge(
@@ -126,6 +124,17 @@ final class HourlyContractHours
         return $lengths === [] ? (float) $default : (count(array_unique($lengths)) === 1 ? (float) $lengths[0] : 0.0);
     }
 
+    /** An uneven timetable may still price every lesson. Never infer this from a stale TotalHours or a prorated slip. */
+    public function matchesLessonHours(StudentClass $course, int $amount): bool
+    {
+        if ($amount !== $course->currentContractCharge()) {
+            return false;
+        }
+        $state = $this->forCourses([$course])[$course->ID] ?? null;
+
+        return $state !== null && !$state['review'] && !$state['differs'];
+    }
+
     /** The lesson editor's per-lesson difference, on the contract it has locked: fee movements stay in Billing (FIT-18). */
     public static function moveFee(StudentClass $locked, int $delta): void
     {
@@ -141,7 +150,7 @@ final class HourlyContractHours
     }
 
     /**
-     * @param list<object> $lessons this contract's lessons that count
+     * @param list<object> $lessons all rows, including excluded lessons with a recorded fee
      * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool, differs:bool}
      */
     private function state(StudentClass $course, array $lessons, bool $billed): array
@@ -154,17 +163,32 @@ final class HourlyContractHours
         $alreadyInCharge = 0; // per-lesson differences the lesson editor has already put into Charge
         $unreadable = false;
         $typed = false;
+        $counted = 0;
+        $excludedDelta = 0;
+        $skip = [...ContractScheduleQuota::excludedStatuses(), SessionStatus::VOIDED];
         foreach ($lessons as $lesson) {
+            $excluded = in_array(strtolower(trim((string) $lesson->Status)), $skip, true);
             $length = self::lessonMinutes($lesson->StartTime, $lesson->EndTime);
-            $unreadable = $unreadable || $length <= 0;
-            $all += $length;
+            if (!$excluded) {
+                ++$counted;
+                $unreadable = $unreadable || $length <= 0;
+                $all += $length;
+            }
             if ($lesson->session_charge === null) {
-                $minutes += $length;
+                if (!$excluded) {
+                    $minutes += $length;
+                }
                 continue;
             }
             $standard = StudentClassPricingService::hourlyLessonCharge($rate,
                 $course->resolveSessionDurationForWeekday((int) Carbon::parse((string) $lesson->SessionDate)->isoWeekday()));
-            if ($length > 0 && (int) $lesson->session_charge === StudentClassPricingService::hourlyLessonCharge($rate, $length)) {
+            $automatic = $length > 0 && (int) $lesson->session_charge === StudentClassPricingService::hourlyLessonCharge($rate, $length);
+            if ($excluded) {
+                // Leave/cancellation removes the hours, but the editor's automatic delta may still be in Charge.
+                if ($automatic) {
+                    $excludedDelta += (int) $lesson->session_charge - $standard;
+                }
+            } elseif ($automatic) {
                 $minutes += $length;
                 $alreadyInCharge += (int) $lesson->session_charge - $standard;
             } else {
@@ -175,17 +199,22 @@ final class HourlyContractHours
         // A lesson not scheduled yet counts at the contract's own lesson length, not at the rounded hours / lessons
         // (3 x 90 minutes is stored as 5 hours = 100 minutes each). Where that length does not reproduce the stored
         // hours, what was sold is unknown: a person decides.
-        $missing = max(0, $bought - count($lessons));
+        $missing = max(0, $bought - $counted);
         $length = self::plannedLessonMinutes($course);
         $knownLength = $missing === 0 || ($length > 0 && (int) round($length * $bought / 60) === (int) $course->TotalHours);
         $unscheduled = $missing * ($knownLength ? $length : (int) $course->TotalHours * 60 / $bought);
         $exact = (int) round($rate * ($minutes + $unscheduled) / 60);
         $soldAt = (int) round($rate * (int) $course->TotalHours);
         $stored = (int) $course->actual_hours_adjustment;
+        $charge = (int) $course->Charge;
+        // Only offset a removed lesson's automatic fee movement if the stored total still contains it.
+        // The offset then lives in actual_hours_adjustment, so another settlement will not refund it twice.
+        if ($charge - $stored === $soldAt + $alreadyInCharge + $excludedDelta) {
+            $alreadyInCharge += $excludedDelta;
+        }
         // Only a fee that is exactly rate x stored hours (plus what this class and the lesson editor put in) is moved.
         // A discount, a hand-typed total or a hand-typed lesson fee cannot be told from old wrong data: a person decides.
         $adjustment = $exact - ($soldAt - $typedStandard) - $alreadyInCharge;
-        $charge = (int) $course->Charge;
         // How much of the adjustment Charge already holds, whatever the column says:
         //  - what the column says (settled before);
         //  - none: a whole-fee rewrite (chargeAfterChange: new rate or lesson count) restarted it from rate x stored hours;
@@ -205,7 +234,7 @@ final class HourlyContractHours
             'adjustment' => $adjustment,
             'stored_adjustment' => $stored,
             'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
-            'review' => $review = $unreadable || count($lessons) > $bought || !$explained || !$knownLength,
+            'review' => $review = $unreadable || $counted > $bought || !$explained || !$knownLength,
             'differs' => $adjustment !== $stored
                 || ($review && (int) round($all + $unscheduled) !== (int) $course->TotalHours * 60),
         ];
