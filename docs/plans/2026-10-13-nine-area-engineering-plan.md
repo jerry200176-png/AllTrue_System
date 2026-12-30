@@ -1,21 +1,35 @@
 ---
 owner: jerry (CEO)
-status: Planned — wave 1 in progress (Refs #3115)
+status: Tracking — October baseline, December repository review (Refs #3115)
 review_cycle: biweekly
-last_reviewed: 2026-10-13
+last_reviewed: 2026-12-30
 ---
 
-# 九大工程面向：現況量測與執行計畫（2026-10-13 修訂）
+# 九大工程面向：10 月基準與 12 月主線核對
 
-**上層 roadmap：** [#3115](https://github.com/jerry200176-png/AllTrue_System/issues/3115)（M0–M3、工作包代號 P/A/I/D/R/O/S/G/E 沿用）。本文件**不另開 backlog**，只補「量測過的現況、排序、可開工的 PR 切法」，並把 Founder 指定的 10 個 agent skill 對應到實際工作方式。  
-**量測基準：** main @ `7e2597f5`，2026-10-13，四份唯讀 audit（產品／架構、平台／交付／SRE／可觀測、資安／治理／Agent、UI/UX）。數字是當天 grep／檔案統計，不是 KPI。  
-**本文件：** R0 docs only。各工作包的 PR 依自己的 Risk-Class／Autonomy-Tier 走現行政策；本計畫**不**授權任何 T3 動作。
+[總計畫 #3115](https://github.com/jerry200176-png/AllTrue_System/issues/3115) 仍開啟。沿用[10 月 21 日校正的驗收順序](https://github.com/jerry200176-png/AllTrue_System/issues/3115#issuecomment-6315501202)，先核對核心旅程、告警與恢復，再比對發布和效能。以下沿用原工作包代號。風險與權限以[風險分級](../governance/RISK_BASED_MERGE_POLICY.md)及[常設決定](../governance/FOUNDER_STANDING_DECISIONS.md)為準。
 
----
+## 0. 2026-12-30 核對結果
 
-## 0. 一句話結論
+本次查閱主線 `dbab6bf9`、測試與工作流程定義。未查正式主機、還原資料或發送測試告警。下表列出可重查的差異與驗收缺口，沒有重新量測全部 90 天指標。
 
-系統的「防線」（exact-SHA 部署、risk tier、ratchet、F 家族）已經是大公司等級；落後的是三件事：**同一個業務事實仍有多個計算點**（錢、剩餘堂數、排課鏈）、**量測是假的或沒有**（DORA 以 merge 當部署、SLO 從未填數字、Sentry 沒有 release）、**畫面沒有共用的視覺語言**（149 種字級、205 種陰影、886 個原生按鈕、323 個瀏覽器 alert）。接下來 90 天只打這三件事，不開新平台、不重寫。
+| 面向 | 主線證據 | 接續工作 |
+|---|---|---|
+| P 產品 | [Golden scenarios](../QA_GOLDEN_SCENARIOS.md)依路徑報告受影響範圍。[實際 Laravel 與隔離 MySQL 的瀏覽器測試](../../frontend/e2e-fullstack/in-app-acceptance.fullstack.js)含增排時段和解除綁定，[CI](../../.github/workflows/ci.yml)將此工作列為 advisory。 | P1 逐項連結排課與繳費情境、實跑結果及該版正式驗收。兩個 `package.json` 均未定義原提案的 `test:journey-billing` 或 `test:journey-schedule`。 |
+| A 架構 | [課程查找](../../backend/app/Http/Controllers/StudentClassLookupController.php)與[月結名單](../../backend/app/Http/Controllers/MonthlyRosterController.php)都呼叫 `ContractMoneyVerdict::forCourses()`。[前端金額狀態](../../frontend/src/lib/courseMoneyState.js)已有共用函式。 | 原「一個呼叫端」已過時。仍要分別核對列表、催繳與家長端的結果，以及剩餘堂數的寫入路徑。 |
+| I 平台 | [Composer 約束](../../backend/composer.json)為 `^12.76`，[鎖檔](../../backend/composer.lock)為 Laravel `v12.77.0`。 | 停用 I1a 的 Laravel 8 釘版提案。執行環境版本須另看部署證據。 |
+| D 交付 | [部署流程](../../.github/workflows/deploy.yml)已分出[部署腳本](../../scripts/production-deploy/pi-remote-deploy.sh)。一般遷移失敗會進 `abort_deploy`，驗證後觀察 1,200 秒，Sentry 觀察取決於設定。 | D1、D3 先查實際失敗分支與觀察結果。自動回滾程式有條件，涉及遷移可能停止待處理，不能據此推斷資料庫已復原。 |
+| R 可靠性 | [還原驗證](../../.github/workflows/backup-restore-test.yml)用[驗證程式](../../scripts/verify_restore_receipt.py)核對上個完整月份的隔離復原簽章回執。[SRE 月報](../SRE_POLICY.md)仍只有 2026-05 待收集列。 | 查該月有效回執、復原時間與資料落差。不能以排程存在代替演練通過，也不能從空白月報判定所有外部監測均未量測。 |
+| O 可觀測性 | [DORA 週報](../../.github/workflows/dora-metrics.yml)以合併 PR 數算頻率、開 PR 至合併算前置時間。[後端](../../backend/config/sentry.php)讀 `SENTRY_RELEASE`，[前端初始化](../../frontend/src/main.js)未明列 release。 | O1 應分開報告實際成功部署次數和合併數。O2 要有事件對應部署 SHA 的證據，錯誤量觀察無法代替。 |
+| S 資安 | [CI](../../.github/workflows/ci.yml)已執行 `workflow-secret-echo.test.mjs`。Composer 報告中未忽略的 HIGH／CRITICAL 會阻擋，JSON 解析失敗仍僅警告。 | S2 分開核對兩項檢查。現有流程不足以宣稱所有異常均會阻擋。 |
+| G 治理 | [Agent 入口](../../AGENTS.md)和[工作區規則](../governance/WORKTREE_POLICY.md)已記錄 Exo 退役與正式主機操作限制。[PR 大小檢查](../../.github/workflows/presubmit.yml)分開計算邏輯和總行數。 | G3 無須重問 Exo 去留。舊表中的授權、主機操作和行數一律回查現行原文。 |
+| E 開發與介面 | [分診對照](../agents/triage-labels.md)已對應實際標籤，另有[交接範本](../sop/AGENT_HANDOFF.md)。畫面遷移由 [#4989](https://github.com/jerry200176-png/AllTrue_System/issues/4989) 追蹤。 | E1 沿用現有對照與範本。畫面依[設計系統 §0、§7](../RULE_DESIGN_SYSTEM.md)及[實際檢查](../../scripts/check-ui-ratchet.mjs)，勿沿用 §10 舊版按鈕、圖示與分頁規則。 |
+
+**下一次核對**先選一條核心旅程，將原始回歸、修正版本、CI 與審查、部署紀錄、正式站同情境讀回依序連到 #3115。使用同一統計窗口與分母比較成效，缺失資料保持待查。證據分層依[驗收契約](../governance/EVIDENCE_CONTRACT.md)。
+
+## 2026-10-13 原始計畫（以下 §1–§12 均為歷史）
+
+基準為 `7e2597f5` 的四份唯讀檢視。當時聚焦金額、剩餘堂數與排課的一致性，部署和可靠性量測，以及介面收斂。保留當日檔案統計、排程和提案供同口徑比較。日期經過不代表工作包完成，舊計畫也不授予任何正式操作權限。
 
 ## 1. 10 個 skill 怎麼用在 AllTrue（取方法，不批量安裝）
 
@@ -38,7 +52,7 @@ last_reviewed: 2026-10-13
 
 ## 2. 產品與執行工程（P）
 
-**現況：** in-app 回報 → GitHub 已自動化（hourly auto-intake、Phase-C autodispatch、週報）。約 230 筆回報的根因集中在 F7 金額 ~45、F8 佔位 ~35、F4 剩餘堂數 ~35、F1 生命週期 ~30。兩條核心旅程（繳費、排課）**沒有**可重跑的驗收套件（P1 未開工）。10/07 後 6 天新增 174 份 docs（112 份 `docs/changes/`）。
+**10 月基準**　in-app 回報 → GitHub 已自動化（hourly auto-intake、Phase-C autodispatch、週報）。約 230 筆回報的根因集中在 F7 金額 ~45、F8 佔位 ~35、F4 剩餘堂數 ~35、F1 生命週期 ~30。兩條核心旅程（繳費、排課）**沒有**可重跑的驗收套件（P1 未開工）。10/07 後 6 天新增 174 份 docs（112 份 `docs/changes/`）。
 
 **工作包（依序）：**
 1. **P1 旅程驗收套件**：繳費、排課各 ~10 個場景，每個場景連到既有測試或 SourceRef；兩個 CI target `test:journey-billing`／`test:journey-schedule`。先只彙整既有測試，不新增業務規則。（R0–R1）
@@ -47,9 +61,9 @@ last_reviewed: 2026-10-13
 
 ## 3. 架構工程（A）— improve-codebase-architecture
 
-**現況：** 控制器 47k 行；`StudentClassController` 6,554 行（27 actions、69 個 `DB::`）。最長方法：`ParentPortalController::dashboard` 648 行、`StudentClassController::sessionDates` 598、`::index` 579、`::update` 528。`ContractMoneyVerdict` 已建好但**只有 1 個呼叫端**；count-mode 金額公式約 30 處；`RemainingSessions` 11 個直接寫入點；`schedules` 被 11 個控制器寫入。Unit test 39 個（只有 1 個碰 DB）。
+**10 月基準**　控制器 47k 行；`StudentClassController` 6,554 行（27 actions、69 個 `DB::`）。最長方法：`ParentPortalController::dashboard` 648 行、`StudentClassController::sessionDates` 598、`::index` 579、`::update` 528。`ContractMoneyVerdict` 已建好但**只有 1 個呼叫端**；count-mode 金額公式約 30 處；`RemainingSessions` 11 個直接寫入點；`schedules` 被 11 個控制器寫入。Unit test 39 個（只有 1 個碰 DB）。
 
-**已完成、不要重做：** ContractMoneyVerdict、ContractRenewal、BillingCorrection、payment-actions、GLOSSARY truth rule、occurrence CT-1..7、ADR-003 ratchet、ArchitectureInvariantsTest、lazy-load ban、query budget。
+**10 月盤點已有的元件** ContractMoneyVerdict、ContractRenewal、BillingCorrection、payment-actions、GLOSSARY truth rule、occurrence CT-1..7、ADR-003 ratchet、ArchitectureInvariantsTest、lazy-load ban、query budget。
 
 **工作包（每個 = 一個 seam，先 characterization test 再搬呼叫者）：**
 1. **A2a `ContractPrice::expectedCharge()`**：純函式（rate_unit、package、hour vs session），Unit test 覆蓋；先搬 `AlertController::countModeCharge/packageCountModeCharge` 與兩條 correction 路徑。語意不變的重構 → 依 2026-10-12 常設決定①可由 Agent 合併；若測試顯示現有呼叫端結果不一致 → 停下，列 Founder 決策（屬新帳務語意）。（R3 實作既定規則）
@@ -63,24 +77,24 @@ last_reviewed: 2026-10-13
 
 ## 4. 平台與基礎設施（I）
 
-**現況：** 單台 Pi；deploy 為 `git reset` 到 exact SHA。Laravel `^8.75` 鎖在 **8.x-dev**（EOL、不可由 tag 重現）；PHP 8.2 安全支援到 2026-12。staging stack（`infra/daan-staging/`）存在但不在發布路徑上。
+**10 月基準**　單台 Pi；deploy 為 `git reset` 到 exact SHA。Laravel `^8.75` 鎖在 **8.x-dev**（EOL、不可由 tag 重現）；PHP 8.2 安全支援到 2026-12。staging stack（`infra/daan-staging/`）存在但不在發布路徑上。
 
-1. **I1a 釘 Laravel 8 到 tag `v8.83.x`** + `docs/architecture/RUNTIME_VERSIONS.md`（查詢日期）。composer.lock 屬 deployable → 走 release train。（T2）
+1. **I1a 釘 Laravel 8 到 tag `v8.83.x`**（已被 Laravel 12 取代，見 §0 I）。
 2. **I1b PHP 8.3 相容性 job**（先 optional）。（T2，CI）
 3. **I2 staging 唯讀登入 smoke** 接 release train 前置。（control plane → T3，需 Founder）
-4. Laravel 9/10 升級留在 #977／#2833（Founder：重做衝突或暫停）。
+4. 當時參考 #977／#2833，兩單現均已關閉。版本核對見 §0 I。
 
 ## 5. 交付與發布（D）
 
-**現況：** 部署控制面成熟（exact SHA、classify-activation、DB dump before migrate、health＋smoke＋SHA 比對、hourly release train、land-queue batching）。10/06 後 60 次 Deploy run 中真正部署 9 次（8 成功、1 fail-closed）。
+**10 月基準**　部署控制面成熟（exact SHA、classify-activation、DB dump before migrate、health＋smoke＋SHA 比對、hourly release train、land-queue batching）。10/06 後 60 次 Deploy run 中真正部署 9 次（8 成功、1 fail-closed）。
 
-1. **D1 migration 失敗即中止**：`deploy.yml:1679-1685` 目前 migration 失敗新碼仍上線、run 最後才紅。改為 `abort_deploy`（expand-only label 例外）＋contract-test。**風險最高的一項**。（deploy.yml → T3，Founder GO）
+1. **D1 migration 失敗即中止**：當時提議加入 `abort_deploy` 與契約測試，現行腳本位置及處理界線見 §0 D。（deploy.yml → T3，Founder GO）
 2. **D2 release receipt**：deploy job 輸出 JSON（SHA、含哪些 PR、tier、批准者、health、smoke）並在成功時打 tag。（T3）
 3. **D3 部署後觀察窗**：15 分鐘後再查 health＋Sentry 新 issue 數。（T3）
 
 ## 6. 生產可靠性（R）
 
-**現況：** `docs/SRE_POLICY.md` 定義 SLI-01..05，但月報只有一列「待收集」（2026-05）。備份 6 小時／每日／每月＋Google Drive；restore drill 每月綠，但只還原本機最新 dump、門檻極低（Student ≥10），從未還原雲端副本、不量 RTO。
+**10 月基準**　`docs/SRE_POLICY.md` 定義 SLI-01..05，但月報只有一列「待收集」（2026-05）。備份 6 小時／每日／每月＋Google Drive；restore drill 每月綠，但只還原本機最新 dump、門檻極低（Student ≥10），從未還原雲端副本、不量 RTO。
 
 1. **R1 每週 SLI 寫回**：UptimeRobot 可用率（SLI-01）＋部署 smoke 通過率（SLI-05）自動補表。（workflow → T2/T3 依 autonomy_gate）
 2. **R3a 異地還原演練**：rclone 拉 Drive 副本 → 還原 → 與正式列數比對 → 記錄耗時（RTO）。讀取正式備份 → Founder GO。
@@ -88,7 +102,7 @@ last_reviewed: 2026-10-13
 
 ## 7. 可觀測性（O）
 
-**現況：** Sentry 前後端都有，但**沒有 release**（`SENTRY_RELEASE` 讀了但 deploy 沒注入；前端 `Sentry.init` 無 release）；後端 traces 預設 null。`X-Request-Id` 已有。DORA workflow 仍以 merged PR 當部署（約 130 merge vs 9 次真部署 → 數字失真 14 倍）。
+**10 月基準**　Sentry 前後端都有，但**沒有 release**（`SENTRY_RELEASE` 讀了但 deploy 沒注入；前端 `Sentry.init` 無 release）；後端 traces 預設 null。`X-Request-Id` 已有。DORA workflow 仍以 merged PR 當部署（約 130 merge vs 9 次真部署 → 數字失真 14 倍）。
 
 1. **O1 DORA 改用真部署**：部署頻率＝Deploy to Production 成功次數；lead time＝merge→deploy job 完成；變更失敗＝失敗或回滾的部署。仍是代理值者改名標示。（workflow，T2）
 2. **O2 Sentry release＝TARGET_SHA**：deploy 注入 `SENTRY_RELEASE`／`VITE_SENTRY_RELEASE`，`main.js` 帶 release，`AssignRequestId` 加 Sentry tag。（deploy.yml 部分 T3；app 部分 R1）
@@ -96,7 +110,7 @@ last_reviewed: 2026-10-13
 
 ## 8. 資安（S）
 
-**現況：** 沒有 Laravel Policy／Gate；`RequireCampus` 只檢查「有沒有分校」不檢查「這筆資源是不是你的分校」；63/85 控制器手寫分校檢查（23 個各自的 helper）；499 條路由約 48 條不在任何群組。raw SQL 538 處（18 處字串插值，抽查非使用者輸入）。composer audit 有 `|| true`；#1387 secret-echo guard 沒有任何 workflow 在跑（#3890 處理中）。`.claude.json`（含帳號 email／UUID）被追蹤在公開 repo（#3907 已 untrack；歷史清除需 Founder）。
+**10 月基準**　沒有 Laravel Policy／Gate；`RequireCampus` 只檢查「有沒有分校」不檢查「這筆資源是不是你的分校」；63/85 控制器手寫分校檢查（23 個各自的 helper）；499 條路由約 48 條不在任何群組。raw SQL 538 處（18 處字串插值，抽查非使用者輸入）。composer audit 有 `|| true`；#1387 secret-echo guard 沒有任何 workflow 在跑（#3890 處理中）。`.claude.json`（含帳號 email／UUID）被追蹤在公開 repo（#3907 已 untrack；歷史清除需 Founder）。
 
 1. **S1a 路由清單測試**：所有非公開路由必須在 `require_campus` 群組或明列 allowlist（ratchet）。（T2）
 2. **S1b 每個控制器家族一個跨分校 403 測試**，先從帳務、學生、出勤。（tests only, T1）
@@ -105,7 +119,7 @@ last_reviewed: 2026-10-13
 
 ## 9. 治理工程（G）
 
-**現況：** 指令檔約 6,200 行／480 KB；ExoProtocol 區塊（120–144 行）貼在 4 個根檔，內容與實際不符（max files 12、approved checks pytest），最後 ticket 2026-09-12。實際衝突：Pi SSH（CLAUDE.md R6 允許唯讀；AGENTS.md／.cursorrules／Constitution／settings／guard 仍全禁）、「5 條紅線」實列 R1–R6、PR 上限文件寫 700 實際 1,300／3,000。4 支治理腳本沒有任何 workflow 呼叫。
+**10 月基準**　指令檔約 6,200 行／480 KB；ExoProtocol 區塊（120–144 行）貼在 4 個根檔，內容與實際不符（max files 12、approved checks pytest），最後 ticket 2026-09-12。實際衝突：Pi SSH（CLAUDE.md R6 允許唯讀；AGENTS.md／.cursorrules／Constitution／settings／guard 仍全禁）、「5 條紅線」實列 R1–R6、PR 上限文件寫 700 實際 1,300／3,000。4 支治理腳本沒有任何 workflow 呼叫。
 
 1. **G1 `docs/governance/POLICY_CHECK_MAP.md`**：規則 → 腳本 → workflow → 是否 required。（T3，protected path）
 2. **G2 把 `check-instruction-invariants.sh` 接進 Control Plane Lint**，含 SSH／tier 用語一致性檢查。（T3）
@@ -114,17 +128,18 @@ last_reviewed: 2026-10-13
 ## 10. 開發者／Agent 生產力（E）＋ UI/UX
 
 ### Agent
-**現況：** 必讀約 1,730 行（35–45k tokens），風險模組再加 1,815 行 AI_REGRESSION_LESSONS。3 套記憶（MemPalace 僅本機、`.exo` 停用、GitHub issue）。沒有 handoff skill。triage label 4/5 不存在。
+**10 月基準**　必讀約 1,730 行（35–45k tokens），風險模組再加 1,815 行 AI_REGRESSION_LESSONS。3 套記憶（MemPalace 僅本機、`.exo` 停用、GitHub issue）。沒有 handoff skill。triage label 4/5 不存在。
 
 1. **E1a 建立 4 個 triage label**（`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`），對齊 `docs/agents/triage-labels.md`。（設定，T0）
-2. **E1b handoff 模板**：`docs/agents/handoff.md`＋issue comment 格式。（R0）
+2. **E1b handoff 模板**：現行入口見[交接範本](../sop/AGENT_HANDOFF.md)。（R0）
 3. **E2 選擇性 vendor skill**：tdd、grill-with-docs、improve-codebase-architecture、handoff 四個，固定 commit、授權檢查、一個 PR。（T1，依 §1 原則）
-4. **E3 `docs/agents/FIRST_READ.md`（~80 行）**，根檔改為指向它的 adapter。（動到 AGENTS/CLAUDE → T3）
+4. **E3 縮短必讀清單**：當時提議另設一份短版入口。現行清單在 [AGENTS.md](../../AGENTS.md)。
 
 ### UI/UX — Anti-AI-slop 規則（frontend-design）
 **量測：** 141 個 SFC、93.6k 行；886 原生 `<button>` vs 300 `<AtButton>`；149 種字級（只有 57/2,769 用 token）、60 種圓角、205 種陰影、593 種顏色字面值；124 個漸層；94 個 emoji 當圖示、無 icon 系統；323 個 `alert()/confirm()`。五大畫面評分：主任儀表板 B、帳務中心 B−、出缺勤 C+、行事曆 C、課程管理 D（390px 標題按鈕一字一行、表格被截斷）。
 
-**規則（2–6 做成只降不升的 ratchet，比照 hex guard）：**
+**10 月介面提案（歷史）**　新頁面和實質修改的頁面依 §0 E 所列現行規則使用 shadcn-vue 與 `lucide-vue-next`。另見[主任總覽](../design/DASHBOARD_VISUAL_RESEARCH_2026-08-01.md)與[學習評量](../design/LEARNING_RECORDS_VISUAL_RESEARCH_2026-08-01.md)的 12 月差異。
+
 1. 每個區域只有一個實心主要按鈕；不用 `--ds-brand-gradient`，品牌色用平色 `--ds-accent`。
 2. 字級只用 7 個 `--ds-font-size-*`。
 3. 圓角只用 `--ds-radius-sm/md/lg`；pill 只給狀態 badge。
@@ -141,7 +156,7 @@ U1 style ratchet guard（字級／圓角／陰影／emoji／alert 基線，增�
 
 ---
 
-## 11. 排程與 WIP
+## 11. 原排程與 WIP（歷史，授權依 §0 所列現行文件）
 
 同時最多 3 條產品工作線（#3115 原則）。進行中 PR 收尾與 in-app 回報**優先於**本計畫。
 
@@ -152,7 +167,7 @@ U1 style ratchet guard（字級／圓角／陰影／emoji／alert 基線，增�
 | W3 | 11/07–12/06 | U6–U10、A2b／A2c、A2e、E2 skill vendor、R1 SLI 寫回 | G1／G2、I2 staging smoke、E3 FIRST_READ |
 | W4 | 12/07–01/05 | 成效比對（前後數字）、無效措施撤回 | 其他專案移植清單 |
 
-## 12. 成效量測（只比較同口徑）
+## 12. 原訂成效量測（目標值，非驗收結果）
 
 | 指標 | 2026-10-13 基準 | 90 天目標 |
 |---|---|---|
@@ -166,4 +181,4 @@ U1 style ratchet guard（字級／圓角／陰影／emoji／alert 基線，增�
 | Sentry 事件可對到 SHA | 否 | 是 |
 | 必讀 tokens | ~40k | ≤15k（E3 後） |
 
-每兩週在 #3115 更新一次；無效的措施撤回，不累積。
+原定每兩週在 #3115 更新一次。接續核對與證據缺口見 §0。
