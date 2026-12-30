@@ -8,6 +8,7 @@ use App\Models\StudentLineBinding;
 use App\Models\PaymentReport;
 use App\Models\SecurityAuditEvent;
 use App\Models\UserCampus;
+use App\Services\Scheduling\RecentHeldLessons;
 use App\Services\StudentClassActivity;
 use App\Services\ParentBinding\BindingService;
 use App\Services\ParentBinding\GuardianSyncService;
@@ -164,6 +165,24 @@ class StudentController extends Controller
             ->value('note'));
 
         return response()->json($this->transformStudent($student));
+    }
+
+    /** #6665. Only the selected home campus, even if this director has several campuses. */
+    public function recentHeldLessons(Request $request, Student $student, RecentHeldLessons $lessons)
+    {
+        if ($deny = $this->denyOutsideCampus($student)) {
+            return $deny;
+        }
+        $input = $request->validate([
+            'branch_id' => ['required', 'integer', 'min:1'],
+            'subject_ids' => ['required', 'array', 'min:1', 'max:20'],
+            'subject_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $branch = (int) $input['branch_id'];
+        abort_unless((int) $student->CampusID === $branch, 404);
+
+        return response()->json($lessons->read((int) $student->id, $branch, array_values(array_map('intval', $input['subject_ids']))))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     /** GET students/{student}/active-courses: 進行中 courses for the duplicate prompt (in-app #427, {@see StudentClassActivity}). */
