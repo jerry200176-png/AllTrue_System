@@ -40,8 +40,8 @@ final class PackageTotalCutStandingPolicy
     /** Clause 7. Raising either number needs a change to the clause first, then to this line; config cannot do it. */
     private const MAX_PER_CAMPUS = 3;
     private const MAX_COMPANY = 10;
-    /** Clause 11 asks for a sample every week; one day of slack before the rule stops itself. */
-    private const REVIEW_DAYS = 8;
+    /** Clause 11 says every week, so 7 days and no slack: a longer wait here would loosen the clause. */
+    private const REVIEW_DAYS = 7;
 
     public function __construct(private readonly PopOperationCatalog $catalog) {}
 

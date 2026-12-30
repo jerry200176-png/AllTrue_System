@@ -300,12 +300,12 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->assertFalse($this->policy->capAvailable($request()), 'a negative setting allows nothing');
     }
 
-    /** Clause 11 fails closed: a run the rule approved that nobody sampled within 8 days stops the rule until a check is recorded. */
+    /** Clause 11 fails closed: a run the rule approved that nobody sampled within a week stops the rule until a check is recorded. */
     public function test_an_overdue_weekly_spot_check_stops_the_rule_until_one_is_recorded(): void
     {
         $run = $this->executedByPolicy();
-        Carbon::setTestNow(now()->addDays(8)->subMinute());
-        $this->assertTrue($this->policy->active(), 'still inside the 8 days');
+        Carbon::setTestNow(now()->addDays(7)->subMinute());
+        $this->assertTrue($this->policy->active(), 'still inside the week the clause gives');
 
         Carbon::setTestNow(now()->addMinutes(2));
         $this->assertSame([false, true, false], [$this->policy->active(), $this->policy->reviewOverdue(), $this->policy->tripped()]);
@@ -391,7 +391,8 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->assertSame(['request_id', 'campus_id', 'package_id', 'from_total', 'to_total', 'cancelled', 'executed_at', 'spot_check'], array_keys($week['runs'][0]));
         $this->assertSame([12, 8, 2, null], [$week['runs'][0]['from_total'], $week['runs'][0]['to_total'], $week['runs'][0]['cancelled'], $week['runs'][0]['spot_check']]);
         $this->assertSame($standing, $week['sample']);
-        // Older than a week: off the list, and with nothing unchecked there is nothing to sample.
+        // Checked and older than a week: off the list, and with nothing unchecked there is nothing to sample.
+        $this->policy->recordSpotCheck($standing, true);
         Carbon::setTestNow(now()->addDays(8));
         $this->assertSame(['runs' => [], 'sample' => null], $this->policy->weeklyCorrections());
         $this->artisan('pop:package-total-cut-review')->assertExitCode(0);
