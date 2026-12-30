@@ -22,7 +22,9 @@ export async function receiptImageBlob({ source } = {}) {
   let blob;
   try {
     const { domToBlob } = await import('modern-screenshot');
-    blob = await domToBlob(source, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false });
+    // Keep long receipts within mobile canvas limits without dropping lessons.
+    const scale = Math.min(2, 8192 / (source.getBoundingClientRect().height || 1));
+    blob = await domToBlob(source, { scale, backgroundColor: '#ffffff', type: 'image/png', font: false });
   } catch (error) {
     throw new ReceiptImageGenerationError('RENDER_FAILED', error);
   }

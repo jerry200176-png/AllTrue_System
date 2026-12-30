@@ -9,9 +9,11 @@ use App\Models\BugReportEvidence;
 use App\Models\BugReportStatusLog;
 use App\Models\BugReportUserRead;
 use App\Models\User;
+use App\Operations\Inapp\InappRetestReply;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
 use App\Operations\Inapp\NativeInappCommentOrigin;
+use App\Operations\Inapp\RetestDelivery;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -71,8 +73,13 @@ class BugReportService
     ];
 
     public const AWAITING_REPORTER_TIMEOUT_DAYS = 14;
-    public const RETEST_REQUEST_PATTERN = '/(?:請|麻煩您|麻煩你).{0,100}(?:確認|重試|再試|試一次)/u';
+    public const RETEST_REQUEST_PATTERN = InappRetestReply::RETEST_REQUEST_PATTERN;
     public const AWAITING_REPORTER_QUESTION_PATTERN = '/(?<![申邀聲])(?:請(?![求款假])|麻煩).{0,60}?(?:回覆|回答|確認|提供|告訴|告知|說明|補|上傳)|[？?]/u';
+
+    public static function asksForRetest(string $reply): bool
+    {
+        return InappRetestReply::invites($reply, self::RESOLVE_REPLY_OUTCOMES);
+    }
 
     private const VALID_TRANSITIONS = [
         'new' => ['triaged', 'in_progress', 'closed'],
@@ -361,13 +368,18 @@ class BugReportService
 
     public static function addComment(int $bugId, int $authorId, string $body, bool $isInternal = false): BugReportComment
     {
-        return BugReportComment::create([
-            'bug_report_id' => $bugId,
-            'author_user_id' => $authorId,
-            'body' => $body,
-            'is_internal_note' => $isInternal,
-            'created_at' => Carbon::now(),
-        ]);
+        return DB::transaction(function () use ($bugId, $authorId, $body, $isInternal) {
+            $bug = BugReport::whereKey($bugId)->lockForUpdate()->firstOrFail();
+            $comment = BugReportComment::create([
+                'bug_report_id' => $bugId, 'author_user_id' => $authorId, 'body' => $body,
+                'is_internal_note' => $isInternal, 'created_at' => Carbon::now(),
+            ]);
+            if (!$isInternal && !InappRetestReply::usesLegacyFormat($body) && self::asksForRetest($body)) {
+                RetestDelivery::record($bug, $comment, $authorId);
+            }
+
+            return $comment;
+        });
     }
 
     /**
@@ -392,19 +404,21 @@ class BugReportService
             });
     }
 
-    public static function updateCommentVisibility(int $bugId, int $commentId, bool $isInternal): ?BugReportComment
+    public static function updateCommentVisibility(int $bugId, int $commentId, bool $isInternal, int $actorId = 0): ?BugReportComment
     {
-        return DB::transaction(function () use ($bugId, $commentId, $isInternal) {
-            // Same parent-first order as status changes and reviewed closes. Only the supporting
-            // answer is protected. Other comments can still be hidden independently.
+        return DB::transaction(function () use ($bugId, $commentId, $isInternal, $actorId) {
+            // Same parent-first order as reviewed closes. The API supplies the acting administrator.
             $bug = BugReport::whereKey($bugId)->lockForUpdate()->first();
             if (!$bug) return null;
             $comment = BugReportComment::whereKey($commentId)->where('bug_report_id', $bugId)->lockForUpdate()->first();
             if (!$comment) return null;
             if ($isInternal && !$comment->is_internal_note) {
-                if ($bug->status === 'resolved' && (int) BugReportComment::where('bug_report_id', $bugId)
-                    ->where('is_internal_note', false)->latest('id')->lockForUpdate()->value('id') === $commentId) {
-                    throw new \DomainException('cannot_hide_reply_while_resolved');
+                if ($bug->status === 'resolved') {
+                    // Keep the last posted reply protected, and any older note just made public after it.
+                    [$public] = RetestDelivery::publicReplies($bug, lock: true);
+                    if ((int) $public->max('id') === $commentId || (int) $public->first()?->id === $commentId) {
+                        throw new \DomainException('cannot_hide_reply_while_resolved');
+                    }
                 }
                 if ($bug->status === 'closed') {
                     $close = self::loggedCloseDisposition($bugId);
@@ -414,7 +428,8 @@ class BugReportService
                 }
             }
             $comment->is_internal_note = $isInternal;
-            $comment->save();
+            if (!$comment->save()) throw new \RuntimeException('Comment visibility was not saved.');
+            if (!$isInternal && $comment->wasChanged('is_internal_note')) RetestDelivery::record($bug, $comment, $actorId);
 
             return $comment;
         });
@@ -1125,13 +1140,8 @@ class BugReportService
             }
             // The existing lifecycle posts the public reply just before resolve.
             // A bounded window prevents an old triage comment from qualifying.
-            $public = BugReportComment::query()
-                ->where('bug_report_id', $bugId)
-                ->where('is_internal_note', false)
-                ->where('created_at', '>=', $resolvedAt->copy()->subDay())
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->get();
+            [$public, $publications] = RetestDelivery::publicReplies($bug, $resolvedAt->copy()->subDay());
+            $visibleAt = static fn (BugReportComment $c) => $publications[$c->id]->verified_at ?? $c->created_at;
             // #5498 (Founder GO 2026-12-05): on a self-filed report the account that resolved it is the reporter's, so
             // the reply posted with that resolve carries the reporter's id and has no origin receipt (written before
             // #5515). That reply is the ONE comment by that account within 2 seconds of the resolve that asks for a
@@ -1140,28 +1150,38 @@ class BugReportService
             $ownReplies = !$ownResolveReply || (int) $resolveLog->changed_by !== $rawReporterId ? collect()
                 : $public->filter(static fn (BugReportComment $comment): bool => (int) $comment->author_user_id === $rawReporterId
                     && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
-                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
+                    && abs($visibleAt($comment)->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
+                    && !InappRetestReply::usesLegacyFormat((string) $comment->getAttribute('body'))
+                    && self::asksForRetest((string) $comment->getAttribute('body')));
             $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
             $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
-            $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
-                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)
-                ->where('is_internal_note', false)->get(); // a staff note the reporter never sees is not the reporter answering
-            $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
-            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
+            $support = InappSupportCommentOrigin::ids($bug, $public);
+            if ($public->contains(fn (BugReportComment $comment) => (int) $comment->author_user_id === $rawReporterId
+                && $visibleAt($comment)->gte($resolvedAt) && !isset($support[$comment->id]) && !$ownReply($comment))) {
                 continue;
             }
 
-            $support = InappSupportCommentOrigin::ids($bug, $public);
-            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
-                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
-            if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
+            $retestRequestedAt = null;
+            foreach ($public as $comment) {
+                if ((int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
+                    continue;
+                }
+                // The latest public support message supersedes every earlier invitation.
+                // An unclassified update must not silently keep an old deadline alive.
+                $body = (string) $comment->getAttribute('body');
+                if (self::asksForRetest($body)) {
+                    $retestRequestedAt = RetestDelivery::requestedAt($bug, $comment, $resolveLog, $publications[$comment->id] ?? null);
+                }
+                break;
+            }
+            if (!$retestRequestedAt || $retestRequestedAt->gt($cutoff)) {
                 continue;
             }
 
             $out[] = [
                 'bug_id' => $bugId,
                 'resolved_at' => $resolvedAt->toIso8601String(),
-                'retest_requested_at' => $retestRequest->created_at->toIso8601String(),
+                'retest_requested_at' => $retestRequestedAt->toIso8601String(),
                 'days_resolved' => (int) $resolvedAt->diffInDays($now, true),
             ];
         }

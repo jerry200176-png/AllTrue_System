@@ -124,7 +124,7 @@ it('In-App #419 review: a monthly package (total 0) with ledger rows never shows
   }
 });
 
-it('submits one shared receipt using the server snapshot even when the list still shows an older balance', async () => {
+it.each([false, true])('submits one shared receipt using the server snapshot (lost response: %s)', async (lost) => {
   const course = { id: 7001, student_id: 2001, PackageID: 9000, package_total_sessions: 99,
     subject: 'Math', payment_type: 'session', status: 'active', class_type: 'one_on_two' };
   const writes = [];
@@ -132,7 +132,8 @@ it('submits one shared receipt using the server snapshot even when the list stil
     const url = String(input);
     if (init?.method === 'PUT') {
       writes.push([url, JSON.parse(init.body)]);
-      return { ok: true, json: async () => ({ replayed: false, change: { revision: 2, date: '2026-12-26', kind: 'renew',
+      if (lost && writes.length === 1) throw new Error('connection lost after commit');
+      return { ok: true, json: async () => ({ replayed: lost, change: { revision: 2, date: '2026-12-26', kind: 'renew',
         amount: 6, remaining_before: 2, remaining_after: 8, total_before: 10, total_after: 16 } }) };
     }
     const body = url.endsWith('/course-packages/9000?changes_for_member=7001')
@@ -154,6 +155,19 @@ it('submits one shared receipt using the server snapshot even when the list stil
     await Promise.all([state.submitAddSessions(), state.submitAddSessions()]);
     expect(writes).toEqual([['/api/v1/course-packages/9000', { total_sessions: 16,
       session_change: expect.objectContaining({ action: 'renew', member_id: 7001, expected_total: 10, quantity: 6, revision: 0 }) }]]);
+    if (lost) {
+      expect(state.showSessionsModal).toBe(true);
+      expect(state.packageHistory.error).toContain('原樣重送');
+      expect(state.addSessionsError).toBe('');
+      state.addSessionCount = 7;
+      await state.submitAddSessions();
+      expect(state.addSessionsError).toContain('重新核對');
+      expect(writes).toHaveLength(1);
+      state.addSessionCount = 6;
+      await state.submitAddSessions();
+      expect(writes[0][1].session_change.request_id).toBeTruthy();
+      expect(writes).toEqual([writes[0], writes[0]]);
+    }
     expect(state.showSessionsModal).toBe(false);
   } finally { wrapper.unmount(); }
 });

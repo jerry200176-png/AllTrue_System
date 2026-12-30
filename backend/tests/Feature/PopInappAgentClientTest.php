@@ -398,7 +398,7 @@ final class PopInappAgentClientTest extends TestCase
     {
         $id = $this->bug('resolved');
         $at = now()->subDays(20);
-        BugReportComment::create(['bug_report_id' => $id, 'author_user_id' => $this->admin->id, 'body' => '請再試一次', 'is_internal_note' => false, 'created_at' => $at]);
+        Carbon::withTestNow($at, fn () => \App\Services\BugReportService::addComment($id, $this->admin->id, '請再試一次'));
         BugReportStatusLog::create(['bug_report_id' => $id, 'changed_by' => $this->admin->id, 'from_status' => 'in_progress',
             'to_status' => 'resolved', 'note' => '[resolution_evidence]{"production_revision":"662960e5"}', 'created_at' => $at]);
 

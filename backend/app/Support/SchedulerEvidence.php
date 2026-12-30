@@ -29,7 +29,7 @@ final class SchedulerEvidence
         'skipped_by_policy',
     ];
 
-    private const FAILED_BUG_OUTPUT_MAX_BYTES = 65536;
+    public const FAILED_BUG_OUTPUT_MAX_BYTES = 65536;
     /** Single list of `bugs:verify-reproductions` condition keys: the command refuses to emit any other set. */
     public const BUG_CONDITION_CODES = [
         'attended_session_without_learning_record', 'leave_session_with_live_learning_record',

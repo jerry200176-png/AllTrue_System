@@ -2,17 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\FeedbackBusy;
 use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\LearningRecordFeedbackReply;
 use App\Models\ParentSession;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\FeedbackPushNotifier;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Services\ParentFeedbackAwaitingService;
 use App\Services\StudentIdentityService;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,12 +23,17 @@ class LearningRecordFeedbackController extends Controller
 {
     public function parentShow(Request $request, LearningRecord $learningRecord)
     {
+        return $this->withFeedbackLocks(fn () => $this->parentShowLocked($request, $learningRecord));
+    }
+
+    private function parentShowLocked(Request $request, LearningRecord $learningRecord)
+    {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
-        $feedback = $learningRecord->feedback;
+        $feedback = $auth['feedback'];
         // 先以「讀取前」狀態組出回應（含新回覆紅點），再標記家長已讀，避免清掉本次紅點。
         $payload = $this->formatParentFeedback($feedback);
         if ($feedback) {
@@ -40,12 +48,17 @@ class LearningRecordFeedbackController extends Controller
      */
     public function parentReply(Request $request, LearningRecord $learningRecord)
     {
+        return $this->withFeedbackLocks(fn () => $this->parentReplyLocked($request, $learningRecord));
+    }
+
+    private function parentReplyLocked(Request $request, LearningRecord $learningRecord)
+    {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord, true);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
-        $feedback = $learningRecord->feedback;
+        $feedback = $auth['feedback'];
         if (!$feedback) {
             return response()->json(['message' => '尚未有回饋可回覆，請先送出回饋'], 409);
         }
@@ -73,7 +86,7 @@ class LearningRecordFeedbackController extends Controller
                 'awaiting_dismissed_by' => null,
             ]);
 
-        app(FeedbackPushNotifier::class)->notifyParentReplied($feedback);
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyParentReplied(...));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -87,8 +100,13 @@ class LearningRecordFeedbackController extends Controller
      */
     public function staffReply(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) return $auth;
+        return $this->withFeedbackLocks(fn () => $this->staffReplyLocked($request, $feedback));
+    }
+
+    private function staffReplyLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
 
         $content = trim((string) $request->input('content', ''));
         if ($content === '' || mb_strlen($content) > 1000) {
@@ -110,7 +128,7 @@ class LearningRecordFeedbackController extends Controller
         $readCol = $replierRole === 'teacher' ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
         DB::table($feedback->getTable())->where('id', $feedback->id)->update([$readCol => now()]);
 
-        app(FeedbackPushNotifier::class)->notifyStaffReplied($feedback);
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyStaffReplied(...));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -124,9 +142,14 @@ class LearningRecordFeedbackController extends Controller
      */
     public function dismissAwaiting(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) {
-            return $auth;
+        return $this->withFeedbackLocks(fn () => $this->dismissAwaitingLocked($request, $feedback));
+    }
+
+    private function dismissAwaitingLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) {
+            return $feedback;
         }
 
         $authUser = $request->attributes->get('auth_user');
@@ -140,8 +163,7 @@ class LearningRecordFeedbackController extends Controller
             $readCol => now(),
         ]);
 
-        $feedback = $feedback->fresh();
-        app(FeedbackPushNotifier::class)->resolveStaffNotification($feedback);
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->resolveStaffNotification(...));
 
         return response()->json([
             'message' => '已標記不需回覆',
@@ -155,18 +177,28 @@ class LearningRecordFeedbackController extends Controller
      */
     public function replies(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) return $auth;
+        return $this->withFeedbackLocks(fn () => $this->repliesLocked($request, $feedback));
+    }
+
+    private function repliesLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
 
         return response()->json(['data' => $this->serializeReplies($feedback)]);
     }
 
     public function parentUpsert(Request $request, LearningRecord $learningRecord)
     {
+        return $this->withFeedbackLocks(fn () => $this->parentUpsertLocked($request, $learningRecord));
+    }
+
+    private function parentUpsertLocked(Request $request, LearningRecord $learningRecord)
+    {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord, true);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
         $awaiting = app(ParentFeedbackAwaitingService::class);
         $content = $awaiting->normalizeContent((string) $request->input('content', ''));
@@ -174,10 +206,8 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => '回饋內容需為 1-500 字'], 422);
         }
 
-        $ctx = $this->recordContext($learningRecord);
-        if (!$ctx) return response()->json(['message' => 'Learning record context missing'], 409);
-
-        $existing = LearningRecordFeedback::where('learning_record_id', $learningRecord->id)->first();
+        $ctx = $auth;
+        $existing = $ctx['feedback'];
 
         // E4: identical normalized content → idempotent no-op (no unread reset, no notify, no event time bump).
         if ($existing && $awaiting->normalizeContent((string) $existing->content) === $content) {
@@ -192,7 +222,7 @@ class LearningRecordFeedbackController extends Controller
         $isContentChange = $existing && !$isCreate;
 
         if ($isCreate) {
-            $feedback = LearningRecordFeedback::create([
+            $feedback = $this->createThread([
                 'learning_record_id' => $learningRecord->id,
                 'student_id' => $ctx['student_id'],
                 'student_class_id' => $ctx['student_class_id'],
@@ -225,7 +255,7 @@ class LearningRecordFeedbackController extends Controller
             $feedback = $existing->fresh();
         }
 
-        app(FeedbackPushNotifier::class)->notifyParentSubmitted($feedback);
+        $this->notifyAfterCommit($feedback, app(FeedbackPushNotifier::class)->notifyParentSubmitted(...));
 
         return response()->json([
             'feedback' => $this->formatParentFeedback($feedback),
@@ -239,6 +269,7 @@ class LearningRecordFeedbackController extends Controller
     {
         $role = (string) $request->attributes->get('auth_role');
         $query = LearningRecordFeedback::query()
+            ->whereIn('id', LearningRecordFeedbackScope::feedbackIds())
             ->with('learningRecord')
             ->orderBy('updated_at', 'desc');
 
@@ -284,25 +315,16 @@ class LearningRecordFeedbackController extends Controller
 
     public function markRead(Request $request, LearningRecordFeedback $feedback)
     {
-        $role = (string) $request->attributes->get('auth_role');
-        $readAt = now();
-        if ($role === 'teacher') {
-            $teacherId = (int) $request->attributes->get('auth_teacher_id');
-            if ($teacherId !== (int) $feedback->teacher_id) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
-            DB::table($feedback->getTable())
-                ->where('id', $feedback->id)
-                ->update(['last_read_by_teacher_at' => $readAt]);
-        } else {
-            $campusIds = $role === 'super_admin' ? [] : array_map('intval', $request->attributes->get('auth_campus_ids', []));
-            if ($role !== 'super_admin' && !in_array((int) $feedback->campus_id, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
-            DB::table($feedback->getTable())
-                ->where('id', $feedback->id)
-                ->update(['last_read_by_director_at' => $readAt]);
-        }
+        return $this->withFeedbackLocks(fn () => $this->markReadLocked($request, $feedback));
+    }
+
+    private function markReadLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
+        $column = $request->attributes->get('auth_role') === 'teacher'
+            ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
+        DB::table($feedback->getTable())->where('id', $feedback->id)->update([$column => now()]);
 
         return response()->json(['message' => 'ok']);
     }
@@ -310,7 +332,7 @@ class LearningRecordFeedbackController extends Controller
     public function unreadCount(Request $request)
     {
         $role = (string) $request->attributes->get('auth_role');
-        $query = LearningRecordFeedback::query();
+        $query = LearningRecordFeedback::query()->whereIn('id', LearningRecordFeedbackScope::feedbackIds());
 
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
@@ -421,9 +443,7 @@ class LearningRecordFeedbackController extends Controller
             }
         }
 
-        $approvedQuery = DB::table('LearningRecord as lr')
-            ->join('Student as st', 'st.id', '=', 'lr.StudentID')
-            ->where('lr.Status', 'approved')
+        $approvedQuery = LearningRecordFeedbackScope::eligible()
             ->whereNotNull('lr.ApprovedAt')
             ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
 
@@ -445,6 +465,10 @@ class LearningRecordFeedbackController extends Controller
 
         $approvedRows = $approvedQuery->get([
             'lr.id as learning_record_id',
+            'lf.id as feedback_id',
+            'lf.last_read_by_teacher_at',
+            'lf.last_read_by_director_at',
+            'lf.updated_at',
             'lr.TeacherID as teacher_id',
             'st.CampusID as campus_id',
             'lr.SessionDate as session_date',
@@ -473,10 +497,7 @@ class LearningRecordFeedbackController extends Controller
         }
 
         $approvedIds = $approvedRows->pluck('learning_record_id')->map(fn ($id) => (int) $id)->all();
-        $feedbackRows = LearningRecordFeedback::query()
-            ->whereIn('learning_record_id', $approvedIds)
-            ->get(['learning_record_id', 'teacher_id', 'last_read_by_teacher_at', 'last_read_by_director_at', 'updated_at']);
-
+        $feedbackRows = $approvedRows->whereNotNull('feedback_id');
         $repliedIds = $feedbackRows->pluck('learning_record_id')->map(fn ($id) => (int) $id)->unique()->values();
         $repliedTotal = $repliedIds->count();
         $unrepliedSet = array_fill_keys(array_diff($approvedIds, $repliedIds->all()), true);
@@ -484,27 +505,21 @@ class LearningRecordFeedbackController extends Controller
         $replyRate = round(($repliedTotal / $approvedTotal) * 100, 1);
 
         $unreadNew = $feedbackRows->filter(function ($row) use ($role) {
-            if ($role === 'teacher') {
-                return !$row->last_read_by_teacher_at || $row->last_read_by_teacher_at->lt($row->updated_at);
-            }
-            return !$row->last_read_by_director_at || $row->last_read_by_director_at->lt($row->updated_at);
+            $read = $role === 'teacher' ? $row->last_read_by_teacher_at : $row->last_read_by_director_at;
+            return !$read || Carbon::parse($read)->lt($row->updated_at);
         })->count();
 
         $approvedByTeacher = [];
+        $repliedByTeacher = [];
         foreach ($approvedRows as $row) {
             $tid = (int) $row->teacher_id;
             if ($tid <= 0) {
                 continue;
             }
             $approvedByTeacher[$tid] = ($approvedByTeacher[$tid] ?? 0) + 1;
-        }
-        $repliedByTeacher = [];
-        foreach ($feedbackRows as $row) {
-            $tid = (int) $row->teacher_id;
-            if ($tid <= 0) {
-                continue;
+            if ($row->feedback_id !== null) {
+                $repliedByTeacher[$tid] = ($repliedByTeacher[$tid] ?? 0) + 1;
             }
-            $repliedByTeacher[$tid] = ($repliedByTeacher[$tid] ?? 0) + 1;
         }
 
         $teacherIds = array_keys($approvedByTeacher);
@@ -571,7 +586,7 @@ class LearningRecordFeedbackController extends Controller
 
     private function resolveParentSession(Request $request): ?ParentSession
     {
-        return app(ParentGuardianAccessService::class)->liveSession($request->bearerToken());
+        return app(ParentGuardianAccessService::class)->liveSession($request->bearerToken(), lock: true);
     }
 
     private function authorizeParentRecord(ParentSession $session, LearningRecord $record, bool $requireActions = false)
@@ -594,15 +609,62 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => 'Only approved records can receive feedback'], 409);
         }
 
-        return true;
+        if (!LearningRecordFeedbackScope::lockStudent($ctx['student_id'], $ctx['campus_id'])) {
+            return $this->feedbackConflict();
+        }
+        // An empty FOR UPDATE lookup would gap-lock unrelated students' first posts.
+        // This snapshot only chooses a query. Never authorize an existing thread from it.
+        $exists = LearningRecordFeedback::where('learning_record_id', $record->getKey())->exists();
+        $query = $exists ? LearningRecordFeedbackScope::eligible()->whereNotNull('lf.id')
+            : LearningRecordFeedbackScope::approvedLesson();
+        $query->where('lr.id', $record->getKey())
+            ->where('sc.StudentID', $ctx['student_id'])
+            ->where('sc.ID', $ctx['student_class_id'])
+            ->where('st.CampusID', $ctx['campus_id'])
+            ->where('lr.TeacherID', $ctx['teacher_id'])
+            ->where('lr.ClassSessionID', $record->ClassSessionID);
+        $current = LearningRecordFeedbackScope::lockedRow($query, $exists ? ['lf.*'] : ['lr.id']);
+        if (!$current) {
+            return $this->feedbackConflict();
+        }
+        $ctx['feedback'] = $exists ? (new LearningRecordFeedback())->newFromBuilder((array) $current) : null;
+
+        return $ctx;
+    }
+
+    private function createThread(array $data): LearningRecordFeedback
+    {
+        try {
+            return LearningRecordFeedback::create($data);
+        } catch (UniqueConstraintViolationException $e) {
+            // A concurrent first post can be newer than the probe. Reauthorize before touching it.
+            throw new FeedbackBusy('Concurrent first feedback', previous: $e);
+        }
+    }
+
+    private function withFeedbackLocks(\Closure $work)
+    {
+        try {
+            return LearningRecordFeedbackScope::transaction($work);
+        } catch (FeedbackBusy) {
+            return response()->json(['message' => '這堂課正在更新，請稍後再試。'], 409);
+        }
+    }
+
+    private function feedbackConflict()
+    {
+        return response()->json(['message' => '這筆回饋需要分校核對，請先聯絡主任。'], 409);
     }
 
     private function recordContext(LearningRecord $record): ?array
     {
-        $class = StudentClass::find($record->StudentClassID);
-        $studentId = (int) ($record->StudentID ?: ($class->StudentID ?? 0));
-        $student = $studentId > 0 ? Student::find($studentId) : null;
-        if (!$class || !$student) return null;
+        $class = StudentClass::query()->find($record->StudentClassID);
+        if (!$class) return null;
+        $studentId = (int) $class->StudentID;
+        $snapshot = (int) $record->StudentID;
+        if ($studentId <= 0 || ($snapshot !== 0 && $snapshot !== $studentId)) return null;
+        $student = Student::query()->find($studentId);
+        if (!$student) return null;
 
         return [
             'student_id' => $studentId,
@@ -613,34 +675,63 @@ class LearningRecordFeedbackController extends Controller
         ];
     }
 
+    /** @param callable(LearningRecordFeedback): void $notify */
+    private function notifyAfterCommit(LearningRecordFeedback $feedback, callable $notify): void
+    {
+        // Freeze only the ID and expected owners in the query bindings.
+        $current = LearningRecordFeedbackScope::current($feedback);
+        $studentId = (int) $feedback->student_id;
+        $campusId = (int) $feedback->campus_id;
+        DB::afterCommit(static function () use ($current, $notify, $studentId, $campusId) {
+            try {
+                // Only database work under this lock. The notifier defers LINE until this transaction commits.
+                LearningRecordFeedbackScope::transaction(static function () use ($current, $notify, $studentId, $campusId) {
+                    if (!LearningRecordFeedbackScope::lockStudent($studentId, $campusId, false)) return;
+                    $row = LearningRecordFeedbackScope::lockedRow($current, ['lf.*'], false);
+                    if ($row) {
+                        $notify((new LearningRecordFeedback())->newFromBuilder((array) $row));
+                    }
+                });
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
+    }
+
     /**
      * 員工端回覆/讀取的分校與師別授權，鏡像 markRead 的隔離邏輯。
      * teacher 僅限自己 teacher_id；director 限 campus_id ∈ auth_campus_ids；super_admin 全部。
      *
-     * @return true|\Illuminate\Http\JsonResponse
+     * @return LearningRecordFeedback|\Illuminate\Http\JsonResponse
      */
-    private function authorizeStaffFeedback(Request $request, LearningRecordFeedback $feedback)
+    private function lockedStaffFeedback(Request $request, LearningRecordFeedback $feedback)
     {
+        $current = LearningRecordFeedbackScope::current($feedback);
         $role = (string) $request->attributes->get('auth_role');
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
             if ($teacherId <= 0) return response()->json(['message' => 'Teacher not linked'], 403);
             if ($teacherId !== (int) $feedback->teacher_id) return response()->json(['message' => 'Forbidden'], 403);
-            return true;
+            $current->where('lr.TeacherID', $teacherId);
+        } elseif ($role !== 'super_admin') {
+            $campusIds = array_map('intval', $request->attributes->get('auth_campus_ids', []));
+            if (!in_array((int) $feedback->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+            $current->whereIn('st.CampusID', $campusIds);
         }
-        if ($role === 'super_admin') return true;
-        $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-        if (!in_array((int) $feedback->campus_id, $campusIds, true)) {
-            return response()->json(['message' => 'Forbidden'], 403);
+        if (!LearningRecordFeedbackScope::lockStudent((int) $feedback->student_id, (int) $feedback->campus_id)) {
+            return $this->feedbackConflict();
         }
-        return true;
+        $row = LearningRecordFeedbackScope::lockedRow($current, ['lf.*']);
+
+        return $row ? (new LearningRecordFeedback())->newFromBuilder((array) $row) : $this->feedbackConflict();
     }
 
     private function serializeReplies(LearningRecordFeedback $f): array
     {
         return LearningRecordFeedbackReply::where('feedback_id', $f->id)
-            ->orderBy('id')
-            ->get()
+            ->sharedLock()->get()->sortBy('id')->values()
             ->map(fn ($r) => $this->formatReply($r))
             ->all();
     }

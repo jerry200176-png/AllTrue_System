@@ -1236,6 +1236,7 @@
       :conflict="quickAddConflict"
       :billing-notice="quickAddBillingNotice"
       :checking="quickAddChecking"
+      :saving="quickAddSaving"
       @close-auto-focus="returnFocusAfterQuickAdd"
       @close="closeQuickAddSessionModal"
       @submit="submitQuickAddSession"
@@ -2982,6 +2983,7 @@ const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
 const quickAddChecking = ref(false);
+const quickAddSaving = ref(false);
 let quickAddCheckVersion = 0;
 let quickAddCheckController = null;
 const quickAddSessionForm = ref({
@@ -3791,7 +3793,6 @@ async function runQuickAddCheck(courseIdOverride) {
   const courseId = courseIdOverride || quickAddSessionCourse.value?.id;
   if (!courseId) return;
   const form = quickAddSessionForm.value;
-  if (!form.session_date || !form.start_time) return;
   const requestVersion = ++quickAddCheckVersion;
   // Disable submit during the debounce window as well as during the network
   // request; otherwise the previous check could briefly authorize new input.
@@ -3800,28 +3801,43 @@ async function runQuickAddCheck(courseIdOverride) {
   quickAddCheckController?.abort();
   quickAddCheckController = null;
   clearTimeout(_quickAddCheckTimer);
+  const durationMinutes = Number(form.duration_minutes);
+  const missing = !form.session_date || !form.start_time;
+  if (missing || !Number.isInteger(durationMinutes) || durationMinutes < 30 || durationMinutes > 480) {
+    quickAddChecking.value = false;
+    quickAddConflict.value = { conflict_type: 'invalid_input', message: missing ? '請選擇上課日期和開始時間。' : '時長請填 30 到 480 分鐘的整數。' };
+    return;
+  }
+  const body = JSON.stringify({ session_date: form.session_date, start_time: form.start_time, duration_minutes: durationMinutes });
+  const failed = { conflict_type: 'check_failed', message: '暫時無法核對課表，請重新檢查。' };
   _quickAddCheckTimer = setTimeout(async () => {
-    quickAddChecking.value = true;
     const controller = new AbortController();
     quickAddCheckController = controller;
     try {
       const token = await getAccessToken();
-      if (!token) return;
+      if (requestVersion !== quickAddCheckVersion) return;
+      if (!token) {
+        quickAddConflict.value = { ...failed, message: '登入已逾時，請重新登入後再試。' };
+        return;
+      }
       const res = await authedFetch(`/api/v1/student-classes/${courseId}/add-session/check`, {
         method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+        body,
         signal: controller.signal,
       }, token);
       const json = await res.json().catch(() => ({}));
       if (requestVersion !== quickAddCheckVersion) return;
-      quickAddConflict.value = json;
+      const valid = res.ok && json?.conflict_type && (json.conflict_type !== 'none' || (json.can_add === true && typeof json.is_ended === 'boolean'));
+      quickAddConflict.value = valid ? json : res.status === 422 && json?.message ? { ...failed, message: json.message } : failed;
     } catch (error) {
       if (error?.name === 'AbortError') return;
-      if (requestVersion !== quickAddCheckVersion) return;
-      quickAddConflict.value = null;
+      if (requestVersion === quickAddCheckVersion) quickAddConflict.value = failed;
     } finally {
-      if (requestVersion === quickAddCheckVersion) quickAddChecking.value = false;
+      if (requestVersion === quickAddCheckVersion) {
+        quickAddConflict.value ??= failed;
+        quickAddChecking.value = false;
+      }
       if (quickAddCheckController === controller) quickAddCheckController = null;
     }
   }, 300);
@@ -3829,22 +3845,13 @@ async function runQuickAddCheck(courseIdOverride) {
 
 async function submitQuickAddSession() {
   const course = quickAddSessionCourse.value;
-  if (!course?.id) return;
-  if (!quickAddSessionForm.value.session_date) {
-    alert('請選擇上課日期');
-    return;
-  }
-  if (!quickAddSessionForm.value.start_time) {
-    alert('請選擇開始時間');
-    return;
-  }
-  const durationMinutes = Number(quickAddSessionForm.value.duration_minutes || 0);
-  if (!Number.isFinite(durationMinutes) || durationMinutes < 30) {
-    alert('時長至少 30 分鐘');
-    return;
-  }
+  const checked = quickAddConflict.value;
+  if (!course?.id || quickAddSaving.value || quickAddChecking.value || checked?.conflict_type !== 'none') return;
+  const form = { ...quickAddSessionForm.value };
+  quickAddSaving.value = true;
   try {
     const token = await getAccessToken();
+    if (quickAddConflict.value !== checked || !showQuickAddSessionModal.value) return;
     if (!token) {
       alert('請重新登入後再試');
       return;
@@ -3857,16 +3864,23 @@ async function submitQuickAddSession() {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        session_date: quickAddSessionForm.value.session_date,
-        start_time: quickAddSessionForm.value.start_time,
-        duration_minutes: durationMinutes,
-        note: quickAddSessionForm.value.note || null,
-        auto_approve: !!quickAddSessionForm.value.auto_approve,
+        session_date: form.session_date,
+        start_time: form.start_time,
+        duration_minutes: Number(form.duration_minutes),
+        note: form.note || null,
+        auto_approve: !!form.auto_approve,
+        expected_is_ended: checked.is_ended,
       }),
     }, token);
     const json = await res.json().catch(() => ({}));
+    if (quickAddConflict.value !== checked || !showQuickAddSessionModal.value) {
+      if (res.ok) await loadCourses();
+      return;
+    }
     if (!res.ok) {
-      if (res.status === 409 && json?.suggested_actions?.length) {
+      if (res.status === 409 && json?.error_code === 'SESSION_TIME_CHANGED') {
+        quickAddConflict.value = { conflict_type: 'check_failed', message: json.message };
+      } else if (res.status === 409 && json?.suggested_actions?.length) {
         quickAddConflict.value = json;
         runQuickAddCheck();
       } else {
@@ -3889,6 +3903,8 @@ async function submitQuickAddSession() {
     await loadCourses();
   } catch (e) {
     alert('補課失敗：' + (e?.message || '請稍後再試'));
+  } finally {
+    quickAddSaving.value = false;
   }
 }
 // ----- Leave (請假) -----

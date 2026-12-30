@@ -522,6 +522,7 @@ import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRe
 import PaymentEntryModal from './PaymentEntryModal.vue';
 import PaymentAllocation from './tuition/PaymentAllocation.vue';
 import { trackedFetch } from '../lib/loadingBar';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope';
 import {
   canShowReceiptCoverage,
   coverageFromReceipt,
@@ -663,6 +664,7 @@ const expandedIds = ref(new Set());
 const showAllExceptions = ref(false);
 // in-app #446: the one action a director can take on a drift they cannot undo; the launcher opens pre-filled with IDs.
 const reportToAdmin = (x) => {
+  if (!currentLedger(ledgerRequestVersion)) return;
   const inv = (payload.value?.invoices || []).find((i) => Number(i.id) === Number(x.anomaly?.invoice_id));
   window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: buildLedgerIssueReport(x.anomaly, inv, payload.value?.student?.id) }));
 };
@@ -735,6 +737,8 @@ function toggleCoverageAll(key) {
 
 // NFR-005: a failure here only marks this block; ledger amounts stay as loaded.
 async function loadCoverage(kind, id) {
+  const version = ledgerRequestVersion;
+  if (!currentLedger(version)) return;
   const key = `${kind}-${id}`;
   const ledgerAtStart = payload.value;
   coverage.value = { ...coverage.value, [key]: { state: 'loading', sessions: [], showAll: false } };
@@ -752,10 +756,29 @@ async function loadCoverage(kind, id) {
     next = { state: 'error', sessions: [], showAll: false };
   }
   // Ignore a response that lands after the ledger was reloaded for another student.
-  if (payload.value === ledgerAtStart) coverage.value = { ...coverage.value, [key]: next };
+  if (currentLedger(version) && payload.value === ledgerAtStart) coverage.value = { ...coverage.value, [key]: next };
 }
 
 let ledgerRequestVersion = 0;
+const drafts = ref({});
+const issueDraft = ref(null);
+const issueError = ref('');
+const issueBusy = ref(false);
+const ledgerOwner = storedPageOwner();
+let ownsView = captureRequestScope();
+let disposed = false;
+
+// This drawer can reopen in place. A new campus must never adopt a different signed-in user.
+watch([() => props.show, () => props.branchId], ([open]) => {
+  if (!open || disposed) return;
+  if (changedPageOwner(ledgerOwner, storedPageOwner())) disposed = true;
+  else ownsView = captureRequestScope();
+}, { flush: 'sync' });
+
+function currentLedger(version) {
+  return !disposed && props.show && version === ledgerRequestVersion && ownsView();
+}
+
 let userMovedInLedger = false;
 function keepLedgerPosition() {
   userMovedInLedger = true;
@@ -763,10 +786,14 @@ function keepLedgerPosition() {
 async function loadLedger() {
   closeReason(false); // the reload unmounts the reason field; cancel it rather than leave it hidden
   const requestVersion = ++ledgerRequestVersion;
+  drafts.value = {};
+  issueDraft.value = null;
+  issueError.value = '';
+  issueBusy.value = false;
   userMovedInLedger = false;
   loading.value = false;
   payload.value = null;
-  if (!props.show) return;
+  if (!currentLedger(requestVersion)) return;
   const studentClassId = Number(props.studentClassId || 0);
   const reportId = Number(props.reportId || 0);
   const studentId = Number(props.studentId || 0);
@@ -795,7 +822,7 @@ async function loadLedger() {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
     });
     const json = await resp.json().catch(() => ({}));
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     if (!resp.ok) throw new Error(humanizeApiErrorMessage(json.message || `載入失敗（${resp.status}）`));
     payload.value = json;
     // Receipt lookup already shows every linked payment; lesson dates/notes stay on demand.
@@ -804,18 +831,18 @@ async function loadLedger() {
     if (documentsView.value) fold.rcpt = true;
     const armed = pendingInitialAction != null;
     draftsReady = loadDrafts(requestVersion);
-    runInitialAction(draftsReady);
+    runInitialAction(draftsReady, requestVersion);
     if (armed && !entryOpen.value) ledgerFellBack.value = true; // only the first load decides the fallback
   } catch (e) {
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     ledgerFellBack.value = true;
     error.value = humanizeApiErrorMessage(e.message || '載入學生帳務失敗');
   } finally {
-    if (requestVersion === ledgerRequestVersion) loading.value = false;
+    if (currentLedger(requestVersion)) loading.value = false;
   }
-  if (requestVersion === ledgerRequestVersion && payload.value) {
+  if (currentLedger(requestVersion) && payload.value) {
     await nextTick();
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     if (documentsView.value) {
       const receiptsOnly = !hasScopedInvoice.value && !ledgerBothEmpty.value;
       const documents = modalEl.value?.querySelector(receiptsOnly ? '[data-testid="ledger-fold-receipts"]' : '[data-testid="ledger-fold-invoices"]');
@@ -831,7 +858,7 @@ async function loadLedger() {
     // A ready draft can move the card. Follow only while the director hasn't taken control.
     void draftsReady?.then(async () => {
       await nextTick();
-      if (requestVersion !== ledgerRequestVersion || userMovedInLedger) return;
+      if (!currentLedger(requestVersion) || userMovedInLedger) return;
       if (displayContractCourses.value.findIndex(isOpenedCourse) !== openedIndex) scrollToOpenedContract();
     });
   }
@@ -1248,17 +1275,13 @@ async function onAllocDone() {
 
 // 開帳單 in place: only where the existing monthly-drafts endpoint has a ready draft for this contract;
 // confirming uses the same renew-monthly request as 本月待開帳單 (no new money logic).
-const drafts = ref({});
-const issueDraft = ref(null);
-const issueError = ref('');
-const issueBusy = ref(false);
 const { submit: submitRenewal } = useMonthlyRenewal({
   form: ref({}), warnings: ref([]), previewRequestId: ref(0),
   isModalOpen: () => false, currentCourseId: () => null,
 });
 const todayStr = () => ymdInTaipei();
 async function loadDrafts(requestVersion) {
-  drafts.value = {};
+  if (!currentLedger(requestVersion)) return;
   try {
     const token = getToken();
     if (!token) return;
@@ -1266,7 +1289,7 @@ async function loadDrafts(requestVersion) {
     if (props.branchId != null && props.branchId !== '') params.set('branch_id', String(Number(props.branchId)));
     const resp = await trackedFetch(`/api/v1/accounting/monthly-drafts?${params}`, { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } });
     const json = await resp.json().catch(() => ({}));
-    if (requestVersion !== ledgerRequestVersion || !resp.ok || !Array.isArray(json.data)) return;
+    if (!currentLedger(requestVersion) || !resp.ok || !Array.isArray(json.data)) return;
     drafts.value = Object.fromEntries(json.data
       .filter((r) => r.status === 'ready' && r.proposed_end_date && r.proposed_end_date > todayStr())
       .map((r) => [Number(r.student_class_id), r]));
@@ -1321,22 +1344,34 @@ const sharedPackageCloseNotices = computed(() => {
     .filter(([, count]) => count > 1)
     .map(([reason], index) => [reason, `${packageCloseNoticePrefix}-package-close-${index}`]));
 });
-const openIssue = (draft) => { issueError.value = ''; issueDraft.value = draft; };
+function openIssue(draft) {
+  if (!currentLedger(ledgerRequestVersion) || issueBusy.value) return;
+  issueError.value = '';
+  issueDraft.value = draft;
+}
 const closeIssue = () => { issueDraft.value = null; };
 async function submitIssue() {
   const d = issueDraft.value;
-  if (!d || issueBusy.value) return;
+  const version = ledgerRequestVersion;
+  const valid = () => currentLedger(version) && issueDraft.value === d;
+  if (!d || issueBusy.value || !valid()) return;
+  const sameScope = ownsView;
   issueBusy.value = true;
   issueError.value = '';
   try {
-    const out = await submitRenewal({ id: d.student_class_id }, d.proposed_end_date);
+    const out = await submitRenewal({ id: d.student_class_id }, d.proposed_end_date, valid);
+    if (!valid()) {
+      // The bill exists even though this drawer moved on: leave the drawer alone, but the list must reread.
+      if (out.status === 'ok' && sameScope()) emit('changed');
+      return;
+    }
     if (out.status !== 'ok') { issueError.value = out.message || '請重新登入後再試'; return; }
     issueDraft.value = null;
     await onPanelChanged();
   } catch {
-    issueError.value = '連線失敗，請稍後再試';
+    if (valid()) issueError.value = '連線失敗，請稍後再試';
   } finally {
-    issueBusy.value = false;
+    if (valid()) issueBusy.value = false;
   }
 }
 
@@ -1416,6 +1451,12 @@ watch(() => [props.show, props.studentClassId, props.studentId], () => { slipOpe
 let pendingInitialAction = null;
 watch(() => props.show, (open) => { pendingInitialAction = open ? props.initialAction : null; }, { immediate: true });
 const initialActionNote = ref('');
+watch(() => [props.show, props.studentClassId, props.studentId, props.reportId, props.branchId], ([open], [wasOpen]) => {
+  // An issue shortcut belongs to the original row, including while its first ledger is loading.
+  if (!open || !wasOpen) return;
+  if (pendingInitialAction === 'issue') pendingInitialAction = null;
+  initialActionNote.value = '';
+});
 watch(() => props.show, () => { initialActionNote.value = ''; ledgerFellBack.value = false; });
 watch(() => entryOpen.value && entryMode.value === 'legacy-backfill' && hasConfirmedReportFor(entryRow.value?.id), (blocked) => {
   if (blocked) {
@@ -1438,12 +1479,17 @@ watch(sheetWaiting, (waiting) => {
   clearTimeout(waitTimer);
   if (waiting) waitTimer = setTimeout(() => { ledgerFellBack.value = true; }, 10000); // ledger never answered: show it with its own error/retry
 }, { immediate: true });
-onBeforeUnmount(() => clearTimeout(waitTimer));
+onBeforeUnmount(() => {
+  disposed = true;
+  ++ledgerRequestVersion;
+  clearTimeout(waitTimer);
+  closeReason(false);
+});
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
 const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
 watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; showDoneContracts.value = false; });
-async function runInitialAction(draftsReady) {
+async function runInitialAction(draftsReady, requestVersion) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
   const id = Number(props.studentClassId || 0);
@@ -1459,7 +1505,7 @@ async function runInitialAction(draftsReady) {
     // Spec T3: 開帳單 on the list row asks the same 開立這期帳單？ question as the card button.
     await draftsReady;
     // The drawer may have moved to another student (↑/↓) or closed while the drafts loaded.
-    if (!props.show || Number(props.studentClassId || 0) !== id) return;
+    if (!currentLedger(requestVersion) || Number(props.studentClassId || 0) !== id) return;
     const draft = draftFor(id);
     if (draft) openIssue(draft);
     else initialActionNote.value = '這門課目前沒有可以開立的帳單。';
@@ -1575,8 +1621,10 @@ watch(() => props.show, () => { justRecorded.value = null; });
 
 async function onPanelChanged() {
   entryOpen.value = false;
+  // A write succeeded: closing or stepping during the reload must not hide it from the list. Only another account or campus does.
+  const sameScope = ownsView;
   await loadLedger();
-  emit('changed');
+  if (sameScope()) emit('changed');
 }
 
 const visibleExceptions = computed(() => (

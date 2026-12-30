@@ -418,6 +418,7 @@ UI「家長手機」欄 → 儲存到 Student.parent_phone
 - **禁止**：重要推播（學費等）對 bindings `->first()`；通知偏好 `where(student_id)->update` 一次改掉所有家長
 - **正確**：推播遍歷該生 campus 內所有 verified bindings；偏好只改 session 的 `line_user_id` 對應 binding；canonical 是 SLB，綁定時不要覆寫 legacy `Student.LineID`
 - 回歸：`MultiParentLineBindingConsistencyTest`
+- **家長回饋（#6707）**：第一位收件人的 LINE 請求可能很慢。每位送出前各用短交易重查原回饋歸屬、同校有效綁定和偏好，交易結束後才送。測試用 `Http::fake` 記錄交易層數，並在第一位送出時更動下一位的綁定或評量歸屬。
 
 ### R9. deploy.yml `git pull` 改為 `git fetch + reset --hard`
 
@@ -626,6 +627,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - 家長端若先回 `pending/approved/voided` 狀態錯誤，再檢查 `StudentID` 歸屬，攻擊者可用猜測 ID 從 `403/409` 差異推測別人評量狀態。
 - **正確順序**：解析 session → 找 record context → `StudentID === session.StudentID` → 才判斷 `Status/VoidedAt`。
+- **家長回饋併發（#6707）**  同一登入可能先被排隊。測試要用不同登入同時讀寫改掛過的同一堂課。驗權後先按學生及分校鎖定同一列，再以相同鎖型核對當前及原始合約，避免兩次聯表查詢反向取鎖。
+- **家長回饋與轉堂（#6707）**：`reassign-contract` 寫入 `class_session_reassignments`，`transfer-sessions` 由 `ClassSessionObserver` 寫入 `schedule_audit_logs`。回歸須涵蓋改掛後轉堂、建立留言、再轉堂，用同堂同校的前後合約核對留言當時的歸屬，不能只比最後一次改掛或同生同科。
 - **測試必補**：同一個外部 token 對「別人的 pending record」也必須回 `403`，不可回 `409`。（PR #51，2026-04-25）
 
 ---
@@ -1131,6 +1134,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R53. 修完 in-app bug 上線後必須回寫 Bug 回報系統（不可只關 GitHub）
 
+- **舊範本的公開時間（#6720）**：內部備註改為公開時會保留原建立時間。舊範本的文字通過檢查後，只在本次解決紀錄和成功的 POP 回條能證明當時公開新增同一則留言時，從後續驗證成功起算。用剛轉公開的舊備註及驗證後滿 72 小時的前一秒做回歸測試。
+- **驗收邀請（#6720）**：同一則公開留言的後文也能撤銷邀請。從第一個明確重試要求檢查到文末，遇到無法判定的後文就停止計時。新增可用文案時，在 `backend/tests/Fixtures/inapp_retest_replies.json` 補正反例，讓草稿、預演和逾時結案讀同一組案例，包含按鈕後更正與重新邀請後等滿 72 小時。
 - **觸發情境**：2026-05-23 分診流程已建立「開 issue + in-app 回覆」，但 AI 容易在 PR merge 後只更新 GitHub／CHANGELOG，忘記在 App 內留言請回報者驗收，老師以為沒下文。
 - **強制規則**：
   1. **分診**（未改 code）：`triaged` + **公開**留言（含 GitHub 連結、已看附件 id）— 見 `CHAT_BUG_SYSTEM.md` §3.7 Phase A。
