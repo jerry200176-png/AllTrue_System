@@ -119,13 +119,13 @@ final class PendingCaseApproval
     private function debitReturn(object $request, array $parameters): ?array
     {
         $lesson = ClassSession::query()->whereKey($parameters['lesson_id'])->where('StudentClassID', $parameters['course_id'])->first();
-        $course = StudentClass::query()->with(['student', 'subjectRecord'])->whereKey($parameters['course_id'])->first();
+        $course = StudentClass::query()->with('student')->whereKey($parameters['course_id'])->first();
         $plan = CoursePackage::query()->whereKey($parameters['package_id'])->where('campus_id', $parameters['campus_id'])->first();
         if (!$lesson || !$course || !$plan) return null;
         $preview = $this->previewed($request);
         $counts = static fn (array $side): array => ['used' => $side['plan']['used'], 'remaining' => $side['plan']['remaining']];
 
-        return ['student' => $course->student?->name, 'subject' => $course->displaySubjectName() ?? $course->subjectRecord?->Subject_Name ?? '課程', 'plan' => $plan->name,
+        return ['student' => $course->student?->name, 'subject' => $course->displaySubjectName(), 'plan' => $plan->name,
             'lesson_date' => Carbon::parse($lesson->SessionDate)->toDateString(),
             'lesson_start' => substr((string) $lesson->StartTime, 0, 5), 'lesson_end' => substr((string) $lesson->EndTime, 0, 5),
             'before' => $counts($preview['before']), 'after' => $counts($preview['after'])];
