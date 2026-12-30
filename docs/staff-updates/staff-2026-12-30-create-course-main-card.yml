@@ -6,11 +6,13 @@ updates:
       - super_admin
     importance: digest
     title: 新增課程不再填繳費日期
-    summary: 建課時不問有沒有收錢。收到錢請到帳務中心，在那位學生那門課按「登記收款」。
+    summary: 按堂數的課收到錢，到帳務中心按「登記收款」；月結的課等當月帳單開出後再收。
     items:
       - category: improved
         text: 新增課程的預估費用移到費用欄正下方，填單價和堂數時就看得到金額。
       - category: improved
         text: 「更多設定」改叫「進階設定」，裡面不再有繳費日期。
+      - category: improved
+        text: 按堂數的課不用先開帳單：按「登記收款」後選繳費方式、填金額就完成。月結的課在帳務中心的「月結」分頁。
     source_refs:
       - "changelog:2026-12-30:create-course-main-card"
