@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -150,13 +151,16 @@ class PackageTotalSessionsSyncTest extends TestCase
             for ($k = 0; $k < $total; $k++) {
                 $date = $base->copy()->addWeeks($k);
                 $status = $k < $used ? 'attended' : 'scheduled';
-                ClassSession::create([
+                $lesson = ClassSession::create([
                     'StudentClassID' => $sc->ID,
                     'SessionDate'    => $date->toDateString(),
                     'StartTime'      => '16:00',
                     'EndTime'        => '18:00',
                     'Status'         => $status,
                 ]);
+                if ($k < $used) {
+                    PackageSessionLedger::create(['package_id' => $pkg->id, 'student_class_id' => $sc->ID, 'class_session_id' => $lesson->id, 'delta' => -1, 'reason' => 'attendance']);
+                }
             }
 
             $members[] = $sc;

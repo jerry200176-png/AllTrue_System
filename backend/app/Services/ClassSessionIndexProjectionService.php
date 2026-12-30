@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\FixedWeekdayHistory;
 use App\Models\ClassSession;
 use App\Models\Schedule;
 use App\Models\StudentClass;
@@ -81,6 +82,7 @@ class ClassSessionIndexProjectionService
         $classesQuery = StudentClass::query()->with(['student', 'teacher', 'subjectRecord', 'room']);
         $classesQuery->whereIn('ID', $classIds);
         $classes = $classesQuery->get()->keyBy('ID');
+        FixedWeekdayHistory::load($classes);
         $capacityDiagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($classIds);
         $scheduleSince = $classes->pluck('StartDate')->filter()->map(function ($date) use ($rangeStart) {
             try {
@@ -194,7 +196,7 @@ class ClassSessionIndexProjectionService
                         $daysOfWeek[] = $day;
                     }
                 }
-                if ($daysOfWeek !== []) {
+                if ($daysOfWeek !== [] || !empty($class->fixedWeekdayHistory)) {
                     $contractDates = ContractSessionSchedule::computeEffectiveSessionDates(
                         Carbon::parse($class->StartDate)->toDateString(),
                         (int) $class->SessionCount,
@@ -202,7 +204,8 @@ class ClassSessionIndexProjectionService
                         $leaveByClass[$classId] ?? [],
                         $scheduledByClass[$classId] ?? [],
                         $cancelledByClass[(int) $classId] ?? [],
-                        $movedByClass[$classId] ?? []
+                        $movedByClass[$classId] ?? [],
+                        $class->fixedWeekdayHistory ?? []
                     );
                     $effectiveDates = array_values(array_filter(
                         $contractDates,

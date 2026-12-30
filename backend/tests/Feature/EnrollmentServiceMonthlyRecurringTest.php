@@ -125,6 +125,7 @@ class EnrollmentServiceMonthlyRecurringTest extends TestCase
 
         $studentClassId = $response->json('student_class_id');
         $this->assertNotNull($studentClassId);
+        $this->assertDatabaseMissing(\App\Services\Scheduling\FixedWeekdayHistory::TABLE, ['student_class_id' => $studentClassId]);
 
         $sessions = ClassSession::where('StudentClassID', $studentClassId)
             ->whereNotIn('Status', ['cancelled'])

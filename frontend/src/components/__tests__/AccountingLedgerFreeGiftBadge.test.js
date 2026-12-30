@@ -15,7 +15,7 @@ describe('學生帳務對帳 · 免費／贈送 badge', () => {
     const invoices = [invoice(51, { zero_amount_reason: ZERO_REASON_FREE_GIFT }), invoice(52)];
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200,
       json: async () => ({ summary: {}, scope: { student_class_id: 1 }, invoices, receipts: [], anomalies: [] }) })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await openAll(w);
     expect(w.find('[data-testid="ledger-free-gift-51"]').text()).toBe(FREE_GIFT_LABEL);

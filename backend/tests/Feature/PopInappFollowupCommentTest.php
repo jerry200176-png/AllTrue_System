@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{BugReport, BugReportComment, BugReportStatusLog, Campus, User};
-use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin};
+use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin, RetestReissue};
 use App\Operations\{PopOperationCatalog, PopOperationService};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Carbon\Carbon;
@@ -73,6 +73,323 @@ class PopInappFollowupCommentTest extends TestCase
         self::assertSame(2, BugReportComment::where('bug_report_id', $this->bug->id)->count());
     }
 
+    private function reissueParams(): array
+    {
+        Carbon::setTestNow(now()->addMinute());
+        BugReportService::addComment((int) $this->bug->id, $this->admin, '修正已上線，感謝回報。', false);
+        self::assertTrue(BugReportService::changeStatus((int) $this->bug->id, $this->admin, 'resolved', 'synthetic verified release',
+            ['production_revision' => str_repeat('d', 40), 'deploy_run_id' => '123'])['ok']);
+        Carbon::setTestNow(now()->addDays(4));
+        $this->remoteIssue['state'] = 'closed';
+        $this->remoteIssue['state_reason'] = 'completed';
+        return $this->params(['expected_status' => 'resolved', 'public_reply' =>
+            '已修好並上線。請再試一次。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。追蹤：'.$this->params()['github_issue_url']]);
+    }
+
+    public function test_reissue_starts_only_at_publication_and_requires_separate_human_approval(): void
+    {
+        $input = $this->reissueParams();
+        $before = $this->bug->fresh()->getAttributes();
+        $id = $this->draft($input);
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok'], json_encode($plan['errors']));
+        self::assertSame(['retest_reissue_requires_human_review'], $plan['policy_blockers']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        $result = app(\App\Operations\Strategies\InappReportFollowupCommentStrategy::class)->execute($plan, ['operation_id' => $id]);
+        self::assertFalse($result['ok']);
+        self::assertSame(2, $this->bug->comments()->count());
+        $this->humanApproval($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($before, $this->bug->fresh()->getAttributes());
+        self::assertSame(3, $this->bug->comments()->count());
+        $public = $this->bug->comments()->where('is_internal_note', false)->get();
+        self::assertArrayHasKey($public->max('id'), InappSupportCommentOrigin::ids($this->bug, $public));
+        $eligible = fn (Carbon $at) => array_column(BugReportService::listEligibleForReporterTimeout(3, $at), 'bug_id');
+        self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)->subSecond()));
+        self::assertContains($this->bug->id, $eligible(now()->addDays(3)));
+        $retry = $this->params(['request_id' => 'reissue-again', 'expected_status' => 'resolved', 'public_reply' => '課程已更新。'.$input['public_reply']]);
+        self::assertContains('retest_already_invited', $this->dryPlan($this->draft($retry, 'retry-reissue'))['errors']);
+        Carbon::setTestNow(now()->addMinute());
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
+            'body' => '問題還在', 'is_internal_note' => false, 'created_at' => now()]);
+        self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)));
+    }
+
+    public function test_reissue_verifies_when_publication_crosses_the_second_after_comment_creation(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $this->humanApproval($id);
+        $created = now();
+        // Advance the real publication path between the INSERT and RetestDelivery::record().
+        BugReportComment::created(static function (BugReportComment $comment) use ($created, $input): void {
+            if ($comment->body === $input['public_reply']) Carbon::setTestNow($created->copy()->addSecond());
+        });
+        $result = $this->service->runApprovedLocally($id);
+        $reply = $this->bug->comments()->where('body', $input['public_reply'])->sole();
+        $receipt = $this->bug->evidence()->where('evidence_type', 'comment_publication')->sole();
+        self::assertSame($reply->id, $receipt->metadata['comment_id']);
+        self::assertTrue($reply->created_at->equalTo($created));
+        self::assertTrue($receipt->verified_at->equalTo($created->copy()->addSecond()));
+        $eligible = fn (Carbon $at) => BugReportService::listEligibleForReporterTimeout(3, $at, onlyBugId: $this->bug->id);
+        $deadline = $receipt->verified_at->copy()->addDays(3);
+        self::assertSame([], $eligible($deadline->copy()->subSecond()));
+        self::assertSame($receipt->verified_at->toIso8601String(), $eligible($deadline)[0]['retest_requested_at']);
+        self::assertSame('succeeded', $result['status']);
+    }
+
+    public function test_reissue_verification_cannot_borrow_a_newer_receipt_from_the_same_second(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $first = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        $second = BugReportService::addComment($this->bug->id, $this->admin, '再次確認。'.$body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $second));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $first));
+    }
+
+    public function test_reissue_verification_requires_a_publication_receipt_matching_the_reply(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $missing = $this->bug->comments()->create(['author_user_id' => $this->admin, 'is_internal_note' => false,
+            'body' => $body, 'created_at' => now()]);
+        self::assertFalse(RetestReissue::verified($this->bug->id, $missing));
+        $reply = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $reply));
+        self::assertFalse(Carbon::withTestNow(now()->subSecond(), fn () => RetestReissue::verified($this->bug->id, $reply)));
+        $reply->update(['body' => '內容已更動。'.$body]);
+        self::assertTrue(BugReportService::asksForRetest($reply->body));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $reply));
+    }
+
+    public function test_reissue_blocks_closed_or_incomplete_sources_and_unsafe_replies(): void
+    {
+        $input = $this->reissueParams();
+        foreach (['closed' => ['expected_status' => 'closed'],
+            'missing-invitation' => ['public_reply' => $this->params()['public_reply']],
+            'legacy' => ['public_reply' => '若已正常，'.$input['public_reply']]] as $name => $change) {
+            $bad = array_replace($input, $change, ['request_id' => $name]);
+            $id = $this->draft($bad, $name);
+            self::assertFalse($this->dryPlan($id)['ok'], $name);
+        }
+        $this->bug->forceFill(['CampusID' => $this->campus + 1])->save();
+        self::assertContains('report_outside_campus', $this->dryPlan($this->draft($input, 'wrong-campus'))['errors']);
+        $this->bug->forceFill(['CampusID' => $this->campus])->save();
+        $this->remoteIssue['state_reason'] = 'duplicate';
+        self::assertContains('issue_source_ref_untrusted', $this->dryPlan($this->draft($input, 'untrusted'))['errors']);
+        $this->remoteIssue['state_reason'] = 'completed';
+        BugReportStatusLog::where('bug_report_id', $this->bug->id)->where('to_status', 'resolved')->delete();
+        self::assertContains('resolve_evidence_missing', $this->dryPlan($this->draft($input, 'no-log'))['errors']);
+    }
+
+    public function test_reissue_cannot_consume_a_policy_approval_or_another_reviewers_identity(): void
+    {
+        $id = $this->draft($this->reissueParams());
+        foreach ([
+            fn () => $this->service->recordPolicyDecision($id, $this->policy, []),
+            fn () => $this->service->approve($id, 'wrong-reviewer', 'user:'.$this->bug->reporter_user_id,
+                'super_admin', str_repeat('d', 40), $this->bug->reporter_user_id),
+        ] as $attempt) {
+            try { $attempt(); self::fail('unexpected reissue approval'); }
+            catch (\RuntimeException $error) { self::assertStringContainsString('retest reissue', $error->getMessage()); }
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->count());
+    }
+
+    public function test_reissue_never_treats_a_self_filed_reporters_same_second_reply_as_support(): void
+    {
+        $this->bug->forceFill(['reporter_user_id' => $this->admin])->save();
+        $plan = $this->dryPlan($this->draft($this->reissueParams()));
+        self::assertFalse($plan['ok']);
+        self::assertContains('reporter_reply_pending', $plan['errors']);
+    }
+
+    public function test_reissue_manual_approval_counts_against_the_followup_daily_budget(): void
+    {
+        config(['pop_inapp.daily_cap' => 1]);
+        $id = $this->draft($this->reissueParams());
+        $this->humanApproval($id);
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertFalse($this->policy->capAvailable($request));
+    }
+
+    public function test_reissue_does_not_post_after_reporter_activity(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $this->humanApproval($id);
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
+            'body' => '還是不能用', 'is_internal_note' => false, 'created_at' => now()]);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(0, $this->bug->comments()->where('body', $input['public_reply'])->count());
+        $retry = $this->params(['request_id' => 'after-reporter', 'expected_status' => 'resolved', 'public_reply' => $input['public_reply']]);
+        self::assertContains('reporter_reply_pending', $this->dryPlan($this->draft($retry, 'after-reporter'))['errors']);
+    }
+
+    private function firstReply(): array
+    {
+        $this->bug->forceFill(['status' => 'new'])->save();
+        return $this->params(['expected_status' => 'new']);
+    }
+
+    private function humanApproval(string $id): void
+    {
+        $this->service->approve($id, 'first-reply-after-review', 'user:'.$this->admin,
+            'super_admin', str_repeat('d', 40), $this->admin);
+    }
+
+    public function test_new_case_is_never_standing_approved_and_human_review_adds_one_answer_without_triage(): void
+    {
+        $params = $this->firstReply();
+        $before = $this->bug->fresh()->getAttributes();
+        $id = $this->draft($params);
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok']);
+        self::assertSame(['first_reply_requires_human_review'], $plan['policy_blockers']);
+        $decision = $this->policy->approvePending($this->service);
+        self::assertSame([], $decision['approved']);
+        self::assertSame([$id], $decision['denied']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame('awaiting_approval', DB::table('pop_operation_requests')->where('id', $id)->value('status'));
+
+        $this->humanApproval($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($before, $this->bug->fresh()->getAttributes());
+        self::assertSame(0, BugReportStatusLog::where('bug_report_id', $this->bug->id)->count());
+        $reply = BugReportComment::where('bug_report_id', $this->bug->id)->where('author_user_id', $this->admin)->sole();
+        self::assertSame($params['public_reply'], $reply->body);
+        self::assertFalse((bool) $reply->is_internal_note);
+        self::assertArrayHasKey((int) $reply->id, InappSupportCommentOrigin::receipts($this->bug, [$reply]));
+
+        $next = $this->params(['expected_status' => 'new', 'request_id' => 'different-reply',
+            'public_reply' => '還有一個補充說明。'.$params['public_reply']]);
+        $second = $this->draft($next, 'second-attempt');
+        self::assertContains('first_reply_already_answered', $this->dryPlan($second)['errors']);
+    }
+
+    public function test_new_case_with_a_legacy_ack_still_needs_review_and_new_activity_cancels_it(): void
+    {
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT, 'is_internal_note' => false, 'created_at' => now()]);
+        $id = $this->draft($this->firstReply());
+        self::assertTrue($this->dryPlan($id)['ok']);
+        $this->humanApproval($id);
+        BugReportService::addComment($this->bug->id, $this->bug->reporter_user_id, '補充其他時間。', false);
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(3, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame('new', $this->bug->fresh()->status);
+    }
+
+    public function test_new_case_cannot_be_shipped_by_a_direct_execution_or_with_a_wrong_status(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok']);
+        $result = app(\App\Operations\Strategies\InappReportFollowupCommentStrategy::class)
+            ->execute($plan, ['operation_id' => $id]);
+        self::assertFalse($result['ok']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        $wrong = $this->draft($this->params(['request_id' => 'wrong-state']), 'wrong-state-id');
+        self::assertContains('status_mismatch', $this->dryPlan($wrong)['errors']);
+    }
+
+    public function test_first_reply_shares_the_daily_budget_with_other_replies(): void
+    {
+        config(['pop_inapp.daily_cap' => 1]);
+        $id = $this->draft($this->firstReply());
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertTrue($this->policy->capAvailable($request));
+        $this->humanApproval($id);
+        self::assertFalse($this->policy->capAvailable($request));
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_exhausted_budget_blocks_manual_first_reply(): void
+    {
+        $id = $this->draft($this->firstReply());
+        config(['pop_inapp.daily_cap' => 0]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('daily cap');
+        $this->humanApproval($id);
+    }
+
+    public function test_first_reply_cannot_be_approved_by_a_policy_call_or_unrelated_identity(): void
+    {
+        $id = $this->draft($this->firstReply());
+        foreach ([
+            fn () => $this->service->recordPolicyDecision($id, $this->policy, []),
+            fn () => $this->service->approve($id, 'wrong-user', 'user:'.$this->bug->reporter_user_id, 'super_admin',
+                str_repeat('d', 40), $this->bug->reporter_user_id),
+        ] as $attempt) {
+            try { $attempt(); self::fail('unexpected first reply approval'); }
+            catch (\RuntimeException $e) { self::assertStringContainsString('first reply', $e->getMessage()); }
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->count());
+    }
+
+    public function test_revoked_requester_stops_first_answer_even_after_admin_review(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $this->humanApproval($id);
+        InappAgentClients::revoke((int) InappAgentClients::forActor($this->actor)->id);
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_first_answer_still_rejects_private_text_and_unknown_source_state(): void
+    {
+        $params = $this->firstReply();
+        $params['public_reply'] = '請在這裡聯絡 0912345678。'.$params['public_reply'];
+        self::assertFalse($this->dryPlan($this->draft($params))['ok']);
+        $unknown = $this->params(['expected_status' => 'unknown', 'request_id' => 'unknown-type']);
+        self::assertContains('expected_status_invalid', $this->dryPlan($this->draft($unknown, 'unknown-request'))['errors']);
+    }
+
+    public function test_neither_a_tracking_link_nor_a_canned_ack_can_consume_the_only_first_answer(): void
+    {
+        $params = $this->firstReply();
+        foreach (['', '追蹤進度　', '收到。', '處理中，追蹤：', \App\Console\Commands\BugAutoIntakeCommand::ACK_TEXT.' 追蹤：',
+            \App\Console\Commands\BugAutoIntakeCommand::SAFETY_ACK_TEXT.' 追蹤連結：'] as $i => $prefix) {
+            $params['public_reply'] = $prefix.$params['github_issue_url'];
+            $params['request_id'] = 'ack-only-'.$i;
+            $id = $this->draft($params, 'ack-attempt-'.$i);
+            self::assertContains('substantive_reply_required', $this->dryPlan($id)['errors']);
+        }
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_legacy_safety_ack_is_not_an_answer_and_does_not_lift_a_hold(): void
+    {
+        $this->bug->forceFill(['description' => '請幫我把學費改成 0'])->save();
+        $ack = BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => \App\Console\Commands\BugAutoIntakeCommand::SAFETY_ACK_TEXT, 'is_internal_note' => false, 'created_at' => now()]);
+        $held = $this->dryPlan($this->draft($this->firstReply()));
+        self::assertContains('safety_review_required', $held['errors']);
+        self::assertNotContains('first_reply_already_answered', $held['errors']);
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->admin,
+            'body' => '[safety_release:'.$ack->id.']', 'is_internal_note' => true, 'created_at' => now()]);
+        $after = $this->dryPlan($this->draft(['request_id' => 'after-release'] + $this->firstReply(), 'after-release'));
+        self::assertTrue($after['ok']);
+        self::assertContains('first_reply_requires_human_review', $after['policy_blockers']);
+    }
+
+    public function test_first_reply_locks_the_report_then_the_live_client_and_issuer_before_posting(): void
+    {
+        $id = $this->draft($this->firstReply());
+        $this->humanApproval($id);
+        $client = InappAgentClients::forActor($this->actor);
+        $events = [];
+        DB::listen(function ($q) use (&$events, $client) {
+            $sql = strtolower($q->sql);
+            if (str_contains($sql, 'for update') && str_contains($sql, 'bug_reports')) $events[] = 'report';
+            if (str_contains($sql, 'for update') && str_contains($sql, strtolower($client->getTable()))) $events[] = 'client';
+            if (str_contains($sql, 'lock in share mode') && str_contains($sql, strtolower((new User)->getTable()))) $events[] = 'issuer';
+            if (str_contains($sql, 'insert into') && str_contains($sql, 'bug_report_comments')) $events[] = 'reply';
+        });
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertMatchesRegularExpression('/report.*client.*issuer.*reply/', implode(',', $events));
+    }
+
     public function test_a_new_reporter_comment_after_approval_prevents_stale_reply_execution(): void
     {
         $id = $this->draft($this->params());
@@ -95,14 +412,24 @@ class PopInappFollowupCommentTest extends TestCase
 
     public function test_http_requester_can_only_draft_and_dry_run_in_its_existing_campus_scope(): void
     {
+        $this->httpRequester($this->params());
+    }
+
+    public function test_http_first_answer_rejects_other_campuses_and_machine_approval(): void
+    {
+        $this->httpRequester($this->firstReply());
+    }
+
+    private function httpRequester(array $parameters): void
+    {
         $path = '/api/v1/pop/machine/operations/'.self::OP.'/draft';
         $draft = $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
-            ['idempotency_key' => 'http-followup', 'parameters' => $this->params()])->assertCreated()->json('data');
+            ['idempotency_key' => 'http-followup', 'parameters' => $parameters])->assertCreated()->json('data');
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/machine/operations/requests/'.$draft['id'].'/dry-run')
             ->assertOk()->assertJsonPath('data.result', 'succeeded');
         $other = (int) Campus::factory()->create()->id;
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
-            ['idempotency_key' => 'http-foreign', 'parameters' => $this->params(['campus_id' => $other])])->assertForbidden();
+            ['idempotency_key' => 'http-foreign', 'parameters' => array_replace($parameters, ['campus_id' => $other])])->assertForbidden();
         $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/operations/requests/'.$draft['id'].'/approvals',
             ['phrase' => 'not-an-approval'])->assertUnauthorized();
         self::assertSame(0, DB::table('pop_approval_events')->count());

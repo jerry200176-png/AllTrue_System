@@ -49,6 +49,19 @@ export function canCancelPausedProjectedSession(course) {
   return String(course?.ScheduleMode ?? course?.schedule_mode ?? '').trim().toLowerCase() === 'date';
 }
 
+// Course management can show inferred dates beside lessons. Name the nearest one,
+// without implying that it is a free slot or that a lesson must be added there.
+function projectionNote(dates, fallback, today) {
+  const ys = [...new Set(dates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
+  if (!ys.length) return fallback ? '預排日期依固定時段推算，完成排課後才會計入已排堂數。' : '';
+  const future = ys.filter(d => d >= today);
+  const past = ys.length > future.length ? '標示「未點名」的日期請先核對上課紀錄。' : '';
+  if (!future.length) return past + '完成排課後才會計入已排堂數。';
+  const first = future[0].slice(5).replace('-', '/');
+  const label = future.length === 1 ? first : first + ' 等 ' + future.length + ' 個日期';
+  return label + ' 是預排，完成排課後才會計入已排堂數。若已改期，請先核對新日期，避免重複補排。' + past;
+}
+
 export function buildSessionPlanningStatus({
   course,
   effectiveCount = 0,
@@ -56,6 +69,9 @@ export function buildSessionPlanningStatus({
   sessionLoadFailed = false,
   hasAnySessionRows = false,
   hasProjectedDates = false,
+  projectedDates = [],
+  confirmedSplit = null,
+  asOf = null,
 } = {}) {
   if (sessionLoadFailed) {
     return {
@@ -92,9 +108,7 @@ export function buildSessionPlanningStatus({
     packageFuturePlanned, packageOverage,
   };
 
-  const projectedDatesNote = hasProjectedDates
-    ? '標記「預排」的日期依固定時段推算，完成排課後才會計入已排堂數。'
-    : '';
+  const projectedDatesNote = projectionNote(projectedDates, hasProjectedDates, asOf ?? (projectedDates.length ? ymdInTaipei() : ''));
 
   // #6582: the shared-plan aggregate (whole plan, today onward) says how many lessons the schedule leaves over.
   // It outranks the per-course "healthy" / empty checks, which only see this course's rows; overuse and
@@ -198,11 +212,14 @@ export function buildSessionPlanningStatus({
   }
 
   const unscheduled = purchased - effective;
+  const planned = confirmedSplit && confirmedSplit.held + confirmedSplit.scheduled === effective
+    ? `已上 ${confirmedSplit.held} 堂、已排未上 ${confirmedSplit.scheduled} 堂，共 ${effective}／${purchased} 堂`
+    : `已排 ${effective}／購買 ${purchased} 堂`;
   return {
     code: 'course_partially_scheduled',
     severity: 'info',
     title: '尚未排滿',
-    message: `已排 ${effective}／購買 ${purchased} 堂，尚有 ${unscheduled} 堂未安排。${projectedDatesNote || '下方日期清單只列已實際排定的堂次。'}`,
+    message: `${planned}，尚有 ${unscheduled} 堂未安排。${projectedDatesNote || '下方日期清單只列已實際排定的堂次。'}`,
     action: 'quick_add',
     counts: { ...counts, unscheduled },
   };

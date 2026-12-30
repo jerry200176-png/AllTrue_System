@@ -4,6 +4,7 @@ import { buildSessionPlanningStatus } from './sessionPlanningStatus.js';
 import { isPackageMember } from './courseMoneyState.js';
 import { rowOccupiesPurchasedQuota } from './sessionOccurrenceFilter.js';
 import { SESSION_STATUS_LABELS } from './sessionStatus.js';
+import { formatReceiptTime } from './paymentReportReceipt.js';
 
 function paymentSlipPlanningNotice(raw) {
   // Clock-duration entitlement cannot be compared to a number of date rows.
@@ -46,7 +47,8 @@ export function formatSessionDate(d) {
   const day = new Date(`${String(d).slice(0, 10)}T00:00:00`);
   return Number.isNaN(day.getTime()) ? formatDate(d) : `${formatDate(d)}（${WEEKDAY[day.getDay()]}）`;
 }
-export function formatTime(s) {
+export function formatTime(s, tone) {
+  if (tone === 'receipt') return formatReceiptTime(s);
   if (s.start_time && s.end_time) return `${s.start_time}–${s.end_time}`;
   return s.start_time || '—';
 }
@@ -112,7 +114,7 @@ export function lessonLengthLabel(unit, sessions) {
 // A shared package can have just one subject scheduled so far. Keep the image and copy in sync.
 export function showSessionSubjects(doc) {
   const subjects = new Set((doc.sessions || []).map(s => s.subject).filter(Boolean));
-  return subjects.size > 1 || (doc.shared_count === true && subjects.size > 0);
+  return subjects.size > 1 || ((doc.tone === 'receipt' || doc.shared_count === true) && subjects.size > 0);
 }
 
 /** The slip as plain text (in-app #553): what the image says, for pasting into a message. */
@@ -195,6 +197,9 @@ export function paymentSlipView(raw) {
   }
   const modeLabel = raw.schedule_mode === 'date' ? '月結制' : '堂數制';
   const hasCanonicalPayable = raw.payable_status === 'invoiced' && raw.payable_amount != null;
+  // Only the server can confirm a stored standalone fee. Never infer it from a rate or from a shared balance.
+  const contractFee = !hasCanonicalPayable && !raw.payable_invoice_id && raw.schedule_mode === 'count'
+    && !isPackageMember(raw) && raw.charge_semantics === 'contract_fee' && raw.estimated_amount > 0;
   // Founder Q2: the slip shows what is really still owed (a part-paid bill shows the balance, not the bill total).
   const owedNow = hasCanonicalPayable && raw.payable_outstanding != null ? raw.payable_outstanding : null;
   const partlyPaid = owedNow != null && owedNow < raw.payable_amount;
@@ -203,7 +208,7 @@ export function paymentSlipView(raw) {
     ? `${formatDate(raw.billing_period_start)} – ${formatDate(raw.billing_period_end)}`
     : '—';
   const items = [{
-    description: `${raw.subject}（${modeLabel}${hasCanonicalPayable ? '' : '・估算'}）`,
+    description: `${raw.subject}（${modeLabel}${hasCanonicalPayable || contractFee ? '' : '・估算'}）`,
     period: wholeInvoiceTotal ? servicePeriod : raw.schedule_mode === 'date' && raw.period_sessions != null
       ? (raw.period_sessions === 0 && raw.sessions?.length
           ? `本期預計 ${raw.sessions.length} 堂`
@@ -223,7 +228,8 @@ export function paymentSlipView(raw) {
     student_name: raw.student_name,
     campus_name: raw.campus_name,
     title: '繳費通知',
-    amount_label: partlyPaid ? '尚欠金額' : (wholeInvoiceTotal ? '整張帳單應繳' : (hasCanonicalPayable ? '應繳費用' : '預估金額（尚無帳單）')),
+    amount_label: partlyPaid ? '尚欠金額' : wholeInvoiceTotal ? '整張帳單應繳' : hasCanonicalPayable ? '應繳費用'
+      : contractFee ? '合約學費（尚無帳單）' : '預估金額（尚無帳單）',
     amount: displayedAmount,
     sub_amounts: partlyPaid ? `帳單總額 ${formatAmount(raw.payable_amount)}・已繳 ${formatAmount(raw.payable_amount - owedNow)}` : null,
     ref_label: raw.subject,
@@ -280,7 +286,7 @@ export function receiptView(receipt) {
     ],
     items: (snap.items || []).map(i => ({ description: i.description, amount: formatAmount(i.amount) })),
     total: formatAmount(snap.total_amount),
-    session_title: '上課日期',
+    session_title: '上課日期與時間',
     // Receipt dates are Y/m/d; expected = purchased lessons not yet held.
     sessions: (snap.session_dates || []).map(s => ({
       ...s,

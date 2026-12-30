@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-28-resume-future-lessons
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 暫停後恢復，不會多出過期沒點名的課
+    summary: 暫停好幾週再恢復時，只會排回今天以後的課。
+    items:
+      - category: fixed
+        text: 恢復課程只排回今天以後的課，暫停期間已經過去的課不再變成逾期沒點名，也不會再擋住退費或轉課。
+    source_refs:
+      - "changelog:2026-12-28:resume-future-lessons-only"

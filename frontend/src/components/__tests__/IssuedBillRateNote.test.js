@@ -107,7 +107,7 @@ describe('AccountingLedgerModal issued-bill row hint', () => {
     const invoices = [bill({ outstanding_amount: 8800, payments: [], can_direct_void: true }), bill({ id: 40, status: 'void', total_amount: 7200, payments: [] })];
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200,
       json: async () => ({ summary: {}, scope: { student_class_id: 7 }, courses: [course()], invoices, receipts: [], anomalies: [] }) })));
-    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 7, branchId: 1 }, global: { stubs: { Transition: false } } });
+    const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 7, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
     await flushPromises();
     await unfold(w, 'invoices');
     const hint = w.find('[data-testid="ledger-rate-hint-41"]').text();

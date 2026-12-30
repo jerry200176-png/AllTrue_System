@@ -96,6 +96,8 @@ Route::middleware(['super_admin', 'require_password_change'])->group(function ()
     Route::post('admin/lessons/keep-one', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'keepOne']);
     Route::post('admin/lessons/{id}/move-from-waived', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'moveFromWaived'])->whereNumber('id');
     Route::post('admin/lessons/{id}/move-from-waived/undo', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'undoMoveFromWaived'])->whereNumber('id');
+    Route::post('admin/lessons/{id}/return-cancelled-debit', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'returnCancelledDebit'])->whereNumber('id');
+    Route::post('admin/lessons/{id}/return-cancelled-debit/undo', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'undoReturnCancelledDebit'])->whereNumber('id');
 });
 
 // ── Duplicate Sessions P2 Review (director + super_admin) ──

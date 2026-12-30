@@ -12,6 +12,7 @@ use App\Services\ScheduleDiscrepancyNotifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\BuildsApprovedFeedback;
 use Tests\TestCase;
 
 /**
@@ -21,6 +22,7 @@ use Tests\TestCase;
  */
 class LinePushEndpointCharacterizationTest extends TestCase
 {
+    use BuildsApprovedFeedback;
     use RefreshDatabase;
 
     private const PUSH = 'https://api.line.me/v2/bot/message/push';
@@ -91,10 +93,7 @@ class LinePushEndpointCharacterizationTest extends TestCase
         $campus = $this->campus('tok-fb');
         $s = $this->student($campus->id);
         $b = $this->bind($s->id, $campus->id, 'Uparent');
-        $fb = \App\Models\LearningRecordFeedback::create([
-            'learning_record_id' => 1, 'student_id' => $s->id, 'student_class_id' => 1, 'class_session_id' => null,
-            'teacher_id' => 1, 'campus_id' => $campus->id, 'content' => 'c',
-        ]);
+        $fb = $this->approvedFeedback($s);
 
         app(\App\Services\FeedbackPushNotifier::class)->notifyStaffReplied($fb);
 
@@ -103,7 +102,7 @@ class LinePushEndpointCharacterizationTest extends TestCase
         $this->assertSame('Bearer tok-fb', $auth);
         $this->assertSame('Uparent', $body['to']);
         $this->assertSame(
-            "親愛的家長您好，\n\n老師回覆了 推播生 的學習回饋，歡迎至家長系統查看。\n\n如不想再收到此類通知，可於家長系統設定中關閉。",
+            "親愛的家長您好，\n\n家長系統有新通知，請登入查看。\n\n如不想再收到此類通知，可於家長系統設定中關閉。",
             $body['messages'][0]['text']
         );
         $this->assertSame(1, count($body['messages']));
@@ -117,10 +116,7 @@ class LinePushEndpointCharacterizationTest extends TestCase
         $campus = $this->campus();
         $s = $this->student($campus->id);
         $this->bind($s->id, $campus->id, 'Uparent');
-        $fb = \App\Models\LearningRecordFeedback::create([
-            'learning_record_id' => 1, 'student_id' => $s->id, 'student_class_id' => 1, 'class_session_id' => null,
-            'teacher_id' => 1, 'campus_id' => $campus->id, 'content' => 'c',
-        ]);
+        $fb = $this->approvedFeedback($s);
 
         app(\App\Services\FeedbackPushNotifier::class)->notifyStaffReplied($fb);
 

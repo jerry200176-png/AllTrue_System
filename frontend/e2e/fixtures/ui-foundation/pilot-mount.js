@@ -89,6 +89,9 @@ createApp({
       const tab = ref(params.get('tab') || 'overview');
       const d = (date, extra = {}) => ({ id: Number(date.slice(-2)), date, startTime: '19:00', start_time: '19:00', ...extra });
       const units = [d('2026-09-01'), d('2026-09-08'), d('2026-09-15'), d('2026-09-17', { id: 217 }), d('2026-09-22'), d('2026-09-24', { isProjected: true, kind: 'projected', id: 0 }), d('2026-09-29', { isProjected: true, kind: 'projected', id: 0 })];
+      // in-app 697 (#6792): opt-in lessons on the first day of the next month, so the September grid's last row has somewhere
+      // to jump to. Two lessons that day make the cell read "17:30 +1", the label the old phone layout cut to an ellipsis.
+      if (mode === 'next-month-lesson') units.push(d('2026-10-01', { id: 1001, startTime: '17:30', start_time: '17:30' }), d('2026-10-01', { id: 1002 }));
       const label = (_c, date) => (date === '2026-09-17' ? '請假' : date < '2026-09-15' ? '已上' : '');
       const drawer = () => h(PageComponent, {
         course: { id: 7, student_name: '測試學生甲', subject: '數學', teacher_name: '測試老師', class_type: 'one_on_one', status: 'active', payment_type: 'session', room_name: 'A' },
@@ -102,7 +105,12 @@ createApp({
         formatSessionChipDate: (u) => `${u.date.slice(5).replace('-', '/')}（${'日一二三四五六'[new Date(`${u.date}T12:00:00`).getDay()]}）19:00`,
         getSessionStateClass: () => '', getSessionStateLabel: label, getSessionNumber: () => null, sessionRowKey: (u) => `${u.date}-${u.id}`,
         isUserNote: () => false, formatMakeupDate: () => '', purchaseLabel: '續課', onClose: () => {},
-      }, { settings: () => h(EditForm, { modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' }, subjects: [{ value: 'Math', label: '數學' }], teachers: [{ id: 3000, username: '測試老師' }], showRemaining: true }) });
+      }, { settings: () => h(EditForm, {
+        modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, original_teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' },
+        subjects: [{ value: 'Math', label: '數學' }],
+        teachers: [{ id: 3000, username: '測試老師' }, { id: 3001, username: '新老師' }],
+        showRemaining: true,
+      }) });
       if (mode !== 'confirm') return drawer;
       // A confirm (ui Dialog) opened over the open drawer: it must stack above it (in-app #518 review).
       return () => [drawer(), h(Ui.Dialog, { open: true }, () => h(Ui.DialogContent, { showCloseButton: false }, () => [
@@ -147,6 +155,17 @@ createApp({
         ];
       }
       return learning;
+    }
+    if (page === 'course' && mode === 'manual-session') {
+      const target = ref({
+        initialCourseIntent: 'manual-session',
+        initialStudentId: Number(params.get('student_id')),
+        initialCourseId: Number(params.get('course_id')),
+      });
+      return () => h(PageComponent, {
+        branchId: 1, userRole: role, ...target.value,
+        onClearInitialStudent: () => { target.value = {}; },
+      });
     }
     if (page === 'course') {
       return () => h(PageComponent, {

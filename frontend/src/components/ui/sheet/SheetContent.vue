@@ -19,6 +19,9 @@ const props = defineProps({
     skipCheck: true,
   },
   closeButtonAttrs: { type: Object, default: () => ({}) },
+  // A sheet that other dialogs open from (the student ledger) sits one layer lower so they stack above it: Teleport content keeps the
+  // DOM order of its anchors, so a page-level dialog mounted earlier would otherwise render under a sheet with the same z-index.
+  overlayClass: { type: [String, Array, Object], required: false, default: undefined },
   side: { type: String, required: false, default: "right" },
   forceMount: { type: Boolean, required: false },
   disableOutsidePointerEvents: { type: Boolean, required: false },
@@ -34,14 +37,14 @@ const emits = defineEmits([
   "closeAutoFocus",
 ]);
 
-const delegatedProps = reactiveOmit(props, "class", "side", "closeButtonAttrs");
+const delegatedProps = reactiveOmit(props, "class", "side", "closeButtonAttrs", "overlayClass");
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 </script>
 
 <template>
   <DialogPortal>
-    <SheetOverlay />
+    <SheetOverlay :class="overlayClass" />
     <DialogContent
       data-slot="sheet-content"
       :class="

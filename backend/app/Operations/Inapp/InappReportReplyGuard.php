@@ -67,6 +67,14 @@ final class InappReportReplyGuard
         $out = [];
         if (trim($reply) === '' || mb_strlen($reply) > self::MAX_CHARS) $out[] = 'reply_length';
         if ($resolve) {
+            // Reuse the exact timeout predicate during the dry run. Button labels by themselves
+            // can pass the evidence check but leave the reporter without a request to retest.
+            if (!BugReportService::asksForRetest($reply)) {
+                $out[] = 'reply_missing_retest_request';
+            }
+            if (str_contains($reply, BugReportService::RESOLVE_REPLY_PLACEHOLDER)) {
+                $out[] = 'resolve_reply_placeholder';
+            }
             foreach (BugReportService::RESOLVE_REPLY_REQUIRED_PHRASES as $phrase) {
                 if (mb_strpos($reply, $phrase) === false) $out[] = 'reply_missing_outcome_phrases';
             }

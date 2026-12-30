@@ -269,7 +269,7 @@ const modeLine = computed(() => ((data.value?.schedule_mode || props.course.sche
 const isMonthly = computed(() => (data.value?.schedule_mode || props.course.schedule_mode) === 'date');
 // 退費 (issue 4843) only for an open lesson-count contract with money in; the server re-checks everything.
 const refundOpen = ref(false);
-const canRefund = computed(() => !isMonthly.value && Number(props.amounts?.received) > 0 && !props.course.closed_reason && !props.course.stop);
+const canRefund = computed(() => !isMonthly.value && Number(props.amounts?.received) > 0 && !props.course.closed_reason);
 // Server `current_contract_charge` only (AccountingController::currentContractCharge). It is null for a monthly contract
 // or a package member, whose stored Charge is no contract price: in-app #432 showed a monthly Charge as 合約金額.
 const contractCharge = computed(() => {

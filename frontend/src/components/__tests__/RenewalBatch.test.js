@@ -99,3 +99,51 @@ describe('standalone count renewal', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('#692 逐門核對', () => {
+  function selection() {
+    const f = flow();
+    f.course.student_name = '測試生';
+    f.preview.source_course = { id: 10, student_id: 8, billing_campus_id: 6, schedule_mode: 'count' };
+    f.preview.proposed_course.teacher_id = 3;
+    f.receipt.source_course = { id: 10 };
+    f.receipt.new_course.teacher_id = 3;
+    const scope = { courseId: 10, studentId: 8, branchId: 6, progress: '第 2/3 門', signal: new AbortController().signal };
+    return { ...f, scope, run: () => submitRenewalBatch({ ...f, scope }) };
+  }
+  it('pins even the unchanged instructor, previews the exact source and asks before a single confirmation', async () => {
+    const f = selection();
+    expect((await f.run()).id).toBe(11);
+    const calls = f.request.mock.calls;
+    expect(calls.map(c => c[0].split('/').pop())).toEqual(['renewal-preview', 'renewal-confirm']);
+    expect(calls[0][1].signal).toBe(f.scope.signal);
+    expect(calls[1][1].signal).toBeUndefined();
+    expect(JSON.parse(calls[1][1].body)).toMatchObject({ payload: { teacher_id: 3 }, state_hash: 'hash', preview_id: 'preview' });
+    expect(f.ask.mock.calls[0][0].title).toMatch(/第 2\/3 門.*測試生.*數學/);
+  });
+  it.each([{ student_id: 9 }, { billing_campus_id: 7 }, { schedule_mode: 'date' }])('rejects foreign preview %j', async (source) => {
+    const f = selection();
+    Object.assign(f.preview.source_course, source);
+    await expect(f.run()).rejects.toThrow('重新預覽');
+    expect(f.ask).not.toHaveBeenCalled();
+    expect(f.request).toHaveBeenCalledTimes(1);
+  });
+  it.each([new Error('offline'), { status: 502 }, { status: 200, ok: true }, { status: 200, ok: true, json: () => ({}) }])('only rechecks a lost confirmation by read-only preview', async (bad) => {
+    const f = selection();
+    f.request.mockResolvedValueOnce({ ok: true, json: () => f.preview }).mockImplementationOnce(() => {
+      if (bad instanceof Error) throw bad;
+      return bad;
+    });
+    const err = await f.run().catch(e => e);
+    expect(err.recheck).toBeTypeOf('function');
+    f.preview.blockers = [{ code: 'possible_duplicate_batch', duplicate_course_id: 37 }];
+    expect(await err.recheck()).toContain('37');
+    expect(f.request.mock.calls.map(c => c[0].split('/').pop())).toEqual(['renewal-preview', 'renewal-confirm', 'renewal-preview']);
+  });
+  it('keeps a conflict editable without retrying', async () => {
+    const f = selection();
+    f.request.mockResolvedValueOnce({ ok: true, json: () => f.preview }).mockResolvedValueOnce({ status: 409, json: () => ({ message: '資料已變更' }) });
+    await expect(f.run()).rejects.toThrow('資料已變更');
+    expect(f.request).toHaveBeenCalledTimes(2);
+  });
+});

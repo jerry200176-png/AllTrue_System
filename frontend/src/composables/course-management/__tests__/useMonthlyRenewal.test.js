@@ -95,6 +95,15 @@ describe('useMonthlyRenewal.loadPreview', () => {
 });
 
 describe('useMonthlyRenewal.submit', () => {
+  it('checks the originating view again after obtaining the token, before sending', async () => {
+    let current = true;
+    const pending = setup().r.submit(course, '2026-10-31', () => current);
+    current = false;
+    expect(await pending).toEqual({ status: 'stale' });
+    expect(getAccessToken).toHaveBeenCalledTimes(1);
+    expect(authedFetch).not.toHaveBeenCalled();
+  });
+
   it('posts renew-monthly with only end_date when the discount is absent or NONE', async () => {
     authedFetch.mockResolvedValue(res(true, { new_course: { id: 9 } }));
     for (const discount of [undefined, { type: 'NONE', value: '0' }]) {

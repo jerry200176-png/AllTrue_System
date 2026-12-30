@@ -8,7 +8,7 @@ to a human user or approval role; actor and campus are audited.
 Attendance-device clients remain unable to authenticate POP. Revoke the
 ApiClient to disable it. There is no HTTP execute route; approval and the
 existing Pi-local scheduler remain the execution boundary. The
-`course-contract-repair` catalog operation is the only Founder-scoped
+`course-contract-repair` catalog operation is a Founder-scoped
 exception: it requires one authenticated `super_admin` approval carrying a
 `founder-go-...` reference, and remains restricted by its exact
 `single_student_contract`, reversible, snapshot, rollback, and verification
@@ -38,6 +38,15 @@ also reads it only on the Pi and sends one invalid-parameter request over the
 production HTTPS endpoint; HTTP 422 proves machine authentication reached the
 submit route before validation without creating a draft. The key remains
 host-local, and the Pi-local scheduler remains the execution boundary.
+
+## Cancelled plan debit (#6663)
+
+The in-app agent may draft and preview [one cancelled plan debit](return-cancelled-plan-debit.md)
+for an assigned campus. The request binds the original client, report, tracking issue,
+lesson, contract and plan. An active HQ super administrator must approve the exact
+request. No automatic approval, unattended rollback or client execution is permitted.
+The existing local executor verifies the receipt. Restoring the original counts
+requires the same unexpired approval and an explicit request ID.
 
 ## Founder-scoped repair auth adapter (retired 2026-11-12)
 

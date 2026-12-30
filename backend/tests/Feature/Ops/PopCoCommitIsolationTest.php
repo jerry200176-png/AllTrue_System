@@ -19,6 +19,7 @@ use Tests\TestCase;
 final class PopCoCommitIsolationTest extends TestCase
 {
     use DatabaseTruncation;
+    use \Tests\Support\PaymentReportRaceWorker;
 
     private const PARAMS = ['decision_reference' => 'repair-unpaid-hidden-closures-20261005'];
 
@@ -57,6 +58,69 @@ final class PopCoCommitIsolationTest extends TestCase
     {
         RefreshDatabaseState::$migrated = false;
         parent::tearDownAfterClass();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
+    public function test_real_innodb_contention_at_receipt_is_atomic(bool $cycle, bool $nested): void
+    {
+        $timeout = (int) DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS seconds')->seconds;
+        $this->raceAssertMysqlRr();
+        $service = new PopOperationService(new PopOperationCatalog(dirname(__DIR__, 4) . '/operations/catalog.yaml'));
+        $sha = str_repeat('e', 40);
+        $id = (string) $service->createDraft('unpaid-hidden-closures-20261005', self::PARAMS, 'uhc-lock-' . bin2hex(random_bytes(4)), 'user:1', 'super_admin', [], 1)['id'];
+        $service->runDryRun($id, 'user:1', 1, 'super_admin', []);
+        $token = $service->approve($id, 'founder-go-unpaid-hidden-iso-' . substr($id, 0, 8), 'user:2', 'super_admin', $sha, 2, [], 15)['token'];
+        $release = $this->raceFile();
+        $worker = $this->raceSpawn(base_path('tests/Support/pop-receipt-lock-worker.php'), compact('release', 'cycle'));
+        $attempts = 0;
+        $errno = 0;
+        $reasons = fn () => DB::table('StudentClass')->whereIn('ID', [9101, 9102])->orderBy('ID')->pluck('closed_reason')->all();
+        DB::statement('SET SESSION innodb_lock_wait_timeout = ' . ($cycle ? 7 : 1));
+        DB::connection()->beforeExecuting(function ($query, $bindings) use (&$attempts, &$errno, $cycle, $release, $reasons): void {
+            if (!str_starts_with(strtolower($query), 'insert') || !str_contains($query, '`pop_execution_records`')
+                || !in_array('execute', $bindings, true) || !in_array('succeeded', $bindings, true)) return;
+            if (++$attempts !== 1) return;
+            self::assertSame(['settled_pending', 'settled_pending'], $reasons());
+            if ($cycle) touch($release);
+            try {
+                DB::table('Student')->where('id', 9510)->lockForUpdate()->first();
+            } catch (\Illuminate\Database\QueryException $e) {
+                $errno = (int) $e->errorInfo[1];
+                throw $e;
+            } finally {
+                touch($release);
+            }
+        });
+
+        try {
+            $execute = fn () => $service->run($id, 'execute', $token, $sha, 'pop-pi-local');
+            $run = $nested ? DB::transaction($execute, 3) : $execute();
+            self::assertTrue($this->raceFinish($worker)['rolled_back']);
+            self::assertSame($cycle ? 1213 : 1205, $errno);
+            self::assertSame(0, DB::transactionLevel());
+            self::assertFalse(DB::connection()->getPdo()->inTransaction());
+            $records = DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->get();
+            if ($nested && !$cycle) {
+                self::assertSame(1, $attempts);
+                self::assertSame(['execution_failed'], $run['errors']);
+                self::assertSame(['settled', 'completed'], $reasons());
+                self::assertSame(['failed'], $records->pluck('result')->all());
+                self::assertNull($records->first()->snapshot);
+            } else {
+                self::assertSame(2, $attempts);
+                self::assertSame(['settled_pending', 'settled_pending'], $reasons());
+                self::assertSame(['succeeded'], $records->pluck('result')->all());
+                self::assertNotNull($records->first()->snapshot);
+            }
+        } finally {
+            touch($release);
+            $this->raceTerminateAllWorkers();
+            $this->raceCleanupFiles();
+            DB::statement('SET SESSION innodb_lock_wait_timeout = ' . $timeout);
+        }
     }
 
     public function test_repair_sees_a_payment_committed_after_its_snapshot_and_restores_the_session_level(): void

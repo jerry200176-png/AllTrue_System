@@ -684,41 +684,62 @@ class AddSessionConflictTest extends TestCase
             'first gap' => ['2027-02-26'],
             'after moving the last lesson' => ['2027-02-19'],
             'after two moves' => ['2027-02-12'],
+            'legacy exception then one move' => ['2027-02-19', null],
+            'legacy exception then two moves' => ['2027-02-12', null],
+            'two exceptions and three shifted Fridays' => ['2027-02-05', '17:00', true],
+            'two exceptions with missing origin times' => ['2027-02-05', null, true],
         ];
     }
 
     #[DataProvider('projectedGaps')]
-    public function test_confirming_the_sixth_projected_lesson_preserves_the_other_five(string $gap): void
+    public function test_confirming_the_sixth_projected_lesson_preserves_the_other_five(
+        string $gap, ?string $originTime = '17:00', bool $twoExceptions = false
+    ): void
     {
-        Carbon::setTestNow(Carbon::parse('2027-01-25 20:15:00', 'Asia/Taipei'));
+        Carbon::setTestNow(Carbon::parse($twoExceptions ? '2027-01-27 10:15:00' : '2027-01-25 20:15:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $start = $twoExceptions ? '2027-01-29' : '2027-01-25';
         $sc = $this->createStudentClass($this->createStudent(1)->id, [
             'SessionCount' => 6, 'RemainingSessions' => 5, 'UsedSessions' => 1, 'ClassType' => 'one_on_three',
-            'StartDate' => '2027-01-25', 'week' => 5, 'time' => '17:00',
-        ]);
+            'StartDate' => $start, 'week' => 5, 'time' => '17:00',
+        ] + ($twoExceptions ? ['EndDate' => '2027-02-26', 'week1' => 5, 'time1' => '17:00', 'duration1' => 120] : []));
         $id = (int) $sc->ID;
         $lesson = fn (string $date, int $hour = 17, string $status = 'scheduled', string $note = '') => ClassSession::create([
             'StudentClassID' => $id, 'SessionDate' => $date, 'StartTime' => $hour . ':00:00',
             'EndTime' => ($hour + 2) . ':00:00', 'Status' => $status, 'Note' => $note,
             'IsContractException' => $hour !== 17,
         ]);
-        $lesson('2027-01-25', 13, 'attended');
-        $lesson('2027-01-30', 11)->update(['OriginalSessionDate' => '2027-01-29', 'OriginalStartTimeHM' => '17:00']);
-        $lesson('2027-02-05');
-        foreach (['2027-02-12', '2027-02-19'] as $origin) {
-            $moved = $origin >= $gap;
-            $target = $moved ? Carbon::parse($origin)->addWeek()->toDateString() : $origin;
-            $lesson($target, 17, 'scheduled', $moved ? "系統調整堂次（原 {$origin}）" : '')
-                ->update(['OriginalSessionDate' => $origin, 'OriginalStartTimeHM' => '17:00']);
+        $attended = $lesson('2027-01-25', 13, 'attended');
+        $saturday = $lesson('2027-01-30', 11);
+        if ($twoExceptions) {
+            // #6838: both ends of the contract moved off Friday. The remaining three Fridays moved a week later.
+            $attended->update(['OriginalSessionDate' => $start, 'OriginalStartTimeHM' => $originTime]);
+            $saturday->update(['OriginalSessionDate' => '2027-02-26', 'OriginalStartTimeHM' => $originTime]);
+            foreach (['2027-02-05', '2027-02-12', '2027-02-19'] as $origin) {
+                $lesson(Carbon::parse($origin)->addWeek()->toDateString())
+                    ->update(['OriginalSessionDate' => $origin, 'OriginalStartTimeHM' => $originTime]);
+            }
+        } else {
+            $saturday->update(['OriginalSessionDate' => '2027-01-29', 'OriginalStartTimeHM' => $originTime]);
+            $lesson('2027-02-05');
+            foreach (['2027-02-12', '2027-02-19'] as $origin) {
+                $moved = $origin >= $gap;
+                $target = $moved ? Carbon::parse($origin)->addWeek()->toDateString() : $origin;
+                $lesson($target, 17, 'scheduled', $moved ? "系統調整堂次（原 {$origin}）" : '')
+                    ->update(['OriginalSessionDate' => $origin, 'OriginalStartTimeHM' => '17:00']);
+            }
         }
         $dates = fn () => $this->withHeaders($headers)->postJson('/api/v1/student-classes/session-dates', [
             'branch_id' => 1, 'range_start' => '2027-01-25', 'range_end' => '2027-02-28',
-            'courses' => [['id' => $id, 'first_class_date' => '2027-01-25', 'sessions_purchased' => 6, 'days_of_week' => [5]]],
+            'courses' => [['id' => $id, 'first_class_date' => $start, 'sessions_purchased' => 6, 'days_of_week' => [5]]],
         ])->assertOk()->json((string) $id);
         $actual = fn () => ClassSession::where('StudentClassID', $id)->where('Status', '!=', 'cancelled')
             ->orderBy('SessionDate')->get()->mapWithKeys(fn ($row) => [substr((string) $row->SessionDate, 0, 10) => $row->id])->all();
+        $existing = fn () => ClassSession::where('StudentClassID', $id)->where('SessionDate', '!=', $gap)
+            ->orderBy('id')->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'OriginalSessionDate', 'OriginalStartTimeHM'])->toArray();
         $before = $actual();
+        $unchanged = $existing();
         $this->assertCount(5, $before);
         $this->assertSame([$gap], array_column($dates()['projected'], 'session_date'));
 
@@ -734,6 +755,8 @@ class AddSessionConflictTest extends TestCase
         $this->withHeaders($headers)->postJson($url, $input)->assertCreated()
             ->assertJsonPath('class_session_id', $expected[$gap])->assertJsonPath('moved_from_date', null);
         $this->assertSame($expected, $actual());
+        $this->assertSame($unchanged, $existing());
+        $this->assertSame(1, ClassSession::where('StudentClassID', $id)->where('SessionDate', $gap)->count());
         $sc->refresh();
         $this->assertSame(6, (int) $sc->SessionCount);
         $this->assertSame(5, (int) $sc->RemainingSessions);
@@ -1280,6 +1303,32 @@ class AddSessionConflictTest extends TestCase
             $record = LearningRecord::where('ClassSessionID', $res->json('class_session_id'))->firstOrFail();
             $this->assertSame('pending', (string) $record->Status);
             $this->assertNull($record->ApprovedAt);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_expired_session_check_requires_confirmation_before_auto_approval(): void
+    {
+        Carbon::setTestNow('2026-09-20 09:55:00');
+        try {
+            $token = $this->createDirectorToken([1]);
+            $student = $this->createStudent(1);
+            $sc = $this->createStudentClass($student->id, ['SessionCount' => 4]);
+            $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+            $form = ['session_date' => '2026-09-20', 'start_time' => '09:00', 'duration_minutes' => 60];
+            $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('can_add', true)->assertJsonPath('is_ended', false);
+            Carbon::setTestNow('2026-09-20 10:01:00');
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => false])
+                ->assertConflict()->assertJsonPath('error_code', 'SESSION_TIME_CHANGED');
+            $this->assertSame(0, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(0, (int) $sc->refresh()->UsedSessions);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('is_ended', true);
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => true])
+                ->assertCreated()->assertJsonPath('auto_approved', true)->assertJsonPath('deducted', true);
+            $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(1, (int) $sc->refresh()->UsedSessions);
         } finally {
             Carbon::setTestNow();
         }

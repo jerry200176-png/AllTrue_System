@@ -5,6 +5,7 @@ asks:
   - "已超出購買堂數怎麼辦"
   - "排的課比買的多"
   - "超排要怎麼取消"
+  - "學生還有剩堂不能再排，是因為超排嗎"
 audiences: [director]
 screen: course-mgmt
 evidence:
