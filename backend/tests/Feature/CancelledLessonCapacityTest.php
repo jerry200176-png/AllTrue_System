@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Campus, ClassSession, Schedule};
+use App\Models\{Campus, ClassSession, CoursePackage, Schedule, StudentClass, StudentSignIn};
 use App\Services\{PackageDeductionService, SessionDeductionService};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -315,5 +315,139 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame('self_study', $sign->refresh()->Memo);
         $this->assertFalse((bool) $sign->SessionDeducted);
         $this->assertSame($total, (int) $course->refresh()->RemainingSessions);
+    }
+
+    /** #6911: the other subject of a one-lesson plan took the place, so the first one cannot be debited again. */
+    #[TestWith(['one_on_one']), TestWith(['one_on_three'])]
+    public function test_a_taught_lesson_is_not_restored_after_another_subject_used_the_plan(string $classType): void
+    {
+        [$plan, $first, $second] = $this->oneLessonPlan($classType);
+        $lesson = $this->teachThenCancel($first, '2026-12-23');
+        $other = $this->lesson($second, '2026-12-24');
+        $this->mark($other);
+        $this->assertSame([1, 0], $this->planBalance($plan));
+
+        $this->assertTaughtRestoreRefused($lesson);
+        $this->assertSame([1, 0], $this->planBalance($plan));
+        $this->assertSame('attended', $other->refresh()->Status);
+
+        // The place comes back once the other subject gives it up.
+        $this->cancel($other)->assertOk();
+        $this->restore($lesson)->assertOk();
+        $this->assertSame('attended', $lesson->refresh()->Status);
+        $this->assertSame([1, 0], $this->planBalance($plan));
+    }
+
+    /** #6911: the released place was booked for another day, so the taught lesson would be a second one. */
+    public function test_a_taught_lesson_is_not_restored_after_its_place_was_rebooked(): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $lesson = $this->teachThenCancel($course, '2026-12-23');
+        $booking = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
+        $balance = $this->numbers($course);
+
+        $this->assertTaughtRestoreRefused($lesson);
+        $this->assertSame(['01-03'], $this->planned($course));
+        $this->assertSame($balance, $this->numbers($course));
+
+        $this->http()->postJson("/api/v1/schedules/{$booking}/cancel-makeup")->assertOk();
+        $this->restore($lesson)->assertOk();
+        $this->assertSame('attended', $lesson->refresh()->Status);
+        $this->assertSame([], $this->planned($course, reload: true));
+        $this->assertSame(0, (int) $course->refresh()->RemainingSessions);
+    }
+
+    /** #6911: a lesson taught on top of a full timetable needs one planned lesson given up before it returns. */
+    public function test_a_taught_lesson_beyond_a_full_timetable_returns_after_a_planned_one_is_cancelled(): void
+    {
+        [$course, $planned] = $this->weekly(4);
+        $this->submitRequest($this->attendanceRequest($course))->assertCreated();
+        $lesson = ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-12-24')->firstOrFail();
+        $this->cancel($lesson)->assertOk();
+        $this->assertTaughtRestoreRefused($lesson);
+
+        $this->cancel($planned)->assertOk();
+        $this->restore($lesson)->assertOk();
+        $this->assertSame('attended', $lesson->refresh()->Status);
+        $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($course, reload: true));
+        $this->assertSame(3, (int) $course->refresh()->RemainingSessions);
+    }
+
+    /** #6911: both subjects taught at one group slot are one lesson of the plan. */
+    public function test_a_taught_lesson_rejoins_the_group_slot_its_sibling_already_paid(): void
+    {
+        [$plan, $first, $second] = $this->oneLessonPlan('one_on_three');
+        $sibling = (new ClassSession(['StudentClassID' => $second->ID, 'SessionDate' => '2026-12-23', 'StartTime' => '20:00:00',
+            'EndTime' => '21:00:00', 'Status' => 'scheduled']))->setAllowStudentOverlap();
+        $lesson = $this->lesson($first, '2026-12-23');
+        $sibling->save();
+        $this->mark($lesson);
+        $this->mark($sibling);
+        $this->cancel($lesson)->assertOk();
+        $this->assertSame([1, 0], $this->planBalance($plan));
+
+        $this->restore($lesson)->assertOk();
+        $this->assertSame('attended', $lesson->refresh()->Status);
+        $this->assertSame([1, 0], $this->planBalance($plan));
+    }
+
+    /** #6911: a wrong plan link must not trap a makeup. The single-lesson cancellation already allows it. */
+    #[TestWith(['student_id']), TestWith(['campus_id'])]
+    public function test_a_makeup_on_a_mismatched_plan_can_still_be_cancelled(string $field): void
+    {
+        [$plan, $course] = $this->oneLessonPlan('one_on_one');
+        $id = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
+        $lesson = ClassSession::where('StudentClassID', $course->ID)->firstOrFail();
+        $owner = $field === 'campus_id' ? Campus::factory()->make() : $this->student->replicate();
+        $owner->save();
+        $plan->forceFill([$field => $owner->getKey()])->save();
+        $before = $plan->fresh()->getAttributes();
+
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertOk();
+        $this->assertSame('cancelled', $lesson->refresh()->Status);
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'cancelled']);
+        $this->assertSame([], $this->held($course));
+        $this->assertSame($before, $plan->fresh()->getAttributes());
+    }
+
+    /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} two subjects sharing one bought lesson, nothing planned */
+    private function oneLessonPlan(string $classType): array
+    {
+        [$plan, $members] = $this->groupPlan(1);
+        ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->delete();
+        $plan->update(['class_type' => $classType]);
+        foreach ($members as $course) $course->update(['ClassType' => $classType]);
+        return [$plan, ...$members];
+    }
+
+    private function mark(ClassSession $lesson): void
+    {
+        $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'attended'])->assertOk();
+    }
+
+    private function teachThenCancel(StudentClass $course, string $date): ClassSession
+    {
+        $lesson = $this->lesson($course, $date);
+        $this->mark($lesson);
+        $this->cancel($lesson)->assertOk();
+        return $lesson->refresh();
+    }
+
+    private function assertTaughtRestoreRefused(ClassSession $lesson): void
+    {
+        $before = $lesson->fresh()->getAttributes();
+        $audit = $this->auditId($lesson);
+        $this->restore($lesson, $audit)->assertConflict()->assertJsonPath('code', 'restore_quota_full')
+            ->assertJsonPath('message', '復原後會超過可排堂數，請先核對已排的課，再決定是否復原。');
+        $this->assertSame($before, $lesson->fresh()->getAttributes());
+        $this->assertSame($audit, $this->auditId($lesson));
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $lesson->id)->active()->count());
+    }
+
+    /** @return array{0: int, 1: int} lessons used and left */
+    private function planBalance(CoursePackage $plan): array
+    {
+        $plan->refresh();
+        return [(int) $plan->used_sessions, (int) $plan->remaining_sessions];
     }
 }
