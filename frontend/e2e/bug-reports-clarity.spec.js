@@ -45,6 +45,8 @@ const detail = {
 
 async function installMock(page, replyDetail = detail) {
   await page.addInitScript(() => { window.__bugsRetryAllowed = false; });
+  // Head office asks for a waiting approval on every open report (#6913); a test that needs one routes it afterwards.
+  await page.route('**/pop/operations/inapp-logged-reviews/**', (route) => route.fulfill({ json: { data: null } }));
   await page.route('**/api/v1/bugs**', async (route) => {
     const requestUrl = new URL(route.request().url());
     const currentMode = new URL(page.url()).searchParams.get('mode') || 'normal';
@@ -455,6 +457,40 @@ test.describe('installed App home-screen attachment flow', () => {
 });
 
 test.describe('Bug reports clarity browser verification', () => {
+  for (const width of [390, 1280]) {
+    test(`head office reviews a waiting plan debit return on an open report at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await installMock(page);
+      const request = { request_id: '11111111-1111-4111-8111-111111111111', commit_sha: 'a'.repeat(40) };
+      await page.route('**/pop/operations/inapp-logged-reviews/**', (route) => route.fulfill({ json: { data: {
+        ...request, kind: 'debit_return', state: 'ready', student: '合成學生', subject: '數學', plan: '數學與自然一對二共用方案（合成資料）',
+        lesson_date: '2026-12-16', lesson_start: '19:00', lesson_end: '21:00',
+        before: { used: 8, remaining: 0 }, after: { used: 7, remaining: 1 },
+      } } }));
+      const sent = [];
+      await page.route('**/pop/operations/requests/*/approvals', async (route) => {
+        sent.push([route.request().url().split('/').at(-2), route.request().postDataJSON()]);
+        await route.fulfill({ json: { data: { request_id: request.request_id, status: 'approved' } } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByText(normalBug.title).first().click();
+      const card = page.getByRole('form', { name: '核准退回扣堂' });
+      await expect(card).toContainText('8 → 7');
+      await expectNoOverflowAndReachableControls(page);
+      expect((await new AxeBuilder({ page }).include('form[aria-label="核准退回扣堂"]').analyze()).violations).toEqual([]);
+      if (process.env.CASE_SHOT_DIR) {
+        await card.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(process.env.CASE_SHOT_DIR, `case-${width}.png`) });
+      }
+      await card.getByLabel('核准依據').fill('founder-go-synthetic-6913');
+      await card.getByRole('button', { name: '核准退回' }).click();
+      expect(sent).toEqual([]);
+      await page.getByRole('button', { name: '確認核准' }).click();
+      await expect(page.getByText('已核准。系統會再核對一次，資料沒變才會退回。')).toBeVisible();
+      expect(sent).toEqual([[request.request_id, { commit_sha: request.commit_sha, approval_reference: 'founder-go-synthetic-6913' }]]);
+    });
+  }
+
   for (const width of [375, 1280]) {
     test('answered questions keep their original message at ' + width + 'px', async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });
