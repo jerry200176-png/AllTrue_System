@@ -896,7 +896,7 @@
 import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
-import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
@@ -1226,6 +1226,7 @@ function stoppedByMissingRequired() {
 // One in-app question at a time; it resolves true only when the director presses the confirm button.
 const pendingQuestion = ref(null);
 function ask(question) {
+  if (pendingQuestion.value) return Promise.resolve(false);
   return new Promise((resolve) => { pendingQuestion.value = { ...question, resolve }; });
 }
 function answerQuestion(yes) {
@@ -1235,7 +1236,10 @@ function answerQuestion(yes) {
 }
 function onQuestionOpenChange(open) {
   // The shared dialog can emit its close event before emitting confirm; let confirm answer first.
-  if (!open) queueMicrotask(() => answerQuestion(false));
+  const closing = pendingQuestion.value;
+  if (!open && closing) queueMicrotask(() => {
+    if (pendingQuestion.value === closing) answerQuestion(false);
+  });
 }
 // Counts every change, so an answer to a request sent before A → B → A is still an old one.
 let pkgRevision = 0;
@@ -1248,7 +1252,16 @@ watch([packageMode, () => props.branchId, pkgForm], () => {
   if (packageMode.value) formError.value = '';
   pkgConflict.value = null;
 }, { deep: true, flush: 'sync' });
-onBeforeUnmount(() => { pkgRevision += 1; });
+let dateRevision = 0;
+watch([packageMode, () => props.branchId, form, submitting], () => {
+  dateRevision += 1;
+  if (pendingQuestion.value?.date) answerQuestion(false);
+}, { deep: true, flush: 'sync' });
+onBeforeUnmount(() => {
+  pkgRevision += 1;
+  dateRevision += 1;
+  answerQuestion(false);
+});
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -2316,10 +2329,11 @@ function isManualDateConfirmed(ymd) {
 }
 
 async function onDateClick(cell) {
-  if (!cell?.ymd) return;
+  if (!cell?.ymd || pendingQuestion.value || submitting.value || packageMode.value) return;
+  const ymd = cell.ymd;
   const todayYmd = getCurrentTodayYmd();
-  if (form.payment_type !== 'monthly' && selectedDays.value.length > 0 && cell.ymd >= todayYmd) {
-    const dow = weekdayOneToSeven(new Date(`${cell.ymd}T12:00:00`));
+  if (form.payment_type !== 'monthly' && selectedDays.value.length > 0 && ymd >= todayYmd) {
+    const dow = weekdayOneToSeven(new Date(`${ymd}T12:00:00`));
     if (!selectedDays.value.includes(dow)) {
       const names = ['', '一', '二', '三', '四', '五', '六', '日'];
       useToast().warning(`此日為週${names[dow] || dow}，不在已勾選的固定上課星期內；請只選固定排課日，或先調整「固定上課星期」。`);
@@ -2327,55 +2341,61 @@ async function onDateClick(cell) {
     }
   }
   const courseStart = form.course_start_date || '';
-  if (courseStart && cell.ymd < courseStart && cell.ymd >= todayYmd) {
-    const removing = manualDateSet.value.has(cell.ymd);
-    const isConfirmed = isManualDateConfirmed(cell.ymd);
-    if (!removing && !(await ask({
-      title: isConfirmed ? '這天早於開課日，要當成已上過的課補登嗎？' : '要預排早於開課日的課嗎？',
-      description: `${cell.ymd} 早於開課日 ${courseStart}。` + (isConfirmed
-        ? '補登後會記為已上課。'
-        : '預排不會記為已上課。建立課程前，請先把開課日調到這天或更早。'),
-      confirmLabel: isConfirmed ? '補登這一天' : '預排這一天',
-    }))) {
-      return;
-    }
+  if (courseStart && ymd < courseStart && ymd >= todayYmd && !manualDateSet.value.has(ymd)) {
+    const askedAt = dateRevision;
+    const isCurrentPage = captureRequestScope();
+    // The last class can end (or midnight can pass) while the question is open.
+    // A choice about a future lesson cannot authorize a completed lesson.
+    let asCompleted;
+    do {
+      asCompleted = isManualDateConfirmed(ymd);
+      const accepted = await ask({
+        date: ymd,
+        title: asCompleted ? '這天早於開課日，要當成已上過的課補登嗎？' : '要預排早於開課日的課嗎？',
+        description: `${ymd} 早於開課日 ${courseStart}。` + (asCompleted
+          ? '補登後會記為已上課。'
+          : '預排不會記為已上課。建立課程前，請先把開課日調到這天或更早。'),
+        confirmLabel: asCompleted ? '補登這一天' : '預排這一天',
+      });
+      if (!accepted || askedAt !== dateRevision || !isCurrentPage()) return;
+    } while (asCompleted !== isManualDateConfirmed(ymd));
   }
   if (form.payment_type === 'monthly') {
     const manual = new Set(manualDateSet.value);
     const excluded = new Set(excludedDateSet.value);
-    if (manual.has(cell.ymd)) {
-      manual.delete(cell.ymd);
+    if (manual.has(ymd)) {
+      manual.delete(ymd);
       form.confirmed_dates = sortDates([...manual]);
       return;
     }
-    if (excluded.has(cell.ymd)) {
-      excluded.delete(cell.ymd);
+    if (excluded.has(ymd)) {
+      excluded.delete(ymd);
       form.excluded_dates = sortDates([...excluded]);
       return;
     }
-    if (futureDateSet.value.has(cell.ymd)) {
-      excluded.add(cell.ymd);
+    if (futureDateSet.value.has(ymd)) {
+      excluded.add(ymd);
       form.excluded_dates = sortDates([...excluded]);
       return;
     }
-    manual.add(cell.ymd);
+    manual.add(ymd);
     form.confirmed_dates = sortDates([...manual]);
     return;
   }
   const current = new Set(manualDateSet.value);
-  if (current.has(cell.ymd)) {
-    current.delete(cell.ymd);
+  if (current.has(ymd)) {
+    current.delete(ymd);
     form.confirmed_dates = sortDates([...current]);
     return;
   }
 
-  const addCount = sessionCountForYmd(cell.ymd);
+  const addCount = sessionCountForYmd(ymd);
   if (manualSessionCount.value + addCount > occurrenceTarget.value) {
     useToast().warning(`手動指定不可超過${occurrenceCountLabel.value}（${occurrenceTarget.value} 次）；此日會佔 ${addCount} 次。`);
     return;
   }
 
-  current.add(cell.ymd);
+  current.add(ymd);
   form.confirmed_dates = sortDates([...current]);
 }
 

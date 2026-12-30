@@ -17,6 +17,7 @@ vi.mock('../../lib/coursePackagesApi', () => ({
 
 import { createUniversalClassSchedule } from '../../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../../lib/coursePackagesApi';
+import { invalidateRequestScope } from '../../lib/requestScope';
 import { useToast } from '../../composables/useToast';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import UniversalClassScheduler from '../UniversalClassScheduler.vue';
@@ -292,6 +293,104 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
     await flushPromises();
     expect(vm.confirmedDates).toEqual(isConfirmed ? [ymd(0)] : []);
     expect(vm.manualScheduledDates).toEqual(isConfirmed ? [] : [ymd(0)]);
+  });
+
+  async function askBeforeEnd() {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 30, 17, 59, 59));
+    const { vm } = await mountScheduler({ initialDaysOfWeek: [3], initialStartTime: '16:00' });
+    vm.form.course_start_date = ymd(7);
+    await flushPromises();
+    vm.onDateClick({ ymd: ymd(0) });
+    await flushPromises();
+    expect(confirmDate().textContent.trim()).toBe('預排這一天');
+    return vm;
+  }
+
+  const confirmDate = () => document.querySelector('[data-testid="confirm-dialog-confirm"]');
+
+  it('#6893 同日兩時段，第一堂下課仍是預排，最晚一堂下課才改問補登', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 30, 17, 59));
+    const { vm } = await mountScheduler({ initialDaysOfWeek: [3], initialStartTime: '16:00' });
+    vm.form.course_start_date = ymd(7);
+    vm.form.day_time_slots.push({ ...vm.form.day_time_slots[0], start_time: '19:00', duration_hours: 1 });
+    await flushPromises();
+    const date = ymd(0);
+    vm.onDateClick({ ymd: date });
+    await flushPromises();
+    vi.setSystemTime(new Date(2026, 11, 30, 18));
+    confirmDate().click();
+    await flushPromises();
+    expect(vm.manualScheduledDates).toEqual([date]);
+    await vm.onDateClick({ ymd: date }); // unselect
+    vm.onDateClick({ ymd: date });
+    await flushPromises();
+    vi.setSystemTime(new Date(2026, 11, 30, 20));
+    confirmDate().click();
+    await flushPromises();
+    expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate().textContent.trim()).toBe('補登這一天');
+    document.querySelector('[data-testid="confirm-dialog-cancel"]').click();
+    await flushPromises();
+    expect(vm.confirmedDates).toEqual([]);
+  });
+
+  it.each([false, true])('#6893 下課前開啟，最晚下課時按預排，須重新確認才可補登（接受 %s）', async (accept) => {
+    const vm = await askBeforeEnd();
+    vi.setSystemTime(new Date(2026, 11, 30, 18));
+    confirmDate().click();
+    await flushPromises();
+    expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate().textContent.trim()).toBe('補登這一天');
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('補登後會記為已上課');
+    if (accept) confirmDate().click();
+    else document.querySelector('[data-testid="confirm-dialog-cancel"]').click();
+    await flushPromises();
+    expect(vm.confirmedDates).toEqual(accept ? [ymd(0)] : []);
+    expect(vm.manualScheduledDates).toEqual([]);
+    expect(confirmDate()).toBeNull();
+    expect(createUniversalClassSchedule).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['分校切換後切回', async () => { await wrapper.setProps({ branchId: 2 }); await wrapper.setProps({ branchId: 1 }); }],
+    ['開課日改動後改回', (vm) => { vm.form.course_start_date = ymd(3); vm.form.course_start_date = ymd(7); }],
+    ['時段改動', (vm) => { vm.form.day_time_slots[0].duration_hours = 3; }],
+    ['切換帳號或頁面', () => { invalidateRequestScope(); }],
+    ['已送出', (vm) => { vm.submitting = true; }],
+  ])('#6893 確認期間%s，不套用原先的預排', async (_, change) => {
+    const vm = await askBeforeEnd();
+    await change(vm);
+    confirmDate()?.click();
+    await flushPromises();
+    expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate()).toBeNull();
+    expect(createUniversalClassSchedule).not.toHaveBeenCalled();
+  });
+
+  it('#6893 確認後同一輪離開表單，舊回呼不再勾選日期', async () => {
+    const vm = await askBeforeEnd();
+    const form = vm.form;
+    confirmDate().click();
+    wrapper.unmount();
+    wrapper = null;
+    await flushPromises();
+    expect(form.confirmed_dates).toEqual([]);
+  });
+
+  it('#6893 跨日改問補登後切換表單，舊回答不能生效', async () => {
+    const vm = await askBeforeEnd();
+    vi.setSystemTime(new Date(2026, 11, 31, 0));
+    confirmDate().click();
+    await flushPromises();
+    expect(confirmDate().textContent.trim()).toBe('補登這一天');
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('2026-12-30');
+    confirmDate().click();
+    vm.packageMode = true;
+    await flushPromises();
+    expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate()).toBeNull();
   });
 
   it('O6：確認框先送出「關閉」再送出「確定」時，仍然算按了確定（共用確認框的實際順序）', async () => {
