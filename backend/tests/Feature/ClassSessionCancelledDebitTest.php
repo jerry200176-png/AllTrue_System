@@ -471,6 +471,42 @@ final class ClassSessionCancelledDebitTest extends TestCase
         }
     }
 
+    /** #6913: head office sees which lesson and which numbers before it approves, and reading changes nothing. */
+    public function test_head_office_reviews_the_waiting_return_on_the_report_and_approves_it(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $manifest = tempnam(sys_get_temp_dir(), 'debit-deployed-');
+        try {
+            file_put_contents($manifest, json_encode(['backend_sha' => str_repeat('a', 40)]));
+            $local = new \App\Operations\PopOperationService(app(\App\Operations\PopOperationCatalog::class), null, $manifest);
+            $this->app->instance(\App\Operations\PopOperationService::class, $local);
+            $read = fn () => $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bugId)->assertOk();
+            $read()->assertJsonPath('data', null);
+            $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+            $before = $this->state();
+            $case = $read()->json('data');
+            self::assertSame(['kind' => 'debit_return', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => str_repeat('a', 40),
+                'student' => '合成學生', 'subject' => '課程', 'plan' => '合成方案',
+                'lesson_date' => self::CANCELLED, 'lesson_start' => '19:00', 'lesson_end' => '21:00',
+                'before' => ['used' => 2, 'remaining' => 6], 'after' => ['used' => 1, 'remaining' => 7]], $case);
+            self::assertSame($before, $this->state());
+
+            DB::table('bug_report_comments')->insert(['bug_report_id' => $this->bugId, 'author_user_id' => $this->hq->id, 'body' => '補充', 'is_internal_note' => 0, 'created_at' => now()]);
+            $read()->assertExactJson(['data' => ['kind' => 'debit_return', 'state' => 'stale']]);
+            DB::table('bug_report_comments')->where('bug_report_id', $this->bugId)->delete();
+
+            $approve = '/api/v1/pop/operations/requests/'.$id.'/approvals';
+            $this->postJson($approve, ['approval_reference' => 'case-test', 'commit_sha' => $case['commit_sha']])->assertStatus(409);
+            $this->postJson($approve, ['approval_reference' => 'founder-go-case-test', 'commit_sha' => $case['commit_sha']])->assertOk();
+            $read()->assertJsonPath('data', null);
+            self::assertSame($before, $this->state(), 'approval alone changes no count');
+            self::assertSame('succeeded', $local->runApprovedLocally()['status']);
+            self::assertSame([1, 1], $this->used());
+        } finally {
+            @unlink($manifest);
+        }
+    }
+
     public function test_machine_can_only_request_and_preview_the_exact_return_over_http(): void
     {
         [, , , $params, $key] = $this->requestReturn();
