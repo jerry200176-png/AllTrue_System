@@ -50,7 +50,7 @@
 **現在是關的，要兩個開關都開才會生效：**
 
 1. 政策檔的 `lifecycle` 要是 `active`（出貨是 `frozen`）。只能用一張經過覆核的 PR 改，而且要等 `FOUNDER_STANDING_DECISIONS.md` 的 FSD-2026-12-30-PACKAGE-TOTAL-CUT 一節已經在 main 上。
-2. 正式主機的環境變數 `POP_PACKAGE_TOTAL_CUT_STANDING_POLICY=true`（預設沒有設，等於關）。
+2. 正式主機的環境變數 `POP_PACKAGE_TOTAL_CUT_STANDING_POLICY=true`（預設沒有設，等於關）。只有 `true` 算開；`1`、`yes`、`on` 或任何其他字都算關。
 
 任一個沒開，每一筆都照舊要超級管理員核准。
 

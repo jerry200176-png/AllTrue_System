@@ -140,7 +140,27 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
     {
         $shipped = (string) file_get_contents(dirname(base_path()) . '/operations/policies/' . PackageTotalCutStandingPolicy::FILE);
         $this->assertMatchesRegularExpression('/^lifecycle: frozen$/m', $shipped);
-        $this->assertFalse((require base_path('config/pop_package_total_cut.php'))['standing_policy_enabled']);
+        // Read through the real config file: only the env value `true` switches it on. A word meant as "off" must not.
+        $flag = function (?string $value): bool {
+            $name = 'POP_PACKAGE_TOTAL_CUT_STANDING_POLICY';
+            $before = [$_ENV[$name] ?? null, $_SERVER[$name] ?? null];
+            try {
+                if ($value === null) unset($_ENV[$name], $_SERVER[$name]);
+                else $_ENV[$name] = $_SERVER[$name] = $value;
+
+                return (require base_path('config/pop_package_total_cut.php'))['standing_policy_enabled'];
+            } finally {
+                foreach ([$before[0] => '_ENV', $before[1] => '_SERVER'] as $old => $bag) {
+                    if ($old === '' || $old === null) unset($GLOBALS[$bag][$name]);
+                    else $GLOBALS[$bag][$name] = $old;
+                }
+            }
+        };
+        $this->assertFalse($flag(null), 'not set = off');
+        foreach (['off', 'no', 'disabled', '0', '1', 'yes', 'false', ''] as $notTrue) {
+            $this->assertFalse($flag($notTrue), "env value '{$notTrue}' must not switch the rule on");
+        }
+        $this->assertTrue($flag('true'));
         $id = $this->drafted($pkg = $this->package(12, 10), 8);
 
         foreach ([fn () => config(['pop_package_total_cut.standing_policy_enabled' => false]),
