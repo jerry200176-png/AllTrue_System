@@ -107,12 +107,20 @@ export function grantArgs({ db }) {
   return ['exec', db, 'mysql', '-uroot', '-proot', '-e', "GRANT ALL PRIVILEGES ON `AllTrue\\_test%`.* TO 'admin'@'%'; FLUSH PRIVILEGES;"];
 }
 
-// Installs the packages the lock file names (the lock is unchanged, or planEvidence said harness-changed). The one
-// step with network: composer downloads and unpacks, and runs no script and no plugin, so no PR code executes.
+// Downloads the packages the lock file names. The one step with network, kept apart from the PR: `dir` is a directory
+// holding composer.json and composer.lock only (unchanged files, or planEvidence said harness-changed); the PR copy
+// is not mounted. No script, no plugin and no autoloader: nothing but composer's own download and unpack runs.
 export function composerArgs({ dir, name, uid, gid }) {
   checked({ dir, name, uid, gid });
-  return [...confined({ dir, name, uid, gid }), '--env', 'HOME=/tmp', '--workdir', '/w/backend',
-    SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-interaction', '--prefer-dist', '--no-progress'];
+  return [...confined({ dir, name, uid, gid }), '--env', 'HOME=/tmp', '--workdir', '/w',
+    SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
+}
+
+// Builds the class map over the PR copy once the downloaded packages are copied in. No network, no script, no plugin.
+export function autoloadArgs({ dir, name, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  return [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--workdir', '/w/backend',
+    SANDBOX_IMAGE, 'composer', 'dump-autoload', '--no-scripts', '--no-plugins', '--optimize', '--no-interaction'];
 }
 
 // PHPUnit on the listed files (phpunit.evidence.xml, see phpunitConfig), started the way ci.yml starts a shard:
@@ -162,9 +170,9 @@ export function readTap(out) {
 
 // run: {status, stdout, error} of the sandbox process; files: the planned test files. The exit code decides; the
 // summary must agree with a pass. A file that defines no test is reported by the runner as one passing test named
-// after the file: that proves nothing, so it is not a pass, unless the file is listed in `scripts`: a script of
-// top-level assertions (see assertionScript), whose exit 0 is its result.
-export function judge(run, files = [], scripts = []) {
+// after the file: that proves nothing, so it is not a pass. That includes a script of top-level assertions without
+// any test(): the runner cannot show that one of its assertions ran, and the file's source is not evidence.
+export function judge(run, files = []) {
   if (!run || typeof run !== 'object') return unverified('sandbox-error');
   if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
   if (run.error?.code === 'ENOBUFS') return unverified('sandbox-output-too-large');
@@ -173,25 +181,26 @@ export function judge(run, files = [], scripts = []) {
   if (!tap) return unverified('no-test-summary');
   const detail = `${tap.tests} tests, ${tap.pass} passed, ${tap.fail} failed, ${tap.skipped} skipped`;
   if (run.status === 1) return { result: 'fail', detail };
-  const empty = (f) => !(Array.isArray(scripts) && scripts.includes(f)) && run.stdout.split('\n').some((l) => /^ok \d+ - /.test(l) && l.replace(/^ok \d+ - /, '') === f);
+  const empty = (f) => run.stdout.split('\n').some((l) => /^ok \d+ - /.test(l) && l.replace(/^ok \d+ - /, '') === f);
   if (tap.pass === 0 || !Array.isArray(files) || files.some(empty)) return unverified('no-tests-ran');
   if (tap.fail !== 0 || tap.cancelled !== 0) return unverified('inconsistent-summary');
   return { result: 'pass', detail };
 }
 
 // PHPUnit's final summary: `OK (N tests, M assertions)` or `Tests: N, Assertions: M, Failures: F, ...`, whichever
-// comes last. -> {tests, failed, skipped} or null.
+// comes last. -> {tests, assertions, failed, skipped} or null.
 export function readPhpunit(out) {
   if (typeof out !== 'string') return null;
-  const all = [...out.matchAll(/^(?:OK \((\d+) tests?, \d+ assertions?\)|Tests: (\d+), Assertions: \d+((?:, [A-Za-z ]+: \d+)*)\.)$/gm)];
+  const all = [...out.matchAll(/^(?:OK \((\d+) tests?, (\d+) assertions?\)|Tests: (\d+), Assertions: (\d+)((?:, [A-Za-z ]+: \d+)*)\.)$/gm)];
   if (!all.length) return null;
-  const [, okTests, tests, rest = ''] = all.at(-1);
+  const [, okTests, okAssertions, tests, assertions, rest = ''] = all.at(-1);
   const count = (...names) => names.reduce((n, name) => n + Number(rest.match(new RegExp(`, ${name}: (\\d+)`))?.[1] ?? 0), 0);
-  return { tests: Number(okTests ?? tests), failed: count('Failures', 'Errors'), skipped: count('Skipped', 'Incomplete') };
+  return { tests: Number(okTests ?? tests), assertions: Number(okAssertions ?? assertions), failed: count('Failures', 'Errors'), skipped: count('Skipped', 'Incomplete') };
 }
 
 // run: {status, stdout, error} of the PHPUnit container. Exit 1 (failures) or 2 (errors) with a summary is a failure;
-// without one (a fatal error, an empty suite: paratest then exits 1 with `No tests executed!`) nothing is known. Exit 0 must agree with a summary that ran a test.
+// without one (a fatal error, an empty suite: paratest then exits 1 with `No tests executed!`) nothing is known. Exit 0
+// must agree with a summary in which a test ran and at least one assertion executed.
 export function judgePhpunit(run) {
   if (!run || typeof run !== 'object') return unverified('sandbox-error');
   if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
@@ -203,13 +212,9 @@ export function judgePhpunit(run) {
   if (run.status !== 0) return { result: 'fail', detail };
   if (sum.failed !== 0) return unverified('inconsistent-summary');
   if (sum.tests - sum.skipped <= 0) return unverified('no-tests-ran');
+  if (sum.assertions <= 0) return unverified('no-assertions-ran'); // PHPUnit counts the assertions that executed
   return { result: 'pass', detail };
 }
-
-// True when a node test file's source calls an assertion outside comments. Such a file may have no test() at all and
-// still check something; a file without any assertion cannot.
-export const assertionScript = (source) => typeof source === 'string'
-  && /\bassert(\.[A-Za-z]+)?\(/.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''));
 
 const RUNNERS = { node: 'node --test', phpunit: 'phpunit' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
@@ -254,9 +259,7 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
           .map(({ kind, files }) => {
             const ran = sandbox(files, kind);
             if (typeof ran?.stdout === 'string') stdout += ran.stdout;
-            // read through git from the reviewed commit: data, never a link followed on the runner
-            const scripts = kind === 'node' ? files.filter((f) => assertionScript(git('show', `HEAD:${f}`))) : [];
-            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files, scripts) : judgePhpunit(ran)) };
+            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : judgePhpunit(ran)) };
           });
         const parts = runs.filter((x) => x.detail);
         const failed = runs.some((x) => x.result === 'fail');
@@ -270,6 +273,52 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
   return { ...got, line, stdout };
 }
 
+const minutes = (n) => n * 60 * 1000;
+const BROKEN = { status: 125, stdout: '', error: null }; // judged as sandbox-error: nothing is known about the tests
+
+// One suite, start to finish. docker(args, timeoutMs) -> {status, stdout, error}; readHead(path) -> the file's text
+// in the reviewed commit; image() -> true once the sandbox image is built. -> the test run's {status, stdout, error},
+// or BROKEN when a step before the tests failed.
+// Whatever happens (a failed step, a timeout, a throw), both container names are force-removed and the temporary
+// directory is deleted: a container outliving its docker client is the timeout case.
+export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker, readHead, sleep }) {
+  const tmp = fs.mkdtempSync(path.join(tmpRoot, 'evidence-'));
+  const name = `${tag}-${kind}`;
+  const db = `${name}-db`;
+  try {
+    if (!image()) return BROKEN;
+    // The suite works on its own copy (with its .git: some tests read history), so nothing PR code writes reaches
+    // the checkout that git is run against, or the other suite.
+    const dir = path.join(tmp, 'w');
+    fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
+    if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
+    // phpunit. Settings come from the untouched checkout (unchanged files, or the plan said harness-changed).
+    const plain = (rel) => { const f = path.join(prDir, rel); if (!fs.lstatSync(f).isFile()) throw new Error(`${rel} is not a plain file`); return fs.readFileSync(f, 'utf8'); };
+    placeFile(path.join(dir, 'backend', 'phpunit.evidence.xml'), phpunitConfig(plain('backend/phpunit.xml'), files));
+    placeFile(path.join(dir, 'backend', '.env'), plain('backend/.env.example')); // as ci.yml does before PHPUnit
+    // Download apart from the PR copy, then bring the packages in and build the class map without network.
+    const deps = path.join(tmp, 'deps');
+    fs.mkdirSync(deps);
+    for (const f of ['composer.json', 'composer.lock']) fs.writeFileSync(path.join(deps, f), readHead(`backend/${f}`));
+    if (docker(composerArgs({ dir: deps, name, ...user }), minutes(10)).status !== 0) return BROKEN;
+    const vendor = path.join(dir, 'backend', 'vendor');
+    fs.rmSync(vendor, { recursive: true, force: true }); // whatever the PR shipped under that name, a link included
+    fs.cpSync(path.join(deps, 'vendor'), vendor, { recursive: true, verbatimSymlinks: true });
+    if (docker(autoloadArgs({ dir, name, ...user }), minutes(5)).status !== 0) return BROKEN;
+    if (docker(mysqlArgs({ name: db }), minutes(5)).status !== 0) return BROKEN;
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      up = docker(['exec', db, 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-proot', '--silent'], minutes(1)).status === 0;
+      if (!up) sleep(2000);
+    }
+    if (!up || docker(grantArgs({ db }), minutes(1)).status !== 0) return BROKEN;
+    return docker(phpunitArgs({ dir, name, db, ...user }), minutes(20));
+  } finally {
+    for (const c of [name, db]) { try { docker(['rm', '-f', c], minutes(1)); } catch { /* keep removing */ } }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 function main() {
   const prDir = path.resolve(process.env.PR_DIR || 'pr');
   const git = (...a) => execFileSync('git', ['-C', prDir, ...a], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -277,40 +326,10 @@ function main() {
     try { return { status: 0, stdout: execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 32 << 20, timeout, stdio: ['ignore', 'pipe', 'pipe'] }), error: null }; }
     catch (e) { return { status: e.status ?? null, stdout: typeof e.stdout === 'string' ? e.stdout : '', error: Number.isInteger(e.status) ? null : e }; }
   };
-  const broken = { status: 125, stdout: '', error: null }; // judged as sandbox-error: nothing is known about the tests
-  const minutes = (n) => n * 60 * 1000;
   let built;
   const image = () => (built ??= docker(buildArgs(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url).pathname), minutes(10)).status === 0);
-  const user = { uid: process.getuid(), gid: process.getgid() };
-  // Each suite works on its own copy (with its .git: some tests read history), so nothing PR code writes reaches the
-  // checkout that git is run against here, or the other suite.
-  const sandbox = (files, kind) => {
-    const tmp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'evidence-'));
-    const name = `review-evidence-${process.pid}-${kind}`;
-    const db = `${name}-db`;
-    try {
-      if (!image()) return broken;
-      const dir = path.join(tmp, 'w');
-      fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
-      if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
-      // phpunit: the settings come from the checkout git reads (unchanged files, or the plan said harness-changed).
-      const plain = (rel) => { const f = path.join(prDir, rel); if (!fs.lstatSync(f).isFile()) throw new Error(`${rel} is not a plain file`); return fs.readFileSync(f, 'utf8'); };
-      placeFile(path.join(dir, 'backend', 'phpunit.evidence.xml'), phpunitConfig(plain('backend/phpunit.xml'), files));
-      placeFile(path.join(dir, 'backend', '.env'), plain('backend/.env.example')); // as ci.yml does before PHPUnit
-      if (docker(composerArgs({ dir, name, ...user }), minutes(10)).status !== 0) return broken;
-      if (docker(mysqlArgs({ name: db }), minutes(5)).status !== 0) return broken;
-      let up = false;
-      for (let i = 0; i < 60 && !up; i++) {
-        up = docker(['exec', db, 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-proot', '--silent'], minutes(1)).status === 0;
-        if (!up) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
-      }
-      if (!up || docker(grantArgs({ db }), minutes(1)).status !== 0) return broken;
-      return docker(phpunitArgs({ dir, name, db, ...user }), minutes(20));
-    } finally {
-      for (const c of [name, db]) { try { execFileSync('docker', ['rm', '-f', c], { stdio: 'ignore' }); } catch { /* already gone */ } }
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  };
+  const sandbox = (files, kind) => runSuite({ kind, files, prDir, tmpRoot: process.env.RUNNER_TEMP || os.tmpdir(), user: { uid: process.getuid(), gid: process.getgid() },
+    tag: `review-evidence-${process.pid}`, image, docker, readHead: (f) => git('show', `HEAD:${f}`), sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) });
   const got = gatherEvidence({ head: process.env.HEAD_SHA || '', runId: Number(process.env.GITHUB_RUN_ID), base: process.env.DEFAULT_BRANCH || 'main', git, sandbox });
   console.log(safeLog(got.stdout));
   console.log(`review-evidence: ${got.result}${got.reason ? ` (${got.reason})` : ''}`);

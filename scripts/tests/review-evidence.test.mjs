@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, buildArgs, classify, composerArgs, grantArgs, evidenceLine, gatherEvidence, judge, judgePhpunit, mysqlArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, safeLog, sandboxArgs } from '../../.github/scripts/review-evidence.mjs';
+import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, grantArgs, evidenceLine, gatherEvidence, judge, judgePhpunit, mysqlArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, runSuite, safeLog, sandboxArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -93,11 +93,8 @@ test('evidence: judge passes only an exit 0 with at least one passing test and n
   assert.deepEqual(judge({ status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs\n${tap()}`, error: null }, files), { result: 'unverified', reason: 'no-tests-ran' });
   assert.equal(judge({ status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs.bak\n    ok 1 - scripts/tests/b.test.mjs\n${tap()}`, error: null }, files).result, 'pass');
   assert.equal(judge({ status: 0, stdout: tap(), error: null }, null).reason, 'no-tests-ran');
-  // ...unless the file is a script of top-level assertions (11 of the control-plane test files are): its exit 0 is its result
-  const script = { status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs\n${tap()}`, error: null };
-  assert.equal(judge(script, files, ['scripts/tests/b.test.mjs']).result, 'pass');
-  assert.equal(judge(script, files, ['scripts/tests/a.test.mjs']).reason, 'no-tests-ran'); // another file's assertions do not vouch for this one
-  for (const scripts of [[], null, undefined, 'scripts/tests/b.test.mjs']) assert.equal(judge(script, files, scripts).reason, 'no-tests-ran', String(scripts));
+  // also a script of top-level assertions: the runner cannot show that an assertion ran, and the source is not evidence
+  assert.equal(judge({ status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs\n${tap()}`, error: null }, files, ['scripts/tests/b.test.mjs']).reason, 'no-tests-ran');
   no({ stdout: tap({ pass: 2, fail: 1 }) }, 'inconsistent-summary');
   no({ stdout: tap({ pass: 2, cancelled: 1 }) }, 'inconsistent-summary');
   no({ stdout: 'ok 1' }, 'no-test-summary');
@@ -210,10 +207,11 @@ test('evidence: gatherEvidence runs the changed tests of the exact head and repo
   assert.match(failed.line, /tests=fail; node --test on 1 changed test file\(s\): 1 tests, 0 passed, 1 failed/);
   const empty = commit({ 'scripts/tests/lib.test.mjs': '// no tests; an assertion only in comments:\n// assert.equal(1, 2);\n/* assert(false) */\n' });
   assert.equal(gatherEvidence({ head: empty, runId: RUN, base: 'main', git, sandbox: direct }).reason, 'no-tests-ran');
-  // a script of top-level assertions has no test() call: passing means it exited 0, failing means it threw
+  // a script of top-level assertions has no test() call: a green exit shows no executed assertion, so it is unverified;
+  // a red exit is still a failure
   const topLevel = "import assert from 'node:assert/strict';\nimport { twice } from '../lib.mjs';\nassert.equal(twice(2), 4);\n";
   const asScript = commit({ 'scripts/tests/lib.test.mjs': topLevel });
-  assert.equal(gatherEvidence({ head: asScript, runId: RUN, base: 'main', git, sandbox: direct }).result, 'pass');
+  assert.equal(gatherEvidence({ head: asScript, runId: RUN, base: 'main', git, sandbox: direct }).reason, 'no-tests-ran');
   const redScript = commit({ 'scripts/tests/lib.test.mjs': topLevel.replace(', 4)', ', 5)') });
   assert.equal(gatherEvidence({ head: redScript, runId: RUN, base: 'main', git, sandbox: direct }).result, 'fail');
   const docs = commit({ 'scripts/tests/lib.test.mjs': passing, 'package.json': '{"type":"module"}\n' });
@@ -461,15 +459,26 @@ test('evidence: the throwaway MySQL has no network; PHPUnit joins only its loopb
   for (const bad of ['a b', '', undefined, 'x;y']) assert.throws(() => grantArgs({ db: bad }), String(bad));
   assert.doesNotMatch(run.join(' ').replace('GITHUB_ACTIONS=true', ''), /migrate|--force|artisan|docker\.sock|GITHUB_|ACTIONS_|TOKEN|--network host/);
 
-  const deps = composerArgs({ dir: '/tmp/copy', name: 'ev-deps', uid: 1001, gid: 118 });
+  // dependencies are downloaded in a directory that holds composer.json and composer.lock only: the PR copy is not mounted
+  const deps = composerArgs({ dir: '/tmp/deps', name: 'ev-deps', uid: 1001, gid: 118 });
   assert.equal(flag(deps, '--cap-drop'), 'ALL');
   assert.equal(flag(deps, '--security-opt'), 'no-new-privileges');
   assert.equal(flag(deps, '--user'), '1001:118');
-  assert.equal(flag(deps, '--workdir'), '/w/backend');
-  assert.ok(!deps.includes('--network')); // the one step that downloads: packages named by the unchanged lock file
-  assert.deepEqual(deps.slice(deps.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-interaction', '--prefer-dist', '--no-progress']);
+  assert.equal(flag(deps, '--workdir'), '/w');
+  assert.deepEqual(deps.filter((a, i) => deps[i - 1] === '--volume'), ['/tmp/deps:/w']);
+  assert.ok(!deps.includes('--network')); // the one step that downloads: packages named by the lock file
+  assert.deepEqual(deps.slice(deps.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-autoloader', '--no-interaction', '--prefer-dist', '--no-progress']);
   assert.deepEqual(deps.filter((a, i) => deps[i - 1] === '--env'), ['HOME=/tmp']);
-  for (const args of [db, run, deps]) for (const never of ['--privileged', '--cap-add', '--env-file', '--pid', '--device']) assert.ok(!args.includes(never), never);
+  // the class map is built from the PR copy afterwards, without network, and runs no script or plugin either
+  const auto = autoloadArgs({ dir: '/tmp/copy', name: 'ev-auto', uid: 1001, gid: 118 });
+  assert.equal(flag(auto, '--network'), 'none');
+  assert.equal(flag(auto, '--cap-drop'), 'ALL');
+  assert.ok(auto.includes('--read-only'));
+  assert.equal(flag(auto, '--workdir'), '/w/backend');
+  assert.deepEqual(auto.filter((a, i) => auto[i - 1] === '--volume'), ['/tmp/copy:/w']);
+  assert.deepEqual(auto.slice(auto.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'composer', 'dump-autoload', '--no-scripts', '--no-plugins', '--optimize', '--no-interaction']);
+  for (const bad of [{ dir: 'rel' }, { name: '' }, { uid: null }]) assert.throws(() => autoloadArgs({ dir: '/tmp/copy', name: 'ev-auto', uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
+  for (const args of [db, run, deps, auto]) for (const never of ['--privileged', '--cap-add', '--env-file', '--pid', '--device']) assert.ok(!args.includes(never), never);
   for (const bad of [{ dir: 'rel' }, { dir: '/a:b' }, { name: 'A' }, { uid: '0' }, { db: 'x y' }, { db: undefined }]) assert.throws(() => phpunitArgs({ dir: '/tmp/copy', name: 'ev-php', db: 'ev-db', uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
   for (const bad of [{ dir: 'rel' }, { name: '' }, { gid: null }]) assert.throws(() => composerArgs({ dir: '/tmp/copy', name: 'ev-deps', uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
   assert.throws(() => mysqlArgs({ name: 'a b' }));
@@ -517,14 +526,14 @@ const phpOk = (tests = 9, assertions = 42) => `PHPUnit 11.5.58 by Sebastian Berg
 const phpBad = (rest = 'Failures: 1') => `PHPUnit 11.5.58\n\nF..\n\nFAILURES!\nTests: 3, Assertions: 5, ${rest}.\n`;
 
 test('evidence: readPhpunit takes the final PHPUnit summary', () => {
-  assert.deepEqual(readPhpunit(phpOk()), { tests: 9, failed: 0, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpOk(1, 1).replace('1 tests, 1 assertions', '1 test, 1 assertion')), { tests: 1, failed: 0, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpBad()), { tests: 3, failed: 1, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpBad('Errors: 2, Failures: 1, Skipped: 1, Incomplete: 1, Risky: 1')), { tests: 3, failed: 3, skipped: 2 });
-  assert.deepEqual(readPhpunit('OK, but there were issues!\nTests: 4, Assertions: 9, Warnings: 1, Deprecations: 2, Skipped: 1.\n'), { tests: 4, failed: 0, skipped: 1 });
+  assert.deepEqual(readPhpunit(phpOk()), { tests: 9, assertions: 42, failed: 0, skipped: 0 });
+  assert.deepEqual(readPhpunit(phpOk(1, 1).replace('1 tests, 1 assertions', '1 test, 1 assertion')), { tests: 1, assertions: 1, failed: 0, skipped: 0 });
+  assert.deepEqual(readPhpunit(phpBad()), { tests: 3, assertions: 5, failed: 1, skipped: 0 });
+  assert.deepEqual(readPhpunit(phpBad('Errors: 2, Failures: 1, Skipped: 1, Incomplete: 1, Risky: 1')), { tests: 3, assertions: 5, failed: 3, skipped: 2 });
+  assert.deepEqual(readPhpunit('OK, but there were issues!\nTests: 4, Assertions: 9, Warnings: 1, Deprecations: 2, Skipped: 1.\n'), { tests: 4, assertions: 9, failed: 0, skipped: 1 });
   // text a test printed earlier cannot replace the real, later summary
-  assert.deepEqual(readPhpunit(`OK (99 tests, 99 assertions)\n${phpBad()}`), { tests: 3, failed: 1, skipped: 0 });
-  assert.deepEqual(readPhpunit(`Tests: 9, Assertions: 9, Failures: 9.\n${phpOk(2, 2)}`), { tests: 2, failed: 0, skipped: 0 });
+  assert.deepEqual(readPhpunit(`OK (99 tests, 99 assertions)\n${phpBad()}`), { tests: 3, assertions: 5, failed: 1, skipped: 0 });
+  assert.deepEqual(readPhpunit(`Tests: 9, Assertions: 9, Failures: 9.\n${phpOk(2, 2)}`), { tests: 2, assertions: 2, failed: 0, skipped: 0 });
   for (const bad of ['', 'No tests executed!', '  OK (3 tests, 3 assertions)', 'OK (x tests, 3 assertions)', 'Tests: 3', null, undefined]) assert.equal(readPhpunit(bad), null, String(bad));
 });
 
@@ -540,6 +549,8 @@ test('evidence: judgePhpunit passes only an exit 0 whose summary shows a test th
   no({ stdout: '' }, 'no-test-summary');
   no({ stdout: 'OK (3 tests, 3 assertions)\nTests: 3, Assertions: 3, Skipped: 3.\n' }, 'no-tests-ran');
   no({ stdout: phpBad() }, 'inconsistent-summary');
+  no({ stdout: phpOk(3, 0) }, 'no-assertions-ran'); // tests that assert nothing prove nothing
+  no({ stdout: 'OK, but there were issues!\nTests: 3, Assertions: 0, Risky: 3.\n' }, 'no-assertions-ran');
   for (const status of [3, 125, 126, 127, 137, 255, null, undefined, '0']) no({ status }, 'sandbox-error');
   no({ error: { code: 'ETIMEDOUT' } }, 'sandbox-timeout');
   no({ error: { code: 'ENOBUFS' } }, 'sandbox-output-too-large');
@@ -578,4 +589,106 @@ test('evidence: with backend and control-plane tests both must pass, and the lin
   assert.equal(run({ node: { status: 125, stdout: '', error: null }, phpunit: { status: 1, stdout: phpBad(), error: null } }).result, 'fail'); // a real failure is not hidden by the other run's trouble
   // the job log gets both outputs
   assert.ok(both.stdout.includes('# pass 3') && both.stdout.includes('OK (9 tests'));
+});
+
+// --- the containers and the copy are removed however a run ends ---
+test('evidence: runSuite removes every container and its temporary directory on success, failure, timeout and throw', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const prDir = path.join(root, 'pr');
+  fs.mkdirSync(path.join(prDir, 'backend', 'tests', 'Unit'), { recursive: true });
+  fs.mkdirSync(path.join(prDir, 'scripts', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(prDir, 'backend', 'phpunit.xml'), fs.readFileSync(new URL('../../backend/phpunit.xml', import.meta.url)));
+  fs.writeFileSync(path.join(prDir, 'backend', '.env.example'), 'APP_NAME=x\n');
+  fs.writeFileSync(path.join(prDir, 'backend', 'tests', 'Unit', 'ATest.php'), '<?php\n');
+  fs.writeFileSync(path.join(prDir, 'scripts', 'tests', 'a.test.mjs'), '');
+  fs.symlinkSync('/etc/hostname', path.join(prDir, 'backend', 'vendor')); // a PR-shipped vendor link is replaced, never written through
+  const tmpRoot = path.join(root, 'tmp');
+  fs.mkdirSync(tmpRoot);
+  const head = { 'backend/composer.json': '{"name":"x/y"}', 'backend/composer.lock': '{"packages":[]}' };
+  const ok = { status: 0, stdout: '', error: null };
+  const suite = (kind, files, respond, o = {}) => {
+    const calls = [];
+    const seen = {};
+    const docker = (args) => {
+      calls.push(args);
+      const verb = args[0] === 'run' ? args.slice(args.indexOf(args.find((a) => a === 'review-evidence-sandbox:local' || a.startsWith('mysql:')))).slice(0, 3).join(' ') : args.slice(0, 2).join(' ');
+      // what each step finds on disk when it starts
+      if (verb.includes('composer install')) {
+        const deps = args[args.indexOf('--volume') + 1].split(':')[0];
+        seen.deps = fs.readdirSync(deps).sort();
+        fs.mkdirSync(path.join(deps, 'vendor', 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(deps, 'vendor', 'bin', 'paratest'), 'x');
+      }
+      if (verb.includes('vendor/bin/paratest')) {
+        const copy = args[args.indexOf('--volume') + 1].split(':')[0];
+        seen.config = fs.readFileSync(path.join(copy, 'backend', 'phpunit.evidence.xml'), 'utf8');
+        seen.env = fs.readFileSync(path.join(copy, 'backend', '.env'), 'utf8');
+        seen.vendor = fs.lstatSync(path.join(copy, 'backend', 'vendor')).isDirectory() && fs.existsSync(path.join(copy, 'backend', 'vendor', 'bin', 'paratest'));
+      }
+      return respond(verb, args) ?? ok;
+    };
+    let result, thrown;
+    try { result = runSuite({ kind, files, prDir, tmpRoot, user: { uid: 1001, gid: 118 }, tag: 'review-evidence-7', image: () => o.image ?? true, docker, readHead: (f) => head[f], sleep: () => {} }); } catch (e) { thrown = e; }
+    const removed = calls.filter((a) => a[0] === 'rm').map((a) => a.slice(1));
+    return { result, thrown, calls, removed, seen, left: fs.readdirSync(tmpRoot) };
+  };
+  const php = ['backend/tests/Unit/ATest.php'];
+  const everyContainer = [['-f', 'review-evidence-7-phpunit'], ['-f', 'review-evidence-7-phpunit-db']];
+
+  // the happy path, step by step
+  const good = suite('phpunit', php, (verb) => (verb.includes('paratest') ? { status: 0, stdout: 'OK (1 test, 1 assertion)\n', error: null } : null));
+  assert.equal(good.result.stdout, 'OK (1 test, 1 assertion)\n');
+  assert.deepEqual(good.calls.filter((a) => a[0] !== 'rm').map((a) => (a[0] === 'run' ? a.find((x) => ['install', 'dump-autoload', 'vendor/bin/paratest'].includes(x)) ?? 'mysql' : a.slice(0, 1)[0] + (a.includes('mysqladmin') ? ' ping' : ' grant'))),
+    ['install', 'dump-autoload', 'mysql', 'exec ping', 'exec grant', 'vendor/bin/paratest']);
+  assert.deepEqual(good.seen.deps, ['composer.json', 'composer.lock']); // the download step saw the two manifests and nothing from the PR copy
+  assert.match(good.seen.config, /<file>\.\/tests\/Unit\/ATest\.php<\/file>/);
+  assert.equal(good.seen.env, 'APP_NAME=x\n');
+  assert.equal(good.seen.vendor, true);
+  assert.equal(fs.readFileSync('/etc/hostname', 'utf8').length > 0, true);
+  assert.deepEqual(good.removed, everyContainer);
+  assert.deepEqual(good.left, []);
+
+  // every way a run can stop: the containers are force-removed and nothing is left on disk
+  const stops = {
+    'image build failed': [() => null, { image: false }],
+    'composer failed': [(verb) => (verb.includes('composer install') ? { status: 1, stdout: '', error: null } : null)],
+    'autoload failed': [(verb) => (verb.includes('dump-autoload') ? { status: 1, stdout: '', error: null } : null)],
+    'database did not start': [(verb) => (verb.startsWith('mysql:') ? { status: 125, stdout: '', error: null } : null)],
+    'database never ready': [(verb, args) => (args.includes('mysqladmin') ? { status: 1, stdout: '', error: null } : null)], // the grant itself would succeed
+    'tests timed out': [(verb) => (verb.includes('paratest') ? { status: null, stdout: '', error: { code: 'ETIMEDOUT' } } : null)],
+    'tests failed': [(verb) => (verb.includes('paratest') ? { status: 1, stdout: 'Tests: 1, Assertions: 1, Failures: 1.\n', error: null } : null)],
+    'docker threw': [(verb) => { if (verb.includes('paratest')) throw new Error('docker vanished'); return null; }],
+  };
+  for (const [name, [respond, o]] of Object.entries(stops)) {
+    const r = suite('phpunit', php, respond, o);
+    assert.deepEqual(r.removed, everyContainer, name);
+    assert.deepEqual(r.left, [], name);
+    if (name === 'docker threw') assert.match(String(r.thrown), /docker vanished/);
+    else if (name === 'tests timed out') assert.equal(judgePhpunit(r.result).reason, 'sandbox-timeout');
+    else if (name === 'tests failed') assert.equal(judgePhpunit(r.result).result, 'fail');
+    else assert.equal(judgePhpunit(r.result).reason, 'sandbox-error', name); // nothing known about the tests
+    if (['image build failed', 'composer failed', 'autoload failed', 'database did not start', 'database never ready'].includes(name)) assert.ok(!r.calls.some((a) => a.includes('vendor/bin/paratest')), name);
+  }
+  // a grant that fails stops before any test runs
+  const noGrant = suite('phpunit', php, (verb, args) => (args.includes('GRANT ALL PRIVILEGES ON `AllTrue\\_test%`.* TO \'admin\'@\'%\'; FLUSH PRIVILEGES;') ? { status: 1, stdout: '', error: null } : null));
+  assert.ok(!noGrant.calls.some((a) => a.includes('vendor/bin/paratest')));
+  assert.deepEqual(noGrant.removed, everyContainer);
+
+  // the node suite: one container, no database, no download
+  const node = suite('node', ['scripts/tests/a.test.mjs'], (verb) => (verb.includes('node --test') ? { status: 0, stdout: 'x', error: null } : null));
+  assert.equal(node.result.stdout, 'x');
+  assert.deepEqual(node.calls.filter((a) => a[0] === 'run').length, 1);
+  assert.deepEqual(node.removed, [['-f', 'review-evidence-7-node'], ['-f', 'review-evidence-7-node-db']]);
+  assert.deepEqual(node.left, []);
+  const nodeThrew = suite('node', ['scripts/tests/a.test.mjs'], () => { throw new Error('boom'); });
+  assert.deepEqual([nodeThrew.removed.length, nodeThrew.left.length], [2, 0]);
+
+  // settings the PR turned into links are not read
+  fs.rmSync(path.join(prDir, 'backend', '.env.example'));
+  fs.symlinkSync('/etc/hostname', path.join(prDir, 'backend', '.env.example'));
+  const linked = suite('phpunit', php, () => null);
+  assert.match(String(linked.thrown), /not a plain file/);
+  assert.deepEqual([linked.removed.length, linked.left.length], [2, 0]);
+  assert.ok(!linked.calls.some((a) => a[0] === 'run'));
 });
