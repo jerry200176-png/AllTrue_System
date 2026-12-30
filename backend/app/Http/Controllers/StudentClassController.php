@@ -1950,7 +1950,10 @@ class StudentClassController extends Controller
             ], 422), $studentClass, $mapped, $scheduleSlotsForRebuild);
         }
         $teacherEffectiveDate = $request->validate([
-            'teacher_effective_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'teacher_effective_date' => ['bail', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+        ], [
+            'teacher_effective_date.date_format' => '請選擇有效的新老師生效日。',
+            'teacher_effective_date.before_or_equal' => '新老師的生效日只能選今天或更早。若要更換未來某一堂的老師，請到該堂選「調課或換老師」。',
         ])['teacher_effective_date'] ?? null;
 
         if ($studentClass->isPartOfPackage()) {
