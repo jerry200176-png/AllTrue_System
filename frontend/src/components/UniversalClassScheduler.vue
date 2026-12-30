@@ -137,7 +137,7 @@
               <div class="pkg-card-header">
                 <span class="pkg-card-dot" :style="{ background: pkgSubjectColor(idx) }"></span>
                 <div class="pkg-card-fields">
-                  <select v-model="subj.subject" class="pkg-inline-select" @click.stop>
+                  <select v-model="subj.subject" class="pkg-inline-select" :aria-invalid="missingBySubject[idx]?.subject" @click.stop>
                     <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                   </select>
                   <SearchableSelect
@@ -145,10 +145,11 @@
                     :options="teacherOptions"
                     placeholder="老師"
                     class="pkg-inline-teacher"
+                    :class="{ 'field-has-error': missingBySubject[idx]?.teacher }"
                     @click.stop
                   />
                   <input v-model.number="subj.duration_hours" type="number" min="0.5" step="0.5" class="pkg-inline-dur" title="時長（小時）" @click.stop />
-                  <input v-model="subj.start_date" type="date" class="pkg-inline-date" title="開始日期" @click.stop />
+                  <input v-model="subj.start_date" type="date" class="pkg-inline-date" :aria-invalid="missingBySubject[idx]?.start" title="開始日期" @click.stop />
                 </div>
                 <button
                   v-if="pkgForm.subjects.length > 1"
@@ -842,7 +843,7 @@
         <div>{{ pkgConflict.message }}</div>
       </div>
       <div v-if="formFeedback" :id="formErrorId" class="usw-form-error" role="alert" data-testid="scheduler-form-error">{{ formFeedback }}</div>
-      <p v-if="submitBlockedReason" :id="submitBlockedId" class="usw-submit-blocked" role="status" data-testid="scheduler-submit-blocked">{{ submitBlockedReason }}</p>
+      <p v-if="submitBlockedReason" :id="submitBlockedId" class="usw-submit-blocked tw:text-tpl-body" role="status" data-testid="scheduler-submit-blocked">{{ submitBlockedReason }}</p>
       <div class="modal-actions">
         <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
         <button
@@ -1167,12 +1168,27 @@ const formError = ref('');
 const formErrorId = useId();
 const submitBlockedId = useId();
 const submitAttempted = ref(false);
+// A planned date supplies the start date. Fixed weekdays keep their own inline warning.
+const missingBySubject = computed(() => {
+  if (!submitAttempted.value || !packageMode.value) return [];
+  return pkgForm.subjects.map((s) => ({
+    subject: !s.subject,
+    teacher: !s.teacher_id,
+    start: !s.start_date && !s.planned_dates?.length,
+  }));
+});
 /** Required fields still empty after the director pressed 建立; the list shrinks as they are filled. */
 const missingRequired = computed(() => {
   if (!submitAttempted.value) return [];
   const missing = packageMode.value
     ? [!pkgForm.student_id && '學生', !pkgForm.name.trim() && '方案名稱']
     : [!form.student_id && '學生', !form.teacher_id && '老師'];
+  missingBySubject.value.forEach((fields, index) => {
+    const prefix = `第 ${index + 1} 科`;
+    if (fields.subject) missing.push(prefix + '科目');
+    if (fields.teacher) missing.push(prefix + '老師');
+    if (fields.start) missing.push(prefix + '開始日期');
+  });
   return missing.filter(Boolean);
 });
 const formFeedback = computed(() => (missingRequired.value.length ? `還沒填：${missingRequired.value.join('、')}` : formError.value));
@@ -1223,12 +1239,13 @@ function onQuestionOpenChange(open) {
 }
 // Counts every change, so an answer to a request sent before A → B → A is still an old one.
 let pkgRevision = 0;
-watch(packageMode, () => {
+watch([packageMode, () => props.branchId], () => {
   submitAttempted.value = false;
   formError.value = '';
 });
 watch([packageMode, () => props.branchId, pkgForm], () => {
   pkgRevision += 1;
+  if (packageMode.value) formError.value = '';
   pkgConflict.value = null;
 }, { deep: true, flush: 'sync' });
 onBeforeUnmount(() => { pkgRevision += 1; });
@@ -1913,6 +1930,7 @@ const durationCoverage = computed(() => {
 /** 超額時必須明確勾選確認才能送出（D5）。後端會再驗一次，前端只是提早講清楚。 */
 const needsOverageConfirmation = computed(() => Boolean(durationCoverage.value?.requiresOverageConfirmation));
 const overageBlocksSubmit = computed(() => !isManual.value && needsOverageConfirmation.value && !form.overage_confirmed); // manual sends no plan
+watch(overageBlocksSubmit, () => { if (!packageMode.value) formError.value = ''; });
 
 /** 單次上課換算成「這門課的」幾堂，用來說明扣堂比例。 */
 const perOccurrenceLessonEquivalents = computed(() => {
@@ -2311,10 +2329,13 @@ async function onDateClick(cell) {
   const courseStart = form.course_start_date || '';
   if (courseStart && cell.ymd < courseStart && cell.ymd >= todayYmd) {
     const removing = manualDateSet.value.has(cell.ymd);
+    const isConfirmed = isManualDateConfirmed(cell.ymd);
     if (!removing && !(await ask({
-      title: '這天早於開課日，要當成已上過的課補登嗎？',
-      description: `${cell.ymd} 早於開課日 ${courseStart}。`,
-      confirmLabel: '補登這一天',
+      title: isConfirmed ? '這天早於開課日，要當成已上過的課補登嗎？' : '要預排早於開課日的課嗎？',
+      description: `${cell.ymd} 早於開課日 ${courseStart}。` + (isConfirmed
+        ? '補登後會記為已上課。'
+        : '預排不會記為已上課。建立課程前，請先把開課日調到這天或更早。'),
+      confirmLabel: isConfirmed ? '補登這一天' : '預排這一天',
     }))) {
       return;
     }
@@ -2377,22 +2398,22 @@ async function submitPackage() {
   }
   for (let i = 0; i < pkgForm.subjects.length; i++) {
     const s = pkgForm.subjects[i];
-    if (!s.subject) { refuse(`第 ${i + 1} 科目未選擇科目`); return; }
-    if (!s.teacher_id) { refuse(`第 ${i + 1} 科目未選擇老師`); return; }
     if (!isMonthly && s.fixed_schedule && !s.days_of_week?.length) {
       showPkgToast(`第 ${i + 1} 科請勾選固定上課的星期，或改為逐堂排課。`, 'error');
       return;
     }
-    if (!s.start_date && !s.planned_dates?.length) { refuse(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
   const dupes = subjectNames.filter((v, i) => subjectNames.indexOf(v) !== i);
   if (dupes.length > 0) {
+    const askedAt = pkgRevision;
+    const askedBy = storedPageOwner();
     if (!(await ask({
       title: '科目重複了，還是要建立嗎？',
       description: `「${[...new Set(dupes)].join('、')}」出現不只一次。`,
       confirmLabel: '繼續建立',
     }))) return;
+    if (askedAt !== pkgRevision || changedPageOwner(askedBy, storedPageOwner()) || submitting.value) return;
   }
   if (!isMonthly && pkgAllocatedSlotCount.value > pkgForm.total_sessions) {
     showPkgToast(`補登與逐堂預排堂數合計（${pkgAllocatedSlotCount.value}）超過總堂數（${pkgForm.total_sessions}）`, 'error');
@@ -3397,13 +3418,14 @@ async function submit() {
 .usw-submit-blocked {
   margin: 0 20px 12px;
   color: var(--ds-ink-secondary);
-  font-size: var(--tpl-text-body);
   text-align: right;
 }
 
 .form-group.field-has-error > label { color: var(--ds-danger-text); }
 .form-group.field-has-error :is(input, select),
-.form-group.field-has-error :deep(.ss-input) {
+.field-has-error :deep(.ss-input),
+.pkg-inline-select[aria-invalid="true"],
+.pkg-inline-date[aria-invalid="true"] {
   border-color: var(--ds-danger);
 }
 
