@@ -8,6 +8,7 @@ namespace App\Operations;
 use App\Models\{BugReport, ClassSession, CoursePackage, StudentClass};
 use App\Operations\Inapp\{FirstAnswerReview, InappRequesterGuard, InappSafetyHold};
 use App\Operations\Strategies\{CancelledLessonDebitReturnStrategy, InappReportFollowupCommentStrategy};
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -20,6 +21,9 @@ final class PendingCaseApproval
      * Two minutes are left for the executor, which polls once a minute.
      */
     private const APPROVE_WITHIN_MINUTES = 13;
+
+    /** The preview locks the lesson, course and plan it simulates. Opening a report must not queue behind attendance or a cancellation. */
+    private const LOCK_WAIT_SECONDS = 2;
 
     /** A draft or a refused preview never reached head office, and a cancelled request cannot return. */
     private const NEVER_OFFERED = ['draft', 'failed', 'cancelled'];
@@ -87,10 +91,19 @@ final class PendingCaseApproval
         $entry = $this->catalog->operation((string) $request->operation_id);
         $reviewed = $this->previewed($request)['digest'] ?? null;
         if (($entry['lifecycle'] ?? null) !== 'active' || !is_string($reviewed)) return false;
+        $configured = (int) DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS seconds', [], false)->seconds;
+        DB::statement('SET SESSION innodb_lock_wait_timeout = '.self::LOCK_WAIT_SECONDS);
         try {
             $plan = app((string) $entry['strategy_class'])->plan($parameters, ['operation_id' => (string) $request->id]);
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            // The lesson is in use right now: nothing is known to have changed, so ask to read again.
+            for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+                if (DeadlockRetry::causedBy($cause)) throw new RuntimeException('Case data is in use.', 0, $error);
+            }
+
             return false;
+        } finally {
+            DB::statement('SET SESSION innodb_lock_wait_timeout = '.$configured);
         }
 
         return ($plan['ok'] ?? false) === true && hash_equals($reviewed, (string) ($plan['digest'] ?? ''));
