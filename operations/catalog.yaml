@@ -716,10 +716,10 @@ operations:
     verification_required: true
     approval_required: true
     execution_authority: pop-pi-local
-    blast_radius: one_substantive_public_reply_on_one_open_report
+    blast_radius: one_public_reply_on_one_open_report_or_one_retest_invitation_on_one_resolved_report
     strategy_class: App\Operations\Strategies\InappReportFollowupCommentStrategy
     parameter_keys: [bug_id, campus_id, expected_status, github_issue_url, public_reply, writeback_proof, request_id]
-    notes: Founder 2026-11-17 requested substantive replies without manual relay (#5117/#5151). One caller-written reply up to 600 characters on triaged/in_progress. A first reply on new additionally requires per-case review by the issuing super admin, never standing approval. Both require fresh complete source proof and trusted issue link, current explicit campus, support attribution, duplicate refusal. Status and disposition never change; no resolution/closure, reporter acceptance or business-data action. Existing separated approval/executor and kill switches remain.
+    notes: Founder 2026-11-17 requested substantive replies without manual relay (#5117/#5151). One reply up to 600 characters on triaged/in_progress. A first reply on new or a replacement retest invitation on resolved requires per-case approval by the issuing super admin, never standing approval. A replacement also requires deployment evidence, no pending reporter reply and no current valid invitation (#6886). Verify the new publication receipt and count the timeout from that publication. All paths require fresh complete source proof, trusted issue link, current explicit campus, support attribution and duplicate refusal. No status or disposition change, reporter acceptance or business-data action. Separate approval and execution, daily limits and kill switches remain.
 
   inapp-report-progress-reply:
     lifecycle: active
