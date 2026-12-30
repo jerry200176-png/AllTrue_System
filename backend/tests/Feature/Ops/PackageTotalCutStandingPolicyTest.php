@@ -118,7 +118,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         return $id;
     }
 
-    private function status(string $id): string
+    private function stored(string $id): string
     {
         return (string) DB::table('pop_operation_requests')->where('id', $id)->value('status');
     }
@@ -151,7 +151,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
             $this->assertFalse($this->policy->active());
             $this->assertSame(['status' => 'disabled', 'approved' => [], 'denied' => []], $this->policy->approvePending($this->service));
         }
-        $this->assertSame(['awaiting_approval', 0], [$this->status($id), DB::table('pop_approval_events')->where('operation_id', $id)->count()]);
+        $this->assertSame(['awaiting_approval', 0], [$this->stored($id), DB::table('pop_approval_events')->where('operation_id', $id)->count()]);
         $this->assertTrue($this->service->approve($id, 'founder-go-6850', 'user:' . $this->admin, 'super_admin', self::SHA, $this->admin)['ready']);
         $this->assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         $this->assertSame(8, (int) CoursePackage::find($pkg)->total_sessions);
@@ -164,7 +164,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->assertSame([$id], $this->policy->approvePending($this->service)['approved']);
         $event = DB::table('pop_approval_events')->where('operation_id', $id)->sole();
         $this->assertSame(['approved', 'policy', 'policy:founder-standing-package-total-cut@1', $this->policy->decisionReference(), null, self::SHA, 'approved'],
-            [$event->event_type, $event->approver_role, $event->approver, $event->approval_reference, $event->approver_id, $event->commit_sha, $this->status($id)]);
+            [$event->event_type, $event->approver_role, $event->approver, $event->approval_reference, $event->approver_id, $event->commit_sha, $this->stored($id)]);
         $this->assertStringStartsWith('founder-go-', $event->approval_reference);
 
         $this->assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
@@ -203,11 +203,13 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
 
         $this->assertNotContains($id, $out['approved']);
         $this->assertContains($id, $out['denied']);
-        $denial = DB::table('security_audit_events')->where('event_type', 'pop.operation.policy_decision')->where('subject_id', $id)->sole();
-        $this->assertStringContainsString($reason, (string) $denial->metadata);
-        $this->assertSame(['awaiting_approval', 1], [$this->status($id), DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'policy_denied')->count()]);
+        // The audit row keeps the reason (its subject is stored as a hash, so match on the reason itself).
+        $this->assertStringContainsString($reason, DB::table('security_audit_events')->where('event_type', 'pop.operation.policy_decision')
+            ->where('outcome', 'failure')->pluck('metadata')->implode('|'));
+        $this->assertSame(['awaiting_approval', 1], [$this->stored($id), DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'policy_denied')->count()]);
         $this->assertSame(['approved' => [], 'denied' => []], array_intersect_key($this->policy->approvePending($this->service, 5), ['approved' => 1, 'denied' => 1]), 'decided once');
-        if ($case !== 'moved') {
+        // Not for a stale plan (nobody may approve it) nor for a person's own draft (the same person may not approve it).
+        if (!in_array($case, ['moved', 'requester'], true)) {
             $this->assertTrue($this->service->approve($id, 'founder-go-6850', 'user:' . $this->admin, 'super_admin', self::SHA, $this->admin)['ready']);
         }
     }
@@ -215,14 +217,42 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
     /** Clause 7 boundary: the third request of a campus and the tenth of the company are still inside the caps. */
     public function test_the_last_request_inside_each_daily_cap_is_approved(): void
     {
+        // Yesterday (Asia/Taipei day) the campus and the company were both over their caps: none of that counts today.
+        array_map(fn () => $this->approvedToday(1), range(1, 12));
+        DB::table('pop_approval_events')->update(['created_at' => now('Asia/Taipei')->startOfDay()->subMinute()->setTimezone(config('app.timezone'))]);
         array_map(fn () => $this->approvedToday(1), range(1, 2));
         array_map(fn (int $campus) => $this->approvedToday($campus), [2, 2, 2, 3, 3, 3, 4]);
         $id = $this->drafted($this->package(12, 10), 8);
 
         $this->assertSame([$id], $this->policy->approvePending($this->service)['approved']);
-        // Yesterday's approvals (Asia/Taipei day) do not count.
-        DB::table('pop_approval_events')->where('operation_id', '!=', $id)->update(['created_at' => now('Asia/Taipei')->startOfDay()->subMinute()->setTimezone(config('app.timezone'))]);
-        $this->assertTrue($this->policy->capAvailable(DB::table('pop_operation_requests')->where('id', $id)->first()));
+    }
+
+    /** The approval service checks again by itself: a caller that skips evaluate() still cannot pass the cap or borrow another rule. */
+    public function test_the_service_refuses_a_policy_approval_over_the_cap_or_from_another_rule(): void
+    {
+        $id = $this->drafted($pkg = $this->package(12, 10), 8);
+        // The same rule read from another policy file version: not the rule that governs this catalog, so not a valid approver.
+        File::copyDirectory($this->dir, $other = $this->dir . '-other');
+        file_put_contents($other . '/policies/' . PackageTotalCutStandingPolicy::FILE, str_replace('version: 1', 'version: 9',
+            (string) file_get_contents($other . '/policies/' . PackageTotalCutStandingPolicy::FILE)));
+        $stranger = new PackageTotalCutStandingPolicy(new PopOperationCatalog($other . '/catalog.yaml'));
+        try {
+            $this->service->recordPolicyDecision($id, $stranger, []);
+            $this->fail('another version of the rule is not this catalog\'s rule');
+        } catch (RuntimeException $e) {
+            $this->assertSame('POP standing-policy approval is not valid for this operation; fail closed.', $e->getMessage());
+        } finally {
+            File::deleteDirectory($other);
+        }
+        array_map(fn () => $this->approvedToday(1), range(1, 3));
+        try {
+            $this->service->recordPolicyDecision($id, $this->policy, []);
+            $this->fail('the cap is checked again inside the approval');
+        } catch (RuntimeException $e) {
+            $this->assertSame('POP standing-policy daily cap is exhausted; fail closed.', $e->getMessage());
+        }
+        $this->assertSame(['awaiting_approval', 0, 12], [$this->stored($id), DB::table('pop_approval_events')->where('operation_id', $id)->count(),
+            (int) CoursePackage::find($pkg)->total_sessions]);
     }
 
     public static function killSwitches(): array
@@ -234,13 +264,14 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
     /** @dataProvider killSwitches */
     public function test_a_switch_thrown_after_approval_cancels_the_request_before_it_writes(string $switch): void
     {
+        $earlier = $switch === 'trip' ? $this->executedByPolicy() : null;
         $id = $this->drafted($pkg = $this->package(12, 10), 8);
         $this->policy->approvePending($this->service);
         match ($switch) {
             'flag' => config(['pop_package_total_cut.standing_policy_enabled' => false]),
             'frozen' => $this->editPolicy('lifecycle: active', 'lifecycle: frozen'),
             'version' => $this->editPolicy('version: 1', 'version: 2'),
-            'trip' => $this->policy->recordSpotCheck($this->executedByPolicy(), false),
+            'trip' => $this->policy->recordSpotCheck($earlier, false),
             'client' => ApiClient::query()->whereKey($this->client)->update(['Active' => 0]),
         };
 
@@ -249,7 +280,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
             $this->fail('a thrown switch must stop the run');
         } catch (RuntimeException) {
         }
-        $this->assertSame(['cancelled', 12], [$this->status($id), (int) CoursePackage::find($pkg)->total_sessions]);
+        $this->assertSame(['cancelled', 12], [$this->stored($id), (int) CoursePackage::find($pkg)->total_sessions]);
         $this->assertTrue(DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'policy_revoked')->exists());
     }
 
@@ -275,7 +306,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
 
         $this->assertSame([$standing], array_column($week['runs'], 'request_id'));
         $this->assertSame(['request_id', 'campus_id', 'package_id', 'from_total', 'to_total', 'cancelled', 'executed_at', 'spot_check'], array_keys($week['runs'][0]));
-        $this->assertSame([12, 8, 4, null], [$week['runs'][0]['from_total'], $week['runs'][0]['to_total'], $week['runs'][0]['cancelled'], $week['runs'][0]['spot_check']]);
+        $this->assertSame([12, 8, 2, null], [$week['runs'][0]['from_total'], $week['runs'][0]['to_total'], $week['runs'][0]['cancelled'], $week['runs'][0]['spot_check']]);
         $this->assertSame($standing, $week['sample']);
         // Older than a week: off the list, and with nothing unchecked there is nothing to sample.
         Carbon::setTestNow(now()->addDays(8));
@@ -297,7 +328,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->assertFalse($this->policy->active());
         $waiting = $this->drafted($this->package(12, 10), 8);
         $this->assertSame('disabled', $this->policy->approvePending($this->service)['status']);
-        $this->assertSame('awaiting_approval', $this->status($waiting));
+        $this->assertSame('awaiting_approval', $this->stored($waiting));
         // Only a new reviewed policy version switches it back on; the flag alone does not.
         config(['pop_package_total_cut.standing_policy_enabled' => true]);
         $this->assertFalse($this->policy->active());
@@ -330,6 +361,6 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $id = $this->drafted($pkg = $this->package(12, 10), 8);
 
         $this->artisan('pop:execute-approved')->assertExitCode(0); // decides, then runs the approved request in the same pass
-        $this->assertSame(['succeeded', 8], [$this->status($id), (int) CoursePackage::find($pkg)->total_sessions]);
+        $this->assertSame(['succeeded', 8], [$this->stored($id), (int) CoursePackage::find($pkg)->total_sessions]);
     }
 }

@@ -188,7 +188,7 @@ final class PopOperationService
      * ADR-POP-015 standing-policy decision. Approval = the human recordApproval() path (approver_role=policy,
      * atomic `approved`, token bound to the deployed SHA); a denial leaves the human quorum. @param array<int,string> $denialReasons
      */
-    public function recordPolicyDecision(string $requestId, InappStandingPolicy $policy, array $denialReasons): array
+    public function recordPolicyDecision(string $requestId, InappStandingPolicy|PackageTotalCutStandingPolicy $policy, array $denialReasons): array
     {
         $commitSha = $this->localDeploymentSha();
         if ($denialReasons === []) {
@@ -218,8 +218,8 @@ final class PopOperationService
         $this->assertCommitSha($commitSha);
         $this->assertReference($approvalReference);
         $this->assertFounderApprovalReference($entry, $approvalReference);
-        if ($byStandingPolicy && (!InappStandingPolicy::governs($entry) || $approverRole !== 'policy'
-            || $approver !== (new InappStandingPolicy($this->catalog))->approverRef())) {
+        if ($byStandingPolicy && ($approverRole !== 'policy'
+            || $approver !== StandingPolicies::governing($entry, $this->catalog)?->approverRef())) {
             throw new RuntimeException('POP standing-policy approval is not valid for this operation; fail closed.');
         }
         if (!$byStandingPolicy) $this->assertActor($approver);
@@ -304,7 +304,7 @@ final class PopOperationService
             }
             // Withdrawn by its requester or revoked: no approval path may bring it back.
             if ((string) $locked->status === 'cancelled') throw new RuntimeException('POP request already cancelled; create a new draft.');
-            if (($byStandingPolicy || $firstReply) && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
+            if (($byStandingPolicy || $firstReply) && !(StandingPolicies::governing($entry, $this->catalog) ?? new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
@@ -1536,8 +1536,7 @@ final class PopOperationService
             return $this->approvalRoles($entry);
         }
         try {
-            if (!InappStandingPolicy::governs($entry)) throw new RuntimeException('POP standing-policy approval is not valid here.');
-            InappStandingPolicy::assertKillSwitchesOpen($requestId);
+            StandingPolicies::assertKillSwitchesOpen($entry, $requestId, $this->catalog); // each rule's own switches; no rule = not valid here
         } catch (Throwable $exception) {
             DB::transaction(function () use ($requestId, $approvals): void {
                 if (DB::table('pop_operation_requests')->where('id', $requestId)->where('status', 'approved')
