@@ -5453,14 +5453,7 @@ class StudentClassController extends Controller
             $reasons = StudentClass::operationalHistoryReasons([$id]);
             if (StudentClass::hasProtectedFeedback([$id])) $reasons[] = 'family_feedback';
             if ($reasons !== []) {
-                // in-app #483: name what blocks it (Stripe/GitHub style), so a director with no lesson used sees why.
-                $words = ['invoice_corrections' => '帳款更正', 'session_deduction_ledger' => '扣堂', 'session_entitlement_transfers' => '轉堂',
-                    'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
-                    'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
-                    'package_session_ledger' => '共用堂數', 'contract_subject_credit_transfers' => '科目轉堂',
-                    'sign_in' => '點名', 'approved_review' => '已核准評量', 'review_owner' => '評量歸屬待核對', 'family_feedback' => '家長回饋', 'held_session' => '上課或請假'];
-                $list = implode('、', array_map(fn ($r) => $words[$r] ?? '其他', $reasons));
-
+                $list = StudentClass::formatOperationalHistoryReasons($reasons);
                 return response()->json([
                     'message' => "這門課已有{$list}紀錄，紀錄要保留，所以不能刪除。不再上課請用「結束課程」：會取消未來排課，保留既有上課與帳務紀錄；尚未收款的費用不會自動免除。",
                     'code' => 'course_has_history',

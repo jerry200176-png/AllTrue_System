@@ -175,6 +175,24 @@ class StudentClass extends Model
     }
 
     /**
+     * Format operational-history reason keys into a zh-TW display list (in-app #483).
+     *
+     * @param list<string> $reasons
+     */
+    public static function formatOperationalHistoryReasons(array $reasons): string
+    {
+        $words = [
+            'invoice_corrections' => '帳款更正', 'session_deduction_ledger' => '扣堂', 'session_entitlement_transfers' => '轉堂',
+            'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
+            'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
+            'package_session_ledger' => '共用堂數', 'contract_subject_credit_transfers' => '科目轉堂',
+            'sign_in' => '點名', 'approved_review' => '已核准評量', 'review_owner' => '評量歸屬待核對', 'family_feedback' => '家長回饋', 'held_session' => '上課或請假',
+        ];
+
+        return implode('、', array_map(fn (string $r) => $words[$r] ?? '其他', $reasons));
+    }
+
+    /**
      * Which kinds of history keep these contracts from being erased (in-app #483: the refusal names them).
      * Keys are the table names below plus sign_in / approved_review / held_session; $first stops at the first hit (cheap yes/no).
      *
