@@ -136,7 +136,8 @@ final class LessonDateCorrectionTest extends TestCase
             'another monthly period' => 'other_billing_month', 'student busy' => 'student_conflict', 'student busy on a closed contract' => 'student_conflict',
             'student on leave there' => 'student_conflict', 'teacher busy' => 'teacher_conflict', 'teacher busy on a closed contract' => 'teacher_conflict',
             'teacher at another campus' => 'teacher_conflict',
-            'teacher at another campus on a closed contract' => 'teacher_conflict', 'evaluation of another contract' => 'evaluation_mismatch', 'room busy' => 'room_conflict', 'pay locked for the old month' => 'month_locked',
+            'teacher at another campus on a closed contract' => 'teacher_conflict', 'evaluation of another contract' => 'evaluation_mismatch', 'room busy' => 'room_conflict',
+            'room full with a classmate on a closed contract' => 'room_conflict', 'room busy on a closed contract' => 'room_conflict', 'pay locked for the old month' => 'month_locked',
             'pay locked for the new month' => 'month_locked', 'accounts closed for the new month' => 'month_locked', 'report of another campus' => 'report_changed',
             'report closed' => 'report_changed', 'issue closed' => 'open_issue_required', 'lesson moved' => 'lesson_changed'];
         $out = [];
@@ -167,6 +168,11 @@ final class LessonDateCorrectionTest extends TestCase
         $this->lesson($this->course($this->student($this->campus), ['ClassType' => 'one_on_two']), self::TAUGHT, 'attended');
 
         $this->draft();
+
+        $this->insertRequired('rooms', ['name' => 'R3', 'campus_id' => $this->campus->id, 'capacity' => 3]);
+        DB::table('StudentClass')->update(['room_id' => (int) DB::table('rooms')->max('id')]);
+        DB::table('StudentClass')->where('ID', '<>', $this->course->ID)->update(['Stop' => 1]);
+        $this->draft(key: 'date-closed-classmate');
     }
 
     /** A contract that draws on a shared plan: the plan's counts are the ones shown, and they stay too. */
@@ -448,6 +454,8 @@ final class LessonDateCorrectionTest extends TestCase
             'teacher at another campus on a closed contract' => $classmate(['Stop' => 1, 'ClassType' => 'one_on_three'], $this->campus()),
             'evaluation of another contract' => DB::table('LearningRecord')->update(['StudentClassID' => $this->course->ID + 1000]),
             'room busy' => $this->roomFor($classmate),
+            'room busy on a closed contract' => $this->roomFor($classmate, ['Stop' => 1]),
+            'room full with a classmate on a closed contract' => $this->roomFor($classmate, ['Stop' => 1, 'TeacherID' => $this->teacher->id, 'ClassType' => 'one_on_two']),
             'pay locked for the old month' => $lock('2027-01'),
             'pay locked for the new month' => $lock('2026-12'),
             'accounts closed for the new month' => AccountingPeriod::create(['branch_id' => $this->campus->id, 'period_year' => 2026, 'period_month' => 12,
@@ -498,13 +506,13 @@ final class LessonDateCorrectionTest extends TestCase
         SessionDeductionService::reverseForSession((int) $this->course->ID, (int) $this->lesson->id, 'status_adjust', null, 'test');
     }
 
-    /** Seats for one teacher and one student; another teacher and student are already in it. */
-    private function roomFor(\Closure $classmate): void
+    /** Seats for one teacher and one student; another student is already in it, by default with another teacher. @param array<string, mixed> $of */
+    private function roomFor(\Closure $classmate, array $of = []): void
     {
         $this->insertRequired('rooms', ['name' => 'R1', 'campus_id' => $this->campus->id, 'capacity' => 2]);
         $room = (int) DB::table('rooms')->max('id');
-        DB::table('StudentClass')->where('ID', $this->course->ID)->update(['room_id' => $room]);
-        $classmate(['room_id' => $room, 'TeacherID' => $this->user('T')->id]);
+        DB::table('StudentClass')->where('ID', $this->course->ID)->update(['room_id' => $room] + array_intersect_key($of, ['ClassType' => 1]));
+        $classmate($of + ['room_id' => $room, 'TeacherID' => $this->user('T')->id]);
     }
 
     /** One row whose other required columns only need some value. @param array<string, mixed> $values */

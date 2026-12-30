@@ -265,36 +265,36 @@ final class ClassSessionDateCorrection
         if ($elsewhere !== [] || array_diff($types, ['room_capacity']) !== []) {
             return 'teacher_conflict';
         }
-        $closed = $others->filter(static fn (object $row): bool => (int) $row->Stop === 1 && (int) $row->StudentID !== $studentId
+        $held = $others->filter(static fn (object $row): bool => (int) $row->StudentID !== $studentId
             && !in_array(strtolower((string) $row->Status), SessionStatus::futureReservationExclusionStatuses(), true));
 
-        return $this->closedContractConflict($closed, $course, $teacher, $to) ?? ($types === [] ? null : 'room_conflict');
+        return $this->closedContractConflict($held, $course, $teacher, $to) ?? ($types === [] ? null : 'room_conflict');
     }
 
     /**
-     * Lessons of contracts closed since, which the booking guard no longer reads, counted with the running ones by its own class-size rule.
-     * @param \Illuminate\Support\Collection<int, \stdClass> $closed
+     * Lessons of contracts closed since, which the booking guard no longer reads, counted with the running ones by its own class-size and room rules.
+     * @param \Illuminate\Support\Collection<int, \stdClass> $held every other student's lesson in the slot
      * @param Slot $to
      */
-    private function closedContractConflict(\Illuminate\Support\Collection $closed, StudentClass $course, int $teacher, array $to): ?string
+    private function closedContractConflict(\Illuminate\Support\Collection $held, StudentClass $course, int $teacher, array $to): ?string
     {
+        if (!$held->contains('Stop', 1)) {
+            return null;
+        }
         $room = (int) $course->getAttribute('room_id');
-        $entries = [];
+        $entries = $inRoom = [];
         $here = TeachingCampus::sameSiteIds($course->teachingCampusId());
-        foreach ($closed as $row) {
+        foreach ($held as $row) {
             $taughtBy = SubstituteScheduleService::teacherForOccurrence((int) $row->StudentClassID, $to['date'], (int) $row->TeacherID, (string) $row->StartTime);
-            if ($taughtBy === $teacher && !in_array((int) $row->site, $here, true)) {
+            $closed = (int) $row->Stop === 1 && $taughtBy === $teacher;
+            if ($closed && !in_array((int) $row->site, $here, true)) {
                 return 'teacher_conflict';
             }
-            if ($taughtBy === $teacher) {
-                $entries[] = ['source' => 'class_session', 'source_id' => (int) $row->StudentClassID, 'student_id' => (int) $row->StudentID, 'class_type' => (string) ($row->ClassType ?: 'one_on_one'),
-                    'start_time' => substr((string) $row->StartTime, 0, 5), 'end_time' => substr((string) $row->EndTime, 0, 5), 'trial_target_class_type' => $row->trial_target_class_type];
-            } elseif ($room > 0 && (int) $row->room_id === $room) {
-                return 'room_conflict';
-            }
-        }
-        if ($entries === []) {
-            return null;
+            $entry = ['source' => 'class_session', 'source_id' => (int) $row->StudentClassID, 'student_id' => (int) $row->StudentID, 'class_type' => (string) ($row->ClassType ?: 'one_on_one'),
+                'start_time' => substr((string) $row->StartTime, 0, 5), 'end_time' => substr((string) $row->EndTime, 0, 5), 'trial_target_class_type' => $row->trial_target_class_type,
+                'room_id' => (int) $row->room_id, 'room_teacher_id' => $taughtBy];
+            $entries = $closed ? [...$entries, $entry] : $entries;
+            $inRoom = $room > 0 && $entry['room_id'] === $room ? [...$inRoom, $entry] : $inRoom;
         }
         $running = array_filter($this->guard->buildTeacherDateOccupancyEntries($teacher, $course->teachingCampusId(), $to['date'], excludeStudentId: (int) $course->getAttribute('StudentID')),
             static fn (array $entry): bool => substr((string) $entry['start_time'], 0, 5) < $to['end'] && substr((string) $entry['end_time'], 0, 5) > $to['start']);
@@ -302,7 +302,11 @@ final class ClassSessionDateCorrection
         $decision = $this->guard->teacherCapacityDecision((string) ($course->getAttribute('ClassType') ?: 'one_on_one'), $slot,
             $this->guard->withTrialTargets([...array_values($running), ...$entries]), $course->getAttribute('trial_target_class_type'));
 
-        return $decision['allowed'] ? null : 'teacher_conflict';
+        if (!$decision['allowed']) {
+            return $entries === [] ? null : 'teacher_conflict';
+        }
+
+        return $this->guard->buildRoomCapacityConflict($room ?: null, $slot, $inRoom, proposedTeacher: $teacher) === null ? null : 'room_conflict';
     }
 
     /** @param Slot $slot */
