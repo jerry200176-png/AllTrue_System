@@ -202,6 +202,46 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertNull($course->actual_hours_adjustment);
     }
 
+    public function test_a_much_lower_rate_reprices_a_settled_contract_instead_of_zeroing_it(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/student-classes/{$course->ID}", ['rate_per_30min' => 50])->assertOk();
+
+        $course->refresh();
+        $this->assertSame([750, -50], [(int) $course->Charge, (int) $course->actual_hours_adjustment]); // 50 x 15
+    }
+
+    public function test_marking_the_short_lesson_as_leave_reprices_the_contract(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->patchJson('/api/v1/class-sessions/' . end($ids), ['status' => 'leave'])->assertOk();
+
+        // The one-hour lesson no longer counts; its replacement (or the lesson still to schedule) is a two-hour one.
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+    }
+
+    public function test_unscheduled_lessons_on_slots_of_different_lengths_are_left_for_a_person(): void
+    {
+        // Monday 2 h, Wednesday 1 h, Monday 2 h = 5 h (4,125). The missing Monday is not the 90-minute average.
+        [, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0, 'TotalHours' => 5,
+            'Charge' => 4125, 'SessionDuration' => 120, 'week1' => 1, 'duration1' => 120, 'week2' => 3, 'duration2' => 60]);
+        $this->lessons($course, [['18:00', '20:00'], ['18:00', '19:00']]);
+
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertTrue($state['review']);
+        $this->assertSame(4125, (int) $course->refresh()->Charge);
+    }
+
     public function test_a_fee_typed_for_one_lesson_is_left_alone(): void
     {
         [, $course] = $this->contract(['Charge' => 12450]); // one lesson priced by hand at 900 instead of 1,650

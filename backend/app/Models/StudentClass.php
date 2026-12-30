@@ -564,14 +564,12 @@ class StudentClass extends Model
         }
         $hasAdjustments = DB::table('ClassSession')->where('StudentClassID', $classId)->whereNotNull('session_charge')->exists();
 
-        // #6879: the exact-hours adjustment is the system's own, not stale data: it stays in Charge either way
-        // (it is already inside $oldCharge - $oldBase when that difference is kept).
-        // It belongs to hourly pricing only: a contract now priced per lesson drops it (HourlyContractHours clears the column).
+        // #6879: Charge - base also holds the exact-hours adjustment of an hourly contract; one now priced per lesson
+        // drops it. (Without adjustments Charge restarts from the base and HourlyContractHours works it out again.)
         $row = DB::table('StudentClass')->where('ID', $classId)->first(['actual_hours_adjustment', 'rate_unit']);
-        $exactHours = (int) ($row->actual_hours_adjustment ?? 0);
-        $hourly = (string) ($row->rate_unit ?? '') === 'hour';
+        $leftHourly = (string) ($row->rate_unit ?? '') !== 'hour' ? (int) ($row->actual_hours_adjustment ?? 0) : 0;
 
-        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase - ($hourly ? 0 : $exactHours) : ($hourly ? $exactHours : 0)));
+        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase - $leftHourly : 0));
     }
 
     /**

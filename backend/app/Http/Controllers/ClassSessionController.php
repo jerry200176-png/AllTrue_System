@@ -1213,7 +1213,13 @@ class ClassSessionController extends Controller
             };
 
             return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, $marking ? (int) $session->id : null, $authUserId ?: null,
-                fn () => $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]))),
+                function () use ($change, $poolTarget, $studentClass) {
+                    $response = $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]));
+                    // #6879: a leave or cancellation, and the lesson appended after it, change the hours an hourly contract is priced on.
+                    app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $studentClass->ID);
+
+                    return $response;
+                }),
                 DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

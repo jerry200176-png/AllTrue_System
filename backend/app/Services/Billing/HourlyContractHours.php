@@ -98,7 +98,8 @@ final class HourlyContractHours
                 $course->forceFill(['actual_hours_adjustment' => null])->save();
             }
             $state = $course instanceof StudentClass ? ($this->forCourses([$course])[$courseId] ?? null) : null;
-            if ($state === null || $state['locked'] || $state['review'] || $state['adjustment'] === $state['stored_adjustment']) {
+            if ($state === null || $state['locked'] || $state['review']
+                || ($state['adjustment'] === $state['stored_adjustment'] && $state['adjustment'] === (int) $course->actual_hours_adjustment)) {
                 return $state;
             }
             $course->forceFill([
@@ -110,7 +111,7 @@ final class HourlyContractHours
         });
     }
 
-    /** Average length of the contract's weekly slots in minutes (SessionDuration where a slot has none of its own); 0 = unknown. */
+    /** Length in minutes of a lesson in the contract's weekly slots (SessionDuration where a slot has none of its own); 0 = unknown. */
     private static function plannedLessonMinutes(StudentClass $course): float
     {
         $default = (int) $course->SessionDuration;
@@ -121,7 +122,8 @@ final class HourlyContractHours
             }
         }
 
-        return $lengths === [] ? (float) $default : array_sum($lengths) / count($lengths);
+        // Slots of different lengths: which of them the missing lessons fall on is not known here.
+        return $lengths === [] ? (float) $default : (count(array_unique($lengths)) === 1 ? (float) $lengths[0] : 0.0);
     }
 
     /** The lesson editor's per-lesson difference, on the contract it has locked: fee movements stay in Billing (FIT-18). */
@@ -182,7 +184,11 @@ final class HourlyContractHours
         $stored = (int) $course->actual_hours_adjustment;
         // Only a fee that is exactly rate x stored hours (plus what this class and the lesson editor put in) is moved.
         // A discount, a hand-typed total or a hand-typed lesson fee cannot be told from old wrong data: a person decides.
-        $explained = !$typed && (int) $course->Charge - $stored === $soldAt + $alreadyInCharge;
+        // A whole-fee rewrite (chargeAfterChange: new rate or lesson count) restarts Charge from rate x stored hours and
+        // leaves the adjustment out: then nothing of it is in Charge, whatever the column still says.
+        $restarted = (int) $course->Charge === $soldAt + $alreadyInCharge;
+        $explained = !$typed && ($restarted || (int) $course->Charge - $stored === $soldAt + $alreadyInCharge);
+        $stored = $restarted ? 0 : $stored;
 
         return [
             'stored_hours' => (int) $course->TotalHours,
