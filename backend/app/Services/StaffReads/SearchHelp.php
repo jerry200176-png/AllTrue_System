@@ -2,6 +2,7 @@
 
 namespace App\Services\StaffReads;
 
+use App\Services\TeacherScopeService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -126,12 +127,21 @@ final class SearchHelp implements ReadOperation
         if (preg_match('/跨科|轉科|換科|(?:另一|其他|不同|別的)科|[轉換移](?:給|到|成|去|作|為|用)|給\p{sc=Han}{1,4}(?:科|課)?(?:用|上)|(?:想|要|能|可以?|改)(?:轉|換)(?!分校|班|老師|師|時段|時間|日期)\p{sc=Han}/u', $question)) {
             return false;
         }
-        if (!preg_match('/^(.*?)'.$balance.'(.*?)'.$blocked.'/u', $question, $m)) {
+        if (!preg_match('/^(.*?)'.$balance.'(.*?)'.$blocked.'(.*)$/u', $question, $m)) {
             return false;
         }
 
         $before = self::extractClauseSubject($m[1]);
         $between = self::extractClauseSubject($m[2]);
+
+        // In「英文還有八堂，不能再排數學」the target follows the verb.
+        // Only the existing subject vocabulary counts here, not ordinary suffixes like「進去」.
+        if ($before !== '' && preg_match('/^(?:進去|進|上|到)?(\p{sc=Han}{2})/u', $m[3], $target)) {
+            $aliases = TeacherScopeService::subjectNameAliases($target[1]);
+            if ($aliases && !in_array(mb_substr($before, -2), $aliases, true)) {
+                return false;
+            }
+        }
 
         if ($between === '') {
             return true;
@@ -148,7 +158,7 @@ final class SearchHelp implements ReadOperation
             $fragment
         );
         $clean = (string) preg_replace('/^[a-z0-9_]+/iu', '', $clean);
-        $clean = (string) preg_replace('/^(?:月結學生|月結|共用方案|學生|合約|課程|方案)+/u', '', $clean);
+        $clean = (string) preg_replace('/^(?:月結學生|月結|共用方案|學生|合約|課程|方案|老師|主任|我|今天|明天|昨天)+/u', '', $clean);
         $clean = (string) preg_replace('/(?:(?:這|同|原|原本|該)一?(?:個|門)?(?:科|課程?)|課程|合約|方案|(?<=..)[課科])$/u', '', $clean);
 
         return $clean;
