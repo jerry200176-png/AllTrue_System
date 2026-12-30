@@ -13,9 +13,9 @@
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
 //   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
 //      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
-//      For R3/T3 that one valid pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
+//      For R3/T3 that run must also hold passing isolated test evidence (#6872), or the pass is not counted at all;
+//      when valid, that single pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
 //      an R3 PR's only reviewer; the vetoes above (any fail marker, Codex findings or an active review on the head) stay.
-//      For R3/T3 that run must also hold passing isolated test evidence (#6872), or the pass is not counted at all.
 // Runs from the default branch only; never checks out or executes PR code.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

@@ -237,10 +237,17 @@ test('review gate: an R3/T3 Claude App pass without isolated test evidence is no
   assert.deepEqual(gate([pass], 'r3'), { ok: true, via: 'claude-review' });
   for (const evidenceRun of [false, undefined, 'true']) assert.equal(gate([bot(reviewMarker(H), { evidenceRun })], 'r3').ok, false, String(evidenceRun));
   // the run binding and the fail veto still apply
+  // with #6873 merged, a valid Claude App pass with isolated test evidence satisfies R3 on its own,
+  // while missing evidence, missing run binding, and any fail veto still block
+  assert.deepEqual(gate([pass], 'r3'), { ok: true, via: 'claude-review' });
+  assert.equal(gate([bot(reviewMarker(H), { evidenceRun: false })], 'r3').ok, false);
+  assert.match(gate([bot(reviewMarker(H), { evidenceRun: false })], 'r3').why, /Claude App pass on aaaaaaa has no isolated test evidence/);
+  assert.equal(gate([bot(reviewMarker(H), { reviewRun: false })], 'r3').ok, false);
   assert.equal(gate([bot(reviewMarker(H), { reviewRun: false }), second], 'r3').ok, false);
   assert.equal(gate([pass, second, bot(`<!-- independent-review:v1 sha=${H} verdict=fail -->`, { evidenceRun: false })], 'r3').ok, false);
-  // an unevidenced Claude pass does not block the other lanes
+  // an unevidenced Claude pass does not block the other lanes, and never fills R3 even alongside a clean Codex review
   const codex = { user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, has_unresolved_findings: false, status: 'completed' } })} -->` };
+  assert.equal(gate([codex, bot(reviewMarker(H), { evidenceRun: false })], 'r3').ok, false);
   assert.deepEqual(gate([codex, bot(reviewMarker(H), { evidenceRun: false }), second], 'r3'), { ok: true, via: 'codex' });
   // Codex clean but no second reviewer: the unevidenced Claude pass does not fill that place, and the reason says so
   assert.equal(gate([codex, bot(reviewMarker(H), { evidenceRun: false })], 'r3').why, 'R3 needs a security-data-reviewer marker on aaaaaaa; the Claude App pass on aaaaaaa has no isolated test evidence (R3/T3 needs it)');
