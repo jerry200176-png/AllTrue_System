@@ -19,6 +19,7 @@ import {
   canApplyRenewalPreview,
   estimateMonthlyRenewalCharge,
   estimatePurchaseBatchCharge,
+  getCourseTotalFee,
   getRenewalPreviewAmount,
 } from '../../lib/coursePricing.js';
 import UniversalClassScheduler from '../UniversalClassScheduler.vue';
@@ -71,6 +72,36 @@ describe('transaction pricing without discounts', () => {
       expect(source, rel).not.toContain('allow-financial-discount');
       expect(source, rel).not.toMatch(/discount: \{ type: 'NONE'/);
     }
+  });
+
+  const prior = { payment_type: 'session', rate_unit: 'session', Rate: 1100, SessionCount: 8, monthly_sessions: 4, Charge: 8000 };
+
+  it('keeps the historical price when buying a new batch at the standard rate', () => {
+    expect(estimatePurchaseBatchCharge(prior, 2)).toBe(2200);
+    expect(getCourseTotalFee(prior)).toBe(8000);
+  });
+
+  it('leaves a fully settled zero bill at zero when estimating the next period', () => {
+    const settled = { ...prior, Charge: 0 };
+    expect(getCourseTotalFee(settled)).toBe(0);
+    expect(estimateMonthlyRenewalCharge(settled)).toBe(4400);
+  });
+
+  it('uses the explicit renewal preview even when the old contract cost less', () => {
+    expect(getRenewalPreviewAmount({ billing: { amount_due: 8800 } }, prior.Charge)).toBe(8800);
+    expect(getRenewalPreviewAmount({ billing: { amount_due: 0 } }, prior.Charge)).toBe(0);
+  });
+
+  it('does not infer a discounted unit rate from stored hourly totals', () => {
+    const hourly = { ...prior, rate_unit: 'hour', SessionDuration: 120 };
+    expect(getCourseTotalFee(hourly)).toBe(8000);
+    expect(estimatePurchaseBatchCharge(hourly, 3)).toBe(6600);
+  });
+
+  it('keeps a headquarters correction separate from the next purchase price', () => {
+    const corrected = { ...prior, effective_charge: 7100 };
+    expect(getCourseTotalFee(corrected)).toBe(7100);
+    expect(estimatePurchaseBatchCharge(corrected, 8)).toBe(8800);
   });
 
   it('uses the backend canonical hourly total for purchase and monthly renewal previews', () => {
