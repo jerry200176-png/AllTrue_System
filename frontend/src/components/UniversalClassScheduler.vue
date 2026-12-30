@@ -95,7 +95,7 @@
                     <option v-for="d in 31" :key="d" :value="d">每月 {{ d }} 號</option>
                   </select>
                   <p v-if="pkgSettlementDayError" class="field-note warning-text">{{ pkgSettlementDayError }}</p>
-                  <p v-else class="field-note">遇短月（如 2 月）將自動 fallback 至當月最後一天。</p>
+                  <p v-else class="field-note">遇到沒有這一天的月份（例如 2 月），改用當月最後一天。</p>
                 </div>
               </transition>
 
@@ -370,7 +370,6 @@
       <div v-else class="scheduler-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
-            <h4>欄位設定</h4>
             <div class="scheduler-grid">
               <div class="form-group">
                 <label>學生 *</label>
@@ -944,8 +943,8 @@ const subjectOptions = ref([
 ]);
 
 const props = defineProps({
-  title: { type: String, default: '通用排課' },
-  submitLabel: { type: String, default: '儲存排課' },
+  title: { type: String, default: '新增課程' },
+  submitLabel: { type: String, default: '建立課程' },
   branchId: { type: [Number, String], default: null },
   branchName: { type: String, default: '' },
   partnerCampuses: { type: Array, default: () => [] },
@@ -964,7 +963,7 @@ const props = defineProps({
   initialCourseStartDate: { type: String, default: '' },
   /** 主任在助理打的科目（form.subject 的值）；沒給就是數學（#6468） */
   initialSubject: { type: String, default: '' },
-  /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
+  /** 多科共用方案的切換鈕，由入口決定要不要給：StudentsList 與 CourseManagement 有開，SmartCalendar 沒開。 */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
   /** Reloads the page's course list and leaves this form open. A prop, not an emit: an emit is lost once the form is closed. */
