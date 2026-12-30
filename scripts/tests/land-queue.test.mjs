@@ -3,6 +3,8 @@ import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import { CLAUDE_APP, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, bindRuns, claudeRunMarker, claudeRunTitle, implementersOf, reviewRunOk } from '../../.github/scripts/review-gate.mjs';
+import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -647,6 +649,7 @@ test('review gate workflows: default-branch script only; auto-merge waits on the
   assert.doesNotMatch(wf, /head\.sha|head\.ref|pull_request\.head/);
   assert.match(wf, /run: node \.github\/scripts\/review-gate\.mjs/);
   assert.match(wf, /checks: write/);
+  assert.match(wf, /actions: read/); // the Claude App lane reads the cited run and its jobs
   assert.match(wf, /if: \$\{\{ steps\.installation\.outputs\.installed == 'true' \}\}/);
   const am = fs.readFileSync(new URL('../../.github/workflows/auto-merge-safe.yml', import.meta.url), 'utf8');
   assert.ok(am.includes(`index("${REVIEW_CHECK}")`));
@@ -1289,4 +1292,241 @@ test('review gate: the edit record is bound to the comment body (two reads are n
   for (const nodes of [[], null, undefined, [node({ databaseId: 8 })], [node({ lastEditedAt: undefined })], [node({ includesCreatedEdit: undefined })], [node({ body: undefined })], [null]]) {
     assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], nodes), false);
   }
+});
+
+// --- Claude App review lane (#6858; Founder 2026-12-30 之二 #1): same vendor, clean context, an identity GitHub records ---
+const RUN = 4242;
+const REPO_NAME = 'o/r';
+const bot = (body, o = {}) => ({ user: { login: CLAUDE_LOGIN, type: 'Bot' }, performed_via_github_app: { slug: CLAUDE_APP }, body, unedited: true, reviewRun: true, created_at: T0, updated_at: T0, ...o });
+const claudeGate = (comments, o = {}) => reviewGate(comments, H, OWNER, o.scope ?? 'lower', o.samePatch ?? (() => false), o.authorApp ?? null, 'implementers' in o ? o.implementers : []);
+const failMarker = `<!-- independent-review:v1 sha=${H} verdict=fail -->`;
+
+test('claude lane: an unedited claude[bot] pass marker bound to a successful review run passes R0-R2', () => {
+  const g = claudeGate([bot(reviewMarker(H))]);
+  assert.deepEqual(g, { ok: true, via: 'claude-review' });
+  assert.equal(verdictText(H, g).title, 'reviewed (claude-review)');
+});
+
+test('claude lane: identity, edit record and run binding all fail closed', () => {
+  const bad = [
+    { user: { login: OWNER, type: 'User' } },                 // shared owner token through the Claude connector
+    { user: { login: CLAUDE_LOGIN, type: 'User' } },          // a user account with a look-alike login
+    { user: { login: CLAUDE_LOGIN } },
+    { user: { login: 'claude', type: 'Bot' } },
+    { performed_via_github_app: { slug: 'github-actions' } },
+    { performed_via_github_app: null },
+    { performed_via_github_app: undefined },
+    { unedited: false }, { unedited: undefined }, { unedited: 'true' },
+    { updated_at: '2026-12-24T01:05:00Z' }, { created_at: undefined }, { created_at: 'yesterday', updated_at: 'yesterday' },
+    { reviewRun: false }, { reviewRun: undefined }, { reviewRun: 'true' }, { reviewRun: 1 },
+    { body: reviewMarker('b'.repeat(40)) }, { body: failMarker }, { body: undefined },
+  ];
+  for (const o of bad) assert.equal(claudeGate([bot(reviewMarker(H), o)]).ok, false, JSON.stringify(o));
+  // no trivial-rebase carry for this lane: a new head gets a new review
+  assert.equal(claudeGate([bot(reviewMarker('b'.repeat(40)))], { samePatch: () => true }).ok, false);
+});
+
+test('claude lane: the app cannot pass a PR it opened or pushed to; unknown implementers fail closed', () => {
+  const pass = [bot(reviewMarker(H))];
+  assert.equal(claudeGate(pass, { implementers: [] }).ok, true);
+  assert.equal(claudeGate(pass, { implementers: ['chatgpt-codex-connector'] }).ok, true);
+  for (const implementers of [[CLAUDE_APP], ['x', CLAUDE_APP], null, undefined, 'claude', {}]) assert.equal(claudeGate(pass, { implementers }).ok, false, JSON.stringify(implementers));
+  assert.equal(reviewGate(pass, H, OWNER, 'lower').ok, false, 'callers that pass no implementers never open the lane');
+  // A cloud session opens its PR as the owner account through the Claude connector (authorApp `claude`). That is not
+  // the claude[bot] identity, so the lane stays open for it; a PR claude[bot] opened is caught by implementersOf.
+  for (const authorApp of [CLAUDE_APP, 'chatgpt-codex-connector', null]) assert.equal(claudeGate(pass, { authorApp }).ok, true, String(authorApp));
+  assert.equal(claudeGate([posted(reviewMarker(H), CLAUDE_APP)], { authorApp: CLAUDE_APP }).ok, false); // the session's own marker still never passes
+});
+
+test('claude lane: R3 still needs the existing second reviewer; a Claude marker never satisfies it', () => {
+  const pass = bot(reviewMarker(H));
+  assert.equal(claudeGate([pass], { scope: 'r3' }).ok, false);
+  assert.equal(claudeGate([pass, bot(gateMarker('security-data-reviewer', H))], { scope: 'r3' }).ok, false);
+  assert.equal(claudeGate([codex(clean()), pass], { scope: 'r3' }).ok, false);
+  for (const scope of ['r3', undefined, 'unknown']) assert.equal(reviewGate([pass], H, OWNER, scope, () => false, null, []).ok, false, String(scope));
+  assert.equal(claudeGate([pass, posted(gateMarker('security-data-reviewer', H), 'chatgpt-codex-connector')], { scope: 'r3' }).ok, true);
+  assert.equal(claudeGate([pass, posted(gateMarker('security-data-reviewer', H))], { scope: 'r3' }).ok, false); // typed with the owner token
+});
+
+test('claude lane: Codex findings or an unfinished Codex review on the head are not overridden', () => {
+  const pass = bot(reviewMarker(H));
+  assert.equal(claudeGate([codex(clean(H, { has_unresolved_findings: true })), pass]).ok, false);
+  assert.equal(claudeGate([codex(clean(H, { status: 'in_progress' })), pass]).ok, false);
+  assert.equal(claudeGate([codex(clean(H, { status: 'failed', has_unresolved_findings: true })), pass]).ok, true); // Codex could not run
+  assert.equal(claudeGate([pass]).ok, true); // Codex never ran
+});
+
+test('claude lane: a claude[bot] fail marker on the head vetoes every lane, however it was posted', () => {
+  for (const o of [{}, { unedited: false }, { reviewRun: false }, { performed_via_github_app: null }, { user: { login: CLAUDE_LOGIN } }]) {
+    assert.equal(claudeGate([codex(clean()), bot(failMarker, o)]).ok, false, JSON.stringify(o));
+    assert.equal(claudeGate([posted(reviewMarker(H), 'chatgpt-codex-connector'), bot(failMarker, o)]).ok, false);
+  }
+  assert.equal(claudeGate([bot(reviewMarker(H)), bot(failMarker)]).ok, false);
+  assert.equal(claudeGate([codex(clean()), bot(`<!-- independent-review:v1 sha=${'b'.repeat(40)} verdict=fail -->`)]).ok, true); // another head
+});
+
+const okRun = (o = {}) => ({ id: RUN, path: CLAUDE_REVIEW_WORKFLOW, event: 'workflow_run', head_branch: 'main', status: 'completed', conclusion: 'success',
+  display_title: claudeRunTitle(77, H), repository: { full_name: REPO_NAME }, head_repository: { full_name: REPO_NAME }, ...o });
+const okJobs = (o = {}) => [{ name: 'Decide', status: 'completed', conclusion: 'success' }, { name: CLAUDE_REVIEW_JOB, status: 'completed', conclusion: 'success', ...o }];
+
+test('claude lane: the cited run must be a successful default-branch review of this PR and head', () => {
+  const ok = (run, jobs = okJobs()) => reviewRunOk(run, jobs, RUN, 77, H, REPO_NAME);
+  assert.equal(ok(okRun()), true);
+  assert.equal(ok(okRun({ event: 'workflow_dispatch', path: `${CLAUDE_REVIEW_WORKFLOW}@refs/heads/main` })), true);
+  for (const o of [{ id: RUN + 1 }, { id: String(RUN) }, { path: '.github/workflows/other.yml' }, { path: undefined }, { event: 'pull_request' }, { event: 'pull_request_target' }, { event: 'push' },
+    { head_branch: 'feat/x' }, { head_branch: undefined }, { status: 'in_progress', conclusion: null }, { status: 'in_progress' }, { conclusion: 'failure' }, { conclusion: 'skipped' }, { conclusion: undefined },
+    { display_title: claudeRunTitle(78, H) }, { display_title: claudeRunTitle(77, 'b'.repeat(40)) }, { display_title: `${claudeRunTitle(77, 'b'.repeat(40))} sha=${H}` }, { display_title: undefined },
+    { repository: { full_name: 'x/y' } }, { head_repository: { full_name: 'fork/r' } }, { head_repository: null }, { repository: undefined }]) {
+    assert.equal(ok(okRun(o)), false, JSON.stringify(o));
+  }
+  // the review job itself must have succeeded: a run that decided to skip is green but proves nothing
+  for (const jobs of [okJobs({ conclusion: 'skipped' }), okJobs({ conclusion: 'failure' }), okJobs({ status: 'in_progress', conclusion: null }), okJobs({ status: 'in_progress' }), okJobs({ name: 'other' }),
+    [...okJobs({ conclusion: 'failure' }), ...okJobs({ conclusion: 'skipped' })], [], null, undefined, [null]]) assert.equal(reviewRunOk(okRun(), jobs, RUN, 77, H, REPO_NAME), false, JSON.stringify(jobs));
+  // jobs span all attempts: "Re-run all jobs" on a reviewed head skips the verdict job; the earlier success still counts
+  assert.equal(ok(okRun(), [...okJobs(), ...okJobs({ conclusion: 'skipped' })]), true);
+  assert.equal(ok(okRun(), [...okJobs({ conclusion: 'failure' }), ...okJobs()]), true); // an infra failure, then a real pass
+  assert.equal(ok(null), false);
+  assert.equal(reviewRunOk(okRun(), okJobs(), RUN, 77, H, 'x/y'), false);
+  assert.equal(reviewRunOk(okRun({ head_branch: 'dev' }), okJobs(), RUN, 77, H, REPO_NAME, 'dev'), true);
+});
+
+test('claude lane: bindRuns marks only a claude[bot] head marker that cites exactly one verified run', () => {
+  const body = `ok\n${reviewMarker(H)}\n${claudeRunMarker(RUN)}`;
+  const raw = (b = body, o = {}) => { const c = bot(b, o); delete c.reviewRun; return c; };
+  const read = (run = okRun(), jobs = okJobs()) => (id) => { assert.equal(id, RUN); return { run, jobs }; };
+  const bound = (comments, readRun = read()) => bindRuns(comments, 77, H, REPO_NAME, readRun).map((c) => c.reviewRun);
+  assert.deepEqual(bound([raw()]), [true]);
+  assert.equal(claudeGate(bindRuns([raw()], 77, H, REPO_NAME, read())).ok, true);
+  assert.deepEqual(bound([raw()], read(okRun({ conclusion: 'failure' }))), [false]);
+  assert.deepEqual(bound([raw()], () => { throw new Error('api down'); }), [false]);
+  assert.deepEqual(bound([raw()], () => null), [false]);
+  assert.deepEqual(bound([raw(`${reviewMarker(H)}`)]), [false]); // no run cited
+  assert.deepEqual(bound([raw(`${body}\n${claudeRunMarker(RUN + 1)}`)]), [false]); // two runs cited
+  assert.deepEqual(bound([raw(`${reviewMarker(H)}\n<!-- claude-review-run:v1 run=abc -->`)]), [false]);
+  assert.deepEqual(bound([raw(`${reviewMarker('b'.repeat(40))}\n${claudeRunMarker(RUN)}`)]), [false]); // another head
+  // only the Claude App identity is looked up; nothing a comment carries in can pre-set the flag
+  let calls = 0;
+  const never = () => { calls++; return { run: okRun(), jobs: okJobs() }; };
+  assert.deepEqual(bound([raw(body, { user: { login: OWNER, type: 'User' } }), raw(body, { performed_via_github_app: null }), { ...posted(body, 'meta-muse-ai'), reviewRun: true }], never), [false, false, false]);
+  assert.equal(calls, 0);
+});
+
+test('claude lane: implementersOf names the Claude App when it opened the PR, authored a commit or pushed; unknown is null', () => {
+  const pr = (o = {}) => ({ user: { login: OWNER }, head: { ref: 'feat/x', repo: { full_name: REPO_NAME } }, ...o });
+  const commit = (author = 'claude', committer = 'claude', name = 'Claude') => ({ sha: H, author: author && { login: author }, committer: committer && { login: committer }, commit: { author: { name }, committer: { name } } });
+  const push = (login = OWNER) => ({ activity_type: 'push', actor: { login } });
+  const of = (p = pr(), commits = [commit()], activity = [push()]) => implementersOf(p, commits, activity, REPO_NAME);
+  assert.deepEqual(of(), []);
+  assert.deepEqual(of(pr(), [commit(null, null)]), []); // an unmapped git identity is not the app
+  assert.deepEqual(of(pr({ user: { login: CLAUDE_LOGIN } })), [CLAUDE_APP]);
+  assert.deepEqual(of(pr(), [commit(), commit(CLAUDE_LOGIN)]), [CLAUDE_APP]);
+  assert.deepEqual(of(pr(), [commit('x', CLAUDE_LOGIN)]), [CLAUDE_APP]);
+  assert.deepEqual(of(pr(), [commit(null, null, CLAUDE_LOGIN)]), [CLAUDE_APP]);
+  for (const who of ['author', 'committer']) assert.deepEqual(of(pr(), [{ sha: H, commit: { author: { name: 'x' }, committer: { name: 'x' }, [who]: { name: CLAUDE_LOGIN } } }]), [CLAUDE_APP], who);
+  assert.deepEqual(of(pr(), [commit()], [push(), push(CLAUDE_LOGIN)]), [CLAUDE_APP]);
+  for (const args of [[null], [pr({ user: undefined })], [pr({ head: { ref: 'feat/x', repo: { full_name: 'fork/r' } } })], [pr({ head: { ref: 'feat/x', repo: null } })],
+    [pr(), null], [pr(), []], [pr(), [null]], [pr(), [{ sha: H }]], [pr(), Array.from({ length: 250 }, () => commit())],
+    [pr(), [commit()], null], [pr(), [commit()], []], [pr(), [commit()], [{}]], [pr(), [commit()], [{ actor: null }]]]) {
+    assert.equal(of(...args), null, JSON.stringify(args).slice(0, 120));
+  }
+});
+
+test('claude review workflow: runs only when decided, never on PR code, as the Claude App, and fails without a key', () => {
+  const wf = fs.readFileSync(new URL(`../../${CLAUDE_REVIEW_WORKFLOW}`, import.meta.url), 'utf8');
+  assert.match(wf, /^on:\n  workflow_run:\n/m);
+  assert.doesNotMatch(wf, /^  pull_request(_target)?:/m); // never a PR-event trigger: those can run PR-branch workflow text
+  assert.ok(wf.includes('run-name: claude-review pr=${{ inputs.pr_number || github.event.workflow_run.pull_requests[0].number }} sha=${{ inputs.head_sha || github.event.workflow_run.head_sha }}'));
+  assert.equal(claudeRunTitle(77, H), `claude-review pr=77 sha=${H}`);
+  // three jobs: decide, the reviewer, and the verdict job the gate reads. The verdict job has its own fresh checkout
+  // and no Claude step, so nothing the reviewer did in its workspace can change the script that checks its verdict.
+  const job = (id) => wf.split(`\n  ${id}:\n`)[1]?.split(/\n  [a-z]+:\n/)[0];
+  assert.match(job('review'), /    needs: decide\n    if: \$\{\{ needs\.decide\.outputs\.run == 'true' \}\}\n/);
+  assert.ok(job('verdict').startsWith(`    name: ${CLAUDE_REVIEW_JOB}\n    needs: [decide, review]\n    if: \${{ needs.decide.outputs.run == 'true' }}\n`));
+  assert.doesNotMatch(job('verdict'), /claude-code-action|id-token|secrets\./);
+  assert.match(job('verdict'), /uses: actions\/checkout@/);
+  assert.match(job('verdict'), /run: node \.github\/scripts\/claude-review\.mjs verify/);
+  assert.doesNotMatch(job('review'), /claude-review\.mjs/);
+  assert.equal(wf.match(new RegExp(`name: ${CLAUDE_REVIEW_JOB}\n`, 'g')).length, 1);
+  // the reviewer cannot use any tool outside the allow list: unlisted tools are denied, not auto-approved
+  assert.match(job('review'), /--permission-mode dontAsk\n/);
+  assert.match(job('review'), /--disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task"\n/);
+  // default-branch checkout only, in both jobs; nothing from the PR head is checked out or executed
+  assert.equal(wf.match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 3);
+  assert.equal(wf.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 3);
+  assert.equal(wf.match(/persist-credentials: false/g)?.length, 3);
+  assert.doesNotMatch(wf, /head\.ref|pull_request\.head|refs\/pull|ref: \$\{\{ (inputs|github\.event\.workflow_run)/);
+  // the official action, pinned to a full commit, authenticating as the Claude App (no github_token input)
+  assert.match(wf, /uses: anthropics\/claude-code-action@[0-9a-f]{40} # v1\.\d+\.\d+\n/);
+  assert.doesNotMatch(wf, /^\s*github_token:/m);
+  assert.doesNotMatch(wf, /allowed_bots|allowed_non_write_users|allow_fork_prs/);
+  assert.match(wf, /id-token: write/);
+  assert.doesNotMatch(wf, /(contents|pull-requests|issues|checks|actions|statuses): write/); // the job token is read-only
+  // key: only secret names; a missing key fails the job before the action runs
+  assert.ok(wf.includes("HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}"));
+  const keyStep = wf.split('      - name: Require a Claude credential\n')[1]?.split('      - name:')[0];
+  assert.match(keyStep, /exit 1/);
+  assert.ok(wf.indexOf('Require a Claude credential') < wf.indexOf('anthropics/claude-code-action@'));
+ 
+  // read-only reviewer tools: no shell beyond the listed gh subcommands, no edits
+  const tools = wf.match(/--allowedTools "([^"]+)"/)?.[1].split(',');
+  assert.deepEqual(tools, ['Read', 'Grep', 'Glob', 'Bash(gh pr view:*)', 'Bash(gh pr diff:*)', 'Bash(gh pr checks:*)', 'Bash(gh pr comment:*)']);
+  const concurrency = wf.match(/^concurrency:\n((?:  [^\n]*\n)+)/m)?.[1];
+  assert.match(concurrency, /cancel-in-progress: false/);
+});
+
+test('claude review: decide runs once per green, non-draft, same-repo head', () => {
+  const pr = (o = {}) => ({ state: 'open', draft: false, base: { ref: 'main' }, head: { sha: H, repo: { full_name: REPO_NAME } }, ...o });
+  const green = { A: 'pass', B: 'pass' };
+  const d = (o = {}) => decideReview({ pr: pr(), head: H, repo: REPO_NAME, states: green, comments: [], ...o });
+  assert.deepEqual(d(), { run: true, why: 'required checks green; no Claude review on this head yet' });
+  const skip = (o, re) => { const r = d(o); assert.equal(r.run, false, JSON.stringify(o)); assert.match(r.why, re); };
+  skip({ pr: pr({ state: 'closed' }) }, /not open/);
+  skip({ pr: pr({ base: { ref: 'dev' } }) }, /base/);
+  skip({ pr: pr({ draft: true }) }, /draft/);
+  skip({ pr: pr({ draft: undefined }) }, /draft/);
+  skip({ pr: pr({ head: { sha: H, repo: { full_name: 'fork/r' } } }) }, /fork/);
+  skip({ pr: pr({ head: { sha: H, repo: null } }) }, /fork/);
+  skip({ pr: pr({ head: { sha: 'b'.repeat(40), repo: { full_name: REPO_NAME } } }) }, /head/);
+  skip({ pr: null }, /unreadable/);
+  skip({ head: 'abc' }, /head/);
+  skip({ states: { A: 'pass', B: 'pending' } }, /B=pending/);
+  skip({ states: { A: 'fail', B: 'pass' } }, /A=fail/);
+  skip({ states: {} }, /required checks/);
+  skip({ states: null }, /required checks/);
+  skip({ comments: null }, /comments/);
+  // one review per head: a fail settles it; a pass settles it only once its run is verified. A pass comment whose
+  // verification failed (lost structured output, a failed verdict job) is retried on the same head, not locked.
+  skip({ comments: [bot(failMarker)] }, /already reviewed.*fail/);
+  skip({ comments: [bot(failMarker, { reviewRun: false, unedited: false })] }, /already reviewed.*fail/);
+  skip({ comments: [bot(reviewMarker(H))] }, /already reviewed.*verified pass/);
+  for (const reviewRun of [false, undefined, 'true']) assert.equal(d({ comments: [bot(reviewMarker(H), { reviewRun })] }).run, true, String(reviewRun));
+  skip({ comments: [bot(reviewMarker(H), { reviewRun: false }), bot(reviewMarker(H))] }, /verified pass/); // the retry passed: no further run
+  skip({ comments: [bot(reviewMarker(H), { reviewRun: false }), bot(failMarker)] }, /fail/);
+  assert.equal(d({ comments: [{ ...posted(reviewMarker(H), 'meta-muse-ai'), reviewRun: true }] }).run, true); // not the Claude App's verdict
+  assert.equal(d({ comments: [bot(reviewMarker('b'.repeat(40))), posted(reviewMarker(H), 'meta-muse-ai')] }).run, true); // another head, another reviewer
+});
+
+test('claude review: verify succeeds only for a pass whose claude[bot] comment matches the structured verdict', () => {
+  const pr = { head: { sha: H } };
+  const body = (verdict = 'pass', run = RUN) => `Re-ran: gh pr checks\n<!-- independent-review:v1 sha=${H} verdict=${verdict} -->\n${claudeRunMarker(run)}`;
+  const v = (o = {}) => verifyOutcome({ structured: JSON.stringify({ verdict: 'pass', summary: 's' }), comments: [bot(body())], pr, head: H, runId: RUN, ...o });
+  assert.deepEqual(v(), { ok: true, why: 'pass' });
+  const no = (o, re) => { const r = v(o); assert.equal(r.ok, false, JSON.stringify(o)); assert.match(r.why, re); };
+  no({ structured: JSON.stringify({ verdict: 'fail', summary: 's' }), comments: [bot(body('fail'))] }, /verdict: fail/);
+  no({ structured: JSON.stringify({ verdict: 'fail', summary: 's' }) }, /does not match/); // says fail, posted pass
+  no({ comments: [bot(body('fail'))] }, /does not match/);                                 // says pass, posted fail
+  no({ comments: [bot(`${body()}\n${failMarker}`)] }, /does not match/);
+  no({ comments: [bot(`${reviewMarker('b'.repeat(40))}\n${claudeRunMarker(RUN)}`)] }, /does not match/); // a pass for another head
+  for (const structured of ['', undefined, '{', 'null', '{"verdict":"maybe"}', '{"verdict":true}', '[]']) no({ structured }, /structured/);
+  no({ comments: [] }, /no comment/);
+  no({ comments: null }, /no comment/);
+  no({ comments: [bot(body('pass', RUN + 1))] }, /no comment/);
+  // a re-run of a failed attempt posts again under the same run id: fine when every such comment holds up
+  assert.equal(v({ comments: [bot(body()), bot(body())] }).ok, true);
+  no({ comments: [bot(body()), bot(body('fail'))] }, /does not match/);
+  no({ comments: [bot(body()), posted(body(), 'chatgpt-codex-connector')] }, /identity/);
+  no({ comments: [posted(body(), 'chatgpt-codex-connector')] }, /identity .*jerry200176-png.*chatgpt-codex-connector/); // tells the live test what GitHub recorded
+  no({ comments: [bot(body(), { performed_via_github_app: null })] }, /identity/);
+  no({ pr: { head: { sha: 'b'.repeat(40) } } }, /head moved/);
+  no({ pr: null }, /head moved/);
 });

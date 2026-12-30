@@ -543,6 +543,50 @@ test('month grid reads 未點名 before today and 預排 after @375', async ({ p
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
+// Reverse acceptance for in-app 697 (issue #6792, fix #6823 in CourseSessionCalendar.vue).
+// What the director sees: the September grid's last row carries next month's dates; pressing 10/1 switches to
+// October, where that day's lesson and its whole start time are readable, also on a phone at large text.
+// Every assertion is on drawn text or clipping. With #6823 removed the 10/1 cell reads only "1" and is disabled, so
+// finding it fails on both sizes. With only its start-time part removed (the .csc-label--mat rule and the <wbr>
+// markup), "17:30 +1" is cut to an ellipsis in the phone-width cell and the clipping check fails on mobile; the
+// fixture puts two lessons on that day because a lone "17:30" fits the old cell and would not show the cut.
+for (const { name, width, height, large } of [
+  { name: 'desktop', width: 1280, height: 900 },
+  { name: 'mobile', width: 375, height: 812, large: true },
+]) {
+  test(`director ${name}: in-app 697 月曆最後一列的下個月日期可切換月份，看得到當天的課與完整開始時間`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install({ time: new Date('2026-09-25T12:00:00+08:00') });
+    if (large) await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.goto('/pilot-mount.html?page=course-manager&tab=sessions&mode=next-month-lesson');
+    await page.getByTestId('course-manager-view-calendar').click();
+    const calendar = page.getByTestId('course-session-calendar');
+    await expect(calendar.locator('.csc-month')).toHaveText('2026年9月');
+    await expect(calendar.getByText('17:30')).toHaveCount(0); // the October lesson is not on the September page
+
+    const nextMonthDate = calendar.locator('.csc-grid button').filter({ hasText: /^\s*10\/1\s*$/ });
+    await expect(nextMonthDate).toBeVisible();
+    await nextMonthDate.click();
+
+    await expect(calendar.locator('.csc-month')).toHaveText('2026年10月');
+    const lessonDay = calendar.getByTestId('csc-day-2026-10-01');
+    await expect(lessonDay).toBeVisible();
+    const startTime = lessonDay.locator('.csc-label').first();
+    await expect(startTime).toHaveText('17:30 +1'); // two lessons that day: first start time, plus one more
+    // Whole time on screen: the drawn text stays inside its label box (an ellipsis cut leaves the text wider than the box,
+    // while scrollWidth still equals clientWidth, so measure the text itself) and inside the viewport.
+    expect(await startTime.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return text.left >= box.left - 1 && text.right <= box.right + 1 && text.top >= box.top - 1 && text.bottom <= box.bottom + 1;
+    })).toBe(true);
+    await expect(startTime).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  });
+}
+
 test('course details serve only the selected local course data', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe('127.0.0.1');
