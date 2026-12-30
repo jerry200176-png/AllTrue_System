@@ -47,7 +47,7 @@
           compact
           eyebrow="排課處理流程"
           heading="先選工作，再操作課表"
-          description="新增排課請用快速排課；既有課程請先點課卡，再選調課或換代課。"
+          description="新增排課請用快速排課。要改時間或老師，請點課卡。"
           :current-id="calendarWorkflowIntent"
           :steps="calendarFlowSteps"
           @select="selectCalendarFlowStep"
@@ -122,7 +122,7 @@
                     variant="outline"
                     :class="control.row"
                     title="老師請假一次處理當日多堂代課"
-                    @click="openTeacherLeaveBatch"
+                    @click="openTeacherLeaveBatch()"
                   >老師請假</Button>
                   <label
                     v-if="!isWeekOverview && !isTeacher"
@@ -260,9 +260,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
-                    @click.stop="onCourseClick(course, selectedDateStr)"
-                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
-                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @click.stop="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr, true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -347,9 +347,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
-                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -448,6 +448,8 @@
       :initial-start-time="modalForm.start_time"
       :initial-days-of-week="modalForm.days_of_week || []"
       :initial-calendar-ymd="modalForm.action_date || modalForm.first_class_date || ''"
+      :initial-course-start-date="modalForm.course_start_date || ''"
+      :initial-subject="modalForm.course_subject || ''"
       mode="create"
       @cancel="showModal = false"
       @success="handleUniversalSchedulerSuccess"
@@ -481,10 +483,10 @@
       @close="showModal = false"
       @close-auto-focus="focusLessonFollowup"
       @leave="openLeaveModal"
-      @reschedule="openRescheduleModal"
+      @reschedule="openLessonChange"
       @substitute="openSubstituteModal"
-      @substitute-v2="openSubstituteV2Modal"
-      @show-cancel-confirm="cancelState.show = true"
+      @substitute-v2="openSubstituteV2Modal()"
+      @show-cancel-confirm="openCancelConfirm"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
       @restore-session="restoreCancelledSession"
@@ -554,6 +556,8 @@
     <TeacherLeaveBatchModal
       v-if="featureSubstituteV2 && !isTeacher"
       v-model="showTeacherLeaveBatchModal"
+      :prefill="teacherLeavePrefill"
+      :branch-id="props.branchId"
       :teachers="teachers"
       :fetch-preview="previewTeacherLeaves"
       :submit-batch="batchSubstituteApi"
@@ -597,6 +601,7 @@
     <CalendarRescheduleModal
       data-calendar-lesson-followup
       :show="showRescheduleModal"
+      :edit="editingLesson ? lessonEdit : null"
       :form="rescheduleForm"
       :student-name="rescheduleDisplay.studentName"
       :subject-label="rescheduleDisplay.subjectLabel"
@@ -605,10 +610,10 @@
       :preview="reschedulePreview"
       :time-options="timeOptions30"
       :error="rescheduleError"
-      :submitting="rescheduleSubmitting || chainSubmitting"
+      :submitting="rescheduleSubmitting || chainSubmitting || (editingLesson && lessonEdit.saving)"
       :submit-disabled="chainChoosing"
       @close="showRescheduleModal = false"
-      @submit="submitReschedule"
+      @submit="editingLesson ? lessonEdit.submit() : submitReschedule()"
       @new-start-change="onRescheduleNewStartChange"
     >
       <RescheduleChainPanel v-if="chainVisible" v-bind="chainPanel" v-on="chainOn" />
@@ -703,7 +708,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, exactSessionIdForCell, cancelTargetLabel, sameLessonAsConfirmed, lessonSnapshot } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -734,6 +739,8 @@ import { calendarViewLabel, formatCalendarRange, dayViewScrollTop } from '../lib
 import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad.js';
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
+import { useExistingLessonReview } from '../composables/useExistingLessonReview';
+import { useLessonChange, calendarLessonForm } from '../composables/calendar/useLessonChange';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
 import { useScheduleSentence } from '../composables/calendar/useScheduleSentence.js';
@@ -817,11 +824,11 @@ const jumpToDate = ref(formatLocalDate(new Date()));
 const filterTeacherId = ref('');
 const calendarWorkflowIntent = ref('');
 const calendarWorkflowHint = ref('');
-const calendarFlowSteps = [
+const calendarFlowSteps = computed(() => [
   { id: 'create', icon: 'event_available', title: '新增排課', description: '建立學生、老師與固定時段。', action: '快速排課' },
-  { id: 'reschedule', icon: 'event_repeat', title: '調課', description: '點課卡後更換日期與時間。', action: '開始調課' },
-  { id: 'substitute', icon: 'swap_horiz', title: '換代課', description: '點課卡後指定代課老師。', action: '選擇老師' },
-];
+  { id: 'reschedule', icon: 'event_repeat', title: featureSubstituteV2 ? '調課或換老師' : '調課', description: '從要調整的課卡開始。', action: '選擇課堂' },
+  ...(!featureSubstituteV2 ? [{ id: 'substitute', icon: 'swap_horiz', title: '換代課', description: '點課卡後指定代課老師。', action: '選擇老師' }] : []),
+]);
 const calendarWorkflowStarts = new Map();
 function startCalendarWorkflow(step) {
   const startedAt = Date.now();
@@ -844,7 +851,7 @@ function selectCalendarFlowStep(stepId) {
     calendarWorkflowHint.value = '';
     openQuickAdd();
   } else if (stepId === 'reschedule') {
-    calendarWorkflowHint.value = '請先在課表點選要調整的課，再選新的日期與時間。';
+    calendarWorkflowHint.value = featureSubstituteV2 ? '請點課卡，選「調課或換老師」。' : '請先在課表點選要調整的課，再選新的日期與時間。';
   } else if (stepId === 'substitute') {
     calendarWorkflowHint.value = '請先點選課程，再選換代課老師；如同時換時間，會一起送出。';
   }
@@ -852,6 +859,7 @@ function selectCalendarFlowStep(stepId) {
 const showModal = ref(false);
 const historyOpen = ref(false); // 異動紀錄 sheet (#4529 C)
 const historySessionId = ref(null); // the occurrence the user clicked, set in onCourseClick (not the base slot's session)
+const openedFromCell = ref(false); // in-app #690: the clicked cell says which lesson it is, so nothing is guessed for it
 const showCalendarPrint = ref(false);
 const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
@@ -919,7 +927,7 @@ function applyCalendarFocus() {
   if (!course) {
     focusedCalendarCourseId.value = null;
     studentSearch.value = '';
-    calendarFocusMessage.value = '通知對象目前不在這份課表，請重新整理或確認分校。';
+    calendarFocusMessage.value = target.studentId || target.courseId ? '通知對象目前不在這份課表，請重新整理或確認分校。' : ''; // a date alone names nobody
     emit('clear-initial-context');
     return;
   }
@@ -1165,7 +1173,7 @@ const {
   supabase,
   branchId: computed(() => props.branchId),
   userRole: computed(() => props.userRole),
-  onLeaveCommitted: (form) => sentenceCommitted(form),
+  onLeaveCommitted: (form) => sentenceCommitted(form), onExtraCommitted: (form, saved) => sentenceCommitted(form, saved),
   onLeaveShiftSuccess: () => toastRef.value?.show?.({ title: '請假與續約順延已完成', variant: 'success', durationMs: 4000 }),
   showModal,
   modalForm,
@@ -1184,7 +1192,7 @@ const {
   showSubstituteV2Modal, substituteV2PickerRef, toastRef, substituteV2Context,
   substituteV2SessionId, substituteV2Submitting, branchNameMap,
   openSubstituteV2Modal, onSubstituteV2Submit, showTeacherLeaveBatchModal,
-  openTeacherLeaveBatch, onBatchSubstituteSubmitted,
+  openTeacherLeaveBatch, teacherLeavePrefill, onBatchSubstituteSubmitted,
 } = useCalendarSubstitute({
   branchId: computed(() => props.branchId),
   branchName: computed(() => props.branchName),
@@ -1197,6 +1205,8 @@ const {
   sessionDatesByCourseId,
   allStudents,
   getSubjectLabel,
+  onCommitted: (form, saved) => sentenceCommitted(form, saved),
+  reviewExisting: (...args) => reviewExisting(...args),
 });
 
 const {
@@ -1220,9 +1230,31 @@ const {
   onCommitted: (form) => sentenceCommitted(form),
 });
 
+// A clicked cell carries its own occurrence. Never infer a substitute target from a neighbouring time.
+function openLessonChange() {
+  if (isTeacher.value) return;
+  openRescheduleModal();
+  if (!featureSubstituteV2) return;
+  const list = sessionDatesByCourseId.value[String(editingCourseId.value)] || [];
+  const source = resolveClickedSessionRow(list, historySessionId.value, modalForm.value.action_date, modalForm.value.start_time, openedFromCell.value);
+  rescheduleForm.value = calendarLessonForm(rescheduleForm.value, modalForm.value, source, rescheduleDisplay.value.studentName);
+}
+const editingLesson = computed(() => !!(showRescheduleModal.value && rescheduleForm.value.lesson_change && !isTeacher.value));
+const reviewExisting = useExistingLessonReview(() => [
+  props.branchId, props.userRole, showRescheduleModal.value, rescheduleForm.value,
+  rescheduleForm.value?.session_id, rescheduleForm.value?.student_id,
+  showSubstituteModal.value, substituteForm.value, substituteForm.value.substitute_teacher_id,
+  showSubstituteV2Modal.value, substituteV2Context.value, substituteV2SessionId.value,
+], (nav) => emit('navigate', nav));
+const lessonEdit = useLessonChange({
+  form: rescheduleForm, open: editingLesson, teachers, branchId: computed(() => props.branchId),
+  fetchBatch: fetchTeachersAvailability, submitTeacher: onSubstituteV2Submit,
+  submitTime: submitReschedule, close: () => { showRescheduleModal.value = false; },
+});
+
 // #6468: when the new slot is taken, propose which other lesson to move.
 const { visible: chainVisible, choosing: chainChoosing, submitting: chainSubmitting, panel: chainPanel, on: chainOn } = useRescheduleChain({
-  branchId: computed(() => props.branchId), show: showRescheduleModal, form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
+  branchId: computed(() => props.branchId), show: computed(() => showRescheduleModal.value && (!editingLesson.value || (lessonEdit.keep && !lessonEdit.uncertain))), form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
   onCommitted: (form) => sentenceCommitted(form),
   onApplied: async () => { showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
 });
@@ -1233,14 +1265,14 @@ const coursePreviewsBlocked = computed(() =>
   || historyOpen.value || Boolean(draggingCourse.value) || contextMenu.value.show,
 );
 
-async function submitReschedule() {
+async function submitReschedule(onUnknown) {
   if (!showRescheduleModal.value || rescheduleSubmitting.value) return;
   const workflowStep = 'reschedule';
   const submitted = rescheduleForm.value;
   const active = () => submitted === rescheduleForm.value && calendarWorkflowStarts.has(workflowStep);
   if (!calendarWorkflowStarts.has(workflowStep)) startCalendarWorkflow(workflowStep);
   try {
-    const committed = await submitRescheduleCore();
+    const committed = await submitRescheduleCore(onUnknown);
     if (!active()) return;
     if (rescheduleError.value) {
       calendarWorkflowError(workflowStep, 'validation');
@@ -1632,7 +1664,11 @@ const getCoursesForAliasSetAt = (aliasSet, hour) => {
     if (isSessionCancelledOnDate(c, selectedDateStr.value)) return false;
     if (!courseOccupiesHourOnDate(c, selectedDateStr.value, hour)) return false;
     return true;
-  });
+  }).map((c) => (
+    c.class_session_id != null
+      ? c
+      : { ...c, class_session_id: exactSessionIdForCell(sessionDatesByCourseId.value[rollCallSessionKey(c)], selectedDateStr.value, c.start_time) }
+  ));
 };
 
 const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
@@ -2477,15 +2513,17 @@ function canOpenLesson(course, date) {
   return false;
 }
 
-const onCourseClick = (course, fullDateStr) => {
+const onCourseClick = (course, fullDateStr, fromCell = false) => {
   if (!canOpenLesson(course, fullDateStr)) return;
   const baseId = course.is_exception ? course.student_course_id : course.id;
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
   exceptionDeleteError.value = '';
-  const clickedSession = findSessionRowForCell(course, fullDateStr);
-  historySessionId.value = clickedSession?.id ?? null;
+  // in-app #690: a calendar cell carries its own lesson id (calendarOccurrenceMerge); a cell without one has no lesson, and
+  // nothing is guessed for it. Only an entry that is not a cell (the schedule sentence) finds its lesson by time.
+  openedFromCell.value = fromCell === true;
+  historySessionId.value = openedFromCell.value ? (course.class_session_id || null) : (findSessionRowForCell(course, fullDateStr)?.id ?? null);
   resetSessionRecovery();
   moveContract.value = makeMoveContract();
   conflictWarning.value = '';
@@ -2498,6 +2536,9 @@ const onCourseClick = (course, fullDateStr) => {
     teacher_id: baseCourse.teacher_id || course.teacher_id || '',
     // in-app #376: who teaches this occurrence (a substitute differs from the contract teacher above).
     occurrence_teacher_id: course.teacher_id || '',
+    occurrence_start: course.start_time,
+    occurrence_end: course.end_time,
+    teaching_campus_id: baseCourse.teaching_campus_id,
     class_type: baseCourse.class_type || course.class_type,
     trial_target_class_type: baseCourse.trial_target_class_type ?? null,
     weeks: baseCourse.weeks || [1, 2, 3, 4, 5],
@@ -2519,7 +2560,7 @@ const onCourseClick = (course, fullDateStr) => {
   };
   syncRatePer2hFromModel();
   showModal.value = true;
-  void loadSessionRecovery(clickedSession?.id);
+  void loadSessionRecovery(historySessionId.value);
   void loadCourseEvalRecords(baseId);
 };
 
@@ -2658,7 +2699,8 @@ const cancelTargetSession = computed(() => {
   if (!dateStr) return null;
   const course = courses.value.find((c) => String(c.id) === String(editingCourseId.value));
   if (!course) return null;
-  return findSessionRowForCell(course, dateStr);
+  // in-app #690: the clicked lesson, never a second guess from the contract's default time.
+  return resolveClickedSessionRow(sessionDatesByCourseId.value[rollCallSessionKey(course)], historySessionId.value, dateStr, course.start_time, openedFromCell.value);
 });
 
 const canCancelSelectedSession = computed(() => {
@@ -2672,7 +2714,8 @@ const currentRollCall = computed(() => {
   if (!editingCourseId.value || !editingActionDate.value) return null;
   const c = courses.value.find((item) => item.id === editingCourseId.value);
   if (!c) return null;
-  const badge = rollCallBadge(c, editingActionDate.value);
+  // in-app #690: the badge describes the clicked lesson, like every write from this window.
+  const badge = historySessionId.value != null ? lessonStatusBadge(cancelTargetSession.value) : rollCallBadge(c, editingActionDate.value);
   return badge || { kind: 'pending', label: '待', text: '待點名' };
 });
 
@@ -2693,6 +2736,7 @@ const sessionEditSession = computed(() => {
     isTeacher: isTeacher.value,
     featureSubstituteV2,
     canCancelSession: canCancelSelectedSession.value,
+    cancelTargetLabel: cancelTargetLabel(cancelTargetSession.value),
     cancelState: cancelState.value,
     recovery: sessionRecovery.value,
     canMoveContract: isDirectorRole(props.userRole) && !!cancelTargetSession.value?.id,
@@ -2746,17 +2790,31 @@ const goToParentMessagesFromSession = () => {
   showModal.value = false;
 };
 
+// in-app #690: remember which lesson the confirm named; a refresh in between must not swap it for another one.
+const cancelConfirmedLesson = ref(null);
+const openCancelConfirm = () => {
+  const row = cancelTargetSession.value;
+  cancelConfirmedLesson.value = lessonSnapshot(row, editingCourseId.value);
+  cancelState.value = { show: !!row?.id, loading: false };
+};
 const doConfirmCancelSession = async () => {
   const row = cancelTargetSession.value;
-  if (!row?.id || cancelState.value.loading) return;
+  if (cancelState.value.loading) return;
+  if (!sameLessonAsConfirmed(row, cancelConfirmedLesson.value, editingCourseId.value)) {
+    cancelState.value = { show: false, loading: false };
+    calendarToast.warning('這堂課剛剛有變動，請關閉視窗後重新點選。');
+    return;
+  }
   cancelState.value.loading = true;
   try {
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = session?.access_token || '';
+    const { id: _confirmedId, ...expected } = cancelConfirmedLesson.value;
     const res = await trackedFetch(`/api/v1/class-sessions/${row.id}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ status: 'cancelled' }),
+      // The server refuses when the lesson is no longer what the confirm showed (retimed, reassigned or marked meanwhile).
+      body: JSON.stringify({ status: 'cancelled', expected }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -2865,7 +2923,9 @@ const { committed: sentenceCommitted } = useScheduleSentence({
   calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
   tell: (message) => calendarToast.warning(message), showModal,
   findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
-  showLeaveModal, leaveForm, showRescheduleModal });
+  showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
+  openExtraLesson, showExtraModal, extraForm, openTeacherLeaveBatch, showTeacherLeaveBatchModal, teacherLeavePrefill, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
+  openNewCourse: ({ dow, newDate, newStart, newTeacherId, subject }) => { onSlotClick(dow, 0, newDate, newTeacherId); Object.assign(modalForm.value, { start_time: newStart, course_start_date: newDate, course_subject: subject }); } });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {

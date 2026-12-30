@@ -5,6 +5,7 @@ namespace App\Services\Line;
 use App\Helpers\FeatureFlag;
 use App\Models\LineParentMessage;
 use App\Models\Student;
+use App\Models\StudentLineBinding;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -35,7 +36,7 @@ final class ParentMessageLog
         }
         $body = ($event['message']['type'] ?? '') === 'text' ? trim((string) ($event['message']['text'] ?? '')) : '';
         // Binding commands are answered by the webhook and carry a phone number or a one-time code: never keep them.
-        if ($body === '' || str_starts_with($body, '綁定')) {
+        if ($body === '' || str_starts_with($body, '綁定') || BindingAttempt::nearMiss($body) || BindingAttempt::containsCode($body)) {
             return;
         }
         $messageId = (string) ($event['message']['id'] ?? '');
@@ -91,12 +92,12 @@ final class ParentMessageLog
             return;
         }
         $key = ['campus_id' => $campusId, 'message_id' => $messageId];
-        $empty = self::erased();
 
         try {
             if (!Schema::hasTable('line_parent_messages')) {
                 return;
             }
+            $empty = self::erased();
             // The unsend can arrive before the message, and the switch can be turned on in between: keep the id either way.
             LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             LineParentMessage::query()->where($key)->whereNull('erased_at')->update($empty);
@@ -113,7 +114,29 @@ final class ParentMessageLog
      */
     public static function erased(): array
     {
-        return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()];
+        return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()]
+            // The code is deployed before the column is added (#6440 step 4).
+            + (Schema::hasColumn('line_parent_messages', 'reply_body') ? ['reply_body' => null] : []);
+    }
+
+    /** What a parent is told on adding the campus as a friend: only while messages really are kept, '' otherwise. */
+    public function notice(int $campusId): string
+    {
+        return $this->capturing($campusId) ? "\n\n您在這裡傳的文字訊息，分校會保存 " . self::RETENTION_DAYS . ' 天，之後自動刪除。' : '';
+    }
+
+    /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
+    public function stillBound(LineParentMessage $message): array
+    {
+        if ($message->line_user_id === null) {
+            return [];
+        }
+        $allowed = array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id));
+
+        return StudentLineBinding::query()->verified()->whereIn('student_id', $allowed)
+            ->where('campus_id', $message->campus_id)->where('line_user_id', $message->line_user_id)
+            ->whereHas('student', fn ($query) => $query->where('CampusID', $message->campus_id)->where('enable', 1))
+            ->orderBy('student_id')->pluck('student_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     /**

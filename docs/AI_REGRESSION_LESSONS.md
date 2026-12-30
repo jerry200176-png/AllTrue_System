@@ -38,7 +38,7 @@ last_reviewed: 2026-12-05
 
 同一修復加外層交易後，原本的普通 count／校區查詢可能落在 `REPEATABLE READ` 舊快照：堂次有鎖也會漏掉剛提交的點名、評量、扣堂或轉校區。新單案先鎖合約再鎖堂次，活動與校區也用 current locking read；回歸必須用已提交 fixture 與第二條真實連線，在規劃後提交異動，並驗證另一方先拿鎖時會擋住寫入。不可移除共同提交來消除競態。
 
-**F7／跨科額度的雙向預約邊界（#5197，in-app #535）**：轉用讀取端不能只看已物化堂次，須保留已提交但尚待投影的排課。反向也要保護：轉用耗盡來源、或還原後歸零的新批次，既有排課與直接堂次物化入口都須以 current locking read 拒絕新增使用，不能信任舊 preload 或僅以停課標記判斷。回歸須涵蓋雙方先贏的時序、原收據缺帳單編號、補償失敗後重試；不得把內部轉出當收據撤銷。完整邊界見 [同單位轉用計畫](plans/2026-11-15-same-unit-subject-credit-transfer.md)。跨價轉用（FSD-2026-12-19-BATCH 第一項）以金額換整堂，餘額留在來源合約：凡以「單價×堂數＝實收」驗證來源、或算可退金額的地方，都要扣掉 `SubjectCreditTransfer::keptRemainder()`，否則會誤擋再轉或把餘額退掉。
+**F7／跨科額度的雙向預約邊界（#5197，in-app #535）**：轉用讀取端不能只看已物化堂次，須保留已提交但尚待投影的排課。反向也要保護：轉用耗盡來源、或還原後歸零的新批次，既有排課與直接堂次物化入口都須以 current locking read 拒絕新增使用，不能信任舊 preload 或僅以停課標記判斷。回歸須涵蓋雙方先贏的時序、原收據缺帳單編號、補償失敗後重試；不得把內部轉出當收據撤銷。完整邊界見 [同單位轉用計畫](plans/2026-11-15-same-unit-subject-credit-transfer.md)。跨價轉用（FSD-2026-12-19-BATCH 第一項）以金額換整堂，餘額留在來源合約：凡以「單價×堂數＝實收」驗證來源、或算可退金額的地方，都要扣掉 `SubjectCreditTransfer::keptRemainder()`，否則會誤擋再轉或把餘額退掉。暫停中的來源可以轉用（#6778），所以「恢復課程」的整批還原不走 `ClassSession` 額度檢查這件事變得要緊：任何整批把已取消堂次改回已排的寫法，都要先用 `ContractRenewal::restorePauseCancelledSessions()` 的剩餘堂數上限。
 
 **佇列跨版本升級（#4103）**：PR 自己通過 CI，不代表從舊版 main 啟動的合併佇列能替它跑組合測試。刪除 dispatch 目標前，先將呼叫端更新合併到 main；過渡版本保留手動 dispatch 相容性，等新版佇列生效再刪檔。`land-queue-dispatch-contract.test.mjs` 核對已安裝 main 的 dispatch 目標仍存在，避免佇列在升級自己時找不到 workflow。
 
@@ -418,6 +418,7 @@ UI「家長手機」欄 → 儲存到 Student.parent_phone
 - **禁止**：重要推播（學費等）對 bindings `->first()`；通知偏好 `where(student_id)->update` 一次改掉所有家長
 - **正確**：推播遍歷該生 campus 內所有 verified bindings；偏好只改 session 的 `line_user_id` 對應 binding；canonical 是 SLB，綁定時不要覆寫 legacy `Student.LineID`
 - 回歸：`MultiParentLineBindingConsistencyTest`
+- **家長回饋（#6707）**：第一位收件人的 LINE 請求可能很慢。每位送出前各用短交易重查原回饋歸屬、同校有效綁定和偏好，交易結束後才送。測試用 `Http::fake` 記錄交易層數，並在第一位送出時更動下一位的綁定或評量歸屬。
 
 ### R9. deploy.yml `git pull` 改為 `git fetch + reset --hard`
 
@@ -626,6 +627,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - 家長端若先回 `pending/approved/voided` 狀態錯誤，再檢查 `StudentID` 歸屬，攻擊者可用猜測 ID 從 `403/409` 差異推測別人評量狀態。
 - **正確順序**：解析 session → 找 record context → `StudentID === session.StudentID` → 才判斷 `Status/VoidedAt`。
+- **家長回饋併發（#6707）**  同一登入可能先被排隊。測試要用不同登入同時讀寫改掛過的同一堂課。驗權後先按學生及分校鎖定同一列，再以相同鎖型核對當前及原始合約，避免兩次聯表查詢反向取鎖。
+- **家長回饋與轉堂（#6707）**：`reassign-contract` 寫入 `class_session_reassignments`，`transfer-sessions` 由 `ClassSessionObserver` 寫入 `schedule_audit_logs`。回歸須涵蓋改掛後轉堂、建立留言、再轉堂，用同堂同校的前後合約核對留言當時的歸屬，不能只比最後一次改掛或同生同科。
 - **測試必補**：同一個外部 token 對「別人的 pending record」也必須回 `403`，不可回 `409`。（PR #51，2026-04-25）
 
 ---
@@ -1131,6 +1134,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R53. 修完 in-app bug 上線後必須回寫 Bug 回報系統（不可只關 GitHub）
 
+- **舊範本的公開時間（#6720）**：內部備註改為公開時會保留原建立時間。舊範本的文字通過檢查後，只在本次解決紀錄和成功的 POP 回條能證明當時公開新增同一則留言時，從後續驗證成功起算。用剛轉公開的舊備註及驗證後滿 72 小時的前一秒做回歸測試。
+- **驗收邀請（#6720）**：同一則公開留言的後文也能撤銷邀請。從第一個明確重試要求檢查到文末，遇到無法判定的後文就停止計時。新增可用文案時，在 `backend/tests/Fixtures/inapp_retest_replies.json` 補正反例，讓草稿、預演和逾時結案讀同一組案例，包含按鈕後更正與重新邀請後等滿 72 小時。
 - **觸發情境**：2026-05-23 分診流程已建立「開 issue + in-app 回覆」，但 AI 容易在 PR merge 後只更新 GitHub／CHANGELOG，忘記在 App 內留言請回報者驗收，老師以為沒下文。
 - **強制規則**：
   1. **分診**（未改 code）：`triaged` + **公開**留言（含 GitHub 連結、已看附件 id）— 見 `CHAT_BUG_SYSTEM.md` §3.7 Phase A。
@@ -2015,6 +2020,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
 - **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`），且備註沒有 add-session 的標記「系統加課／系統調整堂次」。add-session 新增或挪動一堂時，主任填的備註放前面、標記一定附在後面（超過 255 留尾端）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
+- **補排前先查空位**（#6790、#6791，F3，2026-12-28）。非方案堂數制一律用 `ContractScheduleQuota::roomForNewLessons` 核對已排與扣堂，有空位就新增。不要先數所有未取消的列，否則其他日期已核准的請假也佔位。沒有可挪堂次仍須核對扣堂，避免已扣堂但沒有對應堂次的簽到被當成空位。只檢查「剛補好的日期還在」會漏掉另一堂被移走的狀況。`AddSessionConflictTest::test_confirming_the_sixth_projected_lesson_preserves_the_other_five` 送出後重讀預排，核對每個舊日期的堂次編號，再重送一次確認沒有多排。
 - **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
 - **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
 - **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。
@@ -2024,12 +2030,16 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 唯一規則：`ContractSessionSchedule::movedAwayDatesByClass`，`session-dates` 與 `ClassSessionIndexProjectionService` 都用它；堂數制把結果交給 `computeEffectiveSessionDates` 的 `$moved`，不要在外面自己扣日期。外面扣會多算或少算：新日期若也有 `schedules` 列，走訪會把同一堂算兩次（#6589 第二次覆核退回）。
 - 不確定就保留日期：現在排在固定上課星期（改上課星期會原地重排、出生日不變，R165）、那天有固定時段沒被調走、課程沒有自己的時段、那天另有 `schedules` 排課。比個數或整天刪會藏掉真課（第一次覆核退回）。代價見 TECH_DEBT TD-107。
 - 沒有列的過去日期是「未點名」，不是「預排」：畫面一律用 `projectedSessionLabel()`。`MovedLessonOriginProjectionTest` 鎖住，含所有調課組合的總堂數。
+- 固定星期中途新增（#6802、in-app #698）要分開查實體與投影。對照課程設定 PUT 前後的 ClassSession／評量，以及 session-dates：原有未點名仍可補登，新增星期從台北編輯日算起；舊課第一次設定也要保留原本空白的期間。同星期的時段增減須比對過往的開始與結束時間，另驗證單日點名及補登把投影轉為實體的路徑。堂數制要在計入購買堂數之前選當日適用的星期，單日實際排課、移堂原日與取消仍各走既有規則。
+- #6802 續驗（F3）。先編輯固定星期，再開單日點名，最後重讀課程管理。四堂課若有三天尚未點名且沒有實體列，最多只可再排一堂。4/22 編輯新增的第四堂在 12 時結束，須分別模擬 11 時 59 分 59 秒、12 時整與 4/27 才首次點名。已結束的 4/22 仍可補登，不能換成 4/27。預覽和補建都要用同一組生效日期，已點名、改期、取消、請假及待補建的行事曆預約各自核對，避免重複占位。另改開課日後，只有完整重建才清除舊時段歷程。保護已點名資料的部分同步仍要保留原歷程。見 `MovedLessonOriginProjectionTest`。
 
 ### R168. 先預覽再寫入的批次動作：判斷依據要在鎖內讀，也要全部算進預覽版本（#6627／#6650，2026-12-26）
 - 進交易前算好的名單，鎖定後已經過期。先鎖完所有列，再做第一次一般讀取，之後才判斷。
 - 預覽版本只含那一列本身不夠：點名被作廢、扣堂被沖銷後，原本被拒絕的會變成可寫。版本要包含所有依據（含已作廢）和判斷結果。
 - 「合約已結案」的時間要連時刻一起比；只比日期，會把早上上課、傍晚才結案當成課前已結案。
 - 碰共用方案前，用 `CoursePackage::isOwnedBy()` 確認方案屬於這位學生和他目前的分校。`LessonNotHeldTest` 鎖住以上各點。
+
+**共用方案預覽（2026-12-26）**　課中與下課後的可排日期可能不同，即使各科堂數完全一樣。套用時須在交易內核對學生校區、成員歸屬、操作者及原課表，重算後比對新增與移除的日期和時段。舊預覽失效就重新確認。測試見 `SharedPoolRebalanceTest`。
 
 ### R169. 共用方案的上限只看方案剩餘預算，不可拿單科列數去比方案總堂數（#6673，2026-12-26）
 - `SessionCount` 在共用方案成員上是「整個方案買幾堂」。續課後單科列數會超過它；用它截斷會補 0，用它「取消多的」會把剛補好的未來課取消掉。兩邊都要改：只改補排、沒改 `applyExtension` 的收尾，第一版就這樣被退回。

@@ -180,7 +180,8 @@ class BranchHealthService
         $signals = [
             $this->signal('stranded_sessions', '還有剩餘但沒有排未來課的堂數', $stranded),
             $this->signal('remaining_divergent_reviewable', '剩餘堂數待核對課程', $divergent),
-            $this->signal('unpaid_active_courses', '未付款或低餘額進行中課程', (int) ($revenue['unpaid_active_courses'] ?? 0)),
+            $this->signal('unpaid_bills', '未繳帳單', (int) ($revenue['unpaid_bills'] ?? 0)),
+            $this->signal('awaiting_confirmation_bills', '待確認入帳', (int) ($revenue['awaiting_confirmation_bills'] ?? 0)),
             $this->signal('sessions_next_7d', '未來 7 天課堂', $next7),
         ];
 
@@ -200,10 +201,7 @@ class BranchHealthService
             return ['available' => false, 'unread_backlog' => 0];
         }
 
-        $unread = DB::table('learning_record_feedbacks')
-            ->where('campus_id', $branchId)
-            ->where(fn ($q) => $q->whereNull('last_read_by_director_at')->orWhereColumn('last_read_by_director_at', '<', 'updated_at'))
-            ->count();
+        $unread = LearningRecordFeedbackScope::unreadForDirector($branchId);
 
         return ['available' => true, 'unread_backlog' => (int) $unread];
     }

@@ -17,7 +17,7 @@ class InvoiceTagHiddenEverywhereTest extends TestCase
     {
         DB::table('Student')->insert(['id' => 1, 'name' => 's', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1]);
         Invoice::create(['StudentID' => 1, 'IssueDate' => '2026-05-01', 'TotalAmount' => 1, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-05', 'Note' => '備註 [invno_period:2026-04]']);
-        $rows = (new InvoicesExport)->collection();
+        $rows = (new InvoicesExport(null))->collection();
         $this->assertSame('備註', $rows->first()->Note);
     }
 }

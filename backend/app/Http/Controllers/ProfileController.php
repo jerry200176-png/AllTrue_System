@@ -231,11 +231,11 @@ class ProfileController extends Controller
             ];
             if ($user->type === 'T' && isset($teacherExtras[$user->id])) {
                 $out['phone'] = $teacherExtras[$user->id]['phone'] ?: $user->phone;
-                $out['line_id'] = $teacherExtras[$user->id]['line_id'] ?? '';
-                $out['rfid'] = $teacherExtras[$user->id]['rfid'] ?? '';
+                $out['line_id'] = $teacherExtras[$user->id]['line_id'];
+                $out['rfid'] = $teacherExtras[$user->id]['rfid'];
                 $out['rfid_by_branch'] = $teacherExtras[$user->id]['rfid_by_branch'] ?? [];
-                $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'] ?? [];
-                $out['subject_names'] = $teacherExtras[$user->id]['subject_names'] ?? [];
+                $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'];
+                $out['subject_names'] = $teacherExtras[$user->id]['subject_names'];
                 $out['subject_level_scopes'] = $teacherExtras[$user->id]['subject_level_scopes'] ?? [];
             }
             $out += $this->directorGrantManagementHint($request, $user, $holders);
@@ -303,11 +303,11 @@ class ProfileController extends Controller
                 ] + $this->campusLinkReview($request, $user, $campusRows, $reviewScope);
                 if ($user->type === 'T' && isset($teacherExtras[$user->id])) {
                     $out['phone'] = $teacherExtras[$user->id]['phone'] ?: $user->phone;
-                    $out['line_id'] = $teacherExtras[$user->id]['line_id'] ?? '';
-                    $out['rfid'] = $teacherExtras[$user->id]['rfid'] ?? '';
+                    $out['line_id'] = $teacherExtras[$user->id]['line_id'];
+                    $out['rfid'] = $teacherExtras[$user->id]['rfid'];
                     $out['rfid_by_branch'] = $teacherExtras[$user->id]['rfid_by_branch'] ?? [];
-                    $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'] ?? [];
-                    $out['subject_names'] = $teacherExtras[$user->id]['subject_names'] ?? [];
+                    $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'];
+                    $out['subject_names'] = $teacherExtras[$user->id]['subject_names'];
                     $out['subject_level_scopes'] = $teacherExtras[$user->id]['subject_level_scopes'] ?? [];
                 }
                 return self::redactTeacherPii($out + $this->directorGrantManagementHint($request, $user, $holders), $pinUnlocked);
@@ -333,11 +333,11 @@ class ProfileController extends Controller
                 ] + $this->campusLinkReview($request, $user, $campusRows, $reviewScope);
                 if ($user->type === 'T' && isset($teacherExtras[$user->id])) {
                     $out['phone'] = $teacherExtras[$user->id]['phone'] ?: $user->phone;
-                    $out['line_id'] = $teacherExtras[$user->id]['line_id'] ?? '';
-                    $out['rfid'] = $teacherExtras[$user->id]['rfid'] ?? '';
+                    $out['line_id'] = $teacherExtras[$user->id]['line_id'];
+                    $out['rfid'] = $teacherExtras[$user->id]['rfid'];
                     $out['rfid_by_branch'] = $teacherExtras[$user->id]['rfid_by_branch'] ?? [];
-                    $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'] ?? [];
-                    $out['subject_names'] = $teacherExtras[$user->id]['subject_names'] ?? [];
+                    $out['subject_ids'] = $teacherExtras[$user->id]['subject_ids'];
+                    $out['subject_names'] = $teacherExtras[$user->id]['subject_names'];
                     $out['subject_level_scopes'] = $teacherExtras[$user->id]['subject_level_scopes'] ?? [];
                 }
                 return self::redactTeacherPii($out + $this->directorGrantManagementHint($request, $user, $holders), $pinUnlocked);

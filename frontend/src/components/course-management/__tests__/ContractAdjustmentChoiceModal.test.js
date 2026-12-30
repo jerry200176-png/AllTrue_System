@@ -61,6 +61,8 @@ describe('ContractAdjustmentChoiceModal', () => {
   });
 });
 
+const stubs = { global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } };
+
 describe('ContractAmendmentModal', () => {
   const course = {
     id: 77, student_name: '測試學生', subject_name: '數學',
@@ -68,12 +70,12 @@ describe('ContractAmendmentModal', () => {
   };
 
   it('requires a preview before confirming and shows the independent no-target flow', async () => {
-    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course } });
+    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course }, ...stubs });
     expect(wrapper.text()).toContain('不需要目標課程');
-    expect(wrapper.find('button.at-submit').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeDefined();
 
     await wrapper.find('#amendment-new-count').setValue(3);
-    await wrapper.find('button.secondary').trigger('click');
+    await wrapper.find('[data-testid="amendment-preview"]').trigger('click');
     expect(wrapper.emitted('preview')).toEqual([[3]]);
   });
 
@@ -83,6 +85,7 @@ describe('ContractAmendmentModal', () => {
         show: true,
         course: { id: 88, student_name: '沈柏宇', subject_name: '英文', sessions_purchased: 4, remaining_sessions: 2 },
       },
+      ...stubs,
     });
     await flushPromises();
 
@@ -93,7 +96,7 @@ describe('ContractAmendmentModal', () => {
     const preview = { current_session_count: 3, restored_session_count: 8, current_remaining_sessions: 0, restored_remaining_sessions: 5,
       restorable_sessions_count: 1, restorable_schedules_count: 0, unscheduled_remaining_sessions: 0,
       current_charge: 3300, restored_charge: 8800, financial_mutation: 'charge' };
-    const wrapper = mount(ContractAmendmentRevertModal, { props: { show: true, course, preview } });
+    const wrapper = mount(ContractAmendmentRevertModal, { props: { show: true, course, preview }, ...stubs });
     await flushPromises();
     expect(wrapper.find('[data-testid="revert-charge"]').text()).toContain('合約金額 NT$3,300 → NT$8,800');
     expect(wrapper.text()).not.toContain('帳務資料不會變更');
@@ -106,11 +109,30 @@ describe('ContractAmendmentModal', () => {
       financial: { invoice_count: 1, payment_count: 0, payment_report_count: 0 },
       original_charge: 88000, new_charge: 83600, financial_mutation: 'charge',
     };
-    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course, preview } });
+    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course, preview }, ...stubs });
     await flushPromises();
     expect(wrapper.find('[data-testid="amendment-new-charge"]').text()).toBe('合約金額 NT$88,000 → NT$83,600');
     await wrapper.setProps({ preview: { ...preview, financial_mutation: 'none', new_charge: 88000 } });
     expect(wrapper.find('[data-testid="amendment-new-charge"]').exists()).toBe(false);
+  });
+
+  it('submits the new count and reason once a matching preview exists, and trims the reason', async () => {
+    const preview = { original_session_count: 8, new_session_count: 3, original_remaining_sessions: 5, new_remaining_sessions: 0,
+      forfeited_sessions: 0, affected_future_scheduled: [], financial: {}, financial_mutation: 'none' };
+    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course, preview }, ...stubs });
+    await wrapper.find('#amendment-new-count').setValue(3);
+    expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeDefined();
+    await wrapper.find('#amendment-reason').setValue('   ');
+    expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeDefined();
+    await wrapper.find('#amendment-reason').setValue(' 學生不再繼續上課 ');
+    expect(wrapper.find('[data-testid="amendment-submit"]').attributes('disabled')).toBeUndefined();
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('submit')).toEqual([[{ newSessionCount: 3, reason: '學生不再繼續上課' }]]);
+  });
+
+  it('shows the server error inside the dialog', () => {
+    const wrapper = mount(ContractAmendmentModal, { props: { show: true, course, errorMessage: '這份合約已調整過' }, ...stubs });
+    expect(wrapper.find('[data-testid="amendment-error"]').text()).toBe('這份合約已調整過');
   });
 
   it('shows forfeiture warning when preview closes the contract', async () => {
@@ -130,6 +152,7 @@ describe('ContractAmendmentModal', () => {
           financial_note: '帳務不變',
         },
       },
+      ...stubs,
     });
 
     expect(wrapper.text()).toContain('放棄 2 堂未使用額度');
@@ -146,14 +169,14 @@ describe('ContractAmendmentRevertModal', () => {
   };
 
   it('shows before/after counts and requires a reason before submitting', async () => {
-    const wrapper = mount(ContractAmendmentRevertModal, { props: { show: true, course: { id: 1 }, preview } });
+    const wrapper = mount(ContractAmendmentRevertModal, { props: { show: true, course: { id: 1 }, preview }, ...stubs });
     expect(wrapper.text()).toContain('7 堂');
     expect(wrapper.text()).toContain('8 堂');
     expect(wrapper.text()).toContain('尚未排課');
-    expect(wrapper.find('button.at-submit').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="revert-submit"]').attributes('disabled')).toBeDefined();
 
     await wrapper.find('#revert-reason').setValue('主任誤操作');
-    await wrapper.find('button.at-submit').trigger('click');
+    await wrapper.find('form').trigger('submit');
     expect(wrapper.emitted('submit')).toEqual([['主任誤操作']]);
   });
 });

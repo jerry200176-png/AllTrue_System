@@ -29,18 +29,20 @@ final class SchedulerEvidence
         'skipped_by_policy',
     ];
 
-    private const FAILED_BUG_OUTPUT_MAX_BYTES = 65536;
+    public const FAILED_BUG_OUTPUT_MAX_BYTES = 65536;
     /** Single list of `bugs:verify-reproductions` condition keys: the command refuses to emit any other set. */
     public const BUG_CONDITION_CODES = [
         'attended_session_without_learning_record', 'leave_session_with_live_learning_record',
         'stranded_prepaid_course', 'duplicate_session_same_slot', CrossContractSubjects::KEY,
         'remaining_sessions_diverges_from_derived', 'package_over_debit', 'session_debited_twice',
         'shared_pool_member_generation_stopped',
-        'unpaid_charge_vs_rate_count', 'paid_flag_vs_invoice', 'screen_amount_vs_resolver', 'lesson_teacher_disagreement',
+        'unpaid_charge_vs_rate_count', 'paid_flag_vs_invoice', 'package_paid_flag_vs_invoice',
+        'screen_amount_vs_resolver', 'lesson_teacher_disagreement',
         'lesson_before_contract_start',
         'seat_held_by_finished_contract',
         'monthly_period_billed_twice', 'monthly_lessons_without_bill',
         'lesson_before_start_unbilled', 'lesson_uncovered_in_billed_month',
+        'past_unmarked_lesson',
         'backfilled_past_lesson_unmarked',
         'monthly_package_lessons_without_bill',
         'package_month_bill_line_vs_held_lessons',
@@ -59,7 +61,11 @@ final class SchedulerEvidence
         'plan_member_balance_vs_plan',
         'count_bill_total_vs_contract_charge',
         'session_signed_in_twice',
+        'teacher_tomorrow_capacity_conflict',
         'student_two_held_lessons_same_slot',
+        'student_two_scheduled_lessons_overlap',
+        'scheduled_lesson_off_fixed_slot',
+        'package_under_debit',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [
@@ -515,6 +521,30 @@ final class SchedulerEvidence
         return $output;
     }
 
+    /**
+     * Project only the two non-identifying totals, on both success and failure.
+     * A missing or invalid breakdown must never turn an unknown value into zero.
+     */
+    private static function unmarkedCounts(array $condition): array
+    {
+        $detail = $condition['detail'] ?? null;
+        if (($condition['key'] ?? null) !== 'past_unmarked_lesson' || !is_array($detail)
+            || !is_int($condition['count'] ?? null)
+            || ($condition['census_error'] ?? 0) !== 0 || ($condition['truncated'] ?? false) !== false
+            || ($detail['census_error'] ?? 0) !== 0 || ($detail['truncated'] ?? false) !== false
+            || (array_key_exists('mismatch_count', $detail) && $detail['mismatch_count'] !== $condition['count'])) {
+            return [];
+        }
+        $active = $detail['active'] ?? null;
+        $stopped = $detail['stopped'] ?? null;
+        if (!is_int($active) || $active < 0 || !is_int($stopped) || $stopped < 0
+            || $active + $stopped !== $condition['count']) {
+            return [];
+        }
+
+        return ['unmarked_counts' => ['active' => $active, 'stopped' => $stopped]];
+    }
+
     /** Ignore malformed optional details without losing the legacy total or changing run status. */
     private static function overlapCounts(array $condition): array
     {
@@ -643,7 +673,8 @@ final class SchedulerEvidence
             foreach ([
                 'revenue_at_risk_sessions',
                 'revenue_at_risk_amount',
-                'unpaid_active_courses',
+                'unpaid_bills',
+                'awaiting_confirmation_bills',
                 'retention_risk_students',
                 'dq_attended_no_LR',
                 'dq_cross_sc_dup',
@@ -745,7 +776,7 @@ final class SchedulerEvidence
                     'key' => $condition['key'] ?? 'unknown',
                     'count' => (int) ($condition['count'] ?? 0),
                     'state' => $condition['state'] ?? 'unknown',
-                ] + self::overlapCounts($condition)
+                ] + self::overlapCounts($condition) + self::unmarkedCounts($condition)
                     + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
                     + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
                     + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),

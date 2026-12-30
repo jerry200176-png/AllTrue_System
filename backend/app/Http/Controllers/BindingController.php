@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Line\BindingReply;
 use App\Services\ParentBinding\BindingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -88,10 +89,13 @@ class BindingController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        return response()->json($this->bindingService->stats(
-            campusId: isset($validated['campus_id']) ? (int) $validated['campus_id'] : null,
-            allowedCampusIds: $allowedCampusIds,
-        ));
+        $campusId = isset($validated['campus_id']) ? (int) $validated['campus_id'] : null;
+        $stats = $this->bindingService->stats(campusId: $campusId, allowedCampusIds: $allowedCampusIds);
+        if ($campusId !== null) {
+            $stats['recent_line_replies'] = BindingReply::recent($campusId);
+        }
+
+        return response()->json($stats);
     }
 
     public function show(Request $request, int $id): JsonResponse

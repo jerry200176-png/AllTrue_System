@@ -65,7 +65,13 @@
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
 | POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve` | `AdminDuplicateSessionController@manualResolveP2Review` | role |
 | POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo` | `AdminDuplicateSessionController@undoManualResolveP2Review` | role |
+| POST | `api/v1/admin/lessons/keep-one` | `ClassSessionHqCorrectionController@keepOne` | role |
 | POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived` | `ClassSessionHqCorrectionController@moveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived/undo` | `ClassSessionHqCorrectionController@undoMoveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit` | `ClassSessionHqCorrectionController@returnCancelledDebit` | role |
+| POST | `api/v1/admin/lessons/{id}/return-cancelled-debit/undo` | `ClassSessionHqCorrectionController@undoReturnCancelledDebit` | role |
+| GET | `api/v1/admin/parent-message-weeks` | `ParentMessageWeeksController` | role |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |
@@ -636,6 +642,14 @@
 | GET | `api/v1/parent-feedback/{id}/replies` | `ParentFeedbackController@replies` | role+campus |
 | POST | `api/v1/parent-feedback/{id}/reply` | `ParentFeedbackController@reply` | role+campus |
 
+## /api/v1/parent-messages
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/parent-messages` | `ParentMessageController@index` | role+campus |
+| POST | `api/v1/parent-messages/{id}/close` | `ParentMessageController@close` | role+campus |
+| POST | `api/v1/parent-messages/{id}/reply` | `ParentMessageController@reply` | role+campus |
+
 ## /api/v1/parent
 
 | Method | URI | Action | Auth |
@@ -687,6 +701,7 @@
 | POST | `api/v1/payment-reports/{id}/reassign` | `ReceiptReassignController@reassign` | role+campus |
 | GET | `api/v1/payment-reports/{id}/reassign-targets` | `ReceiptReassignController@targets` | role+campus |
 | GET | `api/v1/payment-reports/{id}/receipt` | `PaymentReportController@receipt` | role+campus |
+| POST | `api/v1/payment-reports/{id}/receipt/send-to-parents` | `PaymentReportController@sendReceiptToParents` | role+campus |
 | PUT | `api/v1/payment-reports/{id}/reject` | `PaymentReportController@reject` | role+campus |
 | PUT | `api/v1/payment-reports/{id}/void` | `PaymentReportController@void` | role+campus |
 
@@ -860,6 +875,8 @@
 | POST | `api/v1/student-classes/{studentClass}/confirm-payment` | `StudentClassController@confirmPayment` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/continue-tutoring` | `StudentClassController@continueTutoring` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment` | `ContractAmendmentController@execute` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson` | `ContractAmendmentController@executeLesson` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview` | `ContractAmendmentController@previewLesson` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/preview` | `ContractAmendmentController@preview` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert` | `ContractAmendmentController@revert` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert/preview` | `ContractAmendmentController@revertPreview` | role+campus |
@@ -930,6 +947,7 @@
 | GET | `api/v1/students/{student}/line-pairing-codes` | `StudentController@linePairingCodes` | role+campus |
 | POST | `api/v1/students/{student}/line-pairing-codes` | `StudentController@issueLinePairingCode` | role+campus |
 | DELETE | `api/v1/students/{student}/line-pairing-codes/{code}` | `StudentController@revokeLinePairingCode` | role+campus |
+| GET | `api/v1/students/{student}/recent-held-lessons` | `StudentController@recentHeldLessons` | role+campus |
 | GET | `api/v1/students/{student}/study-classmates` | `StudentStudyTaskBulkController@classmates` | role+campus |
 | GET | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@index` | role+campus |
 | POST | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@store` | role+campus |

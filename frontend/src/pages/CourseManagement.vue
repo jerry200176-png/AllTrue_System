@@ -473,7 +473,7 @@
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
                             </span>
-                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
+                            <SharedPoolRebalanceButton v-if="canRebalance(c)" :branch-id="props.branchId" :package-id="Number(c.PackageID ?? c.package_id)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"
@@ -531,7 +531,7 @@
                               :title="projectedChipTitle(c, u)"
                               @click="openSessionEdit(c, (u.date || '').slice(0,10), u.id, u)"
                             >
-                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
+                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}<template v-if="isSessionModeCourse(c) && projectedSessionLabel(u.date) === '預排'">・未建課</template></span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
                             </button>
                           </div>
                           <div v-if="showCancelledSessions.has(c.id) && movedOrCancelledUnits(c).length > 0" class="dates-chip-grid cancelled-sessions-grid" style="margin-top:8px">
@@ -872,6 +872,7 @@
       :overview-needs="courseManagerOverviewNeeds(courseManagerCourse)"
       :action-model="courseManagerActionModel(courseManagerCourse)"
       :can-move-lesson="(u) => isLessonMovable(courseManagerCourse, u)"
+      :unified-lesson-change="featureSubstituteV2"
       :can-preview-correction="userRole === 'super_admin'"
       :session-units="primarySessionUnits(courseManagerCourse)"
       :cancelled-units="movedOrCancelledUnits(courseManagerCourse)"
@@ -897,6 +898,14 @@
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
       @toggle-cancelled="toggleCancelledSessions(courseManagerCourse.id)" @toggle-notes="toggleSessionNotes"
     >
+      <template #rebalance>
+        <SharedPoolRebalanceButton
+          v-if="canRebalance(courseManagerCourse)"
+          :branch-id="props.branchId"
+          :package-id="Number(courseManagerCourse.PackageID ?? courseManagerCourse.package_id)"
+          @done="reloadCoursesQuietly()"
+        />
+      </template>
       <template v-if="monthlySummaryState(courseManagerCourse)?.status === 'error'" #attendance-retry="{ focus }">
         <Button
           type="button" variant="secondary" class="tw:mt-2 tw:flex tw:h-auto tw:min-h-12 tw:w-full tw:whitespace-normal tw:rounded-full tw:py-2 tw:text-tpl-body"
@@ -1172,6 +1181,8 @@
       :course-id="siblingTransferCourse?.id"
       :own-student-id="siblingTransferCourse?.student_id ?? siblingTransferCourse?.StudentID"
       :branch-id="props.branchId"
+      :subjects="subjectOptions"
+      :teachers="teachers"
       @close="siblingTransferCourse = null"
       @done="onSiblingTransferDone"
     />
@@ -1213,6 +1224,7 @@
       :conflict="quickAddConflict"
       :billing-notice="quickAddBillingNotice"
       :checking="quickAddChecking"
+      :saving="quickAddSaving"
       @close-auto-focus="returnFocusAfterQuickAdd"
       @close="closeQuickAddSessionModal"
       @submit="submitQuickAddSession"
@@ -1228,6 +1240,9 @@
       :course="manualSessionCourse"
       :form="manualSessionForm"
       :result="manualSessionCheck"
+      :shared-lessons="manualPackageLinks"
+      :lookup-state="packageLookup"
+      @review-shared="reviewSharedCourse"
       :checking="manualSessionChecking"
       :submitting="manualSessionSubmitting"
       :is-monthly="isMonthlyMode(manualSessionCourse)"
@@ -1352,7 +1367,8 @@
       :show="showSessionEditModal"
       :form="sessionEditForm"
       :mode="sessionEditMode"
-      :submitting="sessionEditSubmitting"
+      :submitting="sessionEditSubmitting || (changingLesson && lessonEdit.saving)"
+      :lesson-edit="changingLesson ? lessonEdit : null"
       :time-options="TIME_OPTIONS_30"
       :today-ymd="todayYmd"
       :makeup-loading="makeupLoading"
@@ -1366,7 +1382,7 @@
       @start-retro-leave="startRetroLeave"
       @do-retro-leave="doRetroLeave"
       @start-reschedule="startSessionReschedule"
-      @do-reschedule="doSessionReschedule"
+      @do-reschedule="changingLesson ? lessonEdit.submit() : doSessionReschedule()"
       @fetch-makeup="fetchMakeupSlotsForEdit"
       @start-substitute="startSubstitute"
       @do-substitute="doSubstitute"
@@ -1554,6 +1570,8 @@ import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
 import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
+import { packageBookingAdvice } from '../lib/sharedBookingReview.js';
+import { useSharedBookingReview } from '../composables/course-management/useSharedBookingReview.js';
 import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
@@ -1639,7 +1657,9 @@ import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
 } from '../lib/authoritativeMutationRoutes.js';
-import { fetchTeacherAvailability, undoSubstitute } from '../lib/substituteApi.js';
+import { useExistingLessonReview } from '../composables/useExistingLessonReview';
+import { useLessonChange } from '../composables/calendar/useLessonChange';
+import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo } from '../lib/substituteApi.js';
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
 import { trackedFetch } from '../lib/loadingBar';
@@ -1781,6 +1801,7 @@ const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
+let restoreAfterSharedReview = false;
 const convertTrialStudentId = ref(null);
 const coursesLoading = ref(true); // 首次載入完成前顯示骨架，避免「0 位學生」假空狀態
 let courseLoadRequestId = 0;
@@ -1880,6 +1901,7 @@ function applyExplicitNav(patch) {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
   trustStudentId.value = 0;
+  restoreAfterSharedReview = false;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -2477,7 +2499,7 @@ const subjectCreditCourse = ref(null);
 const canSubjectCredit = c => ['director', 'super_admin'].includes(props.userRole) && isSessionMode(c);
 const openSubjectCredit = c => { subjectCreditCourse.value = c; };
 const canSiblingTransfer = (c) => ['director', 'super_admin'].includes(props.userRole)
-  && isSessionMode(c) && !isPackageMember(c) && c.status !== 'inactive' && !effectiveClosedReason(c)
+  && isSessionMode(c) && !isPackageMember(c) && !effectiveClosedReason(c)
   && c.payment_status === 'paid';
 const openSiblingTransfer = (c) => { siblingTransferCourse.value = c; };
 const onSiblingTransferDone = async () => {
@@ -2944,6 +2966,7 @@ const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
 const quickAddChecking = ref(false);
+const quickAddSaving = ref(false);
 let quickAddCheckVersion = 0;
 let quickAddCheckController = null;
 const quickAddSessionForm = ref({
@@ -2970,6 +2993,34 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
+const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+  scope() {
+    if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
+      || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
+      || manualSessionChecking.value || manualSessionSubmitting.value || coursesLoading.value
+      || listRefreshFailed.value || !props.branchId || courseListSource !== 'primary'
+      || courseListBranchId !== props.branchId) return null;
+    return { source: manualSessionCourse.value, courses: courses.value, branchId: props.branchId };
+  },
+  sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
+  today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+});
+
+function reviewSharedCourse(id) {
+  const course = findPackageCourse(id);
+  if (!course) return;
+  // A handoff restores its old filters on close. A sibling can also be outside those filters.
+  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
+  // Returning to the original list now could close the sibling drawer before anyone can read it.
+  if (handoffNarrowedList.value) {
+    restoreAfterSharedReview = true;
+    handoffNarrowedList.value = false;
+  }
+  closeManualSessionModal();
+  if (useDialog) return openCourseManager(course, 'sessions');
+  return openUsageReviewSessions(course);
+}
+
 const showPackageConversionModal = ref(false);
 const packageConversionCourse = ref(null);
 const packageConversionSubmitting = ref(false);
@@ -3061,8 +3112,10 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   courseManagerSessionFocusId.value = options.sessionId ?? null;
   sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) {
-    const pendingDates = toggleDatesAndMakeups(c);
+  const expanded = expandedDates.value.has(c.id);
+  // List refreshes replace the cache but keep expansion state, including off-list siblings.
+  if (!expanded || !Array.isArray(classSessionsByCourse.value[c.id])) {
+    const pendingDates = expanded ? ensureCompletedSessionDatesLoaded(c) : toggleDatesAndMakeups(c);
     if (courseManagerSessionFocusId.value && pendingDates) {
       sessionFocusLoad.value = pendingDates;
       await pendingDates;
@@ -3093,6 +3146,7 @@ function closeCourseManager() {
   courseManagerSessionFocusId.value = null;
   sessionFocusLoad.value = null;
   showEditModal.value = false;
+  if (restoreAfterSharedReview) loadCourses(1);
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
 const askDiscardChanges = (message) => askConfirm({ title: '放棄未儲存的變更？', message, confirmLabel: '放棄變更', danger: true });
@@ -3739,7 +3793,6 @@ async function runQuickAddCheck(courseIdOverride) {
   const courseId = courseIdOverride || quickAddSessionCourse.value?.id;
   if (!courseId) return;
   const form = quickAddSessionForm.value;
-  if (!form.session_date || !form.start_time) return;
   const requestVersion = ++quickAddCheckVersion;
   // Disable submit during the debounce window as well as during the network
   // request; otherwise the previous check could briefly authorize new input.
@@ -3748,28 +3801,43 @@ async function runQuickAddCheck(courseIdOverride) {
   quickAddCheckController?.abort();
   quickAddCheckController = null;
   clearTimeout(_quickAddCheckTimer);
+  const durationMinutes = Number(form.duration_minutes);
+  const missing = !form.session_date || !form.start_time;
+  if (missing || !Number.isInteger(durationMinutes) || durationMinutes < 30 || durationMinutes > 480) {
+    quickAddChecking.value = false;
+    quickAddConflict.value = { conflict_type: 'invalid_input', message: missing ? '請選擇上課日期和開始時間。' : '時長請填 30 到 480 分鐘的整數。' };
+    return;
+  }
+  const body = JSON.stringify({ session_date: form.session_date, start_time: form.start_time, duration_minutes: durationMinutes });
+  const failed = { conflict_type: 'check_failed', message: '暫時無法核對課表，請重新檢查。' };
   _quickAddCheckTimer = setTimeout(async () => {
-    quickAddChecking.value = true;
     const controller = new AbortController();
     quickAddCheckController = controller;
     try {
       const token = await getAccessToken();
-      if (!token) return;
+      if (requestVersion !== quickAddCheckVersion) return;
+      if (!token) {
+        quickAddConflict.value = { ...failed, message: '登入已逾時，請重新登入後再試。' };
+        return;
+      }
       const res = await authedFetch(`/api/v1/student-classes/${courseId}/add-session/check`, {
         method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+        body,
         signal: controller.signal,
       }, token);
       const json = await res.json().catch(() => ({}));
       if (requestVersion !== quickAddCheckVersion) return;
-      quickAddConflict.value = json;
+      const valid = res.ok && json?.conflict_type && (json.conflict_type !== 'none' || (json.can_add === true && typeof json.is_ended === 'boolean'));
+      quickAddConflict.value = valid ? json : res.status === 422 && json?.message ? { ...failed, message: json.message } : failed;
     } catch (error) {
       if (error?.name === 'AbortError') return;
-      if (requestVersion !== quickAddCheckVersion) return;
-      quickAddConflict.value = null;
+      if (requestVersion === quickAddCheckVersion) quickAddConflict.value = failed;
     } finally {
-      if (requestVersion === quickAddCheckVersion) quickAddChecking.value = false;
+      if (requestVersion === quickAddCheckVersion) {
+        quickAddConflict.value ??= failed;
+        quickAddChecking.value = false;
+      }
       if (quickAddCheckController === controller) quickAddCheckController = null;
     }
   }, 300);
@@ -3777,22 +3845,13 @@ async function runQuickAddCheck(courseIdOverride) {
 
 async function submitQuickAddSession() {
   const course = quickAddSessionCourse.value;
-  if (!course?.id) return;
-  if (!quickAddSessionForm.value.session_date) {
-    alert('請選擇上課日期');
-    return;
-  }
-  if (!quickAddSessionForm.value.start_time) {
-    alert('請選擇開始時間');
-    return;
-  }
-  const durationMinutes = Number(quickAddSessionForm.value.duration_minutes || 0);
-  if (!Number.isFinite(durationMinutes) || durationMinutes < 30) {
-    alert('時長至少 30 分鐘');
-    return;
-  }
+  const checked = quickAddConflict.value;
+  if (!course?.id || quickAddSaving.value || quickAddChecking.value || checked?.conflict_type !== 'none') return;
+  const form = { ...quickAddSessionForm.value };
+  quickAddSaving.value = true;
   try {
     const token = await getAccessToken();
+    if (quickAddConflict.value !== checked || !showQuickAddSessionModal.value) return;
     if (!token) {
       alert('請重新登入後再試');
       return;
@@ -3805,16 +3864,23 @@ async function submitQuickAddSession() {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        session_date: quickAddSessionForm.value.session_date,
-        start_time: quickAddSessionForm.value.start_time,
-        duration_minutes: durationMinutes,
-        note: quickAddSessionForm.value.note || null,
-        auto_approve: !!quickAddSessionForm.value.auto_approve,
+        session_date: form.session_date,
+        start_time: form.start_time,
+        duration_minutes: Number(form.duration_minutes),
+        note: form.note || null,
+        auto_approve: !!form.auto_approve,
+        expected_is_ended: checked.is_ended,
       }),
     }, token);
     const json = await res.json().catch(() => ({}));
+    if (quickAddConflict.value !== checked || !showQuickAddSessionModal.value) {
+      if (res.ok) await loadCourses();
+      return;
+    }
     if (!res.ok) {
-      if (res.status === 409 && json?.suggested_actions?.length) {
+      if (res.status === 409 && json?.error_code === 'SESSION_TIME_CHANGED') {
+        quickAddConflict.value = { conflict_type: 'check_failed', message: json.message };
+      } else if (res.status === 409 && json?.suggested_actions?.length) {
         quickAddConflict.value = json;
         runQuickAddCheck();
       } else {
@@ -3837,6 +3903,8 @@ async function submitQuickAddSession() {
     await loadCourses();
   } catch (e) {
     alert('補課失敗：' + (e?.message || '請稍後再試'));
+  } finally {
+    quickAddSaving.value = false;
   }
 }
 // ----- Leave (請假) -----
@@ -4042,22 +4110,35 @@ async function submitManualSession() {
   const course = manualSessionCourse.value;
   const form = manualSessionForm.value;
   const courseId = courseIdForAction(course);
-  if (!courseId || !manualSessionCheck.value?.can_add) return;
+  const check = manualSessionCheck.value;
+  if (!courseId || !check?.can_add || manualSessionChecking.value || manualSessionSubmitting.value) return;
+  // Send only what was on screen at the click: a later preview must not replace the lesson the director agreed to give up.
+  const body = JSON.stringify({
+    session_date: form.session_date,
+    start_time: form.start_time,
+    expected_gives_up: Array.isArray(check.gives_up_slots) ? check.gives_up_slots : [],
+  });
+  const version = manualSessionCheckVersion;
+  const branchId = props.branchId;
+  const sameVisit = () => showManualSessionModal.value && version === manualSessionCheckVersion
+    && manualSessionCourse.value === course && props.branchId === branchId;
   manualSessionSubmitting.value = true;
   try {
     const token = await getAccessToken();
     if (!token) throw new Error('請先登入');
+    if (!sameVisit()) throw new Error('排課視窗已關閉或換了內容，這一堂沒有建立');
     const res = await authedFetch(`/api/v1/student-classes/${courseId}/manual-sessions`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+      body,
     }, token);
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (!sameVisit()) throw new Error(json?.message || '這一堂沒有建立');
       manualSessionCheck.value = json;
       return;
     }
-    closeManualSessionModal();
+    if (sameVisit()) closeManualSessionModal();
     alert(json.created === false ? '這一堂已存在，未重複建立。' : '下一堂已建立，已加入課表。');
     await loadCourses();
   } catch (e) {
@@ -4495,6 +4576,11 @@ watch(() => showLeaveModal.value, (open) => {
     leaveCascadePlanLoading.value = false;
   }
 });
+
+function canRebalance(c) {
+  return c?.package_can_rebalance === true && isPackageMember(c) && canQuickAddSession(c)
+    && ['director', 'admin', 'super_admin'].includes(props.userRole);
+}
 
 function canQuickAddSession(c) {
   if (classificationUnknown(c)) return false;
@@ -4957,6 +5043,7 @@ function onCourseWaived() {
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
+  restoreAfterSharedReview = false; // A new list request supersedes the pending restoration.
   courseNavigationError.value = '';
   courseReportIds = null; // A quiet refresh also invalidates the old selection.
   const quiet = quietRefreshNext;
@@ -5188,6 +5275,8 @@ const {
   startEditNoteTime, doEditNoteTime,
   chipActionDialog, closeChipActionDialog, confirmChipActionDialog,
 } = useSessionEditFlow({
+  unifiedLessonChange: FEATURE_SUBSTITUTE_V2,
+  reviewExisting: (...args) => reviewExisting(...args),
   supabase,
   branchId: computed(() => props.branchId),
   dayOfWeekFromDate,
@@ -5267,11 +5356,20 @@ const openSubstituteV2FromEdit = () => {
   showSubstituteV2Modal.value = true;
 };
 
-const onSubstituteV2Submit = async (submitPayload) => {
+const reviewExisting = useExistingLessonReview(() => [
+  props.branchId, props.userRole, showSessionEditModal.value, sessionEditMode.value, sessionEditForm.value,
+  sessionEditForm.value?.session_id, sessionEditForm.value?.student_id, sessionEditForm.value?.substitute_teacher_id,
+  showSubstituteV2Modal.value, substituteV2Context.value, substituteV2SessionId.value,
+], (nav) => emit('navigate', nav));
+
+const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
   const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
-  const sessionId = substituteV2SessionId.value;
+  const sessionId = ticket?.sessionId ?? substituteV2SessionId.value;
+  const review = reviewExisting((ticket?.context ?? substituteV2Context.value).student_id, sessionId);
   try {
     const token = await getAccessToken();
+    if (ticket && !ticket.owns()) return;
+    if (!token && ticket) return ticket.fail('請重新登入');
     if (!token) {
       substituteV2PickerRef.value?.setError?.('請重新登入');
       return;
@@ -5295,16 +5393,21 @@ const onSubstituteV2Submit = async (submitPayload) => {
       body: JSON.stringify(body),
     }, token);
     const json = await res.json().catch(() => ({}));
+    if (ticket && !ticket.owns()) return;
     if (!res.ok) {
+      if (await review(res.status, json, () => { if (ticket) ticket.complete(); else showSubstituteV2Modal.value = false; })) return;
+      if (ticket) return (res.status >= 500 || res.status === 408) ? ticket.accept(null) : ticket.fail(json.message || '請檢查時段和老師');
       const msg = json.message || res.statusText || '代課設定失敗';
       substituteV2PickerRef.value?.setError?.(msg);
       return;
     }
+    if (ticket && !ticket.accept(json)) return;
     showSubstituteV2Modal.value = false;
 
     // 對齊 SmartCalendar：先在本地 patch 這堂的授課老師，再整體重載
-    const ctx = substituteV2Context.value || {};
+    const ctx = ticket?.context || substituteV2Context.value || {};
     const courseKey = sessionEditForm.value?.student_class_id || sessionEditForm.value?.course?.id;
+    ticket?.complete();
     const teacherName =
       json.substitute_teacher_name ||
       (teachers.value || []).find((t) => Number(t.id) === Number(substitute_teacher_id))?.username ||
@@ -5348,28 +5451,35 @@ const onSubstituteV2Submit = async (submitPayload) => {
       variant: 'success',
       durationMs,
       undoDescription: isCombined ? '代課與換時已撤銷，家長通知已作廢' : '代課已撤銷，家長通知已作廢',
-      onUndo: async () => {
-        await undoSubstitute(sessionId);
+      onUndo: substitutionUndo(sessionId, json.substitution_revision, async (receipt) => {
         // PRD f0cce4d5 P2：Undo 也先就地還原本地 row（老師 + 若含換時則還原時間），不等重載
         const undoPatch = sessionViewModelPatchFromApi({
           id: sessionId,
-          teacher_id: ctx.original_teacher_id,
+          teacher_id: receipt.restored_teacher_id || ctx.original_teacher_id,
           teacher_name: ctx.original_teacher_name,
-          session_date: isCombined ? origDate : undefined,
-          start_time: isCombined ? origStart : undefined,
-          end_time: isCombined ? origEnd : undefined,
+          session_date: isCombined ? receipt.restored_session_date || origDate : undefined,
+          start_time: isCombined ? receipt.restored_start_time || origStart : undefined,
+          end_time: isCombined ? receipt.restored_end_time || origEnd : undefined,
         });
         if (undoPatch) updateLocalSessionRow(courseKey, undoPatch);
         await loadCourses();
-      },
+      }),
     });
     await loadCourses();
   } catch (e) {
+    if (ticket) return ticket.accept(null);
     substituteV2PickerRef.value?.setError?.(e?.message || '代課設定失敗');
     // Expected validation/business rejection should stay in form state, not global error channel.
     console.warn('[CourseManagement] substitute submit failed', e);
   }
 };
+
+const changingLesson = computed(() => featureSubstituteV2 && showSessionEditModal.value && sessionEditMode.value === 'reschedule');
+const lessonEdit = useLessonChange({
+  form: sessionEditForm, open: changingLesson, teachers, branchId: computed(() => props.branchId),
+  fetchBatch: fetchTeachersAvailability, submitTeacher: onSubstituteV2Submit,
+  submitTime: doSessionReschedule, close: closeSessionEdit,
+});
 
 const loadStudents = async () => {
   const branchId = props.branchId != null ? String(props.branchId) : '';
@@ -6179,6 +6289,12 @@ const submitBackfill = async () => {
 };
 
 watch(() => props.branchId, () => {
+  if (showManualSessionModal.value) {
+    handoffNarrowedList.value = false;
+    closeManualSessionModal();
+    manualSessionCheck.value = null;
+    manualSessionCourse.value = null;
+  }
   showPurchaseModal.value = false;
   teachers.value = [];
   if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
@@ -7023,15 +7139,23 @@ button.danger:disabled {
 }
 .drift-hint {
   display: inline-block;
-  margin-left: 8px;
-  font-size: 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: 13px;
   color: var(--ds-warning);
   background: var(--ds-warning-wash);
   border-radius: 4px;
   padding: 1px 6px;
   font-weight: 500;
 }
+.drift-hint button {
+  min-height: 44px;
+  white-space: normal;
+}
 .drift-hint.drift-hint-info {
+  padding: 6px 10px;
   color: #1e40af;
   background: #dbeafe;
 }
@@ -7078,13 +7202,13 @@ button.danger:disabled {
 }
 /* Projected chips: dashed affordance + "預排" label (not the same as materialized). */
 .date-chip.date-chip--projected {
-  opacity: 0.85;
+  min-height: 44px;
   border-style: dashed;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink-mute);
 }
 .date-chip.date-chip--projected .chip-date {
-  color: var(--ds-ink-mute);
+  color: var(--ds-ink-secondary);
 }
 .chip-state.chip-state--outside {
   color: var(--ds-ink-secondary);
@@ -7281,67 +7405,23 @@ button.danger:disabled {
   background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
   border-color: var(--ds-hairline);
 }
-[data-theme="dark"] .empty-active-courses {
-  background: rgba(15, 23, 42, 0.88);
-}
-[data-theme="dark"] .empty-active-courses__inner {
-  border-color: var(--ds-hairline);
-  background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9));
-}
-[data-theme="dark"] .empty-active-courses__icon {
-  color: #475569;
-}
+[data-theme="dark"] .empty-active-courses { background: rgba(15, 23, 42, 0.88); }
+[data-theme="dark"] .empty-active-courses__inner { border-color: var(--ds-hairline); background: linear-gradient(180deg, rgba(15,23,42,0.98), rgba(30,41,59,0.9)); }
+[data-theme="dark"] .empty-active-courses__icon { color: #475569; }
 [data-theme="dark"] .empty-active-courses__text,
-[data-theme="dark"] .empty-active-courses__hint {
-  color: var(--ds-ink-faint);
-}
-.cm-settings-footer {
-  position: sticky;
-  bottom: 0;
-  margin-top: 16px;
-  padding: 12px 0 4px;
-  background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%);
-  display: grid;
-  gap: 10px;
-}
-.cm-settings-footer__primary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
+[data-theme="dark"] .empty-active-courses__hint { color: var(--ds-ink-faint); }
+.cm-settings-footer { position: sticky; bottom: 0; margin-top: 16px; padding: 12px 0 4px; background: linear-gradient(180deg, transparent, var(--ds-canvas-soft) 28%); display: grid; gap: 10px; }
+.cm-settings-footer__primary { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .cm-settings-more,
-.cm-settings-danger {
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--ds-canvas);
-}
-.cm-settings-danger {
-  border-color: color-mix(in srgb, var(--ds-danger) 35%, white);
-}
+.cm-settings-danger { border: 1px solid var(--ds-hairline); border-radius: 8px; padding: 8px 10px; background: var(--ds-canvas); }
+.cm-settings-danger { border-color: color-mix(in srgb, var(--ds-danger) 35%, white); }
 .cm-settings-more summary,
-.cm-settings-danger summary {
-  cursor: pointer;
-  font-size: 0.88rem;
-  color: var(--ds-ink-mute);
-}
-.cm-settings-danger summary {
-  color: var(--ds-danger);
-}
+.cm-settings-danger summary { cursor: pointer; font-size: 0.88rem; color: var(--ds-ink-mute); }
+.cm-settings-danger summary { color: var(--ds-danger); }
 .cm-settings-more button,
-.cm-settings-danger button {
-  margin-top: 8px;
-}
+.cm-settings-danger button { margin-top: 8px; }
 .cm-settings-danger .danger,
-button.danger {
-  border: 1px solid var(--ds-danger);
-  background: var(--ds-canvas);
-  color: var(--ds-danger);
-  border-radius: 6px;
-  padding: 4px 10px;
-  cursor: pointer;
-}
+button.danger { border: 1px solid var(--ds-danger); background: var(--ds-canvas); color: var(--ds-danger); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 
 
 /* Course workbench: reuse template tokens without changing other pages or domain state. */

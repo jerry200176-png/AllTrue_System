@@ -544,15 +544,20 @@
                 placeholder="輸入留言..."
                 rows="3"
                 class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
-                :aria-describedby="replyHasPlaceholder ? 'report-comment-draft-hint' : undefined"
+                :aria-describedby="replyHasPlaceholder || replyRetestBlocked || replyAddition ? 'report-comment-draft-hint' : undefined"
               />
               <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                 <label v-if="isSuperAdmin" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption">
                   <input type="checkbox" v-model="commentIsInternal" /> 內部備註（回報者不可見）
                 </label>
-                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</Button>
+                <Button v-if="replyAddition" id="report-comment-complete" type="button" variant="ghost" :class="control.row" :disabled="commentPending" @click="completeReply">補上驗收說明</Button>
+                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!canPostComment" :aria-busy="commentPending" @click="doAddComment">{{ commentPending ? '送出中…' : '送出' }}</Button>
               </div>
-              <div v-if="replyHasPlaceholder" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
+              <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+                <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，並依範本告訴對方現在可以重試。若只回報進度，請清除「更新狀態」的選擇。</template>
+                <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
+              </div>
             </div>
           </div>
 
@@ -614,7 +619,7 @@
             </div>
             <p v-if="newStatus === 'resolved'" id="report-status-evidence" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               已解決必須附上正式站版本 SHA；這會寫入狀態歷程與證據列，供回報者驗收與稽核。僅合併 PR 不算上線。
-              留言框已預填回覆範本：補上修了什麼後先按「送出」，最新一則公開留言要同時寫出「{{ outcomeLabels.confirm }}」與「{{ outcomeLabels.reopen }}」，才能標記已解決。
+              先公開說明修正內容，請回報者重試並選「{{ outcomeLabels.confirm }}」或「{{ outcomeLabels.reopen }}」。送出留言後再更新狀態。
             </p>
             <p v-else-if="showDispositionFields" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               建議填寫定性與工程連結，讓閉環摘要可追溯，不依賴聊天記憶。
@@ -673,7 +678,7 @@ import {
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
   getToken,
 } from '../lib/bugReportsApi';
-import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, resolveOutcomeLabels, shouldPrefillResolveReply } from '../lib/bugResolveReply';
+import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, insertResolveReplyAddition, isRetestInvitation, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
 import { bugListDisplay, parseBugReportClientInfo, PRODUCT_DISPOSITION_OPTIONS, dispositionLabel, productLoopPhaseLabel, statusLogDisplayNote } from '../lib/bugReportContext';
 import { reportCourseFocusUrl } from '../lib/appNavigationHistory.js';
 import { getNavigationGroups, getTodoPages, getToolbarItems } from '../lib/navigationRegistry';
@@ -726,6 +731,20 @@ const newComment = ref('');
 const commentIsInternal = ref(false);
 // The untouched template must not reach the reporter (#3959); an internal note is not shown to them.
 const replyHasPlaceholder = computed(() => !commentIsInternal.value && hasResolveReplyPlaceholder(newComment.value));
+const commentRequests = ref(new Set());
+const commentPending = computed(() => commentRequests.value.has(activeBug.value?.id));
+const isPublicResolveDraft = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value);
+const replyAddition = computed(() => isPublicResolveDraft.value
+  ? resolveReplyAddition(newComment.value, detail.value?.resolve_reply_outcomes)
+  : '');
+const replyRetestBlocked = computed(() => isPublicResolveDraft.value && !replyAddition.value
+  && Boolean(newComment.value.trim()) && !isRetestInvitation(newComment.value, detail.value?.resolve_reply_outcomes));
+const canPostComment = computed(() => Boolean(newComment.value.trim())
+  && !replyHasPlaceholder.value && !replyRetestBlocked.value && !replyAddition.value && !commentPending.value);
+function completeReply() {
+  if (!replyAddition.value || commentPending.value) return;
+  newComment.value = insertResolveReplyAddition(newComment.value, replyAddition.value);
+}
 const updatingCommentVisibilityIds = ref(new Set());
 const actionFeedback = ref(null);
 const dispositionOptions = PRODUCT_DISPOSITION_OPTIONS;
@@ -1247,7 +1266,8 @@ async function doAddComment() {
   const scope = captureDetailScope();
   const submittedDraft = newComment.value;
   const submittedAsInternal = commentIsInternal.value;
-  if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;
+  if (!scope.bug || !canPostComment.value) return;
+  commentRequests.value.add(scope.bug.id);
   try {
     await addBugComment(scope.bug.id, submittedDraft.trim(), submittedAsInternal);
     if (!isCurrentDetailScope(scope)) return;
@@ -1259,6 +1279,8 @@ async function doAddComment() {
     if (isCurrentDetailScope(scope)) loadBugs();
   } catch (e) {
     if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
+  } finally {
+    commentRequests.value.delete(scope.bug.id);
   }
 }
 

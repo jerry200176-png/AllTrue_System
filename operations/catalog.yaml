@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 25
+version: 26
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -719,7 +719,7 @@ operations:
     blast_radius: one_substantive_public_reply_on_one_open_report
     strategy_class: App\Operations\Strategies\InappReportFollowupCommentStrategy
     parameter_keys: [bug_id, campus_id, expected_status, github_issue_url, public_reply, writeback_proof, request_id]
-    notes: Founder 2026-11-17 requested substantive replies without manual relay (#5117/#5151). One caller-written reply up to600 characters on triaged/in_progress, fresh complete source proof and trusted issue link, current explicit campus, support attribution, duplicate refusal. Status and disposition never change; no resolution/closure, reporter acceptance or business-data action. Existing separated approval/executor and kill switches remain.
+    notes: Founder 2026-11-17 requested substantive replies without manual relay (#5117/#5151). One caller-written reply up to 600 characters on triaged/in_progress. A first reply on new additionally requires per-case review by the issuing super admin, never standing approval. Both require fresh complete source proof and trusted issue link, current explicit campus, support attribution, duplicate refusal. Status and disposition never change; no resolution/closure, reporter acceptance or business-data action. Existing separated approval/executor and kill switches remain.
 
   inapp-report-progress-reply:
     lifecycle: active
@@ -1363,3 +1363,32 @@ operations:
     parameter_keys: [decision_reference]
     tags: [repair, session, package, invoice, reassign]
     notes: Exact manifest of Founder decision 2026-12-07 (campus 17, student 2219). Cancels and waives mistaken standalone contracts 5319 and 5339 (including duplicate 2026-11-30 completed session 52818 and blank pending LearningRecord 28420) plus 3 stale past scheduled sessions (41726, 52256, 52264). Creates a new 16-session multi-subject package (one_on_two, NT$1,650/session, NT$26,400) with 7 future slots each for subject 65 (teacher 151, 2026-12-11..2027-01-22) and subject 66 (teacher 289, 2026-12-14..2027-01-25), reassigns over-used attended lessons 48480 (2026-11-28) and 48876 (2026-11-30) from package 170 (3328/3327) into the new package members via ClassSessionContractReassigner (syncing package_session_ledger to 2 used / 14 remaining), settles package 170 (16/16), and issues one combined unpaid NT$26,400 invoice via InvoiceIssuer. No production rollback adapter: execute snapshots all before-state and created IDs; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+
+  package-total-sessions-adjust:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: super-admin-each-package-total-cut
+    founder_approval_required: true
+    runbook: docs/incidents/RM-PACKAGE-TOTAL-SESSIONS-ADJUST.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: one_count_package_total_lowered_and_its_reviewed_future_planned_lessons_cancelled
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\PackageTotalSessionsAdjustStrategy
+    parameter_keys: [bug_id, campus_id, decision_reference, expected_cancel_session_ids, expected_digest, expected_total, github_issue_url, new_total, package_id, request_id]
+    tags: [repair, session, package, issue-6850]
+    notes: GitHub #6850. Lowers one lesson-count package's total through PackageTotalSessionsService, the rule the edit screen uses, and cancels exactly the reviewed future planned lessons (rows kept, status cancelled). Refused - monthly packages, a raise, a total below the lessons used, a package or report outside campus_id, a cancel list or dry-run digest (member courses, lesson ids, days, start and end times) that differs from the live preview, a listed lesson that is past, or that any row or dated booking points at. No invoice, payment, rate or ledger row is written; the write rolls back if one changes. Every request needs a super admin approval; no standing rule approves this operation. No rollback phase - a person raises the total on the edit screen from the receipt. Pi-local POP only.

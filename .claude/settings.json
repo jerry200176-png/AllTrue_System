@@ -10,6 +10,27 @@
       "Bash(git push --force *)",
       "Bash(gh pr merge * --admin*)",
       "Bash(ssh *pi.lifenet.com.tw*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+      "Bash(gh pr merge --admin*)",
+      "Bash(scp *pi.lifenet.com.tw*)",
+      "Bash(sftp *pi.lifenet.com.tw*)",
+      "Bash(rsync *pi.lifenet.com.tw*)",
+      "Bash(npm run deploy *)",
+      "Edit(/frontend/dist_build/**)",
+      "Read(**/.env)",
+      "Read(**/*.env)",
+      "Read(**/.env.monitor)",
+      "Read(**/.env.pre_*)",
+      "Read(**/.env.broken.*)",
+      "Read(**/.env.fixed)",
+      "Read(**/*.pem)",
+      "Read(**/id_rsa*)",
+      "Read(**/credentials.json)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
       "Bash(php artisan migrate* --force*)"
     ]
   },
@@ -33,6 +54,17 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh",
             "timeout": 900
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop_check.py\"",
+            "timeout": 90
           }
         ]
       }

@@ -7,6 +7,21 @@ import { paymentSlipView, slipPlainText, unitPriceLabel, lessonLengthLabel, form
 
 describe('paymentSlipView', () => {
   it.each([
+    ['count', null, 'contract_fee', '合約學費（尚無帳單）'],
+    ['count', null, 'estimate_only', '預估金額（尚無帳單）'],
+    ['count', 8, 'contract_fee', '預估金額（尚無帳單）'],
+    ['date', null, 'contract_fee', '預估金額（尚無帳單）'],
+  ])('uses the same amount label on paper and in text for %s / %s / %s', (mode, packageId, semantics, label) => {
+    const doc = paymentSlipView({
+      student_class_id: 9, subject: '英文', schedule_mode: mode, package_id: packageId,
+      payable_status: 'unbilled', estimated_amount: 3000, charge_semantics: semantics,
+    });
+    expect(doc.amount).toBe(3000);
+    expect(doc.amount_label).toBe(label);
+    expect(slipPlainText(doc)).toContain(label);
+  });
+
+  it.each([
     ['only one member scheduled', ['國文']],
     ['several members scheduled', ['英文', '國文']],
   ])('names each package lesson in the image and the copy text when %s', (_name, subjects) => {

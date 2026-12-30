@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-27-feedback-course-owner
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 家長回饋統計會依課程核對評量
+    summary: 有效的已核准評量會依課程列入統計，作廢的評量會排除。
+    items:
+      - category: fixed
+        text: 同一堂課搬到新合約或在共用方案內換科後，核對歸屬無誤，家長仍可追問，由原評量老師回覆。
+      - category: fixed
+        text: 舊留言和課程資料對不上時會先保留、暫停回覆。週報只計入同一週上課的評量，較早的留言仍可在未讀清單查看。
+      - category: improved
+        text: 試辦分校的回覆通知只提醒家長登入查看，LINE 訊息不含學生姓名或回覆內容。
+    source_refs:
+      - "changelog:2026-12-27:feedback-course-owner"

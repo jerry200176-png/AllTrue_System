@@ -150,10 +150,26 @@ final class SubjectCreditMovement
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $from = $invoices->get((int) $record->source_invoice_id);
             $to = $invoices->get((int) $record->target_invoice_id);
-            if ($invoices->count() !== 2 || !$from || !$to || (int) $from->StudentClassID !== (int) $source->ID || (int) $to->StudentClassID !== (int) $target->ID) {
+            $nonVoid = $invoices->filter(fn (Invoice $i) => (string) $i->Status !== 'void');
+            if ($nonVoid->count() !== 2 || !$from || !$to || !$nonVoid->has($from->id) || !$nonVoid->has($to->id)
+                || (int) $from->StudentClassID !== (int) $source->ID || (int) $to->StudentClassID !== (int) $target->ID) {
                 $this->refuse('subject_credit_reverse_changed', '轉用的帳單連結已變動，請聯絡總部核對。');
             }
-            Payment::whereIn('InvoiceID', $invoices->keys())->orderBy('id')->lockForUpdate()->get();
+            $paymentsByInvoice = Payment::whereIn('InvoiceID', $invoices->keys())->orderBy('id')->lockForUpdate()->get()->groupBy('InvoiceID');
+            $extraVoided = $invoices->except([$from->id, $to->id]);
+            if ($extraVoided->isNotEmpty()) {
+                $extraIds = $extraVoided->keys()->all();
+                $extraItems = InvoiceItem::whereIn('InvoiceID', $extraIds)->orderBy('id')->lockForUpdate()->get()->groupBy('InvoiceID');
+                foreach ($extraVoided as $extra) {
+                    $eItems = $extraItems->get($extra->id, collect());
+                    $ePayments = $paymentsByInvoice->get($extra->id, collect());
+                    if ((string) $extra->Status !== 'void' || (int) $extra->StudentClassID !== (int) $source->ID
+                        || (int) $extra->PaidAmount !== 0 || SubjectCreditFunding::signedSum($ePayments) !== 0
+                        || $eItems->contains(fn ($it) => !empty($it->StudentClassID) && (int) $it->StudentClassID !== (int) $source->ID)) {
+                        $this->refuse('subject_credit_reverse_changed', '轉用的帳單連結已變動，請聯絡總部核對。');
+                    }
+                }
+            }
             if (SubjectCreditState::lockBookings((int) $target->ID)->isNotEmpty()) {
                 $this->refuse('subject_credit_reverse_used', '轉入的合約已有排課，不能在這裡還原。');
             }

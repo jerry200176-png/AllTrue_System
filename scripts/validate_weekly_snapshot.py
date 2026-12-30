@@ -64,7 +64,22 @@ def validate(data, now):
         require(hours is None or (type(hours) in (int, float) and math.isfinite(hours) and hours >= 0))
 
     weekly = data["weekly"]
-    keys(weekly, *EVENTS, "open_by_age", "logged_not_done")
+    reminder_key = "closed_course_in_reminders"
+    require(type(weekly) is dict)
+    keys(weekly, *EVENTS, "open_by_age", "logged_not_done", *([reminder_key] if reminder_key in weekly else []))
+    if reminder_key in weekly:
+        days = weekly[reminder_key]
+        require(type(days) is list and len(days) == 7)
+        for day in days:
+            if day is None:
+                continue
+            keys(day, "count", "complete")
+            count = day["count"]
+            require(type(day["complete"]) is bool)
+            if day["complete"]:
+                require(integer(count))
+            else:
+                require(count is None or integer(count, 1))
     for event in EVENTS:
         ids(weekly[event])
     ages = weekly["open_by_age"]

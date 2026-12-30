@@ -825,6 +825,53 @@ class SubstituteTeacherTest extends TestCase
         $this->assertStringContainsString('科目已被調整過', (string) $res->json('message'));
     }
 
+    /** #6783: keep both lessons. The director can check the conflicting row without guessing which one to cancel. */
+    public function test_pool_substitution_links_only_the_existing_non_cancelled_lesson_and_writes_nothing(): void
+    {
+        [$token, $original, $teacher, $source, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $cancelled = $source->replicate()->forceFill(['StudentClassID' => $target->ID, 'Status' => 'cancelled']);
+        $cancelled->save();
+        $existing = $source->replicate()->forceFill(['StudentClassID' => $target->ID, 'EndTime' => '14:30:00']);
+        $existing->save();
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/class-sessions/{$source->id}/substitute", ['substitute_teacher_id' => $teacher])
+            ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict')
+            ->assertJsonPath('existing_lesson', ['course_id' => (int) $target->ID, 'session_id' => (int) $existing->id])
+            ->assertJsonPath('message', '同方案的物理在 2026-04-19 13:00 已有堂次。這次沒有換老師，請先核對原課。');
+
+        $this->assertSame((int) $source->StudentClassID, (int) $source->fresh()->StudentClassID);
+        $this->assertSame('scheduled', $existing->fresh()->Status);
+        $this->assertSame('cancelled', $cancelled->fresh()->Status);
+        $this->assertSame($original, (int) LearningRecord::where('ClassSessionID', $source->id)->value('TeacherID'));
+        $this->assertSame(0, DB::table('class_session_reassignments')->where('class_session_id', $source->id)->count());
+        $this->assertSame(10, (int) DB::table('course_packages')->where('id', $target->PackageID)->value('remaining_sessions'));
+        $this->assertDatabaseMissing('Notifications', ['Type' => 'substitute', 'SourceID' => (string) $source->id]);
+    }
+
+    public function test_duplicate_target_rows_open_the_course_without_picking_one_for_the_director(): void
+    {
+        [$token, , $teacher, $source, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        foreach (['scheduled', 'leave'] as $status) {
+            $source->replicate()->forceFill(['StudentClassID' => $target->ID, 'Status' => $status])->save();
+        }
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/class-sessions/{$source->id}/substitute", ['substitute_teacher_id' => $teacher])
+            ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict')
+            ->assertJsonPath('existing_lesson', ['course_id' => (int) $target->ID, 'session_id' => null]);
+        $this->assertSame((int) $source->StudentClassID, (int) $source->fresh()->StudentClassID);
+    }
+
+    public function test_cancelled_target_on_its_own_still_allows_the_original_pool_substitution(): void
+    {
+        [$token, , $teacher, $source, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $cancelled = $source->replicate()->forceFill(['StudentClassID' => $target->ID, 'Status' => 'cancelled']);
+        $cancelled->save();
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/class-sessions/{$source->id}/substitute", ['substitute_teacher_id' => $teacher])
+            ->assertOk()->assertJsonPath('subject_moved', true)->assertJsonMissingPath('existing_lesson');
+        $this->assertSame('cancelled', $cancelled->fresh()->Status);
+    }
+
     public function test_a_pool_teacher_with_two_courses_is_refused_with_or_without_a_time_change_and_nothing_is_written(): void
     {
         [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();

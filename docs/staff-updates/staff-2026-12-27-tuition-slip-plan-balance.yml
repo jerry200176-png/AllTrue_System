@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-tuition-slip-plan-balance
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案繳費單堂數
+    summary: 共用方案繳費單上的剩餘堂數，改用方案的扣堂紀錄計算。
+    items:
+      - category: fixed
+        text: 使用中的方案從任一科開繳費單，都顯示整個方案剩幾堂；金額不變。
+    source_refs:
+      - "changelog:2026-12-27:tuition-slip-reads-lesson-balance"

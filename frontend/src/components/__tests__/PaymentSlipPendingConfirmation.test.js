@@ -6,8 +6,39 @@ import { portalMount } from './portalMount.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { billMenuGroups } from '../../lib/billRows.js';
 import PaymentSlipModal from '../PaymentSlipModal.vue';
+import { confirmState, settleConfirm } from '../../composables/useConfirmDialog';
 
-vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn() }));
+vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn(async () => new Blob(['test'])) }));
+
+it('closes the outstanding send confirmation when its cached slip leaves the screen', async () => {
+  const bill = { invoice_id: 12, student_name: '測試學生', status: 'unpaid', remaining: 3000, total_amount: 3000,
+    parent_line_bound: 1, paid_amount: 0, items: [], send_snapshot: 'preview' };
+  const request = vi.fn(async () => ({ ok: true, json: async () => bill }));
+  vi.stubGlobal('fetch', request);
+  try {
+    const w = portalMount({
+      components: { PaymentSlipModal },
+      data: () => ({ active: true }),
+      template: '<KeepAlive><PaymentSlipModal v-if="active" :show="true" :invoice-id="12" /></KeepAlive>',
+    });
+    await flushPromises();
+    await w.get('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(confirmState.value?.title).toBe('傳給家長？');
+    await w.setData({ active: false });
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    await w.setData({ active: true });
+    await flushPromises();
+    settleConfirm(true);
+    await flushPromises();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  } finally {
+    settleConfirm(false);
+    vi.unstubAllGlobals();
+  }
+});
 
 const MSG = '金額需核對，不能產生繳費單';
 const refused = () => ({ ok: false, status: 422, json: async () => ({ message: MSG }) });

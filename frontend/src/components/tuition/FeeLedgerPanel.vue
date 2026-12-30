@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch, onMounted } from 'vue';
+import { computed, ref, watch, onMounted, onScopeDispose } from 'vue';
 import { Plus, Truck } from '@lucide/vue';
 import { FormDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { SectionCard, StatusBadge, control, dataTable as t } from '@/components/ui/page';
 import { authedFetch, getAccessToken } from '../../lib/authedFetch';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../../lib/requestScope';
 import { useToast } from '../../composables/useToast';
 
 // In-app #439: 代收代付 — book / material / sundry fees collected for others, and what was paid out.
@@ -44,10 +45,20 @@ const error = ref('');
 const emptyLedger = () => ({ charges: [], payouts: [], summary: { rows: [], total: {} }, categories: {}, methods: {} });
 const ledger = ref(emptyLedger());
 let loadSeq = 0; // only the newest request may write; a slow reply for an old campus/filter is dropped
-let loadedCampus = null;
+const owner = storedPageOwner();
+let scope = captureRequestScope();
+let disposed = false;
+onScopeDispose(() => { disposed = true; });
+function active() {
+  if (disposed) return false;
+  if (scope()) return true;
+  if (changedPageOwner(owner, storedPageOwner())) disposed = true;
+  return false;
+}
 
-async function api(path, body, requestUuid) {
+async function api(path, valid, body, requestUuid) {
   const token = await getAccessToken();
+  if (!valid()) return; // Never start a request on behalf of a previous view.
   if (!token) throw new Error('請重新登入');
   const init = body ? { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { headers: { Accept: 'application/json' } };
   if (requestUuid) init.headers['Idempotency-Key'] = requestUuid;
@@ -58,21 +69,21 @@ async function api(path, body, requestUuid) {
 }
 
 async function load() {
-  const seq = ++loadSeq;
   const campus = campusId.value;
-  if (campus !== loadedCampus) { ledger.value = emptyLedger(); loadedCampus = campus; } // never show campus A's rows under B
-  if (campus == null) return;
+  if (campus == null || !active()) return;
+  const seq = ++loadSeq;
+  const valid = () => seq === loadSeq && active();
   loading.value = true;
   error.value = '';
   try {
     const q = new URLSearchParams({ campus_id: String(campus) });
     if (unpaidOnly.value) q.set('scope', 'unpaid'); else q.set('month', month.value);
-    const data = await api(`fee-ledger?${q}`);
-    if (seq === loadSeq) ledger.value = data;
+    const data = await api(`fee-ledger?${q}`, valid);
+    if (valid()) ledger.value = data;
   } catch (e) {
-    if (seq === loadSeq) error.value = e.message || '載入失敗';
+    if (valid()) error.value = e.message || '載入失敗';
   } finally {
-    if (seq === loadSeq) loading.value = false;
+    if (valid()) loading.value = false;
   }
 }
 
@@ -91,6 +102,7 @@ function toggleShown(on) {
 }
 
 function open(kind, row = null) {
+  if (campusId.value == null || !active()) return;
   const date = today();
   form.value = { category: 'books', title: '', amount: null, date, method: 'cash', reason: '' };
   if (kind === 'charge') { picked.value = []; studentQuery.value = ''; }
@@ -130,8 +142,10 @@ const canSave = computed(() => {
 });
 
 async function save() {
-  if (saving.value || !canSave.value) return;
+  if (saving.value || !canSave.value || !active()) return;
   const current = dialog.value;
+  const valid = () => current === dialog.value && active();
+  const send = (path, body) => api(path, valid, body, current.requestUuid);
   const { kind, row } = current;
   const f = form.value;
   saving.value = true;
@@ -139,28 +153,50 @@ async function save() {
   try {
     if (kind === 'charge' || kind === 'payout') current.requestUuid ??= globalThis.crypto.randomUUID();
     if (kind === 'charge') {
-      const out = await api('fee-charges', { campus_id: current.campusId, student_ids: picked.value, category: f.category, title: f.title, amount: Number(f.amount), charged_on: f.date }, current.requestUuid);
+      const out = await send('fee-charges', { campus_id: current.campusId, student_ids: [...picked.value], category: f.category, title: f.title, amount: Number(f.amount), charged_on: f.date });
+      if (!valid()) return;
       toast.success(`已建立 ${out.charges.length} 筆代收款`);
     } else if (kind === 'payout') {
-      await api('fee-payouts', { campus_id: current.campusId, category: f.category, title: f.title, amount: Number(f.amount), paid_on: f.date }, current.requestUuid);
+      await send('fee-payouts', { campus_id: current.campusId, category: f.category, title: f.title, amount: Number(f.amount), paid_on: f.date });
+      if (!valid()) return;
       toast.success('已記下這筆代付');
     } else if (kind === 'pay') {
-      await api(`fee-charges/${row.id}/pay`, { paid_on: f.date, method: f.method });
+      await send(`fee-charges/${row.id}/pay`, { paid_on: f.date, method: f.method });
+      if (!valid()) return;
       toast.success(`已收 ${row.student_name} ${money(row.amount)}`);
     } else {
-      await api(`${kind === 'void-charge' ? 'fee-charges' : 'fee-payouts'}/${row.id}/void`, { reason: f.reason });
+      await send(`${kind === 'void-charge' ? 'fee-charges' : 'fee-payouts'}/${row.id}/void`, { reason: f.reason });
+      if (!valid()) return;
       toast.success('已作廢');
     }
     dialog.value = null;
     await load();
   } catch (e) {
-    saveError.value = e.message || '操作失敗，請稍後再試';
+    if (valid()) saveError.value = e.message || '操作失敗，請稍後再試';
   } finally {
-    saving.value = false;
+    if (valid()) saving.value = false;
   }
 }
 
-watch([campusId, month, unpaidOnly], load);
+// A new dialog owns its own pending state, even if the old POST is still in flight.
+watch(dialog, () => { saving.value = false; }, { flush: 'sync' });
+watch(campusId, () => {
+  ++loadSeq;
+  loading.value = false;
+  error.value = '';
+  ledger.value = emptyLedger();
+  dialog.value = null;
+  form.value = {};
+  saveError.value = '';
+  picked.value = [];
+  studentQuery.value = '';
+  // The parent may update this panel in place. Only its original owner may start a new visit.
+  if (changedPageOwner(owner, storedPageOwner())) disposed = true;
+  if (disposed) return;
+  scope = captureRequestScope();
+  void load();
+}, { flush: 'sync' });
+watch([month, unpaidOnly], load);
 onMounted(load);
 defineExpose({ reload: load, loading });
 </script>
@@ -304,6 +340,7 @@ defineExpose({ reload: load, loading });
     </template>
 
     <FormDialog
+      :key="campusId"
       :open="Boolean(dialog)"
       :title="dialog ? DIALOG_TITLES[dialog.kind] : '代收代付'"
       :description="dialog ? DIALOG_HINTS[dialog.kind] : ''"

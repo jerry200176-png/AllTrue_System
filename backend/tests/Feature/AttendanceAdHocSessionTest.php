@@ -183,6 +183,7 @@ class AttendanceAdHocSessionTest extends TestCase
         ]);
 
         $res->assertStatus(422);
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $courseId, 'SessionDate' => $tomorrow]);
         $this->assertSame(0, ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $tomorrow)->count());
         $this->assertSame(0, StudentSignIn::where('StudentClassID', $courseId)->count());
         $this->assertSame(4, (int) StudentClass::findOrFail($courseId)->RemainingSessions);

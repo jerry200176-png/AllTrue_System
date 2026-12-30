@@ -111,6 +111,80 @@ export function resolveSessionRowForCell(sessions, dateYmd, startTimeHint) {
 }
 
 /**
+ * in-app #690: the lesson an action in the calendar edit window writes to is the one the user clicked.
+ * Re-resolving from the contract's default start time picked the other lesson of the day when two lessons
+ * sat equally far from it (15:00 and 17:00 around 16:00) and cancelled a lesson that was already taught.
+ * A remembered lesson that is no longer on that date (moved or removed by a refresh) resolves to nothing: the caller
+ * must make the user reopen the lesson. The time guess is only for windows opened without a clicked lesson.
+ * @param {Array<object>} sessions lessons of one contract
+ * @param {number|string|null} clickedId id remembered at click time
+ * @param {string} dateYmd
+ * @param {string} [startTimeHint]
+ * @param {boolean} [fromCell] the window was opened from a calendar cell, which carries the lesson's own id: no id then
+ *   means the cell has no lesson row, and nothing may be guessed in its place
+ * @returns {object|null}
+ */
+export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTimeHint, fromCell = false) {
+  if (clickedId == null) return fromCell ? null : resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
+  const targetYmd = String(dateYmd || '').slice(0, 10);
+  if (!targetYmd || !Array.isArray(sessions)) return null;
+  return sessions.find((r) => String(r.id) === String(clickedId)
+    && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd) ?? null;
+}
+
+/**
+ * Exact non-cancelled lesson id for a calendar cell (same date + normalized start time); null when unmaterialized.
+ * Used by day-view teacher columns where raw courses do not go through mergeWeekCalendarOccurrences().
+ */
+export function exactSessionIdForCell(sessions, dateYmd, startTime) {
+  const targetYmd = String(dateYmd || '').slice(0, 10);
+  const targetTime = normalizeTimeTo30(startTime || '');
+  if (!targetYmd || !targetTime || !Array.isArray(sessions) || !sessions.length) return null;
+  const exact = sessions.filter((r) =>
+    String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd
+    && normalizeTimeTo30(r.start_time || r.StartTime || '') === targetTime
+    && !['cancelled', 'voided'].includes(String(r.status || r.Status || '').toLowerCase())
+  );
+  return exact.length ? pickBestSessionRow(exact)?.id ?? null : null;
+}
+
+/** What the confirm showed about a lesson: enough to see it was moved, retimed, reassigned or marked since. */
+export function lessonSnapshot(row, fallbackCourseId = null) {
+  if (!row?.id) return null;
+  const hm = (v) => String(v || '').slice(0, 5);
+  const rawCourseId = row.student_class_id ?? row.StudentClassID ?? fallbackCourseId;
+  const courseId = rawCourseId != null && rawCourseId !== '' && Number.isFinite(Number(rawCourseId)) && Number(rawCourseId) > 0
+    ? Number(rawCourseId)
+    : null;
+  return {
+    id: row.id,
+    session_date: String(row.session_date || row.SessionDate || '').slice(0, 10),
+    start_time: hm(row.start_time || row.StartTime),
+    end_time: hm(row.end_time || row.EndTime),
+    status: String(row.status || 'scheduled').toLowerCase(),
+    ...(courseId != null ? { student_class_id: courseId } : {}),
+  };
+}
+
+/** The lesson shown in the confirm is still the one about to be written: same id, contract, date, time and status. */
+export function sameLessonAsConfirmed(row, confirmed, fallbackCourseId = null) {
+  const now = lessonSnapshot(row, fallbackCourseId);
+  const prev = lessonSnapshot(confirmed, fallbackCourseId);
+  return !!now && !!prev?.id && String(now.id) === String(prev.id)
+    && ['session_date', 'start_time', 'end_time', 'status', 'student_class_id'].every((k) => now[k] === prev[k]);
+}
+
+/** in-app #690: names the lesson a cancel will hit, so a wrong target is visible before the click. */
+export function cancelTargetLabel(row) {
+  if (!row) return '';
+  const hm = (v) => String(v || '').slice(0, 5);
+  const md = String(row.session_date || row.SessionDate || '').slice(5, 10).replace('-', '/');
+  const time = [hm(row.start_time || row.StartTime), hm(row.end_time || row.EndTime)].filter(Boolean).join('–');
+  const taught = ['attended', 'late', 'completed'].includes(String(row.status || '').toLowerCase());
+  return [md, time].filter(Boolean).join(' ') + (taught ? '（已點名）' : '');
+}
+
+/**
  * @param {Array<{id:number, session_date?:string, SessionDate?:string, start_time?:string, status?:string}>} sessions
  * @param {string} dateYmd
  * @param {string} [startTimeHint] HH:mm from the calendar cell / modal

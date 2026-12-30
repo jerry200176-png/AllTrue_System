@@ -171,6 +171,14 @@ class RescheduleSessionService
                     );
                 }
 
+                $sourceDate = !empty($session->SessionDate)
+                    ? Carbon::parse($session->SessionDate)->toDateString()
+                    : ($oldDate ? Carbon::parse($oldDate)->toDateString() : '');
+                $sourceHm = !empty($session->StartTimeHM)
+                    ? (string) $session->StartTimeHM
+                    : ($oldStartTime ? substr((string) $oldStartTime, 0, 5) : '');
+                $sourceSlot = ($sourceDate !== '' && $sourceHm !== '') ? [$sourceDate, $sourceHm] : null;
+
                 $session->SessionDate = $newDate;
                 $session->StartTime = $startTime;
                 $session->EndTime = $endTime;
@@ -186,7 +194,8 @@ class RescheduleSessionService
                         $session,
                         $studentClass,
                         $authUserId,
-                        $oldStatus
+                        $oldStatus,
+                        $sourceSlot
                     );
                 }
 
@@ -225,7 +234,8 @@ class RescheduleSessionService
                     throw new RescheduleSessionException((string) $locked['message'], 409, (string) $locked['code']);
                 }
                 if (isset($moved['error'])) {
-                    throw new RescheduleSessionException($moved['error'], 422, AttendanceSubjectGuard::CODE);
+                    throw new RescheduleSessionException($moved['error'], 422, AttendanceSubjectGuard::CODE,
+                        isset($moved['existing_lesson']) ? ['existing_lesson' => $moved['existing_lesson']] : []);
                 }
 
                 return ['message' => self::SUBJECT_MOVED, 'scheduled_schedule_id' => null,
@@ -703,11 +713,13 @@ class RescheduleSessionService
         }
     }
 
+    /** @param array{0: string, 1: string}|null $sourceSlot */
     private function resetFutureSession(
         ClassSession $session,
         StudentClass $studentClass,
         int $authUserId,
-        string $oldStatus
+        string $oldStatus,
+        ?array $sourceSlot = null
     ): bool {
         $reason = '調課到未來，自動改回未上';
         $activeSignIns = StudentSignIn::where('ClassSessionID', $session->id)->active()->get();
@@ -755,7 +767,8 @@ class RescheduleSessionService
                 (int) $session->id,
                 'status_adjust',
                 $authUserId > 0 ? $authUserId : null,
-                $reason
+                $reason,
+                packageSlotOverride: $sourceSlot
             );
         }
 

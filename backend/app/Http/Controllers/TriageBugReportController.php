@@ -31,7 +31,7 @@ class TriageBugReportController extends Controller
             return response()->json(['message' => 'Invalid status', 'allowed' => self::STATUSES], 422);
         }
 
-        $query = BugReport::query()->withCount(['attachments', 'comments'])
+        $query = BugReport::query()->withCount(['attachments', 'comments'])->withPublicActivity()
             ->where('id', '>', (int) ($data['since_id'] ?? 0))
             ->orderBy('id')
             ->limit((int) ($data['limit'] ?? $max));
@@ -58,7 +58,8 @@ class TriageBugReportController extends Controller
             'attachments_count' => (int) $bug->getAttribute('attachments_count'),
             'comments_count' => (int) $bug->getAttribute('comments_count'),
             'created_at' => $bug->created_at?->toIso8601String(),
-            'updated_at' => $bug->updated_at?->toIso8601String(),
+            'updated_at' => $bug->getAttribute('activity_at')?->toIso8601String(),
+            'latest_public_comment_id' => $bug->getAttribute('latest_public_comment_id'),
         ])->values();
 
         return response()->json(['data' => $rows, 'next_since_id' => $rows->isEmpty() ? null : $rows->last()['id']]);
