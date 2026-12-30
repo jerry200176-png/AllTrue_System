@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { flushPromises, mount } from '@vue/test-utils';
+import { h, KeepAlive, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/subjectsApi', () => ({
@@ -357,7 +358,7 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
     ['分校切換後切回', async () => { await wrapper.setProps({ branchId: 2 }); await wrapper.setProps({ branchId: 1 }); }],
     ['開課日改動後改回', (vm) => { vm.form.course_start_date = ymd(3); vm.form.course_start_date = ymd(7); }],
     ['時段改動', (vm) => { vm.form.day_time_slots[0].duration_hours = 3; }],
-    ['切換帳號或頁面', () => { invalidateRequestScope(); }],
+    ['帳號或分校請求已失效', () => { invalidateRequestScope(); }],
     ['已送出', (vm) => { vm.submitting = true; }],
   ])('#6893 確認期間%s，不套用原先的預排', async (_, change) => {
     const vm = await askBeforeEnd();
@@ -377,6 +378,35 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
     wrapper = null;
     await flushPromises();
     expect(form.confirmed_dates).toEqual([]);
+  });
+
+  it.each([false, true])('#6893 同分校 KeepAlive 離頁再回來，舊問題及已排入的回答都失效（已按 %s）', async (clicked) => {
+    const active = ref(true);
+    const Page = { render: () => h(UniversalClassScheduler, { branchId: 1, students: [], teachers: [], rooms: [] }) };
+    wrapper = mount({
+      render: () => h(KeepAlive, null, { default: () => active.value ? h(Page) : null }),
+    }, { attachTo: document.body });
+    await flushPromises();
+    const vm = wrapper.getComponent(UniversalClassScheduler).vm;
+    vm.form.course_start_date = ymd(7);
+    await flushPromises();
+    vm.onDateClick({ ymd: ymd(2) });
+    await flushPromises();
+    expect(confirmDate()).not.toBeNull();
+    if (clicked) confirmDate().click();
+    active.value = false;
+    await flushPromises();
+    expect(confirmDate()).toBeNull();
+    active.value = true;
+    await flushPromises();
+    expect(wrapper.getComponent(UniversalClassScheduler).vm.form).toBe(vm.form);
+    expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate()).toBeNull();
+    vm.onDateClick({ ymd: ymd(2) });
+    await flushPromises();
+    confirmDate().click();
+    await flushPromises();
+    expect(vm.form.confirmed_dates).toEqual([ymd(2)]);
   });
 
   it('#6893 跨日改問補登後切換表單，舊回答不能生效', async () => {

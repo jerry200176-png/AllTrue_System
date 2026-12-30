@@ -895,7 +895,7 @@
 <script setup>
 import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, useId, watch } from 'vue';
 import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
@@ -1257,11 +1257,13 @@ watch([packageMode, () => props.branchId, form, submitting], () => {
   dateRevision += 1;
   if (pendingQuestion.value?.date) answerQuestion(false);
 }, { deep: true, flush: 'sync' });
-onBeforeUnmount(() => {
+function dismissQuestions() {
   pkgRevision += 1;
   dateRevision += 1;
   answerQuestion(false);
-});
+}
+onBeforeUnmount(dismissQuestions);
+onDeactivated(dismissQuestions);
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -2357,7 +2359,9 @@ async function onDateClick(cell) {
           : '預排不會記為已上課。建立課程前，請先把開課日調到這天或更早。'),
         confirmLabel: asCompleted ? '補登這一天' : '預排這一天',
       });
-      if (!accepted || askedAt !== dateRevision || !isCurrentPage()) return;
+      if (!accepted) return;
+      await nextTick(); // Let a pending KeepAlive navigation deactivate this form first.
+      if (askedAt !== dateRevision || !isCurrentPage()) return;
     } while (asCompleted !== isManualDateConfirmed(ymd));
   }
   if (form.payment_type === 'monthly') {
