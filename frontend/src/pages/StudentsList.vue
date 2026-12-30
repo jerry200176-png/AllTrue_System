@@ -838,7 +838,7 @@
     <UniversalClassScheduler
       v-if="showCourseModal && !editingCourseId"
       title="新增課程"
-      submit-label="建立課程並寫入堂次"
+      submit-label="建立課程"
       :branch-id="props.branchId"
       :branch-name="currentBranchName"
       :partner-campuses="partnerCampuses"

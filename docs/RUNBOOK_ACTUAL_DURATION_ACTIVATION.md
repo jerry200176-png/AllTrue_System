@@ -1,7 +1,7 @@
 ---
 owner: platform
 review_cycle: quarterly
-last_reviewed: 2026-07-31
+last_reviewed: 2026-12-30
 ---
 
 # RUNBOOK — 依實際時長扣堂：上線啟用與回滾
@@ -11,19 +11,19 @@ last_reviewed: 2026-07-31
 > 決策：Founder。**啟用執行：`.github/workflows/actual-duration-activation.yml`（Founder-gated，唯一啟用/回滾路徑）**。
 > 一般部署：`deploy.yml`。回滾通則：[`RUNBOOK_ROLLBACK.md`](RUNBOOK_ROLLBACK.md)。
 
-## 現況（會隨每次啟用動作更新，不要用記憶判斷，永遠以下方 §1.5 的即時查詢結果為準）
+## 如何判定目前狀態
 
-`deployed`（程式碼已到 Pi）／`migrated`（欄位已存在）／`backend flag enabled`（環境旗標）／`frontend option visible`（前端可選）／`production course verified`（有一門課走完全流程驗證）是**五件不同的事**，不要混用：
+本次核對儲存庫中的工作流、前端及後端程式，未查詢正式站，也未執行驗收。以下五項須分開留證。
 
-| | 狀態 | 依據 |
-|---|---|---|
-| **deployed** | ✅ 是 | `deploy.yml` 在每次 merge 到 `main` 後自動觸發並執行；已對本功能的每個 backend/frontend 變動 PR 執行過，health + 完整 authenticated smoke 皆通過 |
-| **migrated** | ✅ 是 | `standard_lesson_minutes`／`deduction_basis` 已於 schema PR 合併時，隨同一次自動部署一併於正式環境套用（`php artisan migrate --force`，含事前 `mysqldump` 備份）|
-| **backend flag enabled** | ✅ 是 | `enable_backend`（workflow run 30629298501）：production HEAD 比對通過（`dc88926e`）、`.env` 已備份＋checksum、單行 idempotent 修改、`optimize` 重建快取、**effective config 經 `php artisan tinker` 驗證為 `true`**、health `ok`、完整 authenticated smoke 通過、既有課程分布仍全為 `fixed_session`（1895 筆）。獨立 `verify_backend`（run 30629362904，非同一次執行）重新確認同一結果 |
-| **frontend option visible** | ✅ 是 | PR #1552 merge → `deploy.yml` 自動部署（run 30629708223）：`version.json hash=511ab1c7` = Pi git HEAD，health + 完整 authenticated smoke 全通過 |
-| **production course verified** | ❌ 否 | 尚未有任何 `actual_duration` 課程在正式環境被建立與走完點名流程——需要 Founder 指定安全的測試學生／老師／分校身分，見 `.github/workflows/actual-duration-acceptance.yml`（已備妥、待指定身分） |
+| 要確認的事 | 所需證據 |
+|---|---|
+| 程式已部署 | [部署工作流](../.github/workflows/deploy.yml) 實際發布的完整 SHA、部署後身分與健康檢查。合併 main 後還要等發布流程及適用核准。|
+| 欄位已存在 | `verify_backend` 的 `schema-columns` 同時列出 `standard_lesson_minutes` 與 `deduction_basis`。|
+| 後端已啟用 | 同一次查核的 `effective-config-value`、`effective-campus-ids` 和 `health-status`。|
+| 前端選項可用 | 已發布版本的堂數制、非方案建課表單顯示選項，送出時仍須通過後端檢查。|
+| 正式課程已驗收 | 另需核准過的指定測試課程、扣堂明細、鎖定檢查與暫停結果。|
 
-**兩個旗標已確認在正式環境為 `true`，但這仍不等於「已完成驗收」。** 沒有任何既有課程被動到——兩次獨立查詢都確認全部 1895 門課程仍是 `fixed_session`，沒有非預期的 `actual_duration` 課程。只是現在**新建**課程時，授權角色可以選擇「依實際上課時長換算」；還沒有人實際走過這條路徑。
+**歷史紀錄**（2026-07-31）記載部署及欄位已完成，`enable_backend` 30629298501（當時版本縮寫 `dc88926e`）和獨立 `verify_backend` 30629362904 回報開關為 true、1,895 門課皆為 `fixed_session`。PR #1552 的前端部署 30629708223 記錄版本 `511ab1c7`。當時尚無正式課程驗收證據。後續操作須重新取得當次結果，勿沿用歷史數字或縮寫 SHA。
 
 ---
 
@@ -35,29 +35,22 @@ last_reviewed: 2026-07-31
 
 ---
 
-## 1. 兩個開關，缺一不可
+## 1. 依序核對環境、分校、課程與前端
 
 | 開關 | 位置 | 意義 | 預設 |
 |---|---|---|---|
 | `PERF_ACTUAL_DURATION_DEDUCTION` | Pi `/home/admin/backend/.env` → `config/perfflags.php` | 這個環境有沒有這個功能 | **false** |
 | `PERF_ACTUAL_DURATION_CAMPUS_IDS` | `config/perfflags.php` → `actual_duration_campus_ids`（可由 `.env` 覆寫） | 哪些分校可以**新開**這個選項（#3834） | **`*`**＝全部（Founder 2026-12-10；試辦期為 `11,13`）；空白＝全部不開 |
 | `StudentClass.deduction_basis` | 每門課一列 | 這門課要不要用 | `fixed_session` |
-| `ACTUAL_DURATION_DEDUCTION_ENABLED` | `frontend/src/lib/perfFlags.js`（編譯期） | 建課表單要不要顯示這個選項 | **false** |
+| `ACTUAL_DURATION_DEDUCTION_ENABLED` | [前端設定](../frontend/src/lib/perfFlags.js)（編譯期） | [建課表單](../frontend/src/components/UniversalClassScheduler.vue) 僅在堂數制且未使用共用方案時顯示 | **true** |
 
-**Fail-safe，不是 fail-open。** 環境旗標為 false 時，就算某門課已經被標記成 `actual_duration`，它的扣堂行為仍然**完全等同** `fixed_session`。因此關掉旗標就是完整回滾，不需要任何資料遷移，也沒有半套狀態要清。
+[扣堂服務](../backend/app/Services/SessionDeductionService.php) 同時檢查後端旗標和課程的 `deduction_basis`。停用後，已選 `actual_duration` 的課也會回到固定堂數規則，既有補課按分鐘的特例仍適用。切換前先核對既有課程，尤其是標準堂長與排課時長不同的課。
 
 建課 API 也受環境旗標管制：旗標關閉時，API 會直接 422 拒絕建立 `actual_duration` 課程，而不是建立一門「契約寫著按時長計費、實際卻整堂扣」的課。
 
-### 1.5 如何不猜、直接查目前旗標是不是真的是 false
+### 1.5 唯讀核對
 
-不要相信「上次設的是 false」這種記憶。跑：
-
-```
-Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
-  action = verify_backend
-```
-
-這是唯讀動作，不需要確認字串。回報：production HEAD、**effective config value**（不是 .env 文字，是 Laravel 實際載入後算出來的值）、health、schema 欄位是否存在、現有課程的 `deduction_basis` 分布（應該全部是 `fixed_session`，除非已有指定測試課程）。
+在 Actions 的 **Actual-Duration Billing Activation (Founder-gated)** 選 `verify_backend`，不需確認字串。依上表核對 `production-head`、實際設定和欄位，另保留 `deduction_basis-distribution` 供前後比對。工作流會列出數字 ID，請勿把完整輸出貼至公開工單。
 
 ---
 
@@ -84,19 +77,16 @@ B2 ledger adoption: rows_with_minutes=0 courses_with_minutes=0 courses_partial=0
 
 B1 是「排課時長與該課程自己的契約時長不符」的規模，並且分成**已發生**（happened，已經扣過堂）與**尚未發生**（planned，還能改）。B2 是分鐘制 ledger 的採用情形。
 
-判讀：
-- 數量為 0 → 沒有現存受影響課程，啟用風險最低（只影響之後新建的課）。
-- 數量不為 0 → 這些是**現存的**不一致，**不會**被這次啟用自動改變（既有課程一律維持 `fixed_session`）。它們是另一個題目，不是這次啟用的前置條件，但 Founder 應該知道規模。
+盤點結果顯示時長差異與帳本使用情形。另看 `verify_backend` 的課程分布，既有 `actual_duration` 契約在旗標開關時也會受影響。任何差異先與核准範圍核對。
 
 ---
 
 ## 3. 啟用步驟
 
-> ⛔ **不透過本 workflow 的任何啟用方式一律禁止**：不 SSH 進 Pi 手動改 `.env`、不對 `.env` 做 `echo ... >>` 之類的直接追加、不在 Pi 上跑 `config:clear`／`route:clear`／`cache:clear`／`optimize:clear`（事故 B 教訓——用 `optimize` 重建，不是清除）。以下每一步都需要 Founder 明確授權；`enable_backend`／`disable_backend` 需要在 workflow 輸入打上完全一致的確認字串才會執行。
+> ⛔ **不透過本 workflow 的任何啟用方式一律禁止**：不 SSH 進 Pi 手動改 `.env`、不對 `.env` 做 `echo ... >>` 之類的直接追加、不在 Pi 上跑 `config:clear`／`route:clear`／`cache:clear`／`optimize:clear`（事故 B 教訓——用 `optimize` 重建，不是清除）。以下每一步都需要 Founder 明確授權。`enable_backend`／`disable_backend` 需要在 workflow 輸入打上完全一致的確認字串才會執行。
 
-1. **確認 migration 已套用。**（已完成——見上方現況表；本步驟只是留給往後從頭啟用另一個環境時參考，不是本次待辦。）
-
-2. **開啟後端旗標。**（**已完成** — run 30629298501，`expected_head_sha=dc88926e`，`enable-result=SUCCESS`。以下保留原步驟說明供未來重跑／其他環境參考。）
+1. **核實目標。** 使用 §1.5 當次結果確認欄位、有效設定與核准範圍。若已啟用，跳過開啟步驟。
+2. **開啟後端旗標。** 僅在核准的完整 SHA 與目前正式版本一致時送出。
 
    ```
    Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
@@ -111,17 +101,14 @@ B1 是「排課時長與該課程自己的契約時長不符」的規模，並�
    - 用既有安全序列重建快取（`php artisan optimize` + `opcache:reset`），不是 `config:clear`
    - 讀 Laravel **實際生效**的 config 值（不是只看 `.env` 文字）確認真的變成 `true`
    - 跑 health + 完整 authenticated smoke suite
-   - 唯讀比對現有課程的 `deduction_basis` 分布，確認沒有意外的非 `fixed_session` 課程
-   - **任何一步沒過，自動還原剛才備份的 `.env`、重建快取，並讓 workflow 失敗**——不會停在半套狀態
+   - 列出課程分布。存在其他扣堂方式時會警告，仍可能回報 `enable-result=SUCCESS`。請與啟用前的分布逐項核對。
+   - 設定未生效、健康或登入測試失敗時，工作流會嘗試復原。若流程中斷或缺少結果，先停止後續變更，重新執行 §1.5 核實，勿假設已回復。
 
-   此時：後端引擎已就緒，但沒有任何課程是 `actual_duration`，所以**行為上什麼都不會變**。這一步是為了讓引擎先在正式環境待命，而不是引擎與課程同時出現。
+3. **獨立驗證。** 重跑 `verify_backend`，確認版本、開關、分校、課程分布及健康狀態。
+4. **確認前端。** 以正式發布版本驗證符合資格的建課表單。後端開關無法更新前端編譯產物。
+5. **另案核准正式驗收。** [驗收工作流](../.github/workflows/actual-duration-acceptance.yml) 預設 `dry_run=true`。只使用 Founder 明確指定的安全測試學生、老師及分校，禁止代選真實付費學生。正式執行會寫入一門課並補登堂次，工作流最後嘗試暫停，請另核對 `pause-http-code` 與停課結果，課程和帳本仍會保留。
+   [驗收資料](../scripts/actual-duration-acceptance-payload.py) 買入 8 × 120 分鐘，一次補登 6 × 180 分鐘，含超額確認。這個案例無法單獨證明額度用盡後的下一次點名會被擋。
 
-3. **驗證什麼都沒變。**（**已完成** — 獨立 run 30629362904：effective config = `true`、health = `ok`、`deduction_basis` 分布仍是全 `fixed_session`（1895 筆）、無非預期 `actual_duration` 課程。）
-
-4. **開前端旗標。**（**已完成** — PR #1552 merge → `deploy.yml` run 30629708223：`version.json hash=511ab1c7` = Pi git HEAD，health + 完整 authenticated smoke 全通過。建課表單現在會出現「扣堂方式」選項。）
-
-5. **第一門課由 Founder 指定，並且全程有人看著。**（**尚未執行** — 見 `.github/workflows/actual-duration-acceptance.yml` 與隨附的整合請求。）
-   需要 Founder 提供：學生 ID／老師 ID／分校 ID（或明確授權使用某個現成的指定測試身分）。**不得**使用一般真實付費課程的學生，也不得由 AI 自行代選一個「看起來像測試」的現有學生。
    建課後立即比對：
    - 課程列表顯示的 `remaining_lesson_equivalent` 與 `remaining_hours`
    - 每一次點名後 `RemainingMinutes` 的變化量 = 該次實際分鐘數
@@ -131,20 +118,19 @@ B1 是「排課時長與該課程自己的契約時長不符」的規模，並�
 
 ---
 
-## 3P. 試辦：只讓新莊分校、新莊中平分校新開（#3834，Founder 2026-10-13 核准）
+## 3P. 分校範圍（#3834）
 
-環境旗標是全站的、`deduction_basis` 是每門課的，兩者都擋不住「別的分校主任也選了這個選項」，所以加分校名單 `perfflags.actual_duration_campus_ids`（預設 `11,13`；分校 ID 取自 `frontend/src/lib/useBranches.js`，未查正式 DB）。
+2026-10-13 核准的新莊、新莊中平試辦範圍（`11,13`）於 10 月 28 日納入程式（#4581）。2026-12-10 起，[後端設定](../backend/config/perfflags.php) 預設改為 `*`（#6171）。環境變數可覆寫預設值。[分校檢查](../backend/app/Services/Scheduling/DeductionBasis.php) 接受所有有效分校、逗號分隔的指定 ID 或空白。空白代表不接受新的選用。
 
-- **只管「新開」**：`POST class-sessions/batch` 對名單外分校的 `actual_duration` 回 422；`PUT student-classes/{id}` 把名單外分校的課**改成** `actual_duration` 回 422。已經是 `actual_duration` 的課照常編輯、照常扣堂——名單不改任何既有課的扣堂口徑或剩餘堂數，所以部署它不需要先處理既有課，也沒有資料要核對。續課、拆約、家教複製都是從已存在的課複製，沿用來源課的設定。
-- **部署前後（唯讀）**：`Actions → Actual-Duration Billing Activation (Founder-gated) → verify_backend`。確認 `effective-campus-ids=11,13`；`actual-duration-course-campus-ids` 列出每門既有 `actual_duration` 課的分校。名單外若有既有課，**程式不處理**：由 Founder 決定要保留（維持現狀）或請該校主任改約（資料更正走原流程）。
-- **收回或擴大**：改 `config/perfflags.php` 的預設名單，走 PR → CI → `deploy.yml`（空白＝全部不開、`*`＝全部）；不得 SSH 手動改 `.env`。要讓既有的名單外課也改回整堂扣，請走 §4 關旗標（全站）；本名單不做這件事。
-- 前端建課表單仍對所有分校顯示這個選項；名單外分校送出時會看到 422 訊息。
+- 名單限制新建課及改為 `actual_duration` 的申請。名單外送出會收到 422。既有課的扣堂依課程契約及全站旗標判斷。
+- 部署前後核對 `effective-campus-ids` 與 `actual_duration-course-campus-ids-no-pii`。若名單外已有課，先交由 Founder 核對，勿因單一分校需要變動就停用全站。
+- 變更預設值須走 PR、CI 與發布流程。若正式值由環境覆寫，修改程式預設值無法取代既有覆寫。禁止在主機手動改設定。
 
 ---
 
 ## 4. 回滾
 
-**回滾 = 把環境旗標關掉，走同一個 Founder-gated workflow。** 沒有資料要還原。
+核准全站停用後，使用同一工作流。此動作不會沖回已發生的扣堂或清除帳本。
 
 ```
 Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
@@ -152,7 +138,7 @@ Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
   confirm = DISABLE ACTUAL DURATION BILLING     # 一字不差
 ```
 
-這是**主要的執行期回滾路徑**：備份 `.env`、把 `PERF_ACTUAL_DURATION_DEDUCTION` 改回 `false`、重建快取、驗證 effective config 真的變回 `false`、驗證 health。不需要 `expected_head_sha`（緊急回滾不應該被這道檢查卡住）。
+這是**主要的執行期回滾路徑**：備份 `.env`、把 `PERF_ACTUAL_DURATION_DEDUCTION` 改回 `false`、重建快取、驗證 effective config 真的變回 `false`、驗證 health。此動作不要求 `expected_head_sha`。確認 `disable-result=SUCCESS`，並重跑 §1.5。若失敗，先查明有效設定及受影響課程。
 
 關掉之後：
 - 已經標記為 `actual_duration` 的課程，扣堂行為立刻回到 `fixed_session`
@@ -170,10 +156,10 @@ Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
 | 跨期借用／自動拆堂 | 不做 | D3。額度用完就是用完，不會回頭從別的期間補 |
 | 共用課程包（CoursePackage） | 雙向排除，422 明確拒絕 | D4。共用池 ledger 只能表示整堂（TD-059） |
 | 月結制課程 | 尚不支援，422 拒絕 | 月結的額度語意還沒定義 |
-| 扣堂後修改契約 | **不提供任何修正管道** | 額度仍由 `SessionCount × standard_lesson_minutes` 推導，事後改標準堂長會**重新解釋歷史**。宣稱「只影響未來」會是假保證。要改就結掉重開 |
+| 扣堂後修改契約 | 一般編輯表單鎖定 | 僅需加減堂數時，堂數制單科走「合約／堂次調整」，共用方案走「方案調整」。變更標準堂長或扣堂方式須另核對契約處理方式。|
 | 額度授予 ledger | 延後 | D7 |
 
-第一筆扣堂 ledger 寫入後，`standard_lesson_minutes`、`deduction_basis`、`SessionCount` 由 `BillingContractLockGuard` 在**後端**鎖定。前端把欄位變灰只是 UX，後端才是權威。
+第一筆扣堂 ledger 寫入後，`standard_lesson_minutes`、`deduction_basis`、`SessionCount` 由 [BillingContractLockGuard](../backend/app/Services/Scheduling/BillingContractLockGuard.php) 在一般更新流程鎖定。前端把欄位變灰只是 UX，後端才是權威。
 
 ---
 
@@ -181,21 +167,18 @@ Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
 
 | 訊號 | 正常 | 不正常時怎麼辦 |
 |---|---|---|
-| `RemainingMinutes` 為負 | 不應發生（floor 在 0） | 立刻跑 `disable_backend`，保留現場，開 issue |
-| 點名被擋 | 額度用盡時為**預期** | Founder 2026-12-04「用完就擋」取代 D5。還有額度卻被擋 = bug，立刻 `disable_backend` |
+| `RemainingMinutes` 為負 | 不應發生（floor 在 0） | 保留去識別化證據並升級處理，若需全站停用，依 §4 取得核准 |
+| 點名被擋 | 額度用盡時為**預期** | Founder 2026-12-04「用完就擋」取代 D5。若疑似誤擋，先核對分鐘、課程狀態及錯誤碼，再依影響範圍升級 |
 | `remaining_lesson_equivalent` 與 `RemainingMinutes` 不一致 | 不應發生 | 兩者同源，不一致代表換算有問題 |
-| 建課 422 `overage_confirmation_required` | 正常，這是設計 | 老師勾確認即可繼續 |
+| 建課 422 `overage_confirmation_required` | 正常，這是設計 | 核對超出分鐘數與契約後，再決定是否確認 |
 
 ---
 
 ## 7. 稽核與可回溯
 
-`enable_backend`／`disable_backend`／`inventory`／`verify_backend` 每次執行都會：
-- 只能由對此 repo 有 write 權限的人觸發（GitHub 對 `workflow_dispatch` 的內建限制）
-- 在 Pi 上把 `.env` 備份到 `/home/admin/backups/perfflag-activation/`（含時間戳記與 checksum，備份檔本身不會被印出或當成 artifact 內容）
-- 產生一份 GitHub Actions artifact（保留 90 天），內容含 production HEAD、觸發者、時間戳記、確認字串是否符合、effective config 結果、health/smoke 結果——**不含**密碼、DSN 或學生個資
-
-目前本 repo 沒有設定 GitHub Environment 保護規則（已逐一檢查 `.github/workflows/*.yml`，沒有任何一個引用 `environment:` 且設有 required reviewers）。本 workflow 引用 `environment: production-activation`，這個名稱本身**目前不提供額外門檻**——如果之後有 repo admin 到 Settings → Environments 幫這個名稱加上 required reviewers，這個 workflow 會自動、不需改任何程式碼地開始要求那個核准。在那之前，實際的門檻是：write 權限 + 一字不差的確認字串 + （`enable_backend` 專屬）SHA 比對。
+- 四種動作都先經 `production-activation` 的 `guard`，當次動作再使用 `production-ssh`。由 GitHub 的環境設定與當次核准紀錄確認誰能放行。工作流文字無法證實目前的保護規則。
+- 只有啟用與停用會先備份設定。盤點和驗證為唯讀。各動作的稽核附件設定保留 90 天，內容依動作而異。
+- 留存核准依據、執行連結、完整版本與查驗結果。若發生中斷或設定不符，另記錄重查結果及後續決策。
 
 ---
 
