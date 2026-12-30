@@ -148,8 +148,9 @@ git commit -qm "self-test: tests that do not need the fix"
 expect "tests that pass without the fix" unverified "$(run_evidence 3)"
 expect_line 3 "reason=revert-stayed-green"
 
-# 4. A test file that checks nothing.
+# 4. Test files that check nothing, one for node and one for vitest (which would otherwise count as a failure).
 printf '\n// no test here\n' > scripts/tests/review-evidence-selftest-empty.test.mjs
+printf '// no test here\n' > frontend/src/composables/__tests__/reviewEvidenceSelftestEmpty.test.js
 git add -A
 git commit -qm "self-test: add a test file that checks nothing"
 expect "a test file that checks nothing" unverified "$(run_evidence 4)"

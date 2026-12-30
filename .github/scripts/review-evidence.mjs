@@ -278,9 +278,10 @@ export function judgeVitest(run) {
   if (run.error || (run.status !== 0 && run.status !== 1)) return unverified('sandbox-error');
   const sum = readVitest(run.stdout);
   if (!sum) return unverified('no-test-summary');
+  const said = `${run.stdout}\n${run.stderr ?? ''}`; // vitest names the cause on stderr
   // No test collected: a file that defines none (vitest says so) proves nothing; otherwise the files failed to load,
   // which is a failure (and, with the fix taken out, the red a reverse acceptance looks for).
-  if (sum.tests === 0 && (run.status === 0 || sum.failedFiles === 0 || run.stdout.includes('No test suite found in file'))) return unverified('no-tests-ran');
+  if (sum.tests === 0 && (run.status === 0 || sum.failedFiles === 0 || said.includes('No test suite found in file'))) return unverified('no-tests-ran');
   if (run.status === 0 && sum.passed === 0) return unverified('no-tests-ran');
   // Failed tests already make their file a failed file; files count only when no test failed (they never loaded).
   const unloaded = sum.failed === 0 ? sum.failedFiles : 0;
@@ -471,13 +472,17 @@ export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker
   }
 }
 
+// One docker call -> {status, stdout, stderr, error}. stderr is kept apart: it is never printed or put in the evidence.
+export function dockerRun(args, timeout, exec = execFileSync) {
+  const text = (x) => (typeof x === 'string' ? x : '');
+  try { return { status: 0, stdout: exec('docker', args, { encoding: 'utf8', maxBuffer: 32 << 20, timeout, stdio: ['ignore', 'pipe', 'pipe'] }), stderr: '', error: null }; }
+  catch (e) { return { status: e.status ?? null, stdout: text(e.stdout), stderr: text(e.stderr), error: Number.isInteger(e.status) ? null : e }; }
+}
+
 function main() {
   const prDir = path.resolve(process.env.PR_DIR || 'pr');
   const git = (...a) => execFileSync('git', ['-C', prDir, ...a], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
-  const docker = (args, timeout) => {
-    try { return { status: 0, stdout: execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 32 << 20, timeout, stdio: ['ignore', 'pipe', 'pipe'] }), error: null }; }
-    catch (e) { return { status: e.status ?? null, stdout: typeof e.stdout === 'string' ? e.stdout : '', error: Number.isInteger(e.status) ? null : e }; }
-  };
+  const docker = dockerRun;
   let built;
   const image = () => (built ??= docker(buildArgs(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url).pathname), minutes(10)).status === 0);
   const sandbox = (files, kind, revert) => runSuite({ kind, files, revert, prDir, tmpRoot: process.env.RUNNER_TEMP || os.tmpdir(), user: { uid: process.getuid(), gid: process.getgid() },

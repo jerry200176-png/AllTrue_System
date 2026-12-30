@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
+import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, dockerRun, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -762,6 +762,15 @@ test('evidence: runSuite removes every container and its temporary directory on 
   assert.ok(!linked.calls.some((a) => a[0] === 'run'));
 });
 
+test('evidence: a docker call returns its exit code, stdout and stderr, whether it ends well or not', () => {
+  const ok = dockerRun(['run', 'x'], 5, (cmd, args, opts) => { assert.deepEqual([cmd, args, opts.timeout, opts.stdio, opts.encoding], ['docker', ['run', 'x'], 5, ['ignore', 'pipe', 'pipe'], 'utf8']); return 'out'; });
+  assert.deepEqual(ok, { status: 0, stdout: 'out', stderr: '', error: null });
+  const boom = (e) => dockerRun(['run'], 5, () => { throw Object.assign(new Error('x'), e); });
+  assert.deepEqual(boom({ status: 1, stdout: 'summary', stderr: 'Error: No test suite found in file /w/a' }), { status: 1, stdout: 'summary', stderr: 'Error: No test suite found in file /w/a', error: null });
+  const killed = boom({ status: null, code: 'ETIMEDOUT', stdout: Buffer.from('x'), stderr: undefined });
+  assert.deepEqual([killed.status, killed.stdout, killed.stderr, killed.error.code], [null, '', '', 'ETIMEDOUT']);
+});
+
 // --- frontend component tests (vitest), offline, with dependencies downloaded apart from the PR copy (#6872) ---
 test('evidence: vitest runs offline on the changed files; npm downloads apart from the PR and runs no install script', () => {
   const flag = (args, name) => args[args.indexOf(name) + 1];
@@ -839,6 +848,12 @@ test('evidence: judgeVitest passes only an exit 0 whose summary shows passing te
   assert.deepEqual(j({ status: 1, stdout: `Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n${vt('  no tests', '  1 failed (1)')}` }),
     { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
   no({ status: 1, stdout: `Error: No test suite found in file /w/x\nError: Failed to resolve import\n${vt('  no tests', '  2 failed (2)')}` }, 'no-tests-ran'); // one of each: still nothing proven
+  // vitest prints those two errors on stderr while the summary on stdout is the same for both (seen in a real run),
+  // so the run must carry stderr and the judge must read it
+  const emptyOut = vt('  no tests', '  1 failed (1)');
+  no({ status: 1, stdout: emptyOut, stderr: ' FAIL  src/components/__tests__/A.test.js\nError: No test suite found in file /w/frontend/src/components/__tests__/A.test.js\n' }, 'no-tests-ran');
+  assert.deepEqual(j({ status: 1, stdout: emptyOut, stderr: 'Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n' }), { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
+  for (const stderr of ['', undefined, null, 7]) assert.equal(j({ status: 1, stdout: emptyOut, stderr }).result, 'fail', String(stderr));
   no({ status: 0, stdout: vt('  no tests', '  1 passed (1)') }, 'no-tests-ran');
   no({ stdout: vt('  3 skipped (3)') }, 'no-tests-ran');
   no({ stdout: vt('  1 failed | 2 passed (3)') }, 'inconsistent-summary');

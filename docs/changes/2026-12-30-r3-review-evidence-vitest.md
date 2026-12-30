@@ -10,3 +10,4 @@
 - 仍然不跑、照實標「無法驗證」：Playwright（`frontend/e2e*`）；`__tests__` 目錄以外的前端測試（例如 `frontend/src/lib` 底下用 node 直接跑的檔）；`backend/tests` 底下非 PHP 的檔。
 - 測試檔載入失敗（例如匯入的檔不存在）算失敗；測試檔裡沒有任何測試算「無法驗證」。
 - 與反向驗收（#6899）合在一起：前端測試通過後，同樣會把修正拿掉再跑一次；三種測試只要有一種變紅就算通過，證據行會逐一列出（例：`revert-to-red=red (node --test red, phpunit red, vitest red)`）。自我測試的第一個情境加了一組前端的「修正＋需要它的測試」來實跑這個組合。
+- 修正（Codex 指出）：沒有任何測試的前端測試檔，vitest 把「No test suite found in file」印在 stderr，而腳本原本只留 stdout，結果會被判成 `fail`（等於否決）而不是「無法驗證」。現在每次容器呼叫都保留 stderr（不印出、不進證據文字），判讀時一併看。自我測試第四個情境加一個空的前端測試檔來實跑。
