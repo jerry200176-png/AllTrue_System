@@ -357,6 +357,22 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame(0, (int) $course->refresh()->RemainingSessions);
     }
 
+    /** #6911: a lesson taught on top of a full timetable needs one planned lesson given up before it returns. */
+    public function test_a_taught_lesson_beyond_a_full_timetable_returns_after_a_planned_one_is_cancelled(): void
+    {
+        [$course, $planned] = $this->weekly(4);
+        $this->submitRequest($this->attendanceRequest($course))->assertCreated();
+        $lesson = ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-12-24')->firstOrFail();
+        $this->cancel($lesson)->assertOk();
+        $this->assertTaughtRestoreRefused($lesson);
+
+        $this->cancel($planned)->assertOk();
+        $this->restore($lesson)->assertOk();
+        $this->assertSame('attended', $lesson->refresh()->Status);
+        $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($course, reload: true));
+        $this->assertSame(3, (int) $course->refresh()->RemainingSessions);
+    }
+
     /** #6911: both subjects taught at one group slot are one lesson of the plan. */
     public function test_a_taught_lesson_rejoins_the_group_slot_its_sibling_already_paid(): void
     {
