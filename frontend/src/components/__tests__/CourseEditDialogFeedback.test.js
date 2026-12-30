@@ -27,7 +27,7 @@ describe('edit-course dialog feedback', () => {
       await select.setValue('5');
       const date = w.get('[data-testid="teacher-effective-date"]');
       expect(date.attributes('max')).toBe('2026-10-01');
-      expect(w.text()).toContain('調課或換老師');
+      expect(w.text()).not.toMatch(/調課或換老師|代課/);
       for (const valid of ['2026-09-30', '2026-10-01', '']) {
         await date.setValue(valid);
         expect(w.vm.hasErrors).toBe(false);
@@ -36,6 +36,7 @@ describe('edit-course dialog feedback', () => {
       expect(w.vm.hasErrors).toBe(true);
       expect(date.attributes('aria-invalid')).toBe('true');
       expect(w.get('.field-error').text()).toContain('今天或更早');
+      expect(w.get('.field-error').text()).toContain(import.meta.env.VITE_FEATURE_SUBSTITUTE_V2 === '0' ? '代課' : '調課或換老師');
       await select.setValue('3');
       expect(w.find('[data-testid="teacher-effective-date"]').exists()).toBe(false);
       expect(w.vm.hasErrors).toBe(false);

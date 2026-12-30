@@ -419,9 +419,10 @@ test.describe('course settings on iPhone', () => {
       await expect(effectiveDate).toHaveAttribute('max', today);
       await effectiveDate.fill('2099-12-31');
       await expect(form.getByRole('alert').filter({ hasText: '今天或更早' })).toBeVisible();
-      await expect(form.getByText(/調課或換老師/)).toBeVisible();
+      await expect(form.getByRole('alert').filter({ hasText: /調課或換老師|代課/ })).toBeVisible();
       await effectiveDate.fill(today);
       await expect(effectiveDate).toHaveAttribute('aria-invalid', 'false');
+      await expect(form.getByRole('alert').filter({ hasText: /調課或換老師|代課/ })).toHaveCount(0);
       await expect(form.getByLabel('繳費日期（選填）')).toHaveCSS('font-size', '19px');
       await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
       for (const control of await form.locator('input, select, textarea').all()) {
