@@ -184,20 +184,29 @@ final class HourlyContractHours
         $stored = (int) $course->actual_hours_adjustment;
         // Only a fee that is exactly rate x stored hours (plus what this class and the lesson editor put in) is moved.
         // A discount, a hand-typed total or a hand-typed lesson fee cannot be told from old wrong data: a person decides.
-        // A whole-fee rewrite (chargeAfterChange: new rate or lesson count) restarts Charge from rate x stored hours and
-        // leaves the adjustment out: then nothing of it is in Charge, whatever the column still says.
-        $restarted = (int) $course->Charge === $soldAt + $alreadyInCharge;
-        $explained = !$typed && ($restarted || (int) $course->Charge - $stored === $soldAt + $alreadyInCharge);
-        $stored = $restarted ? 0 : $stored;
+        $adjustment = $exact - ($soldAt - $typedStandard) - $alreadyInCharge;
+        $charge = (int) $course->Charge;
+        // How much of the adjustment Charge already holds, whatever the column says:
+        //  - what the column says (settled before);
+        //  - none: a whole-fee rewrite (chargeAfterChange: new rate or lesson count) restarted it from rate x stored hours;
+        //  - all of it: the fee was created exact while TotalHours was rounded (enrollment: 3 x 2.5 h = 6,188, 8 h stored).
+        $inCharge = match (true) {
+            $charge - $stored === $soldAt + $alreadyInCharge => $stored,
+            $charge === $soldAt + $alreadyInCharge => 0,
+            $charge === $soldAt + $alreadyInCharge + $adjustment => $adjustment,
+            default => null,
+        };
+        $explained = !$typed && $inCharge !== null;
+        $stored = $inCharge ?? $stored;
 
         return [
             'stored_hours' => (int) $course->TotalHours,
             'actual_minutes' => (int) round($all + $unscheduled),
-            'adjustment' => $exact - ($soldAt - $typedStandard) - $alreadyInCharge,
+            'adjustment' => $adjustment,
             'stored_adjustment' => $stored,
             'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
             'review' => $review = $unreadable || count($lessons) > $bought || !$explained || !$knownLength,
-            'differs' => $exact - ($soldAt - $typedStandard) - $alreadyInCharge !== $stored
+            'differs' => $adjustment !== $stored
                 || ($review && (int) round($all + $unscheduled) !== (int) $course->TotalHours * 60),
         ];
     }

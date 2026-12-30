@@ -242,6 +242,31 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(4125, (int) $course->refresh()->Charge);
     }
 
+    public function test_a_new_contract_created_with_the_exact_fee_is_already_right(): void
+    {
+        // Enrollment stores the exact fee and whole hours: 825 x 3 x 2.5 h = 6,187.5 -> 6,188, TotalHours 8.
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 8, 'SessionDuration' => 150, 'Charge' => 6188]);
+        $this->lessons($course, array_fill(0, 3, ['18:00', '20:30']));
+
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertSame([false, false], [$state['review'], $state['differs']]);
+        $this->artisan('billing:hourly-hours-audit', ['--json' => true])
+            ->expectsOutput(json_encode(['read_only' => true, 'campus_id' => null, 'rows' => []]))->assertSuccessful();
+
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+        $this->assertSame([6188, 7.5, 6188, '尚未開帳單'], [$row['charge'], $row['quantity'], $row['rate_x_sessions'], $row['money_note']]);
+
+        $this->resave($token, $course);
+        $this->assertSame(6188, (int) $course->refresh()->Charge);
+
+        // Shortening one lesson by an hour afterwards moves the fee by that hour: 825 x 6.5 = 5,362.5.
+        $id = (int) DB::table('ClassSession')->where('StudentClassID', $course->ID)->max('id');
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->patchJson("/api/v1/class-sessions/{$id}", ['status' => 'scheduled', 'end_time' => '19:30'])->assertOk();
+        $this->assertSame(5363, (int) $course->refresh()->Charge);
+    }
+
     public function test_a_fee_typed_for_one_lesson_is_left_alone(): void
     {
         [, $course] = $this->contract(['Charge' => 12450]); // one lesson priced by hand at 900 instead of 1,650
