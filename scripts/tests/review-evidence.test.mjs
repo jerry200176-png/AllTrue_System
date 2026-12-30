@@ -847,14 +847,27 @@ test('evidence: judgeVitest passes only an exit 0 whose summary shows passing te
   no({ status: 1, stdout: `Error: No test suite found in file /w/frontend/src/components/__tests__/A.test.js\n${vt('  no tests', '  1 failed (1)')}` }, 'no-tests-ran');
   assert.deepEqual(j({ status: 1, stdout: `Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n${vt('  no tests', '  1 failed (1)')}` }),
     { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
-  no({ status: 1, stdout: `Error: No test suite found in file /w/x\nError: Failed to resolve import\n${vt('  no tests', '  2 failed (2)')}` }, 'no-tests-ran'); // one of each: still nothing proven
+  // one empty file and one that cannot load: the load failure is a failure
+  assert.deepEqual(j({ status: 1, stdout: `Error: No test suite found in file /w/x\nError: Failed to resolve import\n${vt('  no tests', '  2 failed (2)')}` }), { result: 'fail', detail: '2 tests, 0 passed, 2 failed, 0 skipped' });
   // vitest prints those two errors on stderr while the summary on stdout is the same for both (seen in a real run),
   // so the run must carry stderr and the judge must read it
   const emptyOut = vt('  no tests', '  1 failed (1)');
   no({ status: 1, stdout: emptyOut, stderr: ' FAIL  src/components/__tests__/A.test.js\nError: No test suite found in file /w/frontend/src/components/__tests__/A.test.js\n' }, 'no-tests-ran');
   assert.deepEqual(j({ status: 1, stdout: emptyOut, stderr: 'Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n' }), { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
   for (const stderr of ['', undefined, null, 7]) assert.equal(j({ status: 1, stdout: emptyOut, stderr }).result, 'fail', String(stderr));
+  // an empty file next to files whose tests pass: still nothing proven for it, and not a failure
+  const mixedOut = vt('  7 passed (7)', '  1 failed | 1 passed (2)');
+  const emptyErr = (...files) => files.map((f) => ` FAIL  ${f}\nError: No test suite found in file /w/frontend/${f}\n`).join('');
+  no({ status: 1, stdout: mixedOut, stderr: emptyErr('src/components/__tests__/A.test.js') }, 'no-tests-ran');
+  no({ status: 1, stdout: vt('  7 passed (7)', '  2 failed | 1 passed (3)'), stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/B.test.js') }, 'no-tests-ran');
+  // every failed file must be named as empty: one more failed file than that is a file that did not load
+  const twoFailed = vt('  7 passed (7)', '  2 failed | 1 passed (3)');
+  assert.deepEqual(j({ status: 1, stdout: twoFailed, stderr: emptyErr('src/components/__tests__/A.test.js') }), { result: 'fail', detail: '9 tests, 7 passed, 2 failed, 0 skipped' });
+  assert.equal(j({ status: 1, stdout: twoFailed, stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/A.test.js') }).result, 'fail'); // the same file named twice counts once
+  // a failing test is a failure whatever else is empty
+  assert.equal(j({ status: 1, stdout: vt('  1 failed | 6 passed (7)', '  2 failed (2)'), stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/B.test.js') }).result, 'fail');
   no({ status: 0, stdout: vt('  no tests', '  1 passed (1)') }, 'no-tests-ran');
+  no({ status: 1, stdout: vt('  no tests', '  1 passed (1)') }, 'no-tests-ran'); // a red exit with nothing collected and no failed file
   no({ stdout: vt('  3 skipped (3)') }, 'no-tests-ran');
   no({ stdout: vt('  1 failed | 2 passed (3)') }, 'inconsistent-summary');
   no({ stdout: vt('  3 passed (3)', '  1 failed | 1 passed (2)') }, 'inconsistent-summary');

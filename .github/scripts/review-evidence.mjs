@@ -279,9 +279,12 @@ export function judgeVitest(run) {
   const sum = readVitest(run.stdout);
   if (!sum) return unverified('no-test-summary');
   const said = `${run.stdout}\n${run.stderr ?? ''}`; // vitest names the cause on stderr
-  // No test collected: a file that defines none (vitest says so) proves nothing; otherwise the files failed to load,
-  // which is a failure (and, with the fix taken out, the red a reverse acceptance looks for).
-  if (sum.tests === 0 && (run.status === 0 || sum.failedFiles === 0 || said.includes('No test suite found in file'))) return unverified('no-tests-ran');
+  // A failed file with no failed test either defines no test (vitest names each such file) or did not load. When every
+  // failed file is of the first kind nothing is proven, whatever the other files did; a file that did not load is a
+  // failure (and, with the fix taken out, the red a reverse acceptance looks for).
+  const empty = new Set([...said.matchAll(/^Error: No test suite found in file (\S+)$/gm)].map((m) => m[1])).size;
+  if (run.status === 1 && sum.failed === 0 && sum.failedFiles > 0 && empty >= sum.failedFiles) return unverified('no-tests-ran');
+  if (sum.tests === 0 && (run.status === 0 || sum.failedFiles === 0)) return unverified('no-tests-ran');
   if (run.status === 0 && sum.passed === 0) return unverified('no-tests-ran');
   // Failed tests already make their file a failed file; files count only when no test failed (they never loaded).
   const unloaded = sum.failed === 0 ? sum.failedFiles : 0;
