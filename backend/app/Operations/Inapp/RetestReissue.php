@@ -40,9 +40,12 @@ final class RetestReissue
     public static function verified(int $bugId, BugReportComment $reply): bool
     {
         $days = BugReportService::REPORTER_TIMEOUT_MIN_DAYS;
-        $published = Carbon::make($reply->created_at);
-        if (!$published) return false;
-        $eligible = BugReportService::listEligibleForReporterTimeout($days, $published->copy()->addDays($days), onlyBugId: $bugId);
+        $receipt = RetestDelivery::publicationFor($reply);
+        $published = $receipt?->verified_at;
+        if (!$receipt || !$published || $published->isFuture()) return false;
+        $eligible = BugReportService::listEligibleForReporterTimeout(
+            $days, $published->copy()->addDays($days), onlyBugId: $bugId, onlyPublicationId: (int) $receipt->getKey()
+        );
         foreach ($eligible as $item) {
             if ($item['bug_id'] === $bugId) {
                 return $published->equalTo(Carbon::parse($item['retest_requested_at']));

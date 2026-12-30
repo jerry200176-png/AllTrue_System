@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{BugReport, BugReportComment, BugReportStatusLog, Campus, User};
-use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin};
+use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin, RetestReissue};
 use App\Operations\{PopOperationCatalog, PopOperationService};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Carbon\Carbon;
@@ -113,6 +113,52 @@ class PopInappFollowupCommentTest extends TestCase
         BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
             'body' => '問題還在', 'is_internal_note' => false, 'created_at' => now()]);
         self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)));
+    }
+
+    public function test_reissue_verifies_when_publication_crosses_the_second_after_comment_creation(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $this->humanApproval($id);
+        $created = now();
+        // Advance the real publication path between the INSERT and RetestDelivery::record().
+        BugReportComment::created(static function (BugReportComment $comment) use ($created, $input): void {
+            if ($comment->body === $input['public_reply']) Carbon::setTestNow($created->copy()->addSecond());
+        });
+        $result = $this->service->runApprovedLocally($id);
+        $reply = $this->bug->comments()->where('body', $input['public_reply'])->sole();
+        $receipt = $this->bug->evidence()->where('evidence_type', 'comment_publication')->sole();
+        self::assertSame($reply->id, $receipt->metadata['comment_id']);
+        self::assertTrue($reply->created_at->equalTo($created));
+        self::assertTrue($receipt->verified_at->equalTo($created->copy()->addSecond()));
+        $eligible = fn (Carbon $at) => BugReportService::listEligibleForReporterTimeout(3, $at, onlyBugId: $this->bug->id);
+        $deadline = $receipt->verified_at->copy()->addDays(3);
+        self::assertSame([], $eligible($deadline->copy()->subSecond()));
+        self::assertSame($receipt->verified_at->toIso8601String(), $eligible($deadline)[0]['retest_requested_at']);
+        self::assertSame('succeeded', $result['status']);
+    }
+
+    public function test_reissue_verification_cannot_borrow_a_newer_receipt_from_the_same_second(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $first = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        $second = BugReportService::addComment($this->bug->id, $this->admin, '再次確認。'.$body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $second));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $first));
+    }
+
+    public function test_reissue_verification_requires_a_publication_receipt_matching_the_reply(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $missing = $this->bug->comments()->create(['author_user_id' => $this->admin, 'is_internal_note' => false,
+            'body' => $body, 'created_at' => now()]);
+        self::assertFalse(RetestReissue::verified($this->bug->id, $missing));
+        $reply = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $reply));
+        self::assertFalse(Carbon::withTestNow(now()->subSecond(), fn () => RetestReissue::verified($this->bug->id, $reply)));
+        $reply->update(['body' => '內容已更動。'.$body]);
+        self::assertTrue(BugReportService::asksForRetest($reply->body));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $reply));
     }
 
     public function test_reissue_blocks_closed_or_incomplete_sources_and_unsafe_replies(): void
