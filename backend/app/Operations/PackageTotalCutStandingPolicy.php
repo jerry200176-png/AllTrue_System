@@ -83,7 +83,7 @@ final class PackageTotalCutStandingPolicy
      */
     public function reviewOverdue(): bool
     {
-        $lastVerdict = DB::table('pop_approval_events')->whereIn('event_type', self::SPOT_CHECK)->where('approver', 'like', 'policy:' . self::ID . '@%')->max('created_at');
+        $lastVerdict = $this->lastVerdictAt();
 
         return DB::table('pop_execution_records as x')->join('pop_operation_requests as r', 'r.id', '=', 'x.operation_id')
             ->where('r.operation_id', PackageTotalSessionsAdjustStrategy::OPERATION)->where('x.phase', 'execute')->where('x.result', 'succeeded')
@@ -91,6 +91,12 @@ final class PackageTotalCutStandingPolicy
             ->when($lastVerdict !== null, fn ($q) => $q->where('x.created_at', '>', $lastVerdict))
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('pop_approval_events')->whereColumn('operation_id', 'r.id')
                 ->where('event_type', 'approved')->where('approver_role', 'policy'))->exists();
+    }
+
+    /** When a spot-check verdict was last recorded for this rule (any version); null when never. */
+    private function lastVerdictAt(): ?string
+    {
+        return DB::table('pop_approval_events')->whereIn('event_type', self::SPOT_CHECK)->where('approver', 'like', 'policy:' . self::ID . '@%')->max('created_at');
     }
 
     /** Clause 11: a failed spot check recorded against this policy version. Only a new version clears it. */
@@ -219,6 +225,8 @@ final class PackageTotalCutStandingPolicy
     /**
      * Clause 10: the runs this rule approved that executed in the last 7 days, ids and counts only, plus one of the
      * not-yet-checked ones picked at random for the weekly spot check (clause 11); null when none is left to check.
+     * While the review is overdue the list also reaches back to every run since the last verdict: those are the runs
+     * that stopped the rule, and one of them must be offered as the sample or there would be no way to clear it.
      *
      * @return array{runs: list<array<string,mixed>>, sample: ?string}
      */
@@ -227,7 +235,7 @@ final class PackageTotalCutStandingPolicy
         $runs = [];
         $executed = DB::table('pop_execution_records as x')->join('pop_operation_requests as r', 'r.id', '=', 'x.operation_id')
             ->where('r.operation_id', PackageTotalSessionsAdjustStrategy::OPERATION)->where('x.phase', 'execute')->where('x.result', 'succeeded')
-            ->where('x.created_at', '>=', now()->subDays(7))
+            ->where('x.created_at', '>=', $this->reviewOverdue() ? ($this->lastVerdictAt() ?? '1970-01-01 00:00:00') : now()->subDays(7))
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('pop_approval_events')->whereColumn('operation_id', 'r.id')
                 ->where('event_type', 'approved')->where('approver_role', 'policy'))
             ->orderBy('x.created_at')->get(['r.id', 'r.parameters', 'x.payload', 'x.created_at']);

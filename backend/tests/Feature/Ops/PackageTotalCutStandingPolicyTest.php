@@ -313,6 +313,8 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->assertSame('disabled', $this->policy->approvePending($this->service)['status']);
         $this->assertSame('awaiting_approval', $this->stored($waiting));
 
+        // The list must still name the overdue run and offer it as the sample, or there is nothing to check and no way back.
+        $this->assertSame([[$run], $run], [array_column($this->policy->weeklyCorrections()['runs'], 'request_id'), $this->policy->weeklyCorrections()['sample']]);
         // A recorded verdict on a run of that period clears it (a pass; a fail would trip the rule instead).
         $this->artisan('pop:package-total-cut-review', ['--request' => $run, '--result' => 'pass'])->assertExitCode(0);
         $this->assertSame([true, false], [$this->policy->active(), $this->policy->reviewOverdue()]);
