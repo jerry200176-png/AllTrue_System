@@ -104,6 +104,12 @@ final class HourlyContractHours
         });
     }
 
+    /** The lesson editor's per-lesson difference, on the contract it has locked: fee movements stay in Billing (FIT-18). */
+    public static function moveFee(StudentClass $locked, int $delta): void
+    {
+        $locked->forceFill(['Charge' => max(0, (int) ($locked->Charge ?? 0) + $delta)])->save();
+    }
+
     /** settle(), then reload the caller's model so the response it builds carries the fee as stored. */
     public function settleAndRefresh(StudentClass $course): void
     {

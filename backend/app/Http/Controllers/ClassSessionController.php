@@ -1823,9 +1823,7 @@ class ClassSessionController extends Controller
         // session mode：delta 只在舊 session_charge 偏離 Rate 時修正偏差，不因時長產生新差額。
         // hour mode：時長變動的差額必須寫回課程總費用（與前端預覽一致）。
         if ($delta !== 0) {
-            $newCharge = max(0, (int) ($sc->Charge ?? 0) + $delta);
-            $sc->Charge = $newCharge;
-            $sc->save();
+            \App\Services\Billing\HourlyContractHours::moveFee($sc, $delta);
         }
     }
 
