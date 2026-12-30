@@ -2,7 +2,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d/;
 
 const NEXT_STEP_HINTS = {
-  edit_charge_only: '堂數不能再改了，但費用還能改：請關閉本視窗，改到課程「編輯」畫面直接調整總費用，堂數維持不變即可。',
+  edit_charge_only: '請保留已使用的堂數。若只需更正金額，請由總部核對並填寫原因。',
   handle_affected_scheduled_sessions_then_retry: '請先在行事曆取消或調整以下未來堂次，再回到這裡重試；系統不會自動取消。',
   record_or_cancel_past_sessions_then_retry: '請先到行事曆替下列堂次補點名，或取消這些堂次，再回到這裡重新預覽；系統不會自動取消已過日期的堂次。',
 };

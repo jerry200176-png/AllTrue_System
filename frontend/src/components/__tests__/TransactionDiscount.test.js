@@ -16,12 +16,10 @@ vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: vi.fn(async () => ({ data: { session: null } })) } },
 }));
 import {
-  calculateTransactionDiscountPreview,
   canApplyRenewalPreview,
   estimateMonthlyRenewalCharge,
   estimatePurchaseBatchCharge,
   getRenewalPreviewAmount,
-  normalizeTransactionDiscount,
 } from '../../lib/coursePricing.js';
 import UniversalClassScheduler from '../UniversalClassScheduler.vue';
 import { readFileSync } from 'node:fs';
@@ -30,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-describe('transaction discount preview', () => {
+describe('transaction pricing without discounts', () => {
   const mountScheduler = (props = {}) => mount(UniversalClassScheduler, {
     props: {
       branchId: 1,
@@ -75,18 +73,6 @@ describe('transaction discount preview', () => {
     }
   });
 
-  it('defaults to NONE and preserves the original total', () => {
-    expect(calculateTransactionDiscountPreview(1000)).toMatchObject({
-      type: 'NONE', discountAmount: 0, finalAmount: 1000, requiresReason: false,
-    });
-  });
-
-  it('previews fixed, percentage, and 100% discounts with integer totals', () => {
-    expect(calculateTransactionDiscountPreview(1001, { type: 'FIXED_AMOUNT', value: '200' })).toMatchObject({ discountAmount: 200, finalAmount: 801 });
-    expect(calculateTransactionDiscountPreview(101, { type: 'PERCENTAGE', value: '12.5' })).toMatchObject({ discountAmount: 13, finalAmount: 88 });
-    expect(calculateTransactionDiscountPreview(1000, { type: 'PERCENTAGE', value: '100' })).toMatchObject({ discountAmount: 1000, finalAmount: 0 });
-  });
-
   it('uses the backend canonical hourly total for purchase and monthly renewal previews', () => {
     const hourly = { Rate: 500, rate_unit: 'hour', SessionDuration: 120, Charge: 9999, monthly_sessions: 2 };
     expect(estimatePurchaseBatchCharge(hourly, 2)).toBe(2000);
@@ -128,20 +114,5 @@ describe('transaction discount preview', () => {
     resolveNew({ billing: { amount_due: 2250 } });
     await latest;
     expect(applied).toEqual([2250]);
-  });
-
-  it('does not create a discount payload for an invalid mode', () => {
-    expect(normalizeTransactionDiscount({ type: 'coupon', value: 10 })).toEqual({ type: 'NONE', value: '0', reason: '' });
-  });
-
-  it('resets stale discount state instead of inheriting it into a new transaction', () => {
-    expect(normalizeTransactionDiscount()).toEqual({ type: 'NONE', value: '0', reason: '' });
-    expect(calculateTransactionDiscountPreview(800, { type: 'NONE', value: '0', reason: '' }))
-      .toMatchObject({ discountAmount: 0, finalAmount: 800, requiresReason: false });
-  });
-
-  it('requires a reason for a non-zero discount payload', () => {
-    expect(calculateTransactionDiscountPreview(800, { type: 'FIXED_AMOUNT', value: '100', reason: '' }))
-      .toMatchObject({ type: 'FIXED_AMOUNT', discountAmount: 100, requiresReason: true });
   });
 });

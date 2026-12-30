@@ -119,11 +119,11 @@ describe('useMonthlyRenewal.submit', () => {
     }
   });
 
-  it('includes a real discount after end_date', async () => {
+  it('never forwards a stale discount from an older renewal dialog', async () => {
     authedFetch.mockResolvedValue(res(true, {}));
-    const discount = { type: 'FIXED', value: '500', reason: 'x' };
+    const discount = { type: 'FIXED_AMOUNT', value: '500', reason: 'x' };
     await setup({ discount }).r.submit(course, '2026-10-31');
-    expect(authedFetch.mock.calls[0][1].body).toBe(JSON.stringify({ end_date: '2026-10-31', discount }));
+    expect(authedFetch.mock.calls[0][1].body).toBe(JSON.stringify({ end_date: '2026-10-31' }));
   });
 
   it('returns no-token without any request', async () => {

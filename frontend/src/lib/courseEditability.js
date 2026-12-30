@@ -20,7 +20,7 @@ export function hasUniformFixedSlotDuration(course) {
   });
 }
 const NEXT_STEP_LABELS = {
-  edit_charge_only: '堂數維持不變，請在一般編輯畫面只調整總費用。',
+  edit_charge_only: '請保留已使用的堂數。若只需更正金額，請由總部核對並填寫原因。',
   void_payment: '若收款是誤登錄，請先到收費頁作廢帳單。',
   payment_report: '請先到繳費回報處理或作廢該筆回報。',
   package_adjustment: '請從方案調整入口修改共用堂數。',

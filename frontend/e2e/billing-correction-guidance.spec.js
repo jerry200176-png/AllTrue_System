@@ -124,7 +124,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 
     await expect(modal).toContainText('先檢視新舊堂數、金額及受影響未來堂次');
 
     await modal.getByLabel('更正後購買堂數').fill('3');
-    await modal.getByLabel('更正後總費用').fill('7500');
+    await expect(modal.getByLabel('更正後總費用')).not.toBeEditable();
+    await expect(modal.getByLabel('更正後總費用')).toHaveValue('7500');
     await modal.getByLabel('更正原因').fill('測試：本期改收三堂');
     await modal.getByRole('button', { name: '預覽更正內容', exact: true }).click();
 

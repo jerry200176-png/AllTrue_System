@@ -1126,9 +1126,9 @@
             <input v-model.number="billingCorrectionForm.new_session_count" :disabled="billingCorrectionSubmitting" type="number" min="1" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
           </label>
           <label :class="dialogField.label">更正後總費用
-            <input v-model.number="billingCorrectionForm.new_charge" :disabled="billingCorrectionSubmitting" type="number" min="0" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
+            <input v-model.number="billingCorrectionForm.new_charge" :readonly="userRole !== 'super_admin'" :disabled="billingCorrectionSubmitting" type="number" min="1" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
           </label>
-          <p v-if="billingCorrectionExpectedCharge !== billingCorrectionForm.new_charge" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">依目前單堂費用試算：${{ billingCorrectionExpectedCharge.toLocaleString() }}</p>
+          <p v-if="userRole === 'super_admin' && billingCorrectionExpectedCharge !== billingCorrectionForm.new_charge" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">依目前單堂費用試算：${{ billingCorrectionExpectedCharge.toLocaleString() }}</p>
           <label :class="dialogField.label">更正原因
             <textarea v-model="billingCorrectionForm.reason" :disabled="billingCorrectionSubmitting" :class="cn(dialogField.control, dialogField.textarea)" rows="3" maxlength="255" placeholder="例如：主任確認本期理化實際收 7 堂"></textarea>
           </label>
@@ -2842,9 +2842,9 @@ async function submitBillingCorrection() {
   if (!course || billingCorrectionSubmitting.value) return;
   const branchId = props.branchId;
   const count = Number(billingCorrectionForm.value.new_session_count || 0);
-  const charge = Number(billingCorrectionForm.value.new_charge || 0);
+  const charge = props.userRole === 'super_admin' ? Number(billingCorrectionForm.value.new_charge || 0) : billingCorrectionExpectedCharge.value;
   const reason = String(billingCorrectionForm.value.reason || '').trim();
-  if (!Number.isInteger(count) || count < 1 || !Number.isInteger(charge) || charge < 0 || !reason) {
+  if (!Number.isInteger(count) || count < 1 || !Number.isInteger(charge) || charge <= 0 || !reason) {
     toastRef.value?.show?.({ title: '資料不完整', description: '請填寫有效堂數、金額與更正原因。', variant: 'error', durationMs: 4000 });
     return;
   }

@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-30-course-correction-pricing
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 更正堂數時自動計算總費用
+    summary: 主任更正堂數時會自動算出總費用，其他約定金額請交總部核對。
+    items:
+      - category: fixed
+        text: 到「課程管理」選「更正帳務」，核對堂數和金額後確認。總部單獨更正費用時須填原因。
+    source_refs:
+      - "changelog:2026-12-30:course-correction-pricing"
