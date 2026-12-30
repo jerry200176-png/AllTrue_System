@@ -6,10 +6,10 @@ use App\Models\ClassSession;
 use App\Models\StudentSignIn;
 use App\Models\Student;
 use App\Services\StudentPresenceBackfillService;
+use App\Support\AttendanceTransaction;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -37,66 +37,15 @@ class CloseOrphanStudentSignIns extends Command
             ->whereNull('SignOutDT')
             ->whereNull('VoidedAt')
             ->where('SignInDT', '<', $today->toDateTimeString())
-            ->get();
+            ->get(['id', 'StudentID']);
 
         $closed = 0;
         $sourceCounts = [];
 
         foreach ($orphans as $orphan) {
-            $signInDate = Carbon::parse($orphan->SignInDT)->toDateString();
-            $signInDT   = Carbon::parse($orphan->SignInDT);
-            $student    = Student::find($orphan->StudentID);
-            $orphanCampusId = (int) ($orphan->CampusID ?: ($student ? $student->CampusID : 0));
-
-            // 找當日於同一授課分校的最後一堂課 EndTime，避免他校合作課拉長原校簽退窗口誤補登扣堂
-            $lastSession = ClassSession::query()
-                ->whereHas('studentClass', function ($q) use ($orphan, $student, $orphanCampusId) {
-                    $q->where('StudentID', $orphan->StudentID)->where('Stop', 0);
-                    if ($student && $orphanCampusId > 0) {
-                        TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $orphanCampusId);
-                    }
-                })
-                ->whereDate('SessionDate', $signInDate)
-                ->whereNotNull('EndTime')
-                ->orderByRaw("TIME(EndTime) DESC")
-                ->first();
-
-            if ($lastSession) {
-                $signOutDT = Carbon::parse($signInDate . ' ' . $lastSession->EndTime);
-                $source    = 'class_session_end_time';
-            } else {
-                $signOutDT = Carbon::parse($signInDate . ' 22:00:00');
-                $source    = 'fallback_2200';
-            }
-
-            // 防呆：SignOutDT 不應早於 SignInDT
-            if ($signOutDT->lte($signInDT)) {
-                $signOutDT = $signInDT->copy()->addHours(1);
-                $source   .= '_adjusted';
-            }
-
-            // One orphan per transaction: a backfill failure rolls back its close, so the
-            // orphan is retried next run instead of being closed without deduction.
             try {
-                DB::transaction(function () use ($orphan, $signInDT, $signOutDT, $today) {
-                    $orphan->SignOutDT = $signOutDT;
-                    $orphan->MDT       = now();
-                    $orphan->save();
-
-                    // Only RFID-door rows prove presence; manual/absent rows must not trigger
-                    // deduction. Old backlog (>2 days) is closed but never retro-deducted.
-                    $isRfidPresence = in_array($orphan->Memo, ['swipe-rfid', 'self_study'], true)
-                        && $orphan->Status === 'present';
-                    $isRecent = $signInDT->gte($today->copy()->subDays(2));
-                    if ($isRfidPresence && $isRecent && ($student = Student::find($orphan->StudentID))) {
-                        StudentPresenceBackfillService::backfill(
-                            $student,
-                            $signInDT,
-                            $signOutDT,
-                            (int) ($orphan->CampusID ?: $student->CampusID)
-                        );
-                    }
-                });
+                $source = AttendanceTransaction::run(fn () => $this->closeOne((int) $orphan->id, $today));
+                if ($source === null) continue;
             } catch (\Throwable $e) {
                 Log::error('orphan_signin_close_failed', [
                     'sign_in_id' => $orphan->id,
@@ -119,5 +68,65 @@ class CloseOrphanStudentSignIns extends Command
         $this->info("Closed {$closed} orphan StudentSignIn record(s).");
 
         return self::SUCCESS;
+    }
+
+    /** Re-read the open row and the day's last class after every rollback. */
+    private function closeOne(int $id, Carbon $today): ?string
+    {
+        $orphan = StudentSignIn::query()->whereKey($id)->whereNull('SignOutDT')->whereNull('VoidedAt')
+            ->where('SignInDT', '<', $today->toDateTimeString())->lockForUpdate()->first();
+        if (!$orphan) return null;
+
+        $signInDate = Carbon::parse($orphan->SignInDT)->toDateString();
+        $signInDT   = Carbon::parse($orphan->SignInDT);
+        $student    = Student::find($orphan->StudentID);
+        $orphanCampusId = (int) ($orphan->CampusID ?: ($student ? $student->CampusID : 0));
+
+        // 找當日於同一授課分校的最後一堂課 EndTime，避免他校合作課拉長原校簽退窗口誤補登扣堂
+        $lastSession = ClassSession::query()
+            ->whereHas('studentClass', function ($q) use ($orphan, $student, $orphanCampusId) {
+                $q->where('StudentID', $orphan->StudentID)->where('Stop', 0);
+                if ($student && $orphanCampusId > 0) {
+                    TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $orphanCampusId);
+                }
+            })
+            ->whereDate('SessionDate', $signInDate)
+            ->whereNotNull('EndTime')
+            ->orderByRaw("TIME(EndTime) DESC")
+            ->first();
+
+        if ($lastSession) {
+            $signOutDT = Carbon::parse($signInDate . ' ' . $lastSession->EndTime);
+            $source    = 'class_session_end_time';
+        } else {
+            $signOutDT = Carbon::parse($signInDate . ' 22:00:00');
+            $source    = 'fallback_2200';
+        }
+
+        // 防呆：SignOutDT 不應早於 SignInDT
+        if ($signOutDT->lte($signInDT)) {
+            $signOutDT = $signInDT->copy()->addHours(1);
+            $source   .= '_adjusted';
+        }
+
+        $orphan->SignOutDT = $signOutDT;
+        $orphan->MDT       = now();
+        $orphan->save();
+
+        // Only RFID-door rows prove presence; manual/absent rows must not trigger
+        // deduction. Old backlog (>2 days) is closed but never retro-deducted.
+        $isRfidPresence = in_array($orphan->Memo, ['swipe-rfid', 'self_study'], true)
+            && $orphan->Status === 'present';
+        $isRecent = $signInDT->gte($today->copy()->subDays(2));
+        if ($isRfidPresence && $isRecent && $student) {
+            StudentPresenceBackfillService::backfill(
+                $student,
+                $signInDT,
+                $signOutDT,
+                (int) ($orphan->CampusID ?: $student->CampusID)
+            );
+        }
+
+        return $source;
     }
 }
