@@ -4249,25 +4249,9 @@ class StudentClassController extends Controller
             $todayYmd = Carbon::now()->toDateString();
             $nowTime = Carbon::now()->format('H:i:s');
 
-            [$learningRecordLockedSessionIds, $approvedSessionIds] =
-                $this->addSessionLearningRecordLocks($classId);
-            $signInSessionIds = StudentSignIn::where('StudentClassID', $classId)
-                ->active()
-                ->whereNotNull('ClassSessionID')
-                ->pluck('ClassSessionID')
-                ->map(fn ($id) => (int) $id)
-                ->filter(fn ($id) => $id > 0)
-                ->unique()
-                ->values()
-                ->all();
-            $lockedSessionIdMap = [];
-            foreach (array_merge($learningRecordLockedSessionIds, $signInSessionIds) as $sid) {
-                $lockedSessionIdMap[(int) $sid] = true;
-            }
-
             $conflict = $this->detectAddSessionConflict(
                 $classId, $sessionDate, $startTime, $isSessionMode, $sessionCount,
-                $lockedSessionIdMap, $approvedSessionIds, $signInSessionIds, $todayYmd, $nowTime,
+                $todayYmd, $nowTime,
                 $isEnded, $studentClass, $lockedSlots
             );
 
@@ -4486,23 +4470,9 @@ class StudentClassController extends Controller
         $todayYmd = Carbon::now()->toDateString();
         $nowTime = Carbon::now()->format('H:i:s');
 
-        [$learningRecordLockedSessionIds, $approvedSessionIds] =
-            $this->addSessionLearningRecordLocks($classId);
-        $signInSessionIds = StudentSignIn::where('StudentClassID', $classId)
-            ->active()
-            ->whereNotNull('ClassSessionID')
-            ->pluck('ClassSessionID')
-            ->map(fn ($id) => (int) $id)
-            ->filter(fn ($id) => $id > 0)
-            ->unique()->values()->all();
-        $lockedSessionIdMap = [];
-        foreach (array_merge($learningRecordLockedSessionIds, $signInSessionIds) as $sid) {
-            $lockedSessionIdMap[(int) $sid] = true;
-        }
-
         $result = $this->detectAddSessionConflict(
             $classId, $sessionDate, $startTime, $isSessionMode, $sessionCount,
-            $lockedSessionIdMap, $approvedSessionIds, $signInSessionIds, $todayYmd, $nowTime,
+            $todayYmd, $nowTime,
             $isEnded, $studentClass
         );
 
@@ -4707,15 +4677,13 @@ class StudentClassController extends Controller
         string $startTime,
         bool $isSessionMode,
         int $sessionCount,
-        array $lockedSessionIdMap,
-        array $approvedSessionIds,
-        array $signInSessionIds,
         string $todayYmd,
         string $nowTime,
         bool $ended,
         ?StudentClass $studentClass = null,
         ?\Illuminate\Database\Eloquent\Collection $lockedSlots = null
     ): array {
+        [$lockedSessionIdMap, $approved, $attendance] = $this->addSessionLocks($classId);
         // 月結 bills only the lessons inside the contract dates (MonthlyBillingService), so a lesson added outside
         // them would be saved as taught on this contract and never billed. Same rule as ManualSessionBookingService.
         if ($studentClass && (string) ($studentClass->ScheduleMode ?? 'count') === 'date'
@@ -4769,8 +4737,8 @@ class StudentClassController extends Controller
 
         if ($existing && isset($lockedSessionIdMap[(int) $existing->id])) {
             $sid = (int) $existing->id;
-            $hasAttendance = in_array($sid, $signInSessionIds, true);
-            $hasApprovedLr = in_array($sid, $approvedSessionIds, true);
+            $hasAttendance = isset($attendance[$sid]);
+            $hasApprovedLr = isset($approved[$sid]);
             $suggestions = ['改選其他時段'];
             if ($hasAttendance) {
                 $suggestions[] = '先處理原堂次（調課或請假）';
@@ -4917,9 +4885,9 @@ class StudentClassController extends Controller
     }
 
     /**
-     * @return array{0: array<int>, 1: array<int>}
+     * @return array{array<int, true>, array<int, true>, array<int, true>} All locks, active approvals and attendance by session ID.
      */
-    private function addSessionLearningRecordLocks(int $classId): array
+    private function addSessionLocks(int $classId): array
     {
         $locked = [];
         $activeApproved = [];
@@ -4951,7 +4919,16 @@ class StudentClassController extends Controller
             }
         }
 
-        return [array_keys($locked), array_keys($activeApproved)];
+        $attendance = [];
+        $ids = StudentSignIn::where('StudentClassID', $classId)->active()
+            ->whereNotNull('ClassSessionID')->pluck('ClassSessionID');
+        foreach ($ids as $id) {
+            if ((int) $id > 0) {
+                $attendance[(int) $id] = true;
+            }
+        }
+
+        return [$locked + $attendance, $activeApproved, $attendance];
     }
 
     /**
