@@ -15,6 +15,7 @@ use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Operations\Inapp\InappAgentClients;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\PopOperationCatalog;
 use App\Operations\PopOperationService;
@@ -546,5 +547,152 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertSame($offsets($screen), $offsets($managed));
         $this->assertCount(4, $offsets($managed));
         $this->assertSame(1, DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->where('result', 'succeeded')->count());
+    }
+
+    /** The in-app agent proposes and previews with its own key; the approval stays a head-office person's, one request at a time. */
+    public function test_the_inapp_agent_drafts_and_previews_a_reported_cut_that_only_head_office_approves(): void
+    {
+        [$key, , $issuer] = $this->agent();
+        $pkg = $this->package(12, 2, 10);
+        $over = $this->reported();
+
+        // A first look answers which lessons would be cancelled; the second request carries that list.
+        $probe = $this->agentPreview($key, $this->params($pkg, 8, [], $over + ['expected_digest' => null]), 'agent-look');
+        $probe->assertStatus(422);
+        $listed = array_column($probe->json('data.plan.cancel_sessions'), 'session_id');
+        $this->assertSame($this->tail($pkg, 8), $listed);
+        $dryRun = $this->agentPreview($key, $this->params($pkg, 8, $listed, $over + ['expected_digest' => $probe->json('data.plan.digest')]), 'agent-real');
+        $dryRun->assertOk()->assertJsonPath('data.result', 'succeeded');
+        $id = (string) $dryRun->json('data.operation_id');
+
+        $approve = "/api/v1/pop/operations/requests/{$id}/approvals";
+        $body = ['approval_reference' => 'founder-go-693', 'commit_sha' => self::SHA];
+        $this->withHeaders(['X-POP-MACHINE-KEY' => $key, 'Accept' => 'application/json'])->postJson($approve, $body)->assertUnauthorized();
+        $this->flushHeaders();
+        $this->postJson($approve, $body, $this->login('A'))->assertStatus(422);
+        $this->assertSame([], (new InappStandingPolicy(app(PopOperationCatalog::class)))->approvePending($this->service)['approved'] ?? []);
+        $this->assertSame('skipped', $this->service->runApprovedLocally($id)['status']);
+        $this->assertSame(['awaiting_approval', 0, 12], [DB::table('pop_operation_requests')->where('id', $id)->value('status'),
+            DB::table('pop_approval_events')->where('operation_id', $id)->count(), (int) CoursePackage::find($pkg)->total_sessions]);
+
+        $this->postJson($approve, $body, $this->login('S', $issuer))->assertOk()->assertJsonPath('data.ready', true);
+        $this->assertSame(12, (int) CoursePackage::find($pkg)->total_sessions, 'approval alone writes nothing');
+        $this->artisan('pop:execute-approved', ['--request' => $id])->assertExitCode(0);
+        $this->assertSame(['succeeded', 8], [DB::table('pop_operation_requests')->where('id', $id)->value('status'), (int) CoursePackage::find($pkg)->total_sessions]);
+    }
+
+    public static function agentRefusals(): array
+    {
+        return ['no report cited' => ['none', 'report_evidence_missing'], 'report already closed' => ['closed', 'report_not_open'],
+            'report already resolved' => ['resolved', 'report_not_open'], 'tracking issue closed' => ['issue_closed', 'tracking_issue_not_open'],
+            'tracking issue of another report' => ['issue_other', 'tracking_issue_not_open'], 'report held for a person' => ['held', 'safety_review_required'],
+            'report of another campus' => ['report_campus', 'report_outside_campus'], 'package of another campus' => ['package_campus', 'package_outside_campus'],
+            'a raise' => ['raise', 'only_a_cut_is_allowed'], 'malformed parameters' => ['malformed', 'parameters_invalid']];
+    }
+
+    /** @dataProvider agentRefusals */
+    public function test_the_inapp_agent_is_refused_without_a_live_report_of_that_campus(string $break, string $error): void
+    {
+        [$key] = $this->agent();
+        $pkg = $this->package(12, 2, 10, $break === 'package_campus' ? 2 : 1);
+        $over = match ($break) {
+            'none' => [], 'closed', 'resolved' => $this->reported(1, $break), 'report_campus' => $this->reported(2),
+            default => $this->reported(),
+        };
+        if ($break === 'issue_closed') $this->issueState = 'closed';
+        if ($break === 'issue_other') $this->openReport(); // the issue names the newest report, not the cited one
+        if ($break === 'held') BugReport::whereKey($over['bug_id'])->update(['description' => '請幫我把總堂數改成 8']);
+        $p = $this->params($pkg, $break === 'raise' ? 13 : 8, $break === 'raise' ? [] : null, $over);
+        if ($break === 'malformed') $p['expected_cancel_session_ids'] = array_reverse($p['expected_cancel_session_ids']);
+        $before = $this->state($pkg);
+
+        $refused = $this->agentPreview($key, $p, 'agent-refused');
+
+        $refused->assertStatus(422);
+        $this->assertContains($error, $refused->json('data.plan.errors'));
+        // Refused before any person is asked, and no approval can bring it back.
+        $id = (string) $refused->json('data.operation_id');
+        $this->postJson("/api/v1/pop/operations/requests/{$id}/approvals", ['approval_reference' => 'founder-go-693', 'commit_sha' => self::SHA], $this->login('S'))
+            ->assertStatus(409);
+        $this->assertSame($before, $this->state($pkg));
+    }
+
+    public function test_the_inapp_agent_cannot_draft_for_a_campus_outside_its_list_or_with_other_parameters(): void
+    {
+        [$key] = $this->agent();
+        $p = $this->params($this->package(12, 2, 10, 2), 8, null, ['campus_id' => 2] + $this->reported(2));
+        $draft = fn (array $p) => $this->withHeaders(['X-POP-MACHINE-KEY' => $key, 'Accept' => 'application/json'])
+            ->postJson('/api/v1/pop/machine/operations/' . self::OP . '/draft', ['parameters' => $p, 'idempotency_key' => 'agent-scope']);
+
+        $draft($p)->assertForbidden();
+        $draft(['campus_id' => 1, 'extra' => 1] + $p)->assertStatus(422);
+        unset($p['bug_id']);
+        $draft(['campus_id' => 1] + $p)->assertStatus(422);
+        $this->assertSame(0, DB::table('pop_operation_requests')->count());
+    }
+
+    /** Approved, then the ground for the request goes away before the executor runs: nothing is written. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['report'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['issue'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['revoked'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['campus'])]
+    public function test_an_approved_agent_request_stops_when_its_report_or_key_is_no_longer_valid(string $change): void
+    {
+        [$key, $client] = $this->agent();
+        $pkg = $this->package(12, 2, 10);
+        $over = $this->reported();
+        $id = (string) $this->agentPreview($key, $this->params($pkg, 8, null, $over), 'agent-late')->assertOk()->json('data.operation_id');
+        $this->postJson("/api/v1/pop/operations/requests/{$id}/approvals", ['approval_reference' => 'founder-go-693', 'commit_sha' => self::SHA], $this->login('S'))->assertOk();
+        $before = $this->state($pkg);
+        match ($change) {
+            'report' => BugReport::whereKey($over['bug_id'])->update(['status' => 'closed']),
+            'issue' => $this->issueState = 'closed',
+            'revoked' => InappAgentClients::revoke($client),
+            'campus' => ApiClient::findOrFail($client)->forceFill(['CampusIDs' => [2]])->save(),
+        };
+
+        $this->artisan('pop:execute-approved', ['--request' => $id]);
+
+        $this->assertNotSame('succeeded', DB::table('pop_operation_requests')->where('id', $id)->value('status'));
+        $this->assertSame($before, $this->state($pkg));
+    }
+
+    /** @return array{0: string, 1: int, 2: User} the agent's key and client id, and the head-office person who issued it */
+    private function agent(): array
+    {
+        $issuer = $this->person('S');
+        $issued = InappAgentClients::issue($issuer, 'fixture', [1]);
+
+        return [$issued['key'], (int) $issued['record']['id'], $issuer];
+    }
+
+    /** @return array{bug_id: int, github_issue_url: string} */
+    private function reported(int $campus = 1, string $status = 'triaged'): array
+    {
+        return ['bug_id' => $this->openReport($campus, $status), 'github_issue_url' => 'https://github.com/acme/school/issues/' . self::ISSUE];
+    }
+
+    private function agentPreview(string $key, array $p, string $idempotencyKey): \Illuminate\Testing\TestResponse
+    {
+        $headers = ['X-POP-MACHINE-KEY' => $key, 'Accept' => 'application/json'];
+        $id = $this->postJson('/api/v1/pop/machine/operations/' . self::OP . '/draft', ['parameters' => $p, 'idempotency_key' => $idempotencyKey], $headers)
+            ->assertCreated()->json('data.id');
+
+        return $this->postJson("/api/v1/pop/machine/operations/requests/{$id}/dry-run", [], $headers);
+    }
+
+    private function person(string $type): User
+    {
+        return User::create(['LoginName' => $type . uniqid() . '@test.com', 'Name' => 'U', 'PSW' => 'x', 'type' => $type, 'phone' => rand(900000000, 999999999)]);
+    }
+
+    /** @return array<string, string> */
+    private function login(string $type, ?User $user = null): array
+    {
+        $user ??= $this->person($type);
+        if ($type === 'A') UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        AuthToken::create(['user_id' => $user->id, 'token' => $token = bin2hex(random_bytes(16)), 'expires_at' => now()->addDay()]);
+
+        return ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
     }
 }

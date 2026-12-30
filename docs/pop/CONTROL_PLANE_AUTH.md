@@ -48,6 +48,15 @@ request. No automatic approval, unattended rollback or client execution is permi
 The existing local executor verifies the receipt. Restoring the original counts
 requires the same unexpired approval and an explicit request ID.
 
+## Package total cut drafted by the in-app agent (#6850)
+
+The in-app agent may draft and preview a [package total cut](../incidents/RM-PACKAGE-TOTAL-SESSIONS-ADJUST.md)
+for an assigned campus. Its request must cite an open report of that campus and that
+report's open tracking issue, the report must not be held for a person, and the
+client must still be live; all of it is checked at the preview and again before
+execute. One active HQ super administrator approves each request. No automatic
+approval, batch or client execution is permitted.
+
 ## Founder-scoped repair auth adapter (retired 2026-11-12)
 
 The one-case adapter for student 30 (contracts 2531 and 3379, decision
