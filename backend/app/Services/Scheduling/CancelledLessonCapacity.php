@@ -5,7 +5,6 @@ namespace App\Services\Scheduling;
 use App\Models\{ClassSession, CoursePackage, Student, StudentClass, StudentSignIn};
 use App\Services\{PackageDeductionService, SessionDeductionService, SharedPackagePlanningService, TeacherClassCalendar};
 use App\Support\SessionStatus;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /** Restoring an unmarked scheduled lesson reserves one place, just like a manual booking (#6686). */
@@ -43,12 +42,11 @@ final class CancelledLessonCapacity
 
     public static function guard(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan, bool $booking = false): void
     {
-        if (!self::allows($course, $lesson, $plan)) self::full($booking);
+        if (!self::allows($course, $lesson, $plan, restoring: !$booking)) self::full($booking);
         if ($booking) return;
         LessonNotHeld::flag([$lesson]);
-        if (!$lesson->notHeld) {
-            ReleasedClassSession::take($course, $lesson);
-        } elseif ($lesson->releaseMark !== null && $lesson->isDirty(['SessionDate', 'StartTime'])) {
+        if (!$lesson->notHeld) ReleasedClassSession::take($course, $lesson);
+        elseif ($lesson->releaseMark !== null && $lesson->isDirty(['SessionDate', 'StartTime'])) {
             // Only a sibling's release at the original group slot can follow the moved lesson.
             ReleasedClassSession::take($course, $lesson, (clone $lesson)->setRawAttributes($lesson->getRawOriginal()));
         }
@@ -61,10 +59,13 @@ final class CancelledLessonCapacity
             : ['code' => 'restore_quota_full', 'message' => '復原後會超過可排堂數，請先核對已排的課，再決定是否復原。'], 409));
     }
 
-    private static function allows(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan): bool
+    private static function allows(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan, bool $restoring = false): bool
     {
         if ($plan !== null) {
-            return !app(SharedPackagePlanningService::class)->overPlanIfAdded($plan, Carbon::parse($lesson->SessionDate)->toDateString(), (string) $lesson->StartTime);
+            $slot = ReleasedClassSession::slot($lesson);
+            return !app(SharedPackagePlanningService::class)->overPlanIfAdded($plan, ...$slot)
+                || ($restoring && in_array($plan->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)
+                    && PackageDeductionService::slotNet((int) $plan->id, $slot, $lesson->id) < 0);
         }
         if (($course->ScheduleMode ?? 'count') !== 'count' || (int) $course->SessionCount <= 0) return true;
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{Campus, ClassSession, Schedule};
+use App\Services\PackageDeductionService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -13,6 +14,41 @@ use Tests\TestCase;
 final class CancelledLessonCapacityTest extends TestCase
 {
     use CancelledLessonFixtures, RefreshDatabase;
+
+    #[TestWith([false]), TestWith([true])]
+    public function test_restoration_joins_an_already_debited_group_slot_only_at_its_target_time(bool $patch): void
+    {
+        [$plan, , $rows] = $this->groupPlan(4);
+        [$cancelled, $sibling] = $rows['2027-01-01'];
+        $this->seedCancellation($cancelled);
+        $sibling->update(['Status' => 'attended']);
+        $this->assertTrue(PackageDeductionService::deductForSession($plan->id, $sibling->StudentClassID, $sibling->id));
+        $this->restore($cancelled, patchStatus: true, times: ['start_time' => '18:00', 'end_time' => '19:00'])
+            ->assertConflict()->assertJsonPath('code', 'restore_quota_full');
+        $this->restore($cancelled, patchStatus: $patch)->assertOk();
+        $this->assertSame('scheduled', $cancelled->fresh()->Status);
+        $this->assertSame(-1, PackageDeductionService::slotNet($plan->id, ['2027-01-01', '20:00']));
+    }
+
+    #[TestWith(['reversed']), TestWith(['other_plan']), TestWith(['one_on_one'])]
+    public function test_restoration_cannot_borrow_an_ineligible_debit(string $case): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(4);
+        [$cancelled, $sibling] = $rows['2027-01-01'];
+        $this->seedCancellation($cancelled);
+        $sibling->update(['Status' => 'attended']);
+        $this->lesson($members[0], '2027-01-29');
+        if ($case === 'one_on_one') $plan->update(['class_type' => 'one_on_one']);
+        if ($case === 'other_plan') {
+            [$plan, , $other] = $this->groupPlan(4);
+            $sibling = $other['2027-01-01'][1];
+            $sibling->update(['Status' => 'attended']);
+        }
+        $this->assertTrue(PackageDeductionService::deductForSession($plan->id, $sibling->StudentClassID, $sibling->id));
+        if ($case === 'reversed') $this->assertTrue(PackageDeductionService::reverseForSession($plan->id, $sibling->StudentClassID, $sibling->id));
+        $this->restore($cancelled)->assertConflict()->assertJsonPath('code', 'restore_quota_full');
+        $this->assertSame('cancelled', $cancelled->fresh()->Status);
+    }
 
     #[TestWith([false, false]), TestWith([true, false]), TestWith([false, true])]
     public function test_a_replacement_blocks_restoration_until_its_place_is_released(bool $direct, bool $past): void

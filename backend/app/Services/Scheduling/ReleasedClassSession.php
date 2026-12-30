@@ -161,7 +161,7 @@ final class ReleasedClassSession
             ->orderBy('id')->pluck('id')->map(static fn ($id): int => (int) $id)->all();
     }
 
-    private static function slot(ClassSession $row): array
+    public static function slot(ClassSession $row): array
     {
         return [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
     }
