@@ -1185,7 +1185,9 @@ class BugReporterTimeoutTest extends TestCase
             'reply_later' => $this->comment($bug, $admin->id, $at->copy()->addDays(2), false, '還是不行'),
             'no_receipt' => $bug->comments()->create(['author_user_id' => $admin->id, 'body' => self::QUALIFIED,
                 'is_internal_note' => false, 'created_at' => $at->copy()->addMinute()]),
-            'two_receipts' => $bug->evidence()->where('evidence_type', 'comment_publication')->firstOrFail()->replicate()->save(),
+            // Each copy is valid by itself, so only the count can refuse it.
+            'two_receipts' => tap($bug->evidence()->where('evidence_type', 'comment_publication')->firstOrFail(),
+                fn ($receipt) => $receipt->replicate()->forceFill(['created_at' => $receipt->created_at])->save()),
             'edited_after_posting' => $invitation->update(['body' => '補充。'.self::QUALIFIED]),
             'moved_campus' => $bug->forceFill(['CampusID' => 2])->save(),
             'resolved_by_another_admin' => $bug->statusLogs()->update(['changed_by' => $admin->id + 1000]),
