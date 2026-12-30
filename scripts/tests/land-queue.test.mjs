@@ -1297,7 +1297,7 @@ test('review gate: the edit record is bound to the comment body (two reads are n
 // --- Claude App review lane (#6858; Founder 2026-12-30 之二 #1): same vendor, clean context, an identity GitHub records ---
 const RUN = 4242;
 const REPO_NAME = 'o/r';
-const bot = (body, o = {}) => ({ user: { login: CLAUDE_LOGIN, type: 'Bot' }, performed_via_github_app: { slug: CLAUDE_APP }, body, unedited: true, reviewRun: true, created_at: T0, updated_at: T0, ...o });
+const bot = (body, o = {}) => ({ user: { login: CLAUDE_LOGIN, type: 'Bot' }, performed_via_github_app: { slug: CLAUDE_APP }, body, unedited: true, reviewRun: true, evidenceRun: true, created_at: T0, updated_at: T0, ...o });
 const claudeGate = (comments, o = {}) => reviewGate(comments, H, OWNER, o.scope ?? 'lower', o.samePatch ?? (() => false), o.authorApp ?? null, 'implementers' in o ? o.implementers : []);
 const failMarker = `<!-- independent-review:v1 sha=${H} verdict=fail -->`;
 
@@ -1486,8 +1486,10 @@ test('claude review workflow: runs only when decided, never on PR code, as the C
   // three jobs: decide, the reviewer, and the verdict job the gate reads. The verdict job has its own fresh checkout
   // and no Claude step, so nothing the reviewer did in its workspace can change the script that checks its verdict.
   const job = (id) => wf.split(`\n  ${id}:\n`)[1]?.split(/\n  [a-z]+:\n/)[0];
-  assert.match(job('review'), /    needs: decide\n    if: \$\{\{ needs\.decide\.outputs\.run == 'true' \}\}\n/);
-  assert.ok(job('verdict').startsWith(`    name: ${CLAUDE_REVIEW_JOB}\n    needs: [decide, review]\n    if: \${{ needs.decide.outputs.run == 'true' }}\n`));
+  // #6872: both also wait for the R3/T3 evidence job (skipped for R0-R2, hence !cancelled()); the verdict job still
+  // runs only after a successful review job.
+  assert.match(job('review'), /    needs: \[decide, evidence\]\n    if: \$\{\{ !cancelled\(\) && needs\.decide\.outputs\.run == 'true' \}\}\n/);
+  assert.ok(job('verdict').startsWith(`    name: ${CLAUDE_REVIEW_JOB}\n    needs: [decide, evidence, review]\n    if: \${{ !cancelled() && needs.decide.outputs.run == 'true' && needs.review.result == 'success' }}\n`));
   assert.doesNotMatch(job('verdict'), /claude-code-action|id-token|secrets\./);
   assert.match(job('verdict'), /uses: actions\/checkout@/);
   assert.match(job('verdict'), /run: node \.github\/scripts\/claude-review\.mjs verify/);
@@ -1496,10 +1498,17 @@ test('claude review workflow: runs only when decided, never on PR code, as the C
   // the reviewer cannot use any tool outside the allow list: unlisted tools are denied, not auto-approved
   assert.match(job('review'), /--permission-mode dontAsk\n/);
   assert.match(job('review'), /--disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task"\n/);
-  // default-branch checkout only, in both jobs; nothing from the PR head is checked out or executed
-  assert.equal(wf.match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 3);
-  assert.equal(wf.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 3);
-  assert.equal(wf.match(/persist-credentials: false/g)?.length, 3);
+  // default-branch checkout only in decide, review and verdict: one each, and nothing from the PR head. The PR head is
+  // checked out in the evidence job alone (#6872; its contract is in review-evidence.test.mjs).
+  for (const id of ['decide', 'review', 'verdict']) {
+    assert.equal(job(id).match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 1, id);
+    assert.equal(job(id).match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 1, id);
+    assert.doesNotMatch(job(id), /HEAD_SHA \}\}\n\s+path:|path: pr/, id);
+  }
+  assert.equal(wf.match(/uses: actions\/checkout@[0-9a-f]{40}/g)?.length, 5);
+  assert.equal(wf.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/g)?.length, 4);
+  assert.equal(wf.match(/ref: \$\{\{ env\.HEAD_SHA \}\}/g)?.length, 1);
+  assert.equal(wf.match(/persist-credentials: false/g)?.length, 5);
   assert.doesNotMatch(wf, /head\.ref|pull_request\.head|refs\/pull|ref: \$\{\{ (inputs|github\.event\.workflow_run)/);
   // the official action, pinned to a full commit, authenticating as the Claude App (no github_token input)
   assert.match(wf, /uses: anthropics\/claude-code-action@[0-9a-f]{40} # v1\.\d+\.\d+\n/);
@@ -1523,8 +1532,8 @@ test('claude review workflow: runs only when decided, never on PR code, as the C
 test('claude review: decide runs once per green, non-draft, same-repo head', () => {
   const pr = (o = {}) => ({ state: 'open', draft: false, base: { ref: 'main' }, head: { sha: H, repo: { full_name: REPO_NAME } }, ...o });
   const green = { A: 'pass', B: 'pass' };
-  const d = (o = {}) => decideReview({ pr: pr(), head: H, repo: REPO_NAME, states: green, comments: [], ...o });
-  assert.deepEqual(d(), { run: true, why: 'required checks green; no Claude review on this head yet' });
+  const d = (o = {}) => decideReview({ pr: pr(), head: H, repo: REPO_NAME, states: green, comments: [], scope: 'lower', ...o });
+  assert.deepEqual(d(), { run: true, why: 'required checks green; no Claude review on this head yet', scope: 'lower' });
   const skip = (o, re) => { const r = d(o); assert.equal(r.run, false, JSON.stringify(o)); assert.match(r.why, re); };
   skip({ pr: pr({ state: 'closed' }) }, /not open/);
   skip({ pr: pr({ base: { ref: 'dev' } }) }, /base/);
@@ -1555,7 +1564,7 @@ test('claude review: decide runs once per green, non-draft, same-repo head', () 
 test('claude review: verify succeeds only for a pass whose claude[bot] comment matches the structured verdict', () => {
   const pr = { head: { sha: H } };
   const body = (verdict = 'pass', run = RUN) => `Re-ran: gh pr checks\n<!-- independent-review:v1 sha=${H} verdict=${verdict} -->\n${claudeRunMarker(run)}`;
-  const v = (o = {}) => verifyOutcome({ structured: JSON.stringify({ verdict: 'pass', summary: 's' }), comments: [bot(body())], pr, head: H, runId: RUN, ...o });
+  const v = (o = {}) => verifyOutcome({ structured: JSON.stringify({ verdict: 'pass', summary: 's' }), comments: [bot(body())], pr, head: H, runId: RUN, scope: 'lower', ...o });
   assert.deepEqual(v(), { ok: true, why: 'pass' });
   const no = (o, re) => { const r = v(o); assert.equal(r.ok, false, JSON.stringify(o)); assert.match(r.why, re); };
   no({ structured: JSON.stringify({ verdict: 'fail', summary: 's' }), comments: [bot(body('fail'))] }, /verdict: fail/);

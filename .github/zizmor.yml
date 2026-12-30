@@ -18,8 +18,11 @@ rules:
       - autoland.yml
       # Runs .github/scripts/review-gate.mjs from the default branch only; never checks out or runs PR code.
       - review-gate.yml
-      # workflow_run after the required-check workflows: checks out the default branch only, the decide job skips
-      # fork PRs before any secret is used, and the reviewer reads the diff through `gh` without running PR code.
+      # workflow_run after the required-check workflows: the decide job skips fork PRs before any secret is used; the
+      # decide, review and verdict jobs check out the default branch only and the reviewer reads the diff through `gh`.
+      # The R3/T3 evidence job (#6872) is the one place the PR head is checked out: it references no secret, has
+      # contents: read only and no id-token, and runs PR test files only inside a container without network; the
+      # other jobs take its result from a job output written by the default-branch script outside that container.
       - claude-review.yml
       # workflow_run restricted to branches [main]; target SHA must have a
       # successful main CI run before deploy.
