@@ -1,7 +1,7 @@
 <template>
   <div class="modal-overlay">
     <div class="modal universal-scheduler-modal">
-      <header class="scheduler-header">
+      <header v-if="!reviewResult" class="scheduler-header">
         <h3>{{ title }}</h3>
         <div v-if="allowPackageMode" class="usw-mode" role="group" aria-label="課程類型">
           <button type="button" :class="{ active: !packageMode }" :aria-pressed="!packageMode" :disabled="submitting" @click="packageMode = false">一般課程</button>
@@ -10,6 +10,16 @@
         <p v-if="packageMode" class="scheduler-subtitle">多個科目共用同一份堂數，每上一堂扣 1 堂。</p>
       </header>
 
+      <RecentHeldLessonReview
+        v-if="canReviewHeld && mode === 'create'"
+        ref="heldReview"
+        :query="recentQuery"
+        :subjects="subjectOptions"
+        :reviewing="!!reviewResult"
+        @done="finishReview"
+        @dismiss="$emit('cancel')"
+      />
+      <template v-if="!reviewResult">
       <div v-if="packageMode" class="scheduler-layout package-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
@@ -85,7 +95,7 @@
                     <option v-for="d in 31" :key="d" :value="d">每月 {{ d }} 號</option>
                   </select>
                   <p v-if="pkgSettlementDayError" class="field-note warning-text">{{ pkgSettlementDayError }}</p>
-                  <p v-else class="field-note">遇短月（如 2 月）將自動 fallback 至當月最後一天。</p>
+                  <p v-else class="field-note">遇到沒有這一天的月份（例如 2 月），改用當月最後一天。</p>
                 </div>
               </transition>
 
@@ -360,7 +370,6 @@
       <div v-else class="scheduler-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
-            <h4>欄位設定</h4>
             <div class="scheduler-grid">
               <div class="form-group">
                 <label>學生 *</label>
@@ -419,14 +428,6 @@
                 輔導課免費，不需填金額，也不會產生應收帳款。
               </p>
 
-              <div class="form-group">
-                <label>{{ isTutoring ? '課程期間計算方式' : '繳費方式 *' }}</label>
-                <select v-model="form.payment_type">
-                  <option value="session">按堂數</option>
-                  <option value="monthly">月結制</option>
-                </select>
-              </div>
-
               <div v-if="form.payment_type === 'session'" class="form-group">
                 <label>購買總堂數 *</label>
                 <input v-model.number="form.total_classes" type="number" min="1" />
@@ -453,15 +454,43 @@
                 </div>
               </template>
 
+              <div v-if="!isTutoring && previewPricePerSession > 0" class="fee-estimate">
+              <div class="fee-estimate-head">
+                <span class="fee-estimate-label">計價方式</span>
+                <strong :class="['fee-estimate-unit', previewRateUnit === 'hour' ? 'is-hour' : 'is-session']">
+                  {{ previewRateUnit === 'hour' ? '每小時計費' : '每堂計費' }}
+                </strong>
+              </div>
+              <div class="fee-estimate-amount">
+                預估費用 <strong>NT$ {{ feeEstimate.charge.toLocaleString() }}</strong>
+              </div>
+              <div class="fee-estimate-formula">
+                <template v-if="previewRateUnit === 'hour'">
+                  每小時 NT$ {{ previewPricePerSession.toLocaleString() }} × 約 {{ feeEstimate.totalHours }} 小時（{{ previewSessions }} 堂）
+                </template>
+                <template v-else>
+                  每堂 NT$ {{ previewPricePerSession.toLocaleString() }} × {{ previewSessions }} 堂
+                </template>
+              </div>
+            </div>
+
               <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
                 <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
+
+              <div class="form-group">
+                <label>{{ isTutoring ? '課程期間計算方式' : '繳費方式 *' }}</label>
+                <select v-model="form.payment_type">
+                  <option value="session">按堂數</option>
+                  <option value="monthly">月結制</option>
+                </select>
+              </div>
             </div>
             <details class="usw-more" data-testid="scheduler-more">
-              <summary>更多設定</summary>
+              <summary>進階設定</summary>
               <div class="scheduler-grid">
                 <div v-if="form.payment_type === 'session'" class="form-group">
                   <label>排課方式 *</label>
@@ -529,8 +558,6 @@
                     <option v-for="r in activeRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
                   </select>
                 </div>
-
-                <CoursePaymentDateField v-if="!isTutoring" v-model="form.paid_at" />
 
                 <div class="form-group" style="grid-column: 1 / -1;">
                   <label for="ucs-memo">備註</label>
@@ -764,31 +791,6 @@
 
             </div>
 
-              <div v-if="!isTutoring && previewPricePerSession > 0" class="fee-estimate">
-              <div class="fee-estimate-head">
-                <span class="fee-estimate-label">計價方式</span>
-                <strong :class="['fee-estimate-unit', previewRateUnit === 'hour' ? 'is-hour' : 'is-session']">
-                  {{ previewRateUnit === 'hour' ? '每小時計費' : '每堂計費' }}
-                </strong>
-              </div>
-              <div class="fee-estimate-amount">
-                預估費用 <strong>NT$ {{ feeEstimate.charge.toLocaleString() }}</strong>
-              </div>
-              <div class="fee-estimate-formula">
-                <template v-if="previewRateUnit === 'hour'">
-                  每小時 NT$ {{ previewPricePerSession.toLocaleString() }} × 約 {{ feeEstimate.totalHours }} 小時（{{ previewSessions }} 堂）
-                </template>
-                <template v-else>
-                  每堂 NT$ {{ previewPricePerSession.toLocaleString() }} × {{ previewSessions }} 堂
-                </template>
-              </div>
-            </div>
-
-            <div v-if="form.course_start_date" class="course-start-info">
-              開課日：<strong>{{ form.course_start_date }}</strong>
-              <span v-if="form.course_start_date > getCurrentTodayYmd()" class="course-start-badge">尚未開課</span>
-            </div>
-
             <div class="legend-row">
               <span class="legend-chip confirmed">補登已上</span>
               <span class="legend-chip manual-future">手動預排</span>
@@ -848,6 +850,7 @@
           {{ submitting ? '送出中...' : (packageMode ? '建立方案' : submitLabel) }}
         </button>
       </div>
+      </template>
     </div>
     <ConfirmDialog
       :open="Boolean(pendingPkgPaymentType)"
@@ -880,6 +883,10 @@ import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
+import RecentHeldLessonReview from './RecentHeldLessonReview.vue';
+import { readStoredSession } from '../lib/authSessionIdentity.js';
+import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { heldQuery } from '../lib/recentHeldLessons.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../lib/coursePackagesApi';
 import { usePackageDatePainting } from '../composables/usePackageDatePainting';
@@ -929,8 +936,8 @@ const subjectOptions = ref([
 ]);
 
 const props = defineProps({
-  title: { type: String, default: '通用排課' },
-  submitLabel: { type: String, default: '儲存排課' },
+  title: { type: String, default: '新增課程' },
+  submitLabel: { type: String, default: '建立課程' },
   branchId: { type: [Number, String], default: null },
   branchName: { type: String, default: '' },
   partnerCampuses: { type: Array, default: () => [] },
@@ -949,7 +956,7 @@ const props = defineProps({
   initialCourseStartDate: { type: String, default: '' },
   /** 主任在助理打的科目（form.subject 的值）；沒給就是數學（#6468） */
   initialSubject: { type: String, default: '' },
-  /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
+  /** 多科共用方案的切換鈕，由入口決定要不要給：StudentsList 與 CourseManagement 有開，SmartCalendar 沒開。 */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
   /** Reloads the page's course list and leaves this form open. A prop, not an emit: an emit is lost once the form is closed. */
@@ -1020,7 +1027,6 @@ const form = reactive({
   teaching_campus_id: '',
   room_id: '',
   memo: '',
-  paid_at: '',
   course_start_date: props.initialCourseStartDate || toYmd(new Date()),
   end_date: '',
 });
@@ -1233,6 +1239,28 @@ function addPkgSubject() {
 
 function pkgSubjectColor(idx) {
   return PKG_SUBJECT_COLORS[idx % PKG_SUBJECT_COLORS.length];
+}
+
+const canReviewHeld = isDirectorRole(readStoredSession()?.user?.role);
+const heldReview = ref(null);
+const reviewResult = ref(null);
+const recentQuery = computed(() => {
+  const names = packageMode.value
+    ? pkgForm.subjects.map(s => s.subject)
+    : [form.subject, ...form.day_time_slots.map(s => s.subject || form.subject)];
+  return heldQuery(props.branchId, packageMode.value ? pkgForm.student_id : form.student_id, names, subjectOptions.value);
+});
+
+function completeCreation(result, offer) {
+  if (offer?.(result)) reviewResult.value = result;
+  else emit('success', result);
+}
+
+function finishReview() {
+  if (!reviewResult.value) return;
+  const result = reviewResult.value;
+  reviewResult.value = null;
+  emit('success', result);
 }
 
 function pkgSubjectLabel(subjectKey) {
@@ -2322,6 +2350,7 @@ async function submitPackage() {
       payload.rate = Number(pkgForm.rate) || 0;
       payload.rate_unit = 'session';
     }
+    const offer = heldReview.value?.captureOffer();
     const result = await createMultiSubjectPackage(payload);
     if (otherAccount()) return;
     if (revision !== pkgRevision) {
@@ -2342,7 +2371,7 @@ async function submitPackage() {
         : '';
       showPkgToast(`方案「${pkgForm.name}」已建立，包含 ${memberCount} 個科目，共 ${pkgForm.total_sessions} 堂。${planningMessage}`);
     }
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (otherAccount()) return;
     const stale = revision !== pkgRevision;
@@ -2441,15 +2470,16 @@ async function submit() {
         ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
         room_id: form.room_id ? Number(form.room_id) : null,
         memo: form.memo || null,
-        ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
+        ...(!isTutoring.value ? { paid_at: null } : {}), // collected in 帳務中心, not here (#6884 Q6)
         course_start_date: form.course_start_date || null,
         ...(form.end_date ? { end_date: form.end_date } : {}),
         mode: props.mode,
       };
+      const offer = heldReview.value?.captureOffer();
       const result = await createUniversalClassSchedule(payload);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
-      emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
+      completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);
     } catch (err) {
       if (err?.isDuplicateCourse) {
         emit('duplicate-course', {
@@ -2638,7 +2668,7 @@ async function submit() {
       ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
       room_id: form.room_id ? Number(form.room_id) : null,
       memo: form.memo || null,
-      ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
+      ...(!isTutoring.value ? { paid_at: null } : {}), // collected in 帳務中心, not here (#6884 Q6)
       course_start_date: form.course_start_date || null,
       mode: props.mode,
       ...(hasMultiTeacher ? { allow_multi_teacher: true } : {}),
@@ -2659,6 +2689,7 @@ async function submit() {
       }
     }
 
+    const offer = heldReview.value?.captureOffer();
     const result = await createUniversalClassSchedule(payload);
     const createdConfirmed = Number(result?.created_confirmed_sessions ?? sessionPlan.filter((r) => r.kind === 'confirmed').length);
     const createdFuture = Number(result?.created_future_sessions ?? sessionPlan.filter((r) => r.kind === 'future').length);
@@ -2682,7 +2713,7 @@ async function submit() {
     }
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
     if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
@@ -3119,6 +3150,11 @@ async function submit() {
   cursor: pointer;
 }
 
+/* Full width under the fee and count fields, so the amount is read next to what produced it. */
+.scheduler-grid > .fee-estimate {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .fee-estimate {
   margin: 4px 0 12px;
   padding: 10px 12px;
@@ -3194,28 +3230,6 @@ async function submit() {
 
 .legend-chip.excluded {
   background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-}
-
-.course-start-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 8px 12px;
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-warning);
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--ds-warning);
-}
-.course-start-badge {
-  display: inline-block;
-  padding: 2px 8px;
-  background: var(--ds-warning-wash);
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
   color: var(--ds-warning);
 }
 

@@ -662,7 +662,7 @@ for (const { paymentStatus, legacyFlagOnly = false, actionLabel, badge } of STAT
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
     await dismissOverlays(page);
     await page.locator('nav.sidebar-nav').getByRole('button', { name: '課程查找' }).click();
-    const heading = page.getByRole('heading', { name: '課程查找', exact: true }).first();
+    const heading = page.getByRole('heading', { name: '課程查找', exact: true, includeHidden: true }).first();
     await expect(heading).toBeVisible({ timeout: 15_000 });
 
     // In-app #532: the payment badge stays inside its own column, so the row's buttons never cover its text.

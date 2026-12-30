@@ -259,7 +259,7 @@ const attachmentDragging = ref(false);
 let attachmentDragDepth = 0;
 let attachmentSequence = 0;
 
-const emit = defineEmits(['open-bugs']);
+const emit = defineEmits(['open-bugs', 'ready', 'gone']);
 
 const feedbackTypeOptions = [
   { value: 'bug', label: '使用上有問題', description: '哪一步卡住、畫面不如預期' },
@@ -767,6 +767,7 @@ onMounted(() => {
   window.addEventListener('storage', onSessionChange);
   window.addEventListener('resize', onWindowResize);
   window.addEventListener('alltrue-open-bug-report', onOpenRequest);
+  emit('ready');
 });
 
 onBeforeUnmount(() => {
@@ -774,6 +775,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('storage', onSessionChange);
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('alltrue-open-bug-report', onOpenRequest);
+  emit('gone');
   clearAttachments();
 });
 

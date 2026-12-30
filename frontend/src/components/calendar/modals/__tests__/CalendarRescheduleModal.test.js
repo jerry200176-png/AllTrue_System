@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import axe from 'axe-core';
 import CalendarRescheduleModal from '../CalendarRescheduleModal.vue';
 
-const form = { new_date: '2026-06-10', new_start: '17:00', original_day: 1, original_start: '16:00', original_end: '18:00' };
+const form = { original_date: '2026-06-10', new_date: '2026-06-10', new_start: '17:00', original_day: 1, original_start: '16:00', original_end: '18:00' };
 const q = (sel) => document.querySelector(sel);
 const buttons = () => [...document.querySelectorAll('[role="dialog"] button')];
 const byText = (t) => buttons().find((b) => b.textContent.trim() === t);

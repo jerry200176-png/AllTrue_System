@@ -18,7 +18,7 @@ async function mountLedger(payload) {
   vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).startsWith('/api/v1/accounting/ledger')
     ? { ok: true, status: 200, json: async () => payload }
     : { ok: false, status: 500, json: async () => ({}) })));
-  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   await flushPromises();
   return w;
 }

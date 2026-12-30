@@ -61,6 +61,52 @@ final class ContractAmendmentController extends Controller
         return $this->guarded($studentClass, fn () => $this->service->revertPreview($studentClass));
     }
 
+    public function previewLesson(Request $request, StudentClass $studentClass)
+    {
+        return $this->guardedLesson($studentClass, function () use ($request, $studentClass) {
+            $data = $request->validate(['class_session_id' => ['required', 'integer', 'min:1']]);
+
+            return $this->service->previewLesson($studentClass, (int) $data['class_session_id'], $this->lessonCampusIds($request));
+        });
+    }
+
+    public function executeLesson(Request $request, StudentClass $studentClass)
+    {
+        return $this->guardedLesson($studentClass, function () use ($request, $studentClass) {
+            $data = $request->validate([
+                'class_session_id' => ['required', 'integer', 'min:1'],
+                'preview_token' => ['required', 'string', 'max:2048'],
+                'reason' => ['required', 'string', 'max:255'],
+            ]);
+            $actor = $request->attributes->get('auth_user');
+
+            return $this->service->executeLesson($studentClass, (int) $data['class_session_id'],
+                (string) $data['preview_token'], (int) ($actor->id ?? 0), (string) $data['reason'], $this->lessonCampusIds($request));
+        });
+    }
+
+    private function lessonCampusIds(Request $request): ?array
+    {
+        return $request->attributes->get('auth_role') === 'super_admin'
+            ? null : array_map('intval', $request->attributes->get('auth_campus_ids', []));
+    }
+
+    private function guardedLesson(StudentClass $course, callable $run)
+    {
+        $role = request()->attributes->get('auth_role');
+        if ($role !== 'super_admin' && ($role !== 'director' || request()->attributes->get('auth_campus_ids', []) === [])) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        try {
+            return $this->guarded($course, $run);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'message' => collect($e->errors())->flatten()->first() ?: '合約調整失敗',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+    }
+
     public function revert(Request $request, StudentClass $studentClass)
     {
         $data = $request->validate(['reason' => ['required', 'string', 'max:255']]);

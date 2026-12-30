@@ -63,10 +63,12 @@ export function useMonthlyRenewal({
   }
 
   // POST renew-monthly. Resolves to { status: 'no-token' } | { status: 'error', message } |
-  // { status: 'ok', json, token }. Network errors reject so the page keeps its own catch.
+  // { status: 'stale' } | { status: 'ok', json, token }. Network errors reject so the page keeps its own catch.
   // A NONE discount must be omitted or admin gets 403 (only financial roles may send `discount`).
-  async function submit(course, endDate) {
+  // A caller with a short-lived dialog can retire the operation during token lookup.
+  async function submit(course, endDate, canSend = () => true) {
     const token = await getAccessToken();
+    if (!canSend()) return { status: 'stale' };
     if (!token) return { status: 'no-token' };
     const discount = form.value.discount;
     const res = await authedFetch(`/api/v1/student-classes/${course.id}/renew-monthly`, {

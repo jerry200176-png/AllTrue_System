@@ -7,7 +7,7 @@ use App\Models\ClassSession;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
-use App\Support\DeadlockRetry;
+use App\Support\AttendanceTransaction;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,9 +31,9 @@ class RecordStudentSwipe
     {
         $campusId = $campus->id;
 
-        return DB::transaction(function () use ($student, $campusId, $swipeAt, $respond) {
+        return AttendanceTransaction::request(function () use ($student, $campusId, $swipeAt, $respond) {
             return $respond($this->record($student, $campusId, $swipeAt));
-        }, DeadlockRetry::ATTEMPTS); // record() re-reads everything it writes, so a deadlocked swipe re-runs whole (#4470)
+        });
     }
 
     /** #5776 Phase 3: a partner-campus student may swipe here only for an open sign-in or an in-window lesson at $campusId. */

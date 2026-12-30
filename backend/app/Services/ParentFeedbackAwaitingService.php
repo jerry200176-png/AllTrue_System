@@ -100,6 +100,7 @@ class ParentFeedbackAwaitingService
         $query->whereExists(function ($sub) use ($learningRecordIdColumn) {
             $sub->select(DB::raw(1))
                 ->from('learning_record_feedbacks as lrf_await')
+                ->whereIn('lrf_await.id', LearningRecordFeedbackScope::feedbackIds())
                 ->whereColumn('lrf_await.learning_record_id', $learningRecordIdColumn);
             $this->constrainFeedbackRowsAwaiting($sub, 'lrf_await.id');
         });
@@ -115,7 +116,8 @@ class ParentFeedbackAwaitingService
         int $branchId = 0,
         bool $allAuthorizedCampuses = false
     ): int {
-        $q = DB::table('learning_record_feedbacks as lrf');
+        $q = DB::table('learning_record_feedbacks as lrf')
+            ->whereIn('lrf.id', LearningRecordFeedbackScope::feedbackIds());
 
         if ($role === 'teacher') {
             if ($teacherId <= 0) {

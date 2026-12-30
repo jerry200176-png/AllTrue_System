@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-attendance-posting
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 自修轉到班會核對堂次
+    summary: 同一天排了多堂課時，請到點名頁選實際上課的時段。
+    items:
+      - category: fixed
+        text: 自修已改為請假或缺席、學生或堂次不符時，系統保留原紀錄與剩餘堂數。
+      - category: fixed
+        text: 遲到的自修轉到班後保留遲到，仍可從堂次更正到班狀態。
+    source_refs:
+      - "changelog:2026-12-28:attendance-posting"

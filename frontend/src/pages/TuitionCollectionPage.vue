@@ -81,7 +81,9 @@
         :loading="loading"
         :error="error"
         :preset-filter="listFilter"
+        :branch-id="branchId"
         :batch-modes="billBatchModes"
+        @review-renewals="reviewRenewals"
         :row-actions="ledgerRowActions"
         :can-docs="canVoid"
         :export-disabled="csvExporting"
@@ -1149,6 +1151,10 @@ function onSaveNext() {
   if (next) { ledgerInitialAction.value = 'record'; ledgerStudentClassId.value = next.class_id; ledgerReportId.value = null; return; }
   ledgerOpen.value = false;
   showToast('已經是最後一筆未繳了');
+}
+function reviewRenewals(selection) {
+  if (!canVoid.value || loading.value || error.value || selection.branchId !== Number(props.branchId)) return;
+  emit('navigate', { target: 'students', intent: 'renew-selection', selection });
 }
 function onBillAction(b, action) {
   if (action === 'renew') {

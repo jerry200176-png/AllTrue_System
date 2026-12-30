@@ -7,17 +7,21 @@ import { previewResponse } from '../preview/previewApi.js';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
-async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6, notesPilot = false, home = false } = {}) {
+async function installCalendar(page, context, {
+  today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null,
+  originalSlotKnown = true, teacherIds = [5, 6], otherTeacherId = teacherIds[1], notesPilot = false, home = false,
+} = {}) {
   await page.clock.install({ time: new Date(today + 'T11:00:00Z') });
   await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
+  const teacherName = id => id === 9001 ? 'E2E Teacher' : 'Synthetic Teacher';
   const course = {
-    id: 99, student_id: 1, student_name: 'Synthetic Move', teacher_id: 5,
-    teacher_name: 'Synthetic Teacher', subject: 'math', class_type: 'one_on_one',
+    id: 99, student_id: 1, student_name: 'Synthetic Move', teacher_id: teacherIds[0],
+    teacher_name: teacherName(teacherIds[0]), subject: 'math', class_type: 'one_on_one',
     day_of_week: 1, start_time: '20:00', end_time: '22:00', duration_hours: 2,
     first_class_date: '2026-11-02', status: 'active', payment_type: 'monthly', weeks: [1, 2, 3, 4, 5],
   };
-  const other = { ...course, id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
-  let session = { id: 7001, student_class_id: 99, student_id: 1, student_name: 'Synthetic Move', teacher_id: 5,
+  const other = { ...course, id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, teacher_name: teacherName(otherTeacherId), start_time: '17:00', end_time: '19:00' };
+  let session = { id: 7001, student_class_id: 99, student_id: 1, student_name: 'Synthetic Move', teacher_id: course.teacher_id,
     session_date: lessonDate, start_time: '20:00', end_time: '22:00', status: 'scheduled' };
   const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
   const writes = [];
@@ -56,7 +60,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       writes.push(payload);
       expect(payload).toMatchObject({ student_class_id: 99, old_date: session.session_date,
         old_start_time: session.start_time, ensure_schedule_exception: true });
-      const anchor = { id: 8000 + writes.length * 2, student_course_id: 99, student_id: 1, teacher_id: 5,
+      const anchor = { id: 8000 + writes.length * 2, student_course_id: 99, student_id: 1, teacher_id: course.teacher_id,
         schedule_date: session.session_date, start_time: session.start_time, status: 'rescheduled' };
       session = { ...session, session_date: payload.new_date, start_time: payload.start_time, end_time: payload.end_time };
       exceptions = [anchor, { ...anchor, id: anchor.id + 1, original_schedule_id: anchor.id,
@@ -82,19 +86,26 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       if (url.pathname === '/api/v1/adoption/events') return route.fulfill({ status: 204, body: '' });
       throw new Error(`Unexpected synthetic write: ${request.method()} ${url.pathname}`);
     }
-    if (url.pathname === '/api/v1/student-classes') return json({ data: [course, other], last_page: 1, total: 2 });
+    const teacher = url.searchParams.get('teacher_id');
+    if (url.pathname === '/api/v1/student-classes') {
+      const data = teacher ? [course, other].filter(row => row.teacher_id === Number(teacher)) : [course, other];
+      return json({ data, last_page: 1, total: data.length });
+    }
     if (url.pathname === '/api/v1/schedules') return json({ data: exceptions });
     if (url.pathname === '/api/v1/class-sessions/projection') {
-      expect(url.searchParams.get('branch_id')).toBe('1');
+      const teacherView = new URL(page.url()).searchParams.get('role') === 'teacher';
+      expect(teacher).toBe(teacherView ? '9001' : null);
+      expect(url.searchParams.get('branch_id')).toBe(teacherView ? null : '1');
       const start = url.searchParams.get('start');
       const end = url.searchParams.get('end');
-      const rows = (legacyException ? [otherSession] : [session, otherSession, ...(home ? [{ ...otherSession, id: 7003, session_date: '2026-11-16' }] : [])]).filter(row => row.session_date >= start && row.session_date <= end);
+      const rows = (legacyException ? [otherSession] : [session, otherSession, ...(home ? [{ ...otherSession, id: 7003, session_date: '2026-11-16' }] : [])])
+        .filter(row => row.session_date >= start && row.session_date <= end && (!teacher || row.teacher_id === Number(teacher)));
       projections.push(rows.map(row => ({ ...row })));
       return json({ api_kind: 'projection', completeness: 'full', data: rows,
         by_class: Object.fromEntries([99, 100].map(id => [id, rows.filter(row => row.student_class_id === id)])) });
     }
     if (url.pathname === '/api/v1/students') return json({ data: [{ id: 1, name: course.student_name }, { id: 2, name: other.student_name }] });
-    if (url.pathname === '/api/v1/teachers') return json({ data: [5, 6].map(id => ({ id, name: 'Synthetic Teacher', username: 'Synthetic Teacher', branch_ids: [1] })) });
+    if (url.pathname === '/api/v1/teachers') return json({ data: teacherIds.map(id => ({ id, name: teacherName(id), username: teacherName(id), branch_ids: [1] })) });
     if (url.pathname === '/api/v1/subjects') return json({ data: [{ value: 'math', label: 'Math' }] });
     if (url.pathname === '/api/v1/branches') return json([{ id: 1, name: 'Synthetic Campus' }]);
     return json({ data: [], total: 0, last_page: 1 });
@@ -112,7 +123,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     await expect(card).toHaveCount(1);
     await expect(card).toHaveAttribute('aria-label', legacyException ? /19:30/ : /20:00/);
   }
-  return { card, writes, projections, deletions, sentences };
+  return { card, writes, projections, deletions, sentences, get session() { return session; } };
 }
 
 test('6468: the director can verify an uncertain deletion without a repeat write', async ({ page, context }) => {
@@ -263,7 +274,7 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     await slots.last().click();
     await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
     const chosen = `${today.slice(0, 4) * 1 + (Number(month) < Number(today.slice(5, 7)) ? 1 : 0)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    await expect(page.locator('.course-start-info')).toContainText(`開課日：${chosen}`); // the day that was tapped, not today
+    await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue(chosen); // the day that was tapped, not today
     await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('new-course.png') });
 
@@ -289,6 +300,39 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     await page.screenshot({ path: info.outputPath('extra.png') });
   });
 }
+
+test('6468: a teacher away for a day opens the leave window filled in, and lists that day', async ({ page, context }, info) => {
+  await openDemoHome(page, context, '2026-12-24');
+  const box = page.getByTestId('director-assistant').getByRole('textbox');
+  await box.fill('測試老師 下週三 不請假');
+  await box.press('Enter');
+  await expect(page.getByTestId('director-assistant').getByRole('log')).toContainText('看不懂「不」');
+  await box.fill('測試老師 下週三 請假');
+  await box.press('Enter');
+  const leave = page.getByRole('dialog', { name: '老師請假批次代課' });
+  await expect(leave.locator('select')).toHaveValue('3000');
+  await expect(leave.locator('input[type="date"]').first()).toHaveValue('2026-12-30');
+  await expect(leave.locator('input[type="date"]').last()).toHaveValue('2026-12-30');
+  await page.screenshot({ path: info.outputPath('teacher-leave.png') });
+  await leave.getByRole('button', { name: '查看受影響堂次' }).click();
+  await expect(leave).toContainText('2026-12-30 · 16:00~18:00');
+  await expect(leave).toContainText('王小明');
+  await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
+  // On a landscape phone the footer used to be clipped by the outer modal.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await leave.getByLabel('全部指派同一代課老師').selectOption('3001');
+  await leave.getByRole('button', { name: '送出批次代課' }).click();
+  const confirm = leave.getByRole('alertdialog');
+  await expect(confirm.getByRole('button', { name: '再看看' })).toBeFocused();
+  await expect(confirm).toContainText('測試老師');
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(leave.getByRole('button', { name: '送出批次代課' })).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(() => leave.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await leave.getByRole('button', { name: '返回' }).click();
+  await expect(leave.getByLabel('請假老師')).toHaveValue('3000');
+});
 
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
   await page.setViewportSize({ width: 1528, height: 900 });
@@ -443,6 +487,81 @@ for (const [move, legacy] of [[false, false], [true, false], [true, true]]) {
     await expect(page.getByRole('status').filter({ hasText: move ? '已復原' : '這堂課已有更新' })).toBeVisible();
     expect(undos).toEqual([{ substitution_revision: revision }]);
     expect(writes).toEqual([]);
+  });
+}
+
+for (const [move, swap] of [[false, false], [true, false], [false, true], [true, true]]) {
+  test(`6698: director and assigned teacher see the same lesson (move=${move}, swap=${swap})`, async ({ page, context }, info) => {
+    // The teacher pilot signs in as 9001. A substitute receives this session, not its contract.
+    const calendar = await installCalendar(page, context, { teacherIds: swap ? [5, 9001] : [9001, 6] });
+    const { card, writes, projections, deletions } = calendar;
+    const date = move ? '2026-11-11' : '2026-11-09';
+    const start = move ? '17:30' : '20:00';
+    const end = move ? '19:30' : '22:00';
+    if (swap) {
+      await page.route('**/api/v1/teachers/availability?**', route => route.fulfill({
+        json: { date: new URL(route.request().url()).searchParams.get('date'), teachers: [{ teacher_id: 9001, busy_slots: [] }] },
+      }));
+      await page.route('**/api/v1/class-sessions/7001/substitute', route => {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        const lesson = calendar.session;
+        Object.assign(lesson, {
+          teacher_id: body.substitute_teacher_id, teacher_name: 'E2E Teacher',
+          contract_teacher_id: 5, substitute_teacher_id: body.substitute_teacher_id,
+          session_date: body.new_date ?? lesson.session_date,
+          start_time: body.new_start_time ?? lesson.start_time, end_time: body.new_end_time ?? lesson.end_time,
+        });
+        return route.fulfill({ json: { ...lesson, class_session_id: lesson.id, rescheduled: !!body.new_date } });
+      });
+    }
+    await card.click();
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '改這堂課' });
+    await expect(dialog.getByLabel(/不換老師/)).toBeChecked();
+    if (move) {
+      await dialog.getByLabel('新日期').fill(date);
+      await dialog.getByLabel('新開始時間').selectOption(start);
+    }
+    if (swap) {
+      await dialog.getByLabel(/不換老師/).uncheck();
+      await dialog.getByTestId('lesson-teacher').selectOption('9001');
+    }
+    await page.screenshot({ path: info.outputPath('director-form.png') });
+    if (!swap && !move) {
+      await expect(dialog.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+      await dialog.press('Enter');
+      await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    } else {
+      const action = swap ? (move ? '確認調課並換老師' : '確認換老師') : '確認調課';
+      await dialog.getByRole('button', { name: action, exact: true }).click();
+    }
+    await expect(dialog).toBeHidden();
+    async function checkWeek(role) {
+      await expect(card).toHaveCount(1);
+      const teacher = role === 'director' ? ' E2E Teacher' : '';
+      await expect(card).toHaveAttribute('aria-label', new RegExp(date + ' ' + start + teacher));
+      await card.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath(role + '-week.png'), fullPage: true });
+    }
+    await checkWeek('director');
+    const reads = projections.length;
+    await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+    await expect(page.getByRole('heading', { name: '我的課表' })).toBeVisible();
+    await checkWeek('teacher');
+    await card.click();
+    const details = page.getByRole('dialog', { name: '單堂詳細資訊' });
+    await expect(details.getByTestId('calendar-session-student')).toHaveText('Synthetic Move');
+    await expect(details).toContainText(date);
+    await expect(details).toContainText(start + ' ~ ' + end);
+    await page.screenshot({ path: info.outputPath('teacher-detail.png') });
+    expect(projections.length).toBeGreaterThan(reads);
+    expect(projections.at(-1).find(row => row.id === 7001)).toMatchObject({
+      teacher_id: 9001, session_date: date, start_time: start, end_time: end,
+    });
+    expect(writes).toHaveLength(move || swap ? 1 : 0);
+    expect(deletions).toEqual([]);
   });
 }
 
@@ -711,5 +830,5 @@ test('6468: a separate week and weekday only opens that date across a year bound
   await expect(slots.first()).toBeVisible();
   for (const label of await slots.allInnerTexts()) expect(label).toMatch(/^0?1\/0?1(?:\D|$)/);
   await slots.first().click();
-  await expect(page.locator('.course-start-info')).toContainText('開課日：2027-01-01');
+  await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue('2027-01-01');
 });

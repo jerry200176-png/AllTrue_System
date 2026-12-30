@@ -32,6 +32,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   localStorage.removeItem('alltrue_session');
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -200,6 +201,8 @@ it('shows the original name on the leave impact preview but posts the course key
 it('shows the reviewed name after rescheduling even if the refreshed course list is empty', async () => {
   const s = await openLesson();
   s.openRescheduleModal();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-14T09:00:00+08:00'));
   s.rescheduleForm.new_date = '2026-12-18';
   await s.submitReschedule();
   expect(s.rescheduleError).toBe('');
@@ -299,6 +302,19 @@ it('drops campus A focus and preserves the next navigation while campus B loads'
   await flushPromises();
   expect(s.calendarFocusMessage).toContain('自然');
   expect(s.focusedCalendarCourseId).toBe(11);
+});
+
+it('does not move the lesson to a different past day on a weekly calendar drop', async () => {
+  const s = await openLesson();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-14T09:00:00+08:00'));
+  s.draggingCourse = { course: s.courses[1], originalDate: date };
+  s.onSlotDrop(6, 12, '2026-12-12', 45);
+  expect(s.showRescheduleModal).toBe(true);
+  await s.submitReschedule();
+  expect(s.rescheduleError).toContain('意見與建議');
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/reschedule-session'))).toBe(false);
+  expect(s.showRescheduleModal).toBe(true);
 });
 
 it.each(['dialog', 'drag'])('retires a %s reschedule when changing campus or role', async source => {

@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-28-ledger-draft-visit
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 學生帳務換人時收起上一筆開單確認
+    summary: 在學生帳務切換學生或重新開啟時，前一筆較晚載入的帳單草稿不會再跳出確認。
+    items:
+      - category: fixed
+        text: 切到下一位學生後，前一筆開單回應不會再關掉新的確認框。
+      - category: improved
+        text: 若剛送出就換人，請先回原學生的帳務查結果，避免重複操作。
+    source_refs:
+      - "changelog:2026-12-28:ledger-draft-visit"

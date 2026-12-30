@@ -68,24 +68,23 @@ class SwipeRfidController extends Controller
 
             // 優先：UserCampus 每分校 RFID。若同一張卡誤綁到學生，老師本人打卡
             // 仍應進 TeacherSingIn，避免靜默寫成學生出勤而在老師打卡列表消失。
+            // #6830 / in-app #701: 僅比對啟用中的老師帳號，停用／離職帳號遺留的舊卡號不得遮蔽新老師刷卡。
             $teacher = null;
             $teacherInCampus = false;
             if (Schema::hasColumn('UserCampus', 'RFID')) {
-                $uc = DB::table('UserCampus')
-                    ->where('CampusID', $campusId)
-                    ->where('RFID', $rfid)
-                    ->whereNotNull('RFID')
-                    ->where('RFID', '!=', '')
+                $teacher = User::query()
+                    ->join('UserCampus as uc', 'uc.UserID', '=', 'User.id')
+                    ->where('uc.CampusID', $campusId)
+                    ->where('uc.RFID', $rfid)
+                    ->whereNotNull('uc.RFID')
+                    ->where('uc.RFID', '!=', '')
+                    ->where('User.type', 'T')
+                    ->where(function ($query) {
+                        $query->whereNull('User.status')->orWhere('User.status', 'active');
+                    })
+                    ->select('User.*')
                     ->first();
-                if ($uc) {
-                    $teacher = User::where('id', (int) $uc->UserID)
-                        ->where('type', 'T')
-                        ->where(function ($query) {
-                            $query->whereNull('status')->orWhere('status', 'active');
-                        })
-                        ->first();
-                    $teacherInCampus = (bool) $teacher;
-                }
+                $teacherInCampus = (bool) $teacher;
             }
             if ($teacherInCampus) {
                 return $this->handleTeacherSwipe($teacher, $campus, $swipeAt);

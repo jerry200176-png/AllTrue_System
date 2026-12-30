@@ -1,23 +1,33 @@
 <template>
-  <Transition name="ledger-fade">
-    <div v-if="show" v-show="!sheetOnly" class="ledger-overlay" @click.self="$emit('close')">
+  <template v-if="show">
+    <!-- Shell: the shared Sheet (right panel; full screen on phone above the bottom nav). In sheet-entry mode the panel stays
+         mounted but hidden: the cards and receipt dialogs below still run from it, and the entry form opens on its own. -->
+    <Sheet :open="sheetActive" @update:open="(o) => { if (!o) $emit('close'); }">
+      <SheetContent
+        side="right"
+        force-mount
+        data-testid="ledger-sheet"
+        aria-labelledby="ledger-modal-title"
+        :aria-describedby="undefined"
+        :close-button-attrs="{ class: 'tw:hidden' }"
+        overlay-class="tw:z-[var(--ds-z-overlay)]"
+        class="tw:z-[var(--ds-z-overlay)] tw:w-full tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[720px] tw:max-sm:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:max-sm:h-auto"
+        :style="sheetActive ? undefined : { display: 'none' }"
+        @escape-key-down="onSheetEscape"
+        @open-auto-focus.prevent
+      >
       <div
         ref="modalEl"
-        class="ledger-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ledger-modal-title"
+        class="ledger-modal tw:h-full tw:overflow-y-auto tw:overscroll-contain tw:px-4 tw:pt-4 tw:pb-8 tw:outline-none tw:sm:px-5 tw:sm:pt-5"
         tabindex="-1"
         @pointerdown.capture="keepLedgerPosition"
         @click.capture="keepLedgerPosition"
         @wheel.capture.passive="keepLedgerPosition"
         @keydown.capture="keepLedgerPosition"
-        @keydown.esc.stop.prevent="onEsc"
-        @keydown.tab="trapTab"
         @keydown="onStepKey"
       >
         <div class="tw:mb-4 tw:flex tw:items-start tw:justify-between tw:gap-3">
-          <h3 id="ledger-modal-title" class="tw:m-0 tw:min-w-0 tw:flex-1 tw:pt-2 tw:text-tpl-list tw:font-bold tw:text-balance">{{ panelTitle }}</h3>
+          <SheetTitle as="h3" id="ledger-modal-title" class="tw:m-0 tw:min-w-0 tw:flex-1 tw:pt-2 tw:text-tpl-list tw:font-bold tw:text-balance">{{ panelTitle }}</SheetTitle>
           <div v-if="canStep" class="tw:ml-auto tw:flex tw:shrink-0 tw:gap-1" role="group" aria-label="切換學生">
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="上一位學生" data-testid="ledger-step-prev" @click="$emit('step', -1)"><ChevronUp aria-hidden="true" class="tw:size-5" /></Button>
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="下一位學生" data-testid="ledger-step-next" @click="$emit('step', 1)"><ChevronDown aria-hidden="true" class="tw:size-5" /></Button>
@@ -176,7 +186,7 @@
               <table class="ledger-table tw:block tw:w-full tw:text-tpl-body" role="table" data-slot="table">
                 <thead class="tw:sr-only" role="rowgroup">
                   <tr role="row">
-                    <th role="columnheader" class="ledger-col-expand" scope="col"><span class="sr-only">展開上課日與收款</span></th>
+                    <th role="columnheader" class="ledger-col-expand" scope="col"><span class="tw:sr-only">展開上課日與收款</span></th>
                     <th role="columnheader" scope="col">帳單（科目）</th>
                     <th role="columnheader" scope="col">應繳日</th>
                     <th role="columnheader" scope="col">應收</th>
@@ -391,7 +401,7 @@
           </section>
 
           <!-- PRD v2 D5/D18: one 登記收款 for every open contract (allocation step); each card keeps 登記這筆. -->
-          <div v-if="allocContracts.length" class="ledger-sticky-pay" data-testid="ledger-sticky-pay">
+          <div v-if="allocContracts.length" class="tw:sticky tw:bottom-[-2rem] tw:z-[2] tw:-mx-4 tw:-mb-8 tw:mt-4 tw:border-t tw:border-border tw:bg-background tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:sm:-mx-5 tw:sm:px-5" data-testid="ledger-sticky-pay">
             <p id="ledger-pay-scope" class="tw:m-0 tw:mb-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-pay-scope">{{ payScopeText }}</p>
             <Button type="button" :class="[control.page, 'tw:w-full']" data-testid="ledger-sticky-pay-btn" aria-describedby="ledger-pay-scope" @click="allocating = true">
               登記收款<span class="tw:ml-2 tw:font-normal tw:opacity-85">{{ allocContracts.length > 1 ? `${allocContracts.length} 份合約` : allocContracts[0].subject }}</span>
@@ -400,6 +410,9 @@
           </div>
         </template>
       </div>
+      </SheetContent>
+    </Sheet>
+    <!-- Dialogs below are siblings of the panel (their own layers), so they also work while the panel is hidden. -->
       <!-- F-2 (Founder A): step 2 right after step 1, same person, but its own button and its own request. -->
       <FormDialog
         :open="!!justRecorded"
@@ -465,8 +478,7 @@
       />
       <ReceiptModal :show="receiptOpen" :report-id="receiptReportId" :later-label="receiptLaterLabel" :return-focus-to="modalEl" @close="receiptOpen = false" />
       <PaymentSlipModal :show="slipOpen" :invoice-id="slipInvoiceId" :student-class-id="slipStudentClassId" :return-focus-to="modalEl" @close="slipOpen = false" />
-    </div>
-  </Transition>
+  </template>
 </template>
 
 <script setup>
@@ -483,6 +495,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { TableCell, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormDialog } from '@/components/app-overlay';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { StatusBadge, control, toneText } from '@/components/ui/page';
 import { ChevronDown, ChevronRight, ChevronUp, X } from '@lucide/vue';
 import {
@@ -509,6 +522,7 @@ import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRe
 import PaymentEntryModal from './PaymentEntryModal.vue';
 import PaymentAllocation from './tuition/PaymentAllocation.vue';
 import { trackedFetch } from '../lib/loadingBar';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope';
 import {
   canShowReceiptCoverage,
   coverageFromReceipt,
@@ -582,10 +596,11 @@ defineExpose({ reload: () => loadLedger(), focus: () => modalEl.value?.focus() }
 // a11y: Esc closes, Tab stays inside the panel, focus returns to the opener.
 const modalEl = ref(null);
 let returnFocusEl = null;
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-function onEsc() {
-  if (reasonAsk.value) return closeReason(false);
-  if (!entryOpen.value) emit('close');
+// Esc closes the panel (Reka); while the reason field is open it only cancels that field.
+function onSheetEscape(event) {
+  if (!reasonAsk.value) return;
+  event.preventDefault();
+  closeReason(false);
 }
 // ↑/↓ moves to the adjacent student (Linear-style peek). Only when the drawer itself or a step button has focus,
 // so arrows still work inside fields and selects.
@@ -595,16 +610,6 @@ function onStepKey(event) {
   if (t !== modalEl.value && !t.classList?.contains('ledger-step')) return;
   event.preventDefault();
   emit('step', event.key === 'ArrowDown' ? 1 : -1);
-}
-function trapTab(event) {
-  const panel = modalEl.value;
-  if (!panel) return;
-  const items = [...panel.querySelectorAll(FOCUSABLE)];
-  if (!items.length) { event.preventDefault(); panel.focus(); return; }
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 // A different student keeps the drawer open: start at the top.
 watch(() => [props.studentClassId, props.studentId], () => { if (modalEl.value) modalEl.value.scrollTop = 0; });
@@ -659,6 +664,7 @@ const expandedIds = ref(new Set());
 const showAllExceptions = ref(false);
 // in-app #446: the one action a director can take on a drift they cannot undo; the launcher opens pre-filled with IDs.
 const reportToAdmin = (x) => {
+  if (!currentLedger(ledgerRequestVersion)) return;
   const inv = (payload.value?.invoices || []).find((i) => Number(i.id) === Number(x.anomaly?.invoice_id));
   window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: buildLedgerIssueReport(x.anomaly, inv, payload.value?.student?.id) }));
 };
@@ -731,6 +737,8 @@ function toggleCoverageAll(key) {
 
 // NFR-005: a failure here only marks this block; ledger amounts stay as loaded.
 async function loadCoverage(kind, id) {
+  const version = ledgerRequestVersion;
+  if (!currentLedger(version)) return;
   const key = `${kind}-${id}`;
   const ledgerAtStart = payload.value;
   coverage.value = { ...coverage.value, [key]: { state: 'loading', sessions: [], showAll: false } };
@@ -748,10 +756,29 @@ async function loadCoverage(kind, id) {
     next = { state: 'error', sessions: [], showAll: false };
   }
   // Ignore a response that lands after the ledger was reloaded for another student.
-  if (payload.value === ledgerAtStart) coverage.value = { ...coverage.value, [key]: next };
+  if (currentLedger(version) && payload.value === ledgerAtStart) coverage.value = { ...coverage.value, [key]: next };
 }
 
 let ledgerRequestVersion = 0;
+const drafts = ref({});
+const issueDraft = ref(null);
+const issueError = ref('');
+const issueBusy = ref(false);
+const ledgerOwner = storedPageOwner();
+let ownsView = captureRequestScope();
+let disposed = false;
+
+// This drawer can reopen in place. A new campus must never adopt a different signed-in user.
+watch([() => props.show, () => props.branchId], ([open]) => {
+  if (!open || disposed) return;
+  if (changedPageOwner(ledgerOwner, storedPageOwner())) disposed = true;
+  else ownsView = captureRequestScope();
+}, { flush: 'sync' });
+
+function currentLedger(version) {
+  return !disposed && props.show && version === ledgerRequestVersion && ownsView();
+}
+
 let userMovedInLedger = false;
 function keepLedgerPosition() {
   userMovedInLedger = true;
@@ -759,10 +786,14 @@ function keepLedgerPosition() {
 async function loadLedger() {
   closeReason(false); // the reload unmounts the reason field; cancel it rather than leave it hidden
   const requestVersion = ++ledgerRequestVersion;
+  drafts.value = {};
+  issueDraft.value = null;
+  issueError.value = '';
+  issueBusy.value = false;
   userMovedInLedger = false;
   loading.value = false;
   payload.value = null;
-  if (!props.show) return;
+  if (!currentLedger(requestVersion)) return;
   const studentClassId = Number(props.studentClassId || 0);
   const reportId = Number(props.reportId || 0);
   const studentId = Number(props.studentId || 0);
@@ -791,7 +822,7 @@ async function loadLedger() {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
     });
     const json = await resp.json().catch(() => ({}));
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     if (!resp.ok) throw new Error(humanizeApiErrorMessage(json.message || `載入失敗（${resp.status}）`));
     payload.value = json;
     // Receipt lookup already shows every linked payment; lesson dates/notes stay on demand.
@@ -800,18 +831,18 @@ async function loadLedger() {
     if (documentsView.value) fold.rcpt = true;
     const armed = pendingInitialAction != null;
     draftsReady = loadDrafts(requestVersion);
-    runInitialAction(draftsReady);
+    runInitialAction(draftsReady, requestVersion);
     if (armed && !entryOpen.value) ledgerFellBack.value = true; // only the first load decides the fallback
   } catch (e) {
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     ledgerFellBack.value = true;
     error.value = humanizeApiErrorMessage(e.message || '載入學生帳務失敗');
   } finally {
-    if (requestVersion === ledgerRequestVersion) loading.value = false;
+    if (currentLedger(requestVersion)) loading.value = false;
   }
-  if (requestVersion === ledgerRequestVersion && payload.value) {
+  if (currentLedger(requestVersion) && payload.value) {
     await nextTick();
-    if (requestVersion !== ledgerRequestVersion) return;
+    if (!currentLedger(requestVersion)) return;
     if (documentsView.value) {
       const receiptsOnly = !hasScopedInvoice.value && !ledgerBothEmpty.value;
       const documents = modalEl.value?.querySelector(receiptsOnly ? '[data-testid="ledger-fold-receipts"]' : '[data-testid="ledger-fold-invoices"]');
@@ -827,7 +858,7 @@ async function loadLedger() {
     // A ready draft can move the card. Follow only while the director hasn't taken control.
     void draftsReady?.then(async () => {
       await nextTick();
-      if (requestVersion !== ledgerRequestVersion || userMovedInLedger) return;
+      if (!currentLedger(requestVersion) || userMovedInLedger) return;
       if (displayContractCourses.value.findIndex(isOpenedCourse) !== openedIndex) scrollToOpenedContract();
     });
   }
@@ -1244,17 +1275,13 @@ async function onAllocDone() {
 
 // 開帳單 in place: only where the existing monthly-drafts endpoint has a ready draft for this contract;
 // confirming uses the same renew-monthly request as 本月待開帳單 (no new money logic).
-const drafts = ref({});
-const issueDraft = ref(null);
-const issueError = ref('');
-const issueBusy = ref(false);
 const { submit: submitRenewal } = useMonthlyRenewal({
   form: ref({}), warnings: ref([]), previewRequestId: ref(0),
   isModalOpen: () => false, currentCourseId: () => null,
 });
 const todayStr = () => ymdInTaipei();
 async function loadDrafts(requestVersion) {
-  drafts.value = {};
+  if (!currentLedger(requestVersion)) return;
   try {
     const token = getToken();
     if (!token) return;
@@ -1262,7 +1289,7 @@ async function loadDrafts(requestVersion) {
     if (props.branchId != null && props.branchId !== '') params.set('branch_id', String(Number(props.branchId)));
     const resp = await trackedFetch(`/api/v1/accounting/monthly-drafts?${params}`, { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } });
     const json = await resp.json().catch(() => ({}));
-    if (requestVersion !== ledgerRequestVersion || !resp.ok || !Array.isArray(json.data)) return;
+    if (!currentLedger(requestVersion) || !resp.ok || !Array.isArray(json.data)) return;
     drafts.value = Object.fromEntries(json.data
       .filter((r) => r.status === 'ready' && r.proposed_end_date && r.proposed_end_date > todayStr())
       .map((r) => [Number(r.student_class_id), r]));
@@ -1317,22 +1344,34 @@ const sharedPackageCloseNotices = computed(() => {
     .filter(([, count]) => count > 1)
     .map(([reason], index) => [reason, `${packageCloseNoticePrefix}-package-close-${index}`]));
 });
-const openIssue = (draft) => { issueError.value = ''; issueDraft.value = draft; };
+function openIssue(draft) {
+  if (!currentLedger(ledgerRequestVersion) || issueBusy.value) return;
+  issueError.value = '';
+  issueDraft.value = draft;
+}
 const closeIssue = () => { issueDraft.value = null; };
 async function submitIssue() {
   const d = issueDraft.value;
-  if (!d || issueBusy.value) return;
+  const version = ledgerRequestVersion;
+  const valid = () => currentLedger(version) && issueDraft.value === d;
+  if (!d || issueBusy.value || !valid()) return;
+  const sameScope = ownsView;
   issueBusy.value = true;
   issueError.value = '';
   try {
-    const out = await submitRenewal({ id: d.student_class_id }, d.proposed_end_date);
+    const out = await submitRenewal({ id: d.student_class_id }, d.proposed_end_date, valid);
+    if (!valid()) {
+      // The bill exists even though this drawer moved on: leave the drawer alone, but the list must reread.
+      if (out.status === 'ok' && sameScope()) emit('changed');
+      return;
+    }
     if (out.status !== 'ok') { issueError.value = out.message || '請重新登入後再試'; return; }
     issueDraft.value = null;
     await onPanelChanged();
   } catch {
-    issueError.value = '連線失敗，請稍後再試';
+    if (valid()) issueError.value = '連線失敗，請稍後再試';
   } finally {
-    issueBusy.value = false;
+    if (valid()) issueBusy.value = false;
   }
 }
 
@@ -1341,6 +1380,9 @@ const entryOpen = ref(false);
 const entryRow = ref(null);
 const entryMode = ref('record');
 const sheetOnly = computed(() => props.sheetEntry && !ledgerFellBack.value);
+// In sheet-entry mode the panel stays hidden while the entry form or the confirm prompt is up, even if the ledger read fails meanwhile:
+// opening it then would put it on top of the form in the layer stack.
+const sheetActive = computed(() => !(sheetOnly.value || (props.sheetEntry && (entryOpen.value || justRecorded.value))));
 function onEntryClose() {
   entryOpen.value = false;
   if (sheetOnly.value) emit('close');
@@ -1409,6 +1451,12 @@ watch(() => [props.show, props.studentClassId, props.studentId], () => { slipOpe
 let pendingInitialAction = null;
 watch(() => props.show, (open) => { pendingInitialAction = open ? props.initialAction : null; }, { immediate: true });
 const initialActionNote = ref('');
+watch(() => [props.show, props.studentClassId, props.studentId, props.reportId, props.branchId], ([open], [wasOpen]) => {
+  // An issue shortcut belongs to the original row, including while its first ledger is loading.
+  if (!open || !wasOpen) return;
+  if (pendingInitialAction === 'issue') pendingInitialAction = null;
+  initialActionNote.value = '';
+});
 watch(() => props.show, () => { initialActionNote.value = ''; ledgerFellBack.value = false; });
 watch(() => entryOpen.value && entryMode.value === 'legacy-backfill' && hasConfirmedReportFor(entryRow.value?.id), (blocked) => {
   if (blocked) {
@@ -1431,12 +1479,17 @@ watch(sheetWaiting, (waiting) => {
   clearTimeout(waitTimer);
   if (waiting) waitTimer = setTimeout(() => { ledgerFellBack.value = true; }, 10000); // ledger never answered: show it with its own error/retry
 }, { immediate: true });
-onBeforeUnmount(() => clearTimeout(waitTimer));
+onBeforeUnmount(() => {
+  disposed = true;
+  ++ledgerRequestVersion;
+  clearTimeout(waitTimer);
+  closeReason(false);
+});
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
 const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
 watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; showDoneContracts.value = false; });
-async function runInitialAction(draftsReady) {
+async function runInitialAction(draftsReady, requestVersion) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
   const id = Number(props.studentClassId || 0);
@@ -1452,7 +1505,7 @@ async function runInitialAction(draftsReady) {
     // Spec T3: 開帳單 on the list row asks the same 開立這期帳單？ question as the card button.
     await draftsReady;
     // The drawer may have moved to another student (↑/↓) or closed while the drafts loaded.
-    if (!props.show || Number(props.studentClassId || 0) !== id) return;
+    if (!currentLedger(requestVersion) || Number(props.studentClassId || 0) !== id) return;
     const draft = draftFor(id);
     if (draft) openIssue(draft);
     else initialActionNote.value = '這門課目前沒有可以開立的帳單。';
@@ -1568,8 +1621,10 @@ watch(() => props.show, () => { justRecorded.value = null; });
 
 async function onPanelChanged() {
   entryOpen.value = false;
+  // A write succeeded: closing or stepping during the reload must not hide it from the list. Only another account or campus does.
+  const sameScope = ownsView;
   await loadLedger();
-  emit('changed');
+  if (sameScope()) emit('changed');
 }
 
 const visibleExceptions = computed(() => (
@@ -1699,24 +1754,3 @@ const anomalyLabel = (code) => labelMap({
   receipt_payment_outside_ledger: '收據收款不在本學生帳本',
 }, code) || '需注意';
 </script>
-
-<style scoped>
-.ledger-overlay{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.28);display:flex;justify-content:flex-end}
-.ledger-modal{width:min(720px,100vw);height:100vh;overflow:auto;background:var(--surface,var(--ds-canvas));color:var(--text,var(--ds-ink));box-shadow:-16px 0 44px rgba(15,23,42,.22);padding:20px 22px 32px}
-.ledger-modal:focus{outline:none}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.ledger-fade-enter-active,.ledger-fade-leave-active{transition:opacity .16s ease}
-.ledger-fade-enter-from,.ledger-fade-leave-to{opacity:0}
-.ledger-sticky-pay{position:sticky;bottom:-32px;margin:16px -22px -32px;padding:10px 22px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface,var(--ds-canvas));border-top:1px solid var(--ds-border);z-index:2}
-.ledger-sticky-pay__scope{margin:0 0 6px}
-@media (max-width:768px){
-  .ledger-modal{width:100vw;padding:16px}
-  .ledger-sticky-pay{bottom:-16px;margin:16px -16px -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
-}
-@media (max-width:640px){
-  /* the phone bottom nav (z-index above this drawer) must not cover the last row: the drawer ends above it */
-  .ledger-overlay{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
-  .ledger-modal{height:100%}
-}
-</style>
-

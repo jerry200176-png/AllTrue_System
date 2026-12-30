@@ -14,7 +14,7 @@
       @keydown.up.prevent="openAt(-1)"
     >{{ triggerText }}</button>
     <!-- Teleported so table/card overflow never clips it; position is fixed to the trigger. -->
-    <Teleport v-if="open" to="body">
+    <Teleport v-if="open" :to="teleportTo">
     <div v-if="sheet" class="am__scrim" aria-hidden="true" @click="close(true)" />
     <div
       :id="menuId"
@@ -75,6 +75,9 @@ const root = ref(null);
 const trigger = ref(null);
 const menu = ref(null);
 const open = ref(false);
+// A modal dialog (Reka Sheet / Dialog) traps focus and blocks pointer events outside its content, so a menu opened from inside one
+// is teleported into that sheet instead of body. The menu is position:fixed, so the dialog must not be transformed while it is open.
+const teleportTo = ref('body');
 const pos = ref({});
 let placed = { top: 0, left: 0 }; // trigger position when the menu was placed; the menu is fixed, so it only needs closing once the trigger has moved
 // Below the trigger, right-aligned; flips above when the viewport bottom is too close.
@@ -124,6 +127,8 @@ const sheet = useMenuSheet();
 const items = () => [...(menu.value?.querySelectorAll('[role="menuitem"]') || [])];
 
 async function openAt(index) {
+  // Only a side Sheet hosts it: a centred Dialog is translated, which would make it the containing block of the fixed menu.
+  teleportTo.value = trigger.value?.closest('[role="dialog"][data-slot="sheet-content"]') || 'body';
   place();
   if (!open.value) listenOutside();
   open.value = true;

@@ -39,7 +39,7 @@ function mountLedger({ receipts = [], props = {} }) {
   const w = mount(AccountingLedgerModal, {
     attachTo: document.body,
     props: { show: true, studentClassId: 11, branchId: 1, ...props },
-    global: { stubs: { Transition: false, PaymentEntryModal: EntryStub, ReceiptModal: ReceiptStub } },
+    global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, PaymentEntryModal: EntryStub, ReceiptModal: ReceiptStub } },
   });
   return { w, fetchMock };
 }
@@ -83,7 +83,7 @@ describe('shared package', () => {
       courses: [{ ...course(11), package_id: 3 }, { ...course(12), package_id: 3 }],
       receipts: [{ report_id: 8, student_class_id: 12, status: 'pending', amount: 4400, payment_date: '2026-10-02' }] };
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => payload })));
-    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 11, branchId: 1, initialAction: 'confirm' }, global: { stubs: { Transition: false, PaymentEntryModal: EntryStub, ReceiptModal: ReceiptStub } } });
+    const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 11, branchId: 1, initialAction: 'confirm' }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true, PaymentEntryModal: EntryStub, ReceiptModal: ReceiptStub } } });
     await flushPromises();
     expect(body('confirm-dialog-message').textContent).toContain('NT$ 4,400');
     w.unmount();

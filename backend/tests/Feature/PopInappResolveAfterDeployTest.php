@@ -148,6 +148,61 @@ final class PopInappResolveAfterDeployTest extends TestCase
             (int) BugReportComment::query()->where('bug_report_id', $bug)->value('author_user_id')]);
     }
 
+    public function test_legacy_template_waits_for_verified_public_delivery_on_this_resolution(): void
+    {
+        $bug = $this->bug('in_progress');
+        $body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「確認已修好」；若仍有問題，請按「問題仍存在」並簡述，我們會再追。'
+            . "\n\n詳情：" . $this->issueUrl();
+        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $body]));
+        $this->service->approve($id, 'inapp-human-review', 'user:' . $this->admin, 'super_admin', $this->deployed, $this->admin);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($body, BugReportService::getDetail($bug)['comments'][0]['body']);
+
+        $checked = now()->addMinute();
+        $verify = DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'verify');
+        $verify->update(['created_at' => $checked]);
+        Carbon::setTestNow($checked->copy()->addHours(72)->subSecond());
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        Carbon::setTestNow(now()->addSecond());
+        $eligible = collect(BugReportService::listEligibleForReporterTimeout(3))->keyBy('bug_id');
+        self::assertSame($checked->toIso8601String(), $eligible->get($bug)['retest_requested_at'] ?? null);
+
+        $verify->update(['result' => 'verification_failed']);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        $verify->update(['result' => 'succeeded']);
+        BugReportService::addComment($bug, $this->admin, '請先不要再試。');
+        Carbon::setTestNow(now()->addDays(8));
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        self::assertSame('resolved', BugReport::findOrFail($bug)->status);
+    }
+
+    public static function resolveReplyDrafts(): iterable
+    {
+        $buttons = '沒問題請按「確認已修好」，還是不對請按「問題仍存在」。';
+        $invite = '麻煩您下次用到時再試一次：';
+        yield 'explicit invitation and linked details' => [$invite . $buttons, []];
+        yield 'buttons without a request' => [$buttons, ['reply_missing_retest_request']];
+        yield 'reversed outcomes' => [$invite . '沒問題按「問題仍存在」，還是不對按「確認已修好」。', ['reply_missing_retest_request']];
+        yield 'a second issue URL is forbidden' => [
+            $invite . $buttons . '詳情：https://github.com/example/team/issues/123',
+            ['reply_missing_retest_request', 'url_not_allowed', 'host_not_allowed'],
+        ];
+        yield 'invitation followed by a hold' => [$invite . $buttons . '請先等通知。', ['reply_missing_retest_request']];
+        yield 'negative request without buttons' => ['麻煩您下次用到時先不要再試一次。', ['reply_missing_retest_request', 'reply_missing_outcome_phrases']];
+        yield 'invitation without buttons' => ['麻煩您下次用到時再試一次。', ['reply_missing_outcome_phrases']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('resolveReplyDrafts')]
+    public function test_resolve_dry_run_validates_the_complete_linked_reply(string $message, array $expected): void
+    {
+        $bug = $this->bug('in_progress');
+        $reply = $message . "\n\n詳情：" . $this->issueUrl();
+        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $reply]));
+
+        self::assertSame($expected, $this->dryRunErrors($id));
+        $this->assertNothingWritten($bug, 0);
+    }
+
     public static function failingEvidence(): array
     {
         return [
@@ -167,6 +222,8 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'issue names another report' => ['source_ref', 'issue_source_ref_untrusted'],
             'issue is a pull request' => ['pull_request', 'issue_source_ref_untrusted'],
             'issue in another repository' => ['foreign_issue', 'github_issue_url_invalid'],
+            'outcomes alone do not request a retest' => ['reply_no_retest', 'reply_missing_retest_request'],
+            'unfilled resolution is never sent' => ['reply_placeholder', 'resolve_reply_placeholder'],
             'reply lacks outcome phrases' => ['reply_phrases', 'reply_missing_outcome_phrases'],
             'reply lacks the issue URL' => ['reply_no_url', 'reply_missing_issue_url'],
             'reply carries a phone number' => ['reply_phone', 'tw_mobile'],
@@ -672,8 +729,10 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'source_ref' => $this->remote['source_ref'] = $bug + 1000,
             'pull_request' => $this->remote['pull_request'] = true,
             'foreign_issue' => $overrides['github_issue_url'] = 'https://github.com/someone/else/issues/' . self::ISSUE,
+            'reply_no_retest' => $overrides['public_reply'] = '修正已上線。正常按「確認已修好」，還有狀況按「問題仍存在」。' . $this->issueUrl(),
+            'reply_placeholder' => $overrides['public_reply'] = $this->reply(BugReportService::RESOLVE_REPLY_PLACEHOLDER),
             'reply_phrases' => $overrides['public_reply'] = '已修好並上線，請再試一次。追蹤：' . $this->issueUrl(),
-            'reply_no_url' => $overrides['public_reply'] = '已修好並上線。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。',
+            'reply_no_url' => $overrides['public_reply'] = '已修好並上線。請再試一次。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。',
             'reply_phone' => $overrides['public_reply'] = $this->reply('有問題請打 0912-345-678。'),
             'reply_fullwidth_phone' => $overrides['public_reply'] = $this->reply('有問題請打 ０９１２３４５６７８。'),
             'reply_link' => $overrides['public_reply'] = $this->reply('說明在 https://example.com/x 。'),
@@ -718,6 +777,7 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'comment' => BugReportComment::create(['bug_report_id' => $bug, 'author_user_id' => $this->reporter, 'body' => '還是不行', 'is_internal_note' => false, 'created_at' => now()]),
             'deployment' => $this->writeManifest($this->unrelated),
             'status' => BugReport::query()->whereKey($bug)->update(['status' => 'closed']),
+            default => self::fail('Unknown fixture change'),
         };
 
         self::assertSame(['ok' => false, 'errors' => [$error], 'bug_id' => $bug], $strategy->execute($plan, ['operation_id' => $id]));
@@ -917,7 +977,7 @@ final class PopInappResolveAfterDeployTest extends TestCase
     {
         $this->app->instance(InappRequesterGuard::class, new class extends InappRequesterGuard {
             public function allows(object $request): bool { return true; }
-            public function attributionUserId(object $request): ?int { return (int) User::query()->where('type', 'S')->value('id'); }
+            public function attributionUserId(object $request): int { return (int) User::query()->where('type', 'S')->value('id'); }
         });
     }
 

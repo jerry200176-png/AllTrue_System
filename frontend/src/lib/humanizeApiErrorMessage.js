@@ -19,6 +19,8 @@ const EXACT = {
   'Invalid LINE authentication': 'LINE 驗證失敗，請重新登入',
   'LINE authentication unavailable': '目前無法用 LINE 登入，請稍後再試',
   'teacher_id required': '請指定老師',
+  'The teacher effective date field must be a date before or equal to today.': '新老師的生效日只能選今天或更早。若要更換未來某一堂的老師，請到該堂選「調課或換老師」。',
+  'The teacher effective date field must match the format Y-m-d.': '請選擇有效的新老師生效日。',
   'branch_id required': '請指定分校',
   'branch_id is required': '請指定分校',
   'Campus required': '請指定分校',

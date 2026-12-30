@@ -36,7 +36,7 @@ final class ParentMessageLog
         }
         $body = ($event['message']['type'] ?? '') === 'text' ? trim((string) ($event['message']['text'] ?? '')) : '';
         // Binding commands are answered by the webhook and carry a phone number or a one-time code: never keep them.
-        if ($body === '' || str_starts_with($body, '綁定')) {
+        if ($body === '' || str_starts_with($body, '綁定') || BindingAttempt::nearMiss($body) || BindingAttempt::containsCode($body)) {
             return;
         }
         $messageId = (string) ($event['message']['id'] ?? '');

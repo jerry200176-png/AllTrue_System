@@ -100,7 +100,7 @@ class InvoiceSendToParentsTest extends TestCase
         $headers = ['Authorization' => "Bearer {$token}"];
 
         // One stub for both calls: a second Http::fake() would not replace the first one's answer.
-        $lineStatus = 500;
+        $lineStatus = 400; // An explicit rejection, not an ambiguous server error.
         Http::fake(function () use (&$lineStatus) {
             return Http::response([], $lineStatus);
         });
@@ -108,6 +108,55 @@ class InvoiceSendToParentsTest extends TestCase
 
         $lineStatus = 200;
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertOk()->assertJson(['sent' => 1]);
+        Http::assertSentCount(2);
+    }
+
+    public static function uncertainLineResponses(): array
+    {
+        return [
+            'no reply' => [null], 'request timeout' => [408],
+            'provider server error' => [500], 'gateway timeout' => [504],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('uncertainLineResponses')]
+    public function test_uncertain_line_slip_is_logged_and_not_retried(?int $status): void
+    {
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '重送測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent2', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $headers = ['Authorization' => "Bearer {$token}"];
+
+        $attempts = 0;
+        Http::preventStrayRequests();
+        Http::fake(function () use ($status, &$attempts) {
+            ++$attempts;
+            if ($status === null) {
+                throw new \Illuminate\Http\Client\ConnectionException('synthetic timeout');
+            }
+            return Http::response([], $status);
+        });
+
+        $url = "/api/v1/invoices/{$owed->id}/send-to-parents";
+        $first = $this->postJson($url, [], $headers)->assertStatus(502)
+            ->assertJson(['code' => 'delivery_unknown', 'sent' => 0, 'total' => 1]);
+        $this->assertStringNotContainsString('再試', $first->json('message'));
+        $this->assertStringNotContainsString('synthetic', $first->getContent());
+        $this->postJson($url, [], $headers)->assertStatus(409);
+        $this->assertSame(1, $attempts);
+        foreach (['notification.delivery', 'invoice_slip.manual_send'] as $event) {
+            $row = DB::table('security_audit_events')->where('event_type', $event)->sole();
+            $this->assertSame('unknown', json_decode($row->metadata, true)['delivery_status']);
+            $this->assertStringNotContainsString('Uparent2', $row->metadata);
+        }
+        $this->travel(11)->minutes();
+        $this->postJson($url, [], $headers)->assertStatus(502)->assertJsonPath('code', 'delivery_unknown');
+        $this->assertSame(2, $attempts);
     }
 
     public function test_only_unpaid_pass_through_fees_are_listed_in_the_message(): void
@@ -160,7 +209,8 @@ class InvoiceSendToParentsTest extends TestCase
             'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
             'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
         ]);
-        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1)
+            ->assertJsonPath('charge_semantics', 'contract_fee')->assertJsonPath('estimated_amount', 8800);
 
         // The picture's snapshot is required, and one drawn before the fee changed sends nothing.
         $send($unbilled, null)->assertStatus(422);

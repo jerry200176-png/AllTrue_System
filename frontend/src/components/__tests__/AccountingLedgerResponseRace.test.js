@@ -16,7 +16,7 @@ describe('ledger note targets follow the latest student request', () => {
     vi.stubGlobal('fetch', fetch);
     const wrapper = mount(AccountingLedgerModal, {
       props: { show: true, studentId: 1 },
-      global: { stubs: { BillingNotesPanel: { props: ['subjectId'], template: '<span class="note-subject">{{ subjectId }}</span>' } } },
+      global: { renderStubDefaultSlot: true, stubs: { teleport: true, BillingNotesPanel: { props: ['subjectId'], template: '<span class="note-subject">{{ subjectId }}</span>' } } },
     });
     await wrapper.setProps({ studentId: 2 });
     await flushPromises();

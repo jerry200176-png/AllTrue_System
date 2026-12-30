@@ -89,7 +89,7 @@ class AssistantSentenceTest extends TestCase
 
     public function test_a_teacher_change_and_an_added_lesson_are_kept_with_their_outcome(): void
     {
-        foreach (['substitute', 'add-lesson'] as $kind) {
+        foreach (['substitute', 'add-lesson', 'teacher-leave'] as $kind) {
             $kept = $this->keep(['intent' => $kind, 'action' => $kind])->assertCreated()->json();
             $this->end($kept, 'confirmed')->assertOk();
             $row = AssistantSentence::findOrFail($kept['id']);
