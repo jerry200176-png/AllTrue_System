@@ -12,7 +12,7 @@ use RuntimeException;
 final class InappReportFollowupCommentStrategy
 {
     public const OPERATION = 'inapp-report-followup-comment';
-    // Only triaged / in_progress qualify for standing approval. First answers and replacement invitations need individual approval.
+    // A first answer (new) always needs individual approval. Every other status may use the standing policy.
     private const ALLOWED = ['new', 'triaged', 'in_progress', 'resolved'];
 
     public function __construct(private readonly InappReportResolveEvidence $evidence) {}
@@ -122,11 +122,7 @@ final class InappReportFollowupCommentStrategy
     private function result(array $errors, array $p, ?int $author): array
     {
         $hash = is_string($p['public_reply'] ?? null) ? hash('sha256', $p['public_reply']) : null;
-        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'policy_blockers' => match ($p['expected_status'] ?? null) {
-                'new' => ['first_reply_requires_human_review'],
-                'resolved' => ['retest_reissue_requires_human_review'],
-                default => [],
-            },
+        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'policy_blockers' => ($p['expected_status'] ?? null) === 'new' ? ['first_reply_requires_human_review'] : [],
             'bug_id' => $p['bug_id'] ?? null, 'expected_status' => $p['expected_status'] ?? null, 'author_id' => $author,
             'reply_sha256' => $hash, 'reply_text' => $p['public_reply'] ?? null,
             'digest' => hash('sha256', json_encode([self::OPERATION, $p['bug_id'] ?? null, $p['campus_id'] ?? null,

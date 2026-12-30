@@ -86,15 +86,14 @@ class PopInappFollowupCommentTest extends TestCase
             '已修好並上線。請再試一次。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。追蹤：'.$this->params()['github_issue_url']]);
     }
 
-    public function test_reissue_starts_only_at_publication_and_requires_separate_human_approval(): void
+    public function test_reissue_starts_only_at_publication_and_needs_an_approval_first(): void
     {
         $input = $this->reissueParams();
         $before = $this->bug->fresh()->getAttributes();
         $id = $this->draft($input);
         $plan = $this->dryPlan($id);
         self::assertTrue($plan['ok'], json_encode($plan['errors']));
-        self::assertSame(['retest_reissue_requires_human_review'], $plan['policy_blockers']);
-        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame([], $plan['policy_blockers']);
         $result = app(\App\Operations\Strategies\InappReportFollowupCommentStrategy::class)->execute($plan, ['operation_id' => $id]);
         self::assertFalse($result['ok']);
         self::assertSame(2, $this->bug->comments()->count());
@@ -181,11 +180,106 @@ class PopInappFollowupCommentTest extends TestCase
         self::assertContains('resolve_evidence_missing', $this->dryPlan($this->draft($input, 'no-log'))['errors']);
     }
 
-    public function test_reissue_cannot_consume_a_policy_approval_or_another_reviewers_identity(): void
+    /** #6886, Founder 2026-12-30: a qualifying invitation needs no individual approval. */
+    public function test_reissue_is_standing_approved_and_starts_the_three_days_without_a_status_change(): void
+    {
+        $input = $this->reissueParams();
+        $before = $this->bug->fresh()->getAttributes();
+        $logs = BugReportStatusLog::where('bug_report_id', $this->bug->id)->count();
+        $id = $this->draft($input);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        $approval = DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->sole();
+        self::assertSame(['policy', null, 'policy:founder-standing-inapp-lifecycle@11'],
+            [$approval->approver_role, $approval->approver_id, $approval->approver]);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($before, $this->bug->fresh()->getAttributes());
+        self::assertSame($logs, BugReportStatusLog::where('bug_report_id', $this->bug->id)->count());
+        $reply = $this->bug->comments()->where('body', $input['public_reply'])->sole();
+        self::assertSame($this->admin, (int) $reply->author_user_id);
+        self::assertArrayHasKey($reply->id, InappSupportCommentOrigin::ids($this->bug, [$reply]));
+        $eligible = fn (Carbon $at) => array_column(BugReportService::listEligibleForReporterTimeout(3, $at), 'bug_id');
+        self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)->subSecond()));
+        self::assertContains($this->bug->id, $eligible(now()->addDays(3)));
+
+        $again = $this->draft($this->params(['request_id' => 'standing-again', 'expected_status' => 'resolved',
+            'public_reply' => '課程已更新。'.$input['public_reply']]), 'standing-again');
+        self::assertContains('retest_already_invited', $this->dryPlan($again)['errors']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+    }
+
+    public static function unqualifiedReissues(): array
+    {
+        return array_combine($names = ['wording', 'one_button', 'legacy', 'campus', 'evidence', 'issue', 'reporter_replied', 'closed'],
+            array_map(fn (string $name): array => [$name], $names));
+    }
+
+    /** @dataProvider unqualifiedReissues */
+    public function test_standing_approval_never_sends_an_unqualified_reissue(string $case): void
+    {
+        $input = $this->reissueParams();
+        $expected = match ($case) {
+            'wording' => 'reply_missing_retest_request', 'one_button' => 'reply_missing_outcome_phrases', 'legacy' => 'legacy_invitation_not_allowed', 'campus' => 'report_outside_campus',
+            'evidence' => 'resolve_evidence_missing', 'issue' => 'issue_source_ref_untrusted', 'reporter_replied' => 'reporter_reply_pending',
+            'closed' => 'status_mismatch',
+        };
+        match ($case) {
+            'wording' => $input['public_reply'] = $this->params()['public_reply'],
+            'one_button' => $input['public_reply'] = str_replace('「問題仍存在」', '「其他」', $input['public_reply']),
+            'legacy' => $input['public_reply'] = '若已正常，'.$input['public_reply'],
+            'campus' => $this->bug->forceFill(['CampusID' => $this->campus + 1])->save(),
+            'evidence' => BugReportStatusLog::where('bug_report_id', $this->bug->id)->where('to_status', 'resolved')->delete(),
+            'issue' => $this->remoteIssue['state_reason'] = 'not_planned',
+            'reporter_replied' => BugReportService::addComment($this->bug->id, (int) $this->bug->reporter_user_id, '還是不能用', false),
+            'closed' => $this->bug->forceFill(['status' => 'closed'])->save(),
+        };
+        $count = $this->bug->comments()->count();
+        $id = $this->draft($input);
+        self::assertContains($expected, $this->dryPlan($id)['errors']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame($count, $this->bug->comments()->count());
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->count());
+    }
+
+    public function test_standing_reissue_stops_at_the_daily_cap_and_waits_for_the_issuing_admin(): void
+    {
+        config(['pop_inapp.daily_cap' => 0]);
+        $id = $this->draft($this->reissueParams());
+        self::assertSame([$id], $this->policy->approvePending($this->service)['denied']);
+        self::assertStringContainsString('daily_cap_exceeded', (string) DB::table('security_audit_events')
+            ->where('event_type', 'pop.operation.policy_decision')->latest('id')->value('metadata'));
+        self::assertSame('awaiting_approval', DB::table('pop_operation_requests')->where('id', $id)->value('status'));
+        config(['pop_inapp.daily_cap' => 1]);
+        $this->humanApproval($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+    }
+
+    public static function changesAfterStandingApproval(): array
+    {
+        return ['reporter' => ['reporter'], 'requester' => ['requester'], 'policy_off' => ['policy_off'], 'expired' => ['expired']];
+    }
+
+    /** @dataProvider changesAfterStandingApproval */
+    public function test_standing_reissue_is_not_posted_when_anything_changes_before_execution(string $change): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        match ($change) {
+            'reporter' => BugReportService::addComment($this->bug->id, (int) $this->bug->reporter_user_id, '還是不能用', false),
+            'requester' => InappAgentClients::revoke((int) InappAgentClients::forActor($this->actor)->id),
+            'policy_off' => config(['pop_inapp.standing_policy_enabled' => false]),
+            'expired' => Carbon::setTestNow(now()->addMinutes(16)),
+        };
+        try { $status = $this->service->runApprovedLocally($id)['status']; }
+        catch (\RuntimeException) { $status = 'refused'; }
+        self::assertNotSame('succeeded', $status);
+        self::assertSame(0, $this->bug->comments()->where('body', $input['public_reply'])->count());
+    }
+
+    public function test_reissue_cannot_be_approved_under_another_reviewers_identity(): void
     {
         $id = $this->draft($this->reissueParams());
         foreach ([
-            fn () => $this->service->recordPolicyDecision($id, $this->policy, []),
             fn () => $this->service->approve($id, 'wrong-reviewer', 'user:'.$this->bug->reporter_user_id,
                 'super_admin', str_repeat('d', 40), $this->bug->reporter_user_id),
         ] as $attempt) {
