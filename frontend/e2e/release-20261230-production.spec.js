@@ -24,7 +24,7 @@ async function login(page) {
   await page.goto('/');
   await page.locator('#login-account').fill(String(DIRECTOR.account));
   await page.locator('#login-password').fill(String(DIRECTOR.password));
-  await page.locator('button.login-btn').click();
+  await page.locator('form button[type="submit"]').click();
   await expect(page.locator('#login-account')).toHaveCount(0, { timeout: 15_000 });
 }
 
@@ -44,7 +44,7 @@ function expectNoWrites({ errors, blocked }) {
   expect(errors, 'no page script errors').toEqual([]);
 }
 
-const trustCard = (page) => page.locator('details.director-trust-note');
+const trustCard = (page) => page.getByRole('complementary', { name: '課表正確度' }).locator('details').first();
 
 test.describe('release 2026-12-30 production acceptance', () => {
   // Missing inputs fail the run: an acceptance that did not execute must not read as green.
@@ -131,17 +131,16 @@ test.describe('release 2026-12-30 production acceptance', () => {
     await openPageFromSidebarSearch(page, { role: 'director', pageKey: 'course-mgmt',
       readySelector: '[data-testid="course-header-create"]' });
     await page.getByTestId('course-header-create').click();
-    const modal = page.locator('.universal-scheduler-modal');
+    const modal = page.locator('div:has(> header h3:text-is("新增課程"))');
     await expect(modal.getByRole('heading', { name: '新增課程', exact: true })).toBeVisible();
     await expect(modal.getByRole('button', { name: '建立課程', exact: true })).toBeVisible();
 
-    const grid = modal.locator('.scheduler-layout .scheduler-card > .scheduler-grid').first();
+    const grid = modal.locator('article > div:has(> div > label:text-is("開課日 *"))');
     const order = () => grid.evaluate((element) => [...element.children].map((child) => (
-      child.classList.contains('fee-estimate') ? '[預估費用]'
-        : (child.querySelector(':scope > label')?.textContent || '').trim())));
+      child.querySelector(':scope > label')?.textContent.trim()
+        || (/NT\$/.test(child.textContent || '') ? '[預估費用]' : ''))));
     await expect.poll(order).toEqual(['學生 *', '老師 *', '科目 *', '上課類型 *', '單堂費用 *', '購買總堂數 *',
       '[預估費用]', '開課日 *', '繳費方式 *']);
-    await expect(grid.locator(':scope > .fee-estimate')).toContainText('NT$');
 
     const more = modal.getByTestId('scheduler-more');
     await expect(more.locator('summary')).toHaveText('進階設定');
@@ -160,7 +159,7 @@ test.describe('release 2026-12-30 production acceptance', () => {
 
     await grid.locator('select:has(option[value="tutoring"])').selectOption('tutoring');
     await expect(modal).toContainText('輔導課免費，不需填金額，也不會產生應收帳款。');
-    await expect(grid.locator(':scope > .fee-estimate')).toHaveCount(0);
+    await expect.poll(order).not.toContain('[預估費用]');
 
     await modal.getByRole('button', { name: '多科共用方案' }).click();
     await modal.getByRole('tab', { name: /月結制/ }).click();
@@ -201,14 +200,13 @@ test.describe('release 2026-12-30 production acceptance', () => {
       await page.getByRole('button', { name: /的更多課程操作/ }).first().click();
       await page.getByRole('menuitem', { name: '編輯', exact: true }).click();
     }
-    const form = drawer.locator('.course-form-wrapper');
-    const teacher = form.getByRole('combobox', { name: '老師' });
+    const teacher = drawer.getByRole('combobox', { name: '老師' });
     const original = await teacher.inputValue();
     await teacher.selectOption(original === '5' ? '6' : '5');
 
-    const effective = form.getByTestId('teacher-effective-date');
+    const effective = drawer.getByTestId('teacher-effective-date');
     await expect(effective).toHaveAttribute('max', '2026-11-09');
-    await expect(form).toContainText('新老師生效日（留空為今天）');
+    await expect(drawer).toContainText('新老師生效日（留空為今天）');
     await effective.fill('2026-11-10');
     const note = drawer.getByText('新老師的生效日只能選今天或更早。');
     await expect(note).toHaveCount(1);
@@ -229,7 +227,7 @@ test.describe('release 2026-12-30 production acceptance', () => {
     await openPageFromSidebarSearch(page, { role: 'director', pageKey: 'calendar',
       readySelector: 'button:text-is("週檢視")' });
     await page.getByRole('button', { name: '週檢視', exact: true }).click();
-    await page.locator('.course-block').filter({ hasText: 'Synthetic Move' }).click();
+    await page.getByRole('button', { name: /Synthetic Move/ }).click();
     await page.getByRole('button', { name: '🔄 調課', exact: true })
       .or(page.getByRole('button', { name: '調課或換老師', exact: true })).click();
 
