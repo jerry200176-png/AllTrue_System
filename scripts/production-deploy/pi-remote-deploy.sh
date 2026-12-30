@@ -90,9 +90,62 @@ refresh_web_workers() {
   done
 }
 
+apply_bool_feature_flag() {
+  # $1 mode var, $2 backend key, $3 vite key ("" = backend only), $4 changed-var name, $5 present-var, $6 backup-var
+  local mode="$1" key="$2" vite_key="$3"
+  local value=false changed=0 present=0 backup=""
+  if [ "$mode" = "on" ] || [ "$mode" = "off" ]; then
+    value=$([ "$mode" = "on" ] && echo true || echo false)
+    if grep -qE "^${key}=" /home/admin/backend/.env; then
+      present=1
+      backup=$(grep -E "^${key}=" /home/admin/backend/.env | tail -n 1)
+      sed -i -E "s/^${key}=.*/${key}=${value}/" /home/admin/backend/.env
+    else
+      printf '\n%s=%s\n' "$key" "$value" >> /home/admin/backend/.env
+    fi
+    changed=1
+  else
+    if grep -qE "^${key}=" /home/admin/backend/.env; then
+      value=$(grep -E "^${key}=" /home/admin/backend/.env | tail -n 1 | cut -d= -f2- | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    fi
+    case "$value" in true|false) ;; *) value=false ;; esac
+  fi
+  [ -z "$vite_key" ] || printf '%s=%s\n' "$vite_key" "$value" >> /home/admin/frontend/.env.production.local
+  echo "✅ ${key} prepared (mode=${mode:-unchanged}, value=$value)"
+  eval "$4=$changed"
+  eval "$5=$present"
+  eval "$6=\"\$backup\""
+}
+
+write_frontend_build_env() {
+  # Vite reads its settings only from .env files, so every production build needs this temporary file: the
+  # deploy build and the rollback rebuild both call this (#6912). A missing VITE_ flag builds as off.
+  echo "VITE_SENTRY_DSN=@@DEPLOY_SENTRY_DSN@@" > /home/admin/frontend/.env.production.local || return 1
+  apply_bool_feature_flag "$ADMISSIONS_FLAG_MODE" ADMISSIONS_FUNNEL_V1 VITE_ADMISSIONS_FUNNEL_V1 ADMISSIONS_FLAG_CHANGED ADMISSIONS_FLAG_WAS_PRESENT ADMISSIONS_FLAG_BACKUP
+  apply_bool_feature_flag "$CALENDAR_FLAG_MODE" COURSE_SESSION_CALENDAR_V1 VITE_COURSE_SESSION_CALENDAR_V1 CALENDAR_FLAG_CHANGED CALENDAR_FLAG_WAS_PRESENT CALENDAR_FLAG_BACKUP
+  apply_bool_feature_flag "$MANAGER_FLAG_MODE" COURSE_MANAGER_V1 VITE_COURSE_MANAGER_V1 MANAGER_FLAG_CHANGED MANAGER_FLAG_WAS_PRESENT MANAGER_FLAG_BACKUP
+}
+
+rebuild_previous_frontend() {
+  # The flags are already restored in the backend .env, so "unchanged" builds with exactly those values.
+  local ADMISSIONS_FLAG_MODE=unchanged CALENDAR_FLAG_MODE=unchanged MANAGER_FLAG_MODE=unchanged rc=0
+  write_frontend_build_env && (cd /home/admin/frontend && npm run deploy) || rc=1
+  rm -f /home/admin/frontend/.env.production.local || rc=1
+  [ "$rc" -eq 0 ] || return 1
+  # The verifier copy comes from the target commit: the restored checkout may not know this check.
+  python3 -I "${PDV:-/missing}" frontend-flags --backend-env /home/admin/backend/.env --public-dir /home/admin/backend/public
+}
+
 rollback_deploy() {
   local rollback_failed=0
   local health2
+  local frontend_rebuild=0
+
+  # The bundle carries the three VITE_ flags: a flag-only deploy has to be rebuilt as well.
+  if [ "${FRONTEND_CHANGED:-0}" -gt 0 ] || [ "${ADMISSIONS_FLAG_CHANGED:-0}" -eq 1 ] \
+    || [ "${CALENDAR_FLAG_CHANGED:-0}" -eq 1 ] || [ "${MANAGER_FLAG_CHANGED:-0}" -eq 1 ]; then
+    frontend_rebuild=1
+  fi
 
   echo "=== [7/7] ❌ Deployment failed, starting automatic rollback ==="
   echo "回滾到 $PREV_COMMIT ..."
@@ -114,9 +167,9 @@ rollback_deploy() {
     return 1
   fi
 
-  if [ "${FRONTEND_CHANGED:-0}" -gt 0 ]; then
-    if ! (cd /home/admin/frontend && npm run deploy); then
-      echo "⚠️ 前端 rollback build 失敗"
+  if [ "$frontend_rebuild" -eq 1 ]; then
+    if ! rebuild_previous_frontend; then
+      echo "⚠️ 前端 rollback build 失敗，或前端旗標與後端設定不符"
       rollback_failed=1
     fi
   fi
@@ -138,7 +191,7 @@ rollback_deploy() {
   health2=$(curl -sk https://daan.lifenet.com.tw/api/v1/health \
     | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status','?'))" \
     2>/dev/null || echo "error")
-  python3 -I "${PDV:-/missing}" verify -k --expect-backend-sha "$PREV_COMMIT" $([ "${FRONTEND_CHANGED:-0}" -gt 0 ] && echo --expect-frontend-sha "$PREV_COMMIT") || rollback_failed=1
+  python3 -I "${PDV:-/missing}" verify -k --expect-backend-sha "$PREV_COMMIT" $([ "$frontend_rebuild" -eq 1 ] && echo --expect-frontend-sha "$PREV_COMMIT") || rollback_failed=1
   [ -z "${SMOKE_ON_PI:-}" ] || SMOKE_EXPECTED_BACKEND_SHA="$PREV_COMMIT" SMOKE_STRICT_VERSION= bash scripts/post-merge-smoke.sh || rollback_failed=1
   if [ "$rollback_failed" -ne 0 ] || [ "$health2" != "ok" ]; then
     echo "❌ Rollback 未完成：health=$health2 rollback_failed=$rollback_failed — 需要人工介入"
@@ -389,38 +442,9 @@ if ! bash /home/admin/scripts/production-operations/rotate-app-key-2026-07-19.sh
 fi
 
 # 前端：Vite 只從 .env 檔讀取，寫入暫時的 .env.production.local 再 build
-if ! echo "VITE_SENTRY_DSN=@@DEPLOY_SENTRY_DSN@@" > /home/admin/frontend/.env.production.local; then
+if ! write_frontend_build_env; then
   abort_deploy "frontend temporary environment 寫入失敗"
 fi
-apply_bool_feature_flag() {
-  # $1 mode var, $2 backend key, $3 vite key ("" = backend only), $4 changed-var name, $5 present-var, $6 backup-var
-  local mode="$1" key="$2" vite_key="$3"
-  local value=false changed=0 present=0 backup=""
-  if [ "$mode" = "on" ] || [ "$mode" = "off" ]; then
-    value=$([ "$mode" = "on" ] && echo true || echo false)
-    if grep -qE "^${key}=" /home/admin/backend/.env; then
-      present=1
-      backup=$(grep -E "^${key}=" /home/admin/backend/.env | tail -n 1)
-      sed -i -E "s/^${key}=.*/${key}=${value}/" /home/admin/backend/.env
-    else
-      printf '\n%s=%s\n' "$key" "$value" >> /home/admin/backend/.env
-    fi
-    changed=1
-  else
-    if grep -qE "^${key}=" /home/admin/backend/.env; then
-      value=$(grep -E "^${key}=" /home/admin/backend/.env | tail -n 1 | cut -d= -f2- | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
-    fi
-    case "$value" in true|false) ;; *) value=false ;; esac
-  fi
-  [ -z "$vite_key" ] || printf '%s=%s\n' "$vite_key" "$value" >> /home/admin/frontend/.env.production.local
-  echo "✅ ${key} prepared (mode=${mode:-unchanged}, value=$value)"
-  eval "$4=$changed"
-  eval "$5=$present"
-  eval "$6=\"\$backup\""
-}
-apply_bool_feature_flag "$ADMISSIONS_FLAG_MODE" ADMISSIONS_FUNNEL_V1 VITE_ADMISSIONS_FUNNEL_V1 ADMISSIONS_FLAG_CHANGED ADMISSIONS_FLAG_WAS_PRESENT ADMISSIONS_FLAG_BACKUP
-apply_bool_feature_flag "$CALENDAR_FLAG_MODE" COURSE_SESSION_CALENDAR_V1 VITE_COURSE_SESSION_CALENDAR_V1 CALENDAR_FLAG_CHANGED CALENDAR_FLAG_WAS_PRESENT CALENDAR_FLAG_BACKUP
-apply_bool_feature_flag "$MANAGER_FLAG_MODE" COURSE_MANAGER_V1 VITE_COURSE_MANAGER_V1 MANAGER_FLAG_CHANGED MANAGER_FLAG_WAS_PRESENT MANAGER_FLAG_BACKUP
 # Backend only (config/pop_inapp.php); [5/7] php artisan optimize caches it. No frontend rebuild.
 apply_bool_feature_flag "$STANDING_POLICY_FLAG_MODE" POP_INAPP_STANDING_POLICY "" STANDING_POLICY_FLAG_CHANGED STANDING_POLICY_FLAG_WAS_PRESENT STANDING_POLICY_FLAG_BACKUP
 echo "✅ frontend .env.production.local 已寫入"

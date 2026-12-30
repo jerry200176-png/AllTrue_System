@@ -2051,3 +2051,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 取消會釋出名額。之後另一科點名或補排到別天，名額就用掉了；復原已點名的課會再扣一次。只在 `previousStatus === 'scheduled'` 核對，就會讓買 1 堂的方案扣 2 堂。
 - 任何把取消的堂次變回有效的入口，都先過 `CancelledLessonCapacity::guard`（先學生鎖，再課程、方案），不可依先前狀態跳過。
 - 測試要含「名額被別人用掉」：同方案另一科、同科補排，並驗證拒絕後堂次、點名與餘額都沒變。`CancelledLessonCapacityTest` 鎖住。
+
+### R171. 回滾重建前端，要和正式 build 用同一份設定，並比對產物（#6912、in-app #704，2026-12-30）
+- 前端旗標只在 build 當下寫進產物，讀不到就是關。12/29 一次 build 失敗後的回滾沒重寫設定，三個前端旗標跟著掉，「管理課程」按鈕消失約 23 小時；health 和版本號都正常，所以沒人發現。
+- 正式 build 與回滾重建都只走 `write_frontend_build_env`。回滾先還原後端旗標再重建；只改旗標的那班失敗也要重建。
+- 「版本對」不等於「功能在」：`post-deploy-verify.py frontend-flags` 比對產物與後端設定。回滾不符就標未完成；smoke 只在這班有重建前端時擋下。
+- 新增前端旗標時，部署腳本、`FRONTEND_FLAGS`、`perfFlags.js` 要一起改，`test_frontend_flag_lists_stay_in_step` 鎖住。
