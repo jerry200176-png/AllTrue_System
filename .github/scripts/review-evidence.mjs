@@ -100,6 +100,13 @@ export function mysqlArgs({ name }) {
     '--env', 'MYSQL_ROOT_PASSWORD=root', '--env', 'MYSQL_DATABASE=AllTrue_test', '--env', 'MYSQL_USER=admin', '--env', 'MYSQL_PASSWORD=ci-ephemeral', MYSQL_IMAGE];
 }
 
+// Lets the test user create the per-worker databases, as ci.yml does. Run in the database container as its root user:
+// no PR code is involved, and the grant covers only schemas named AllTrue_test*.
+export function grantArgs({ db }) {
+  if (!NAME.test(db || '')) throw new Error('database name');
+  return ['exec', db, 'mysql', '-uroot', '-proot', '-e', "GRANT ALL PRIVILEGES ON `AllTrue\\_test%`.* TO 'admin'@'%'; FLUSH PRIVILEGES;"];
+}
+
 // Installs the packages the lock file names (the lock is unchanged, or planEvidence said harness-changed). The one
 // step with network: composer downloads and unpacks, and runs no script and no plugin, so no PR code executes.
 export function composerArgs({ dir, name, uid, gid }) {
@@ -108,17 +115,20 @@ export function composerArgs({ dir, name, uid, gid }) {
     SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-interaction', '--prefer-dist', '--no-progress'];
 }
 
-// PHPUnit on the listed files (phpunit.evidence.xml, see phpunitConfig). It joins the database container's network
-// namespace, which holds a loopback and nothing else: 127.0.0.1:3306 is the throwaway MySQL, and no other host exists.
-// No migrate command is run: the tests build their own schema (RefreshDatabase) in that database.
+// PHPUnit on the listed files (phpunit.evidence.xml, see phpunitConfig), started the way ci.yml starts a shard:
+// paratest with Laravel's ParallelRunner, one database per worker (AllTrue_test_test_N). Some tests only hold under
+// that runner (they assert the worker database name), so a plain `phpunit` run would fail them falsely.
+// It joins the database container's network namespace, which holds a loopback and nothing else: 127.0.0.1:3306 is
+// the throwaway MySQL, and no other host exists.
+// No migrate command is run: the tests build their own schema (RefreshDatabase) in those databases.
 // GITHUB_ACTIONS=true is the literal ci.yml runs under: tests/bootstrap.php otherwise takes a local-developer file lock
 // that deadlocks tests run in a separate process. It is a fixed word, not a value taken from the runner.
 export function phpunitArgs({ dir, name, db, uid, gid }) {
   checked({ dir, name, uid, gid });
   if (!NAME.test(db || '')) throw new Error('database name');
   return [...confined({ dir, name, uid, gid }), '--network', `container:${db}`, '--read-only',
-    '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'GITHUB_ACTIONS=true', '--env', 'APP_ENV=testing', '--workdir', '/w/backend',
-    SANDBOX_IMAGE, 'php', 'vendor/bin/phpunit', '--configuration=phpunit.evidence.xml', '--no-coverage', '--do-not-cache-result', '--fail-on-empty-test-suite', '--colors=never'];
+    '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'GITHUB_ACTIONS=true', '--env', 'APP_ENV=testing', '--env', 'LARAVEL_PARALLEL_TESTING=1', '--workdir', '/w/backend',
+    SANDBOX_IMAGE, 'php', 'vendor/bin/paratest', '--configuration=phpunit.evidence.xml', '--runner=\\Illuminate\\Testing\\ParallelRunner', '--processes=4', '--no-coverage', '--colors=never'];
 }
 
 // backend/phpunit.xml with its <testsuites> replaced by the listed files (the way ci.yml builds a shard config).
@@ -152,8 +162,9 @@ export function readTap(out) {
 
 // run: {status, stdout, error} of the sandbox process; files: the planned test files. The exit code decides; the
 // summary must agree with a pass. A file that defines no test is reported by the runner as one passing test named
-// after the file: that proves nothing, so it is not a pass.
-export function judge(run, files = []) {
+// after the file: that proves nothing, so it is not a pass, unless the file is listed in `scripts`: a script of
+// top-level assertions (see assertionScript), whose exit 0 is its result.
+export function judge(run, files = [], scripts = []) {
   if (!run || typeof run !== 'object') return unverified('sandbox-error');
   if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
   if (run.error?.code === 'ENOBUFS') return unverified('sandbox-output-too-large');
@@ -162,7 +173,7 @@ export function judge(run, files = []) {
   if (!tap) return unverified('no-test-summary');
   const detail = `${tap.tests} tests, ${tap.pass} passed, ${tap.fail} failed, ${tap.skipped} skipped`;
   if (run.status === 1) return { result: 'fail', detail };
-  const empty = (f) => run.stdout.split('\n').some((l) => /^ok \d+ - /.test(l) && l.replace(/^ok \d+ - /, '') === f);
+  const empty = (f) => !(Array.isArray(scripts) && scripts.includes(f)) && run.stdout.split('\n').some((l) => /^ok \d+ - /.test(l) && l.replace(/^ok \d+ - /, '') === f);
   if (tap.pass === 0 || !Array.isArray(files) || files.some(empty)) return unverified('no-tests-ran');
   if (tap.fail !== 0 || tap.cancelled !== 0) return unverified('inconsistent-summary');
   return { result: 'pass', detail };
@@ -180,7 +191,7 @@ export function readPhpunit(out) {
 }
 
 // run: {status, stdout, error} of the PHPUnit container. Exit 1 (failures) or 2 (errors) with a summary is a failure;
-// without one (a fatal error, an empty suite) nothing is known. Exit 0 must agree with a summary that ran a test.
+// without one (a fatal error, an empty suite: paratest then exits 1 with `No tests executed!`) nothing is known. Exit 0 must agree with a summary that ran a test.
 export function judgePhpunit(run) {
   if (!run || typeof run !== 'object') return unverified('sandbox-error');
   if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
@@ -194,6 +205,11 @@ export function judgePhpunit(run) {
   if (sum.tests - sum.skipped <= 0) return unverified('no-tests-ran');
   return { result: 'pass', detail };
 }
+
+// True when a node test file's source calls an assertion outside comments. Such a file may have no test() at all and
+// still check something; a file without any assertion cannot.
+export const assertionScript = (source) => typeof source === 'string'
+  && /\bassert(\.[A-Za-z]+)?\(/.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''));
 
 const RUNNERS = { node: 'node --test', phpunit: 'phpunit' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
@@ -238,7 +254,9 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
           .map(({ kind, files }) => {
             const ran = sandbox(files, kind);
             if (typeof ran?.stdout === 'string') stdout += ran.stdout;
-            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : judgePhpunit(ran)) };
+            // read through git from the reviewed commit: data, never a link followed on the runner
+            const scripts = kind === 'node' ? files.filter((f) => assertionScript(git('show', `HEAD:${f}`))) : [];
+            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files, scripts) : judgePhpunit(ran)) };
           });
         const parts = runs.filter((x) => x.detail);
         const failed = runs.some((x) => x.result === 'fail');
@@ -286,7 +304,8 @@ function main() {
         up = docker(['exec', db, 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-proot', '--silent'], minutes(1)).status === 0;
         if (!up) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
       }
-      return up ? docker(phpunitArgs({ dir, name, db, ...user }), minutes(15)) : broken;
+      if (!up || docker(grantArgs({ db }), minutes(1)).status !== 0) return broken;
+      return docker(phpunitArgs({ dir, name, db, ...user }), minutes(20));
     } finally {
       for (const c of [name, db]) { try { execFileSync('docker', ['rm', '-f', c], { stdio: 'ignore' }); } catch { /* already gone */ } }
       fs.rmSync(tmp, { recursive: true, force: true });

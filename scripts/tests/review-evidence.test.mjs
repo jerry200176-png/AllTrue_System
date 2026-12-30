@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, buildArgs, classify, composerArgs, evidenceLine, gatherEvidence, judge, judgePhpunit, mysqlArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, safeLog, sandboxArgs } from '../../.github/scripts/review-evidence.mjs';
+import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, buildArgs, classify, composerArgs, grantArgs, evidenceLine, gatherEvidence, judge, judgePhpunit, mysqlArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, safeLog, sandboxArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -93,6 +93,11 @@ test('evidence: judge passes only an exit 0 with at least one passing test and n
   assert.deepEqual(judge({ status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs\n${tap()}`, error: null }, files), { result: 'unverified', reason: 'no-tests-ran' });
   assert.equal(judge({ status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs.bak\n    ok 1 - scripts/tests/b.test.mjs\n${tap()}`, error: null }, files).result, 'pass');
   assert.equal(judge({ status: 0, stdout: tap(), error: null }, null).reason, 'no-tests-ran');
+  // ...unless the file is a script of top-level assertions (11 of the control-plane test files are): its exit 0 is its result
+  const script = { status: 0, stdout: `ok 2 - scripts/tests/b.test.mjs\n${tap()}`, error: null };
+  assert.equal(judge(script, files, ['scripts/tests/b.test.mjs']).result, 'pass');
+  assert.equal(judge(script, files, ['scripts/tests/a.test.mjs']).reason, 'no-tests-ran'); // another file's assertions do not vouch for this one
+  for (const scripts of [[], null, undefined, 'scripts/tests/b.test.mjs']) assert.equal(judge(script, files, scripts).reason, 'no-tests-ran', String(scripts));
   no({ stdout: tap({ pass: 2, fail: 1 }) }, 'inconsistent-summary');
   no({ stdout: tap({ pass: 2, cancelled: 1 }) }, 'inconsistent-summary');
   no({ stdout: 'ok 1' }, 'no-test-summary');
@@ -203,8 +208,14 @@ test('evidence: gatherEvidence runs the changed tests of the exact head and repo
   const failed = gatherEvidence({ head: red, runId: RUN, base: 'main', git, sandbox: direct });
   assert.equal(failed.result, 'fail');
   assert.match(failed.line, /tests=fail; node --test on 1 changed test file\(s\): 1 tests, 0 passed, 1 failed/);
-  const empty = commit({ 'scripts/tests/lib.test.mjs': '// no tests\n' });
+  const empty = commit({ 'scripts/tests/lib.test.mjs': '// no tests; an assertion only in comments:\n// assert.equal(1, 2);\n/* assert(false) */\n' });
   assert.equal(gatherEvidence({ head: empty, runId: RUN, base: 'main', git, sandbox: direct }).reason, 'no-tests-ran');
+  // a script of top-level assertions has no test() call: passing means it exited 0, failing means it threw
+  const topLevel = "import assert from 'node:assert/strict';\nimport { twice } from '../lib.mjs';\nassert.equal(twice(2), 4);\n";
+  const asScript = commit({ 'scripts/tests/lib.test.mjs': topLevel });
+  assert.equal(gatherEvidence({ head: asScript, runId: RUN, base: 'main', git, sandbox: direct }).result, 'pass');
+  const redScript = commit({ 'scripts/tests/lib.test.mjs': topLevel.replace(', 4)', ', 5)') });
+  assert.equal(gatherEvidence({ head: redScript, runId: RUN, base: 'main', git, sandbox: direct }).result, 'fail');
   const docs = commit({ 'scripts/tests/lib.test.mjs': passing, 'package.json': '{"type":"module"}\n' });
   const harness = gatherEvidence({ head: docs, runId: RUN, base: 'main', git, sandbox: (f) => { ran++; return direct(f); } });
   assert.deepEqual([harness.result, harness.reason, ran], ['unverified', 'harness-changed', 0]); // nothing from the PR ran
@@ -404,11 +415,12 @@ test('evidence: the sandbox image is built from pinned bases and copies nothing 
   assert.equal(SANDBOX_DOCKERFILE, '.github/docker/review-evidence.Dockerfile');
   const from = df.match(/^FROM .*$/gm);
   assert.equal(from.length, 3);
-  for (const l of from) assert.match(l, /^FROM (node:22-bookworm|composer:2|php:8\.2-cli-bookworm)@sha256:[0-9a-f]{64}( AS [a-z]+)?$/, l);
+  for (const l of from) assert.match(l, /^FROM (node:22-trixie|composer:2|php:8\.2-cli-trixie)@sha256:[0-9a-f]{64}( AS [a-z]+)?$/, l);
   assert.doesNotMatch(df, /^ADD /m);
   for (const l of df.match(/^COPY .*$/gm)) assert.match(l, /^COPY --from=(node|composer) /, l); // from the pinned stages only
   assert.doesNotMatch(df, /curl[^\n]*\|\s*(ba)?sh|wget /);
   for (const tool of ['git', 'jq', 'python3', 'unzip']) assert.match(df, new RegExp(`apt-get install [^\\n]*\\b${tool}\\b`), tool);
+  assert.match(df, /docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype/); // tests build JPEG fixtures
   for (const ext of ['pdo_mysql', 'bcmath', 'zip', 'gd', 'intl']) assert.match(df, new RegExp(`docker-php-ext-install [^\\n]*\\b${ext}\\b`), ext);
   assert.match(df, /^ && printf 'memory_limit=-1\\n' > \/usr\/local\/etc\/php\/conf\.d\/[a-z-]+\.ini$/m); // the image default (128M) ends a larger PHPUnit run with a fatal error
   // the build reads the Dockerfile's own directory and nothing else
@@ -438,8 +450,15 @@ test('evidence: the throwaway MySQL has no network; PHPUnit joins only its loopb
   assert.equal(flag(run, '--user'), '1001:118');
   assert.equal(flag(run, '--workdir'), '/w/backend');
   assert.deepEqual(run.filter((a, i) => run[i - 1] === '--volume'), ['/tmp/copy:/w']);
-  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--env'), ['HOME=/tmp', 'CI=true', 'GITHUB_ACTIONS=true', 'APP_ENV=testing']); // fixed words, as in ci.yml; nothing read from the runner
-  assert.deepEqual(run.slice(run.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'php', 'vendor/bin/phpunit', '--configuration=phpunit.evidence.xml', '--no-coverage', '--do-not-cache-result', '--fail-on-empty-test-suite', '--colors=never']);
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--env'), ['HOME=/tmp', 'CI=true', 'GITHUB_ACTIONS=true', 'APP_ENV=testing', 'LARAVEL_PARALLEL_TESTING=1']); // fixed words, as in ci.yml; nothing read from the runner
+  assert.deepEqual(run.slice(run.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'php', 'vendor/bin/paratest', '--configuration=phpunit.evidence.xml', '--runner=\\Illuminate\\Testing\\ParallelRunner', '--processes=4', '--no-coverage', '--colors=never']);
+  // the same runner and flags as ci.yml's shard step, so a test that only holds under the parallel runner is not failed falsely
+  const ci = fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  for (const same of ['LARAVEL_PARALLEL_TESTING=1 ./vendor/bin/paratest', "--runner='\\Illuminate\\Testing\\ParallelRunner'", '--processes=4']) assert.ok(ci.includes(same), same);
+  // the per-worker databases: granted by the database's own root user, for the throwaway schema names only, as ci.yml does
+  assert.deepEqual(grantArgs({ db: 'ev-db' }), ['exec', 'ev-db', 'mysql', '-uroot', '-proot', '-e', "GRANT ALL PRIVILEGES ON `AllTrue\\_test%`.* TO 'admin'@'%'; FLUSH PRIVILEGES;"]);
+  assert.ok(ci.includes("GRANT ALL PRIVILEGES ON \\`AllTrue\\_test%\\`.* TO 'admin'@'%'; FLUSH PRIVILEGES;"));
+  for (const bad of ['a b', '', undefined, 'x;y']) assert.throws(() => grantArgs({ db: bad }), String(bad));
   assert.doesNotMatch(run.join(' ').replace('GITHUB_ACTIONS=true', ''), /migrate|--force|artisan|docker\.sock|GITHUB_|ACTIONS_|TOKEN|--network host/);
 
   const deps = composerArgs({ dir: '/tmp/copy', name: 'ev-deps', uid: 1001, gid: 118 });
@@ -516,7 +535,7 @@ test('evidence: judgePhpunit passes only an exit 0 whose summary shows a test th
   assert.deepEqual(j({ status: 2, stdout: phpBad('Errors: 3') }), { result: 'fail', detail: '3 tests, 0 passed, 3 failed, 0 skipped' });
   assert.equal(j({ status: 1 }).result, 'fail'); // the exit code decides
   const no = (o, reason) => assert.deepEqual(j(o), { result: 'unverified', reason }, reason);
-  no({ status: 1, stdout: 'No tests executed!\n' }, 'no-test-summary'); // --fail-on-empty-test-suite
+  no({ status: 1, stdout: 'No tests executed!\n' }, 'no-test-summary'); // what paratest prints for a file without a test
   no({ status: 2, stdout: 'PHP Fatal error:  Uncaught Error\n' }, 'no-test-summary'); // could be the sandbox: not called a failure
   no({ stdout: '' }, 'no-test-summary');
   no({ stdout: 'OK (3 tests, 3 assertions)\nTests: 3, Assertions: 3, Skipped: 3.\n' }, 'no-tests-ran');
