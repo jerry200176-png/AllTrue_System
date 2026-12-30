@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 27
+version: 28
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -1187,6 +1187,33 @@ operations:
     strategy_class: App\Operations\Strategies\CancelledLessonDebitReturnStrategy
     parameter_keys: [campus_id, bug_id, issue_number, lesson_id, course_id, package_id]
     notes: GitHub #6663. Requester may only propose a single return and preview it. Separate explicit HQ approval per request. No standing or batch approval, no change to course or billing.
+
+  lesson-date-correction:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-lesson-date-correction
+    founder_approval_required: true
+    runbook: docs/pop/lesson-date-correction.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, rollback, snapshot, audit]
+    risk: critical
+    reversible: true
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: true
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: one_unmarked_lesson_date
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\LessonDateCorrectionStrategy
+    parameter_keys: [campus_id, bug_id, issue_number, lesson_id, course_id, old_date, old_start_time, new_date, new_start_time]
+    notes: GitHub #6921. Puts one booked lesson, never marked and never debited, on the past day it was taught - same lesson, same length, same contract, evaluation kept. The lesson stays scheduled; the campus marks attendance afterwards, which debits it once. Requester may only propose and preview. Separate explicit HQ approval per request. No standing or batch approval; no attendance, ledger, count, bill, payment or pay row is written.
 
   taught-lesson-signin-repair-20261105:
     lifecycle: active

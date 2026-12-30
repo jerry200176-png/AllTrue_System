@@ -22,6 +22,7 @@ final class InappAgentClients
     public const HUMAN_APPROVED_OPERATIONS = [
         \App\Operations\Strategies\InappReportMarkAnsweredStrategy::OPERATION,
         \App\Operations\Strategies\CancelledLessonDebitReturnStrategy::OPERATION,
+        \App\Operations\Strategies\LessonDateCorrectionStrategy::OPERATION,
     ];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
