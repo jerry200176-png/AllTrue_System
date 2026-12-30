@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# ABOUTME: Runs review-evidence.mjs for real on a GitHub runner: builds the sandbox image, then expects `pass` for a
-# ABOUTME: change that touches known-good tests, `fail` once a failing test is added, and no container or copy left.
+# ABOUTME: Runs review-evidence.mjs for real on a GitHub runner: builds the sandbox image, then walks one made-up change
+# ABOUTME: through pass (tests fail without the fix), fail, and the unverified cases, and checks nothing is left behind.
 # Called by review-evidence-selftest.yml on pull requests that change the sandbox. No secret is used or needed.
-# The three backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG).
+# The three touched backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG).
 set -euo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
@@ -28,17 +28,62 @@ expect() { # $1 = what, $2 = wanted, $3 = got
   if [ "$2" != "$3" ]; then echo "::error::review-evidence self-test: $1: expected $2, got $3"; exit 1; fi
   echo "ok: $1 -> $3"
 }
+expect_line() { # $1 = run id, $2 = text the evidence line of that run must contain
+  if ! grep -qF -- "$2" "$work/out-$1.txt"; then echo "::error::review-evidence self-test: run $1: the evidence line lacks: $2"; exit 1; fi
+  echo "ok: run $1 says: $2"
+}
 
+# 1. A fix with tests that need it, in both suites, next to known-good tests that do not.
 for f in scripts/tests/pr-overlap.test.mjs backend/tests/Unit/BugSafetyScreenTest.php \
   backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php; do
   [ -f "$f" ] || { echo "::error::review-evidence self-test: $f is gone; pick another known-good test in $0"; exit 1; }
   printf '\n// review-evidence self-test\n' >> "$f"
 done
-printf '\n// review-evidence self-test\n' >> backend/app/Models/User.php
-git commit -qam "self-test: touch known-good tests"
-expect "known-good control-plane and backend tests" pass "$(run_evidence 1)"
+cat > scripts/review-evidence-selftest-lib.mjs <<'JS'
+export const answer = () => 42;
+JS
+cat > scripts/tests/review-evidence-selftest.test.mjs <<'JS'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { answer } from '../review-evidence-selftest-lib.mjs';
 
-mkdir -p backend/tests/Unit
+test('the fix is there', () => assert.equal(answer(), 42));
+JS
+cat > backend/app/Support/ReviewEvidenceSelftest.php <<'PHP'
+<?php
+
+namespace App\Support;
+
+class ReviewEvidenceSelftest
+{
+    public static function answer(): int
+    {
+        return 42;
+    }
+}
+PHP
+cat > backend/tests/Unit/ReviewEvidenceSelftestTest.php <<'PHP'
+<?php
+
+namespace Tests\Unit;
+
+use App\Support\ReviewEvidenceSelftest;
+use PHPUnit\Framework\TestCase;
+
+class ReviewEvidenceSelftestTest extends TestCase
+{
+    public function test_the_fix_is_there(): void
+    {
+        $this->assertSame(42, ReviewEvidenceSelftest::answer());
+    }
+}
+PHP
+git add -A
+git commit -qm "self-test: a fix and tests that need it"
+expect "a fix with tests that need it" pass "$(run_evidence 1)"
+expect_line 1 "revert-to-red=red (node --test red, phpunit red)"
+
+# 2. The same, plus a test that fails on the head.
 cat > backend/tests/Unit/ReviewEvidenceSelftestRedTest.php <<'PHP'
 <?php
 
@@ -57,12 +102,42 @@ PHP
 git add -A
 git commit -qm "self-test: add a failing backend test"
 expect "a failing backend test" fail "$(run_evidence 2)"
+expect_line 2 "revert-to-red=not-run"
 
+# 3. The fix stays, but no test needs it any more: taking it out leaves everything green.
 git rm -q backend/tests/Unit/ReviewEvidenceSelftestRedTest.php
+cat > scripts/tests/review-evidence-selftest.test.mjs <<'JS'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+test('passes with or without the fix', () => assert.equal(1 + 1, 2));
+JS
+cat > backend/tests/Unit/ReviewEvidenceSelftestTest.php <<'PHP'
+<?php
+
+namespace Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+
+class ReviewEvidenceSelftestTest extends TestCase
+{
+    public function test_passes_with_or_without_the_fix(): void
+    {
+        $this->assertSame(2, 1 + 1);
+    }
+}
+PHP
+git add -A
+git commit -qm "self-test: tests that do not need the fix"
+expect "tests that pass without the fix" unverified "$(run_evidence 3)"
+expect_line 3 "reason=revert-stayed-green"
+
+# 4. A test file that checks nothing.
 printf '\n// no test here\n' > scripts/tests/review-evidence-selftest-empty.test.mjs
 git add -A
 git commit -qm "self-test: add a test file that checks nothing"
-expect "a test file that checks nothing" unverified "$(run_evidence 3)"
+expect "a test file that checks nothing" unverified "$(run_evidence 4)"
+expect_line 4 "reason=no-tests-ran"
 
 left="$(docker ps -a --format '{{.Names}}' | grep -c '^review-evidence-' || true)"
 expect "containers left behind" 0 "$left"
