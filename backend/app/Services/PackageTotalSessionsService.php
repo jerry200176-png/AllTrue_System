@@ -30,7 +30,8 @@ class PackageTotalSessionsService
             return '月結方案不支援修改總堂數';
         }
 
-        $usedSessions = (int) ($pkg->used_sessions ?? 0);
+        // #6612: the ledger's count, which the screen shows; the plan's own used counter is a cache that can lag behind it.
+        $usedSessions = app(LessonBalance::class)->forPlans([(int) $pkg->getKey()])[(int) $pkg->getKey()]['used'] ?? 0;
         if ($newTotal < $usedSessions) {
             return "新總堂數不可小於已使用堂數（{$usedSessions} 堂）";
         }
@@ -165,10 +166,9 @@ class PackageTotalSessionsService
             }
         }
 
-        // remaining_sessions 冪等公式（NFR-003）：任何時候重算結果都一致
-        $pkg->total_sessions     = $newTotal;
-        $pkg->remaining_sessions = max(0, $newTotal - (int) $pkg->used_sessions);
-        $pkg->save();
+        // NFR-003：剩餘與已用堂數從帳本重算，任何時候重算結果都一致
+        $pkg->total_sessions = $newTotal;
+        $pkg->recomputeCounters();
 
         // The caller's refill step, if any, runs here: after the new total is saved and before the pool is trimmed.
         if ($refill !== null) {
