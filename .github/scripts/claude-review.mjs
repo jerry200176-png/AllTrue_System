@@ -52,7 +52,8 @@ export function verifyOutcome({ structured, comments, pr, head, runId, scope, ev
   try { verdict = JSON.parse(structured)?.verdict; } catch { verdict = undefined; }
   if (!VERDICTS.includes(verdict)) return no('no structured verdict from the reviewer (expected {"verdict":"pass"|"fail"|"unverified"})');
   const line = typeof evidence?.line === 'string' ? evidence.line : '';
-  const proven = evidence?.result === 'pass' && line.startsWith(`Evidence (isolated run ${runId}, head ${head}): tests=pass; `);
+  // tests=pass for this run and head, and a reverse run in which the changed tests failed without the fix
+  const proven = evidence?.result === 'pass' && line.startsWith(`Evidence (isolated run ${runId}, head ${head}): tests=pass; `) && line.includes('; revert-to-red=red (');
   if (verdict === 'pass' && scope !== 'lower' && !proven) return no('R3/T3 pass without passing isolated test evidence for this run and head');
   const cited = (Array.isArray(comments) ? comments : []).filter((c) => (c?.body || '').includes(claudeRunMarker(runId)));
   if (!cited.length) return no(`no comment cites this run (${claudeRunMarker(runId)}); the reviewer did not post its verdict`);

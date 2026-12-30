@@ -4,7 +4,10 @@
 // it is read with git (never executed on the runner) and executed only inside the sandbox, on a throwaway copy. The
 // result is this step's output, written out here, outside the container; no file the PR's code can write is read back.
 // What it cannot rule out: a test file written to pass whatever the code does. That stays with the reviewer.
-// result: `pass` (every changed test file ran and passed), `fail` (the run exited with failures) or `unverified`
+// Reverse acceptance: once the changed tests pass on the head, the same tests are run again on a copy in which every
+// changed file that is not a test, a document or a harness file (the fix) is back at its merge-base version. At least
+// one suite must then fail; if all still pass, the tests do not depend on the fix and the result is `unverified`.
+// result: `pass` (every changed test file ran and passed, and failed without the fix), `fail` (the run exited with failures) or `unverified`
 // (nothing could be proven: no test changed, tests of a kind this script cannot run, a changed harness file, a
 // sandbox problem). Only `pass` lets an R3/T3 Claude App review count in review-gate.mjs.
 import { execFileSync } from 'node:child_process';
@@ -62,6 +65,17 @@ export function parseChanges(z) {
 
 const unverified = (reason) => ({ result: 'unverified', reason });
 
+export const MAX_FIX_FILES = 500;
+// changes: parseChanges() output. -> {restore, remove}: the paths a reverse acceptance takes back to the merge base
+// (changed or deleted by the PR: checked out from the base) and the paths it deletes (added by the PR). null when the
+// changes are unreadable.
+export function fixFiles(changes) {
+  if (!Array.isArray(changes) || changes.some((c) => !c || typeof c.path !== 'string' || !c.path || !/^[AMDT]$/.test(c.status ?? ''))) return null;
+  const fix = changes.filter((c) => classify(c.path) === 'fix');
+  const paths = (keep) => [...new Set(fix.filter(keep).map((c) => c.path))].sort();
+  return { restore: paths((c) => c.status !== 'A'), remove: paths((c) => c.status === 'A') };
+}
+
 // changes: parseChanges() output. -> {result: 'run', files} or {result: 'unverified', reason}.
 export function planEvidence(changes) {
   if (!Array.isArray(changes) || !changes.length
@@ -93,6 +107,27 @@ export function sandboxArgs({ dir, name, files, uid, gid }) {
   if (!Array.isArray(files) || !files.length || files.some((f) => !NODE_TEST.test(f))) throw new Error('sandbox files');
   return [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--env', 'CI=true', '--workdir', '/w',
     SANDBOX_IMAGE, 'node', '--test', '--test-reporter=tap', ...files];
+}
+
+// A repository-relative path as git prints it: never absolute, never climbing out.
+const inside = (f) => typeof f === 'string' && f !== '' && !path.isAbsolute(f) && !f.split('/').includes('..');
+const offline = ({ dir, name, uid, gid }) => [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--workdir', '/w', SANDBOX_IMAGE];
+
+// Reverse acceptance, step 1: delete the files the PR added. Run inside the sandbox on the copy; `--` ends the options.
+export function removeArgs({ dir, name, uid, gid, remove }) {
+  checked({ dir, name, uid, gid });
+  if (!Array.isArray(remove) || !remove.length || !remove.every(inside)) throw new Error('paths to remove');
+  return [...offline({ dir, name, uid, gid }), 'rm', '-f', '--', ...remove];
+}
+
+// Reverse acceptance, step 2: check the merge-base version of the changed and deleted files out over the copy.
+// --literal-pathspecs: a file name is never read as pathspec magic. Git runs inside the sandbox, on the copy's own
+// .git, so nothing here touches the checkout the runner reads.
+export function revertArgs({ dir, name, uid, gid, base, restore }) {
+  checked({ dir, name, uid, gid });
+  if (!SHA40.test(base || '')) throw new Error('merge base');
+  if (!Array.isArray(restore) || !restore.length || !restore.every(inside)) throw new Error('paths to restore');
+  return [...offline({ dir, name, uid, gid }), 'git', '--literal-pathspecs', 'checkout', base, '--', ...restore];
 }
 
 // `docker build` of the sandbox image. The context is the Dockerfile's own directory on the default branch.
@@ -291,18 +326,31 @@ const RUNNERS = { node: 'node --test', phpunit: 'phpunit', vitest: 'vitest' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
 // fixed words only, never from text the PR controls.
 // parts: [{kind, files, detail}] per suite that produced counts; `files` + `detail` alone mean one node run.
-export function evidenceLine({ runId, head, result, files, detail, reason, parts = [{ kind: 'node', files, detail }] }) {
+// revert: {state: 'not-run'} or {state: 'red'|'green'|'unverified', suites: [{kind, state: 'red'|'green'|'unknown'}]}.
+// A pass is written only with a red reverse run in which a suite went red; red is never written for anything else.
+export function evidenceLine({ runId, head, result, files, detail, reason, parts = [{ kind: 'node', files, detail }], revert = { state: 'not-run' } }) {
   if (!Number.isInteger(runId) || runId <= 0 || !SHA40.test(head || '')) throw new Error('evidence line: run or head');
+  const counted = Array.isArray(parts) && parts.length > 0 && parts.every((x) => Object.hasOwn(RUNNERS, x?.kind) && Number.isInteger(x.files) && x.files > 0
+    && /^\d+ tests, \d+ passed, \d+ failed, \d+ skipped$/.test(x.detail || ''));
+  const runs = counted ? parts.map((x) => `${RUNNERS[x.kind]} on ${x.files} changed test file(s): ${x.detail}`).join('; ') : '';
+  let back = 'not-run';
+  if (revert?.state !== 'not-run') {
+    const suites = revert?.suites;
+    if (!['red', 'green', 'unverified'].includes(revert?.state) || !Array.isArray(suites) || !suites.length
+      || suites.some((x) => !Object.hasOwn(RUNNERS, x?.kind) || !['red', 'green', 'unknown'].includes(x.state))) throw new Error('evidence line: reverse run');
+    if ((revert.state === 'red') !== suites.some((x) => x.state === 'red')) throw new Error('evidence line: reverse run');
+    back = `${revert.state} (${suites.map((x) => `${RUNNERS[x.kind]} ${x.state}`).join(', ')})`;
+  }
+  const red = revert?.state === 'red';
   let what;
   if (result === 'unverified') {
-    if (!/^[a-z-]+$/.test(reason || '')) throw new Error('evidence line: reason');
-    what = `reason=${reason}`;
+    if (!/^[a-z-]+$/.test(reason || '') || red) throw new Error('evidence line: reason');
+    what = `reason=${reason}${runs ? `; ${runs}` : ''}`;
   } else if (result === 'pass' || result === 'fail') {
-    if (!Array.isArray(parts) || !parts.length || parts.some((x) => !Object.hasOwn(RUNNERS, x?.kind) || !Number.isInteger(x.files) || x.files <= 0
-      || !/^\d+ tests, \d+ passed, \d+ failed, \d+ skipped$/.test(x.detail || ''))) throw new Error('evidence line: detail');
-    what = parts.map((x) => `${RUNNERS[x.kind]} on ${x.files} changed test file(s): ${x.detail}`).join('; ');
+    if (!counted || red !== (result === 'pass') || (result === 'fail' && back !== 'not-run')) throw new Error('evidence line: detail');
+    what = runs;
   } else throw new Error('evidence line: result');
-  return `Evidence (isolated run ${runId}, head ${head}): tests=${result}; ${what}; revert-to-red=not-run`;
+  return `Evidence (isolated run ${runId}, head ${head}): tests=${result}; ${what}; revert-to-red=${back}`;
 }
 
 // The tail of the sandbox output for the job log. Every line is prefixed and stripped of `::` / `##[` and control
@@ -313,9 +361,10 @@ export function safeLog(text, max = 60) {
     .map((l) => `  | ${l.replace(/[^\x20-\x7e]/g, '?').replaceAll('::', ': :').replaceAll('##[', '# #[').slice(0, 300)}`).join('\n');
 }
 
-// git(...args) -> stdout, in the untouched checkout of the PR head; sandbox(files, kind) -> {status, stdout, error},
+// git(...args) -> stdout, in the untouched checkout of the PR head; sandbox(files, kind, revert) -> {status, stdout, error},
 // called once per suite (`node`, `phpunit`) with that suite's files. Every suite runs: one failure fails the evidence,
-// otherwise one suite that proves nothing leaves it unverified, and only all passing is a pass.
+// otherwise one suite that proves nothing leaves it unverified. When all pass, every suite runs once more with
+// revert = {base, restore, remove} (see fixFiles): the result is a pass only if at least one suite then fails.
 // -> {result, line, reason?, stdout}. Anything that throws or does not add up is `unverified`.
 export function gatherEvidence({ head, runId, base, git, sandbox }) {
   let got;
@@ -324,23 +373,39 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
     if (!SHA40.test(head || '') || git('rev-parse', 'HEAD').trim() !== head) got = unverified('head-mismatch');
     else {
       const from = git('merge-base', 'HEAD', `refs/remotes/origin/${base}`).trim();
-      const plan = planEvidence(parseChanges(git('diff', '--name-status', '--no-renames', '-z', from, 'HEAD')));
+      const changes = parseChanges(git('diff', '--name-status', '--no-renames', '-z', from, 'HEAD'));
+      const plan = planEvidence(changes);
       if (plan.result === 'run') {
-        const runs = Object.keys(RUNNERS).map((kind) => ({ kind, files: plan.files.filter((f) => classify(f) === `test:${kind}`) })).filter((x) => x.files.length)
-          .map(({ kind, files }) => {
-            const ran = sandbox(files, kind);
-            if (typeof ran?.stdout === 'string') stdout += ran.stdout;
-            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : kind === 'phpunit' ? judgePhpunit(ran) : judgeVitest(ran)) };
-          });
+        const suites = Object.keys(RUNNERS).map((kind) => ({ kind, files: plan.files.filter((f) => classify(f) === `test:${kind}`) })).filter((x) => x.files.length);
+        const run = (revert) => suites.map(({ kind, files }) => {
+          const ran = sandbox(files, kind, revert);
+          if (typeof ran?.stdout === 'string') stdout += ran.stdout;
+          return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : kind === 'phpunit' ? judgePhpunit(ran) : judgeVitest(ran)) };
+        });
+        const runs = run();
         const parts = runs.filter((x) => x.detail);
         const failed = runs.some((x) => x.result === 'fail');
         const unknown = runs.find((x) => x.result !== 'pass' && x.result !== 'fail');
-        got = failed ? { result: 'fail', parts } : unknown || !runs.length ? unverified(unknown?.reason ?? 'evidence-error') : { result: 'pass', parts };
+        if (failed) got = { result: 'fail', parts };
+        else if (unknown || !runs.length) got = unverified(unknown?.reason ?? 'evidence-error');
+        else {
+          // Every changed test passes on the head. Do they fail without the fix?
+          const fix = fixFiles(changes);
+          if (!fix.restore.length && !fix.remove.length) got = { ...unverified('nothing-to-revert'), parts };
+          else if (fix.restore.length + fix.remove.length > MAX_FIX_FILES) got = { ...unverified('too-many-fix-files'), parts };
+          else {
+            const back = run({ base: from, ...fix }).map((x) => ({ kind: x.kind, state: x.result === 'fail' ? 'red' : x.result === 'pass' ? 'green' : 'unknown' }));
+            if (back.some((x) => x.state === 'red')) got = { result: 'pass', parts, revert: { state: 'red', suites: back } };
+            else if (back.some((x) => x.state === 'unknown')) got = { ...unverified('revert-unverified'), parts, revert: { state: 'unverified', suites: back } };
+            else got = { ...unverified('revert-stayed-green'), parts, revert: { state: 'green', suites: back } };
+          }
+        }
       } else got = plan;
     }
   } catch { got = unverified('evidence-error'); }
+  // A result that cannot be written as a line is not evidence: without the line it must not read as a pass.
   let line = '';
-  try { line = evidenceLine({ runId, head, ...got }); } catch { /* no line: the verdict job then has nothing to accept */ }
+  try { line = evidenceLine({ runId, head, ...got }); } catch { got = unverified('evidence-error'); }
   return { ...got, line, stdout };
 }
 
@@ -349,10 +414,10 @@ const BROKEN = { status: 125, stdout: '', error: null }; // judged as sandbox-er
 
 // One suite, start to finish. docker(args, timeoutMs) -> {status, stdout, error}; readHead(path) -> the file's text
 // in the reviewed commit; image() -> true once the sandbox image is built. -> the test run's {status, stdout, error},
-// or BROKEN when a step before the tests failed.
+// or BROKEN when a step before the tests failed. revert: {base, restore, remove} to take the fix out of the copy first.
 // Whatever happens (a failed step, a timeout, a throw), both container names are force-removed and the temporary
 // directory is deleted: a container outliving its docker client is the timeout case.
-export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker, readHead, sleep }) {
+export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker, readHead, sleep, revert }) {
   const tmp = fs.mkdtempSync(path.join(tmpRoot, 'evidence-'));
   const name = `${tag}-${kind}`;
   const db = `${name}-db`;
@@ -362,6 +427,9 @@ export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker
     // the checkout that git is run against, or the other suite.
     const dir = path.join(tmp, 'w');
     fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
+    // Reverse acceptance: take the fix out before anything else is written to or run on the copy.
+    if (revert?.remove?.length && docker(removeArgs({ dir, name, ...user, remove: revert.remove }), minutes(5)).status !== 0) return BROKEN;
+    if (revert?.restore?.length && docker(revertArgs({ dir, name, ...user, base: revert.base, restore: revert.restore }), minutes(5)).status !== 0) return BROKEN;
     if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
     if (kind === 'vitest') {
       // Download apart from the PR copy, bring the packages in (replacing whatever the PR shipped under that name), then
@@ -412,7 +480,7 @@ function main() {
   };
   let built;
   const image = () => (built ??= docker(buildArgs(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url).pathname), minutes(10)).status === 0);
-  const sandbox = (files, kind) => runSuite({ kind, files, prDir, tmpRoot: process.env.RUNNER_TEMP || os.tmpdir(), user: { uid: process.getuid(), gid: process.getgid() },
+  const sandbox = (files, kind, revert) => runSuite({ kind, files, revert, prDir, tmpRoot: process.env.RUNNER_TEMP || os.tmpdir(), user: { uid: process.getuid(), gid: process.getgid() },
     tag: `review-evidence-${process.pid}`, image, docker, readHead: (f) => git('show', `HEAD:${f}`), sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) });
   const got = gatherEvidence({ head: process.env.HEAD_SHA || '', runId: Number(process.env.GITHUB_RUN_ID), base: process.env.DEFAULT_BRANCH || 'main', git, sandbox });
   console.log(safeLog(got.stdout));

@@ -1,5 +1,5 @@
 # POP default policies — Phase 1 (config only, not evaluated in production yet)
-version: 5
+version: 6
 lifecycle: active
 
 rules:
@@ -56,6 +56,18 @@ rules:
     concurrency:
       key: global
       max_parallel: 1
+
+  # #6663. One cancelled lesson, reviewed by HQ. No standing or automatic approval.
+  - id: founder-exact-return-cancelled-plan-debit
+    match:
+      operation_id: return-cancelled-plan-debit
+      risk: critical
+      blast_radius: one_cancelled_lesson_plan_debit
+    require_approvals: [super_admin]
+    founder_explicit: true
+    auto_rollback_on_failed_verify: false
+    retries: 0
+    concurrency: {key: global, max_parallel: 1}
 
   - id: critical-dual-approval
     match:

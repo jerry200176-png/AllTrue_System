@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, grantArgs, evidenceLine, gatherEvidence, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
+import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -16,6 +16,7 @@ const OWNER = 'jerry200176-png';
 const REPO_NAME = 'o/r';
 const T0 = '2026-12-24T01:00:00Z';
 const ch = (path, status = 'M') => ({ status, path });
+const RED = { state: 'red', suites: [{ kind: 'node', state: 'red' }] };
 
 // --- what counts as a test, a fix, a document or a file that decides how tests run ---
 test('evidence: classify sorts changed paths by what they are, by path alone', () => {
@@ -152,8 +153,27 @@ test('evidence: the sandbox has no network, no capabilities, no host environment
 });
 
 test('evidence: the evidence line is one plain line naming the run, the exact head and the result', () => {
-  const line = evidenceLine({ runId: RUN, head: H, result: 'pass', files: 2, detail: '3 tests, 3 passed, 0 failed, 0 skipped' });
-  assert.equal(line, `Evidence (isolated run ${RUN}, head ${H}): tests=pass; node --test on 2 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; revert-to-red=not-run`);
+  const line = evidenceLine({ runId: RUN, head: H, result: 'pass', files: 2, detail: '3 tests, 3 passed, 0 failed, 0 skipped', revert: RED });
+  assert.equal(line, `Evidence (isolated run ${RUN}, head ${H}): tests=pass; node --test on 2 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; revert-to-red=red (node --test red)`);
+  // a pass exists only with the fix taken out and a suite gone red; a failure never ran the reverse
+  for (const revert of [undefined, { state: 'not-run' }, { state: 'green', suites: RED.suites }, { state: 'unverified', suites: RED.suites }, { state: 'red', suites: [] }, { state: 'red' }, { state: 'red', suites: [{ kind: 'node', state: 'green' }] },
+    { state: 'red', suites: [{ kind: 'playwright', state: 'red' }] }, { state: 'red', suites: [{ kind: 'node', state: 'maybe' }] }, 'red']) {
+    assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'pass', files: 2, detail: '3 tests, 3 passed, 0 failed, 0 skipped', revert }), JSON.stringify(revert));
+  }
+  assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'fail', files: 1, detail: '3 tests, 2 passed, 1 failed, 0 skipped', revert: RED }));
+  assert.equal(evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'revert-stayed-green', files: 1, detail: '3 tests, 3 passed, 0 failed, 0 skipped', revert: { state: 'green', suites: [{ kind: 'node', state: 'green' }, { kind: 'phpunit', state: 'green' }] } }),
+    `Evidence (isolated run ${RUN}, head ${H}): tests=unverified; reason=revert-stayed-green; node --test on 1 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; revert-to-red=green (node --test green, phpunit green)`);
+  assert.equal(evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'revert-unverified', revert: { state: 'unverified', suites: [{ kind: 'phpunit', state: 'unknown' }] } }),
+    `Evidence (isolated run ${RUN}, head ${H}): tests=unverified; reason=revert-unverified; revert-to-red=unverified (phpunit unknown)`);
+  assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'x', revert: { state: 'red', suites: RED.suites } })); // red is a pass or nothing
+  const greenSuite = [{ kind: 'node', state: 'green' }];
+  for (const revert of [{ state: 'maybe', suites: greenSuite }, { state: 'green', suites: [] }, { state: 'green' }, { state: 'unverified', suites: [{ kind: 'node' }] }, { state: 'green', suites: [{ kind: 'x', state: 'green' }] }, null]) {
+    assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'x', revert }), JSON.stringify(revert));
+  }
+  // a failure on the head is never followed by a reverse run
+  for (const revert of [{ state: 'green', suites: greenSuite }, { state: 'unverified', suites: [{ kind: 'node', state: 'unknown' }] }]) {
+    assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'fail', files: 1, detail: '3 tests, 2 passed, 1 failed, 0 skipped', revert }), JSON.stringify(revert));
+  }
   assert.equal(evidenceLine({ runId: RUN, head: H, result: 'fail', files: 1, detail: '3 tests, 2 passed, 1 failed, 0 skipped' }),
     `Evidence (isolated run ${RUN}, head ${H}): tests=fail; node --test on 1 changed test file(s): 3 tests, 2 passed, 1 failed, 0 skipped; revert-to-red=not-run`);
   assert.equal(evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'docs-only' }),
@@ -161,7 +181,7 @@ test('evidence: the evidence line is one plain line naming the run, the exact he
   for (const l of [line, evidenceLine({ runId: RUN, head: H, result: 'unverified', reason: 'x' })]) assert.match(l, /^[A-Za-z0-9 ():;=,.-]+$/); // safe inside a quoted shell argument
   // nothing but the three results, and no free text from the PR
   for (const bad of [{ result: 'maybe' }, { result: 'pass', detail: 'x`y' }, { result: 'pass', detail: undefined }, { result: 'unverified', reason: 'a b' }, { result: 'unverified' }, { head: 'abc' }, { runId: 'x' }, { result: 'pass', files: 0 }]) {
-    assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'pass', files: 1, detail: '1 tests, 1 passed, 0 failed, 0 skipped', ...bad }), JSON.stringify(bad));
+    assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'pass', files: 1, detail: '1 tests, 1 passed, 0 failed, 0 skipped', revert: RED, ...bad }), JSON.stringify(bad));
   }
 });
 
@@ -186,13 +206,25 @@ function repo(t) {
   const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
   git('init', '-q', '-b', 'main');
-  write('scripts/lib.mjs', 'export const twice = (n) => n + n;\n');
+  write('scripts/lib.mjs', 'export const twice = (n) => n + 1; // wrong on purpose: the change under test fixes it\n');
   write('docs/a.md', 'a\n');
   git('add', '-A'); git('commit', '-qm', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   git('checkout', '-qb', 'feat/x');
   const commit = (files) => { for (const [rel, text] of Object.entries(files)) write(rel, text); git('add', '-A'); git('commit', '-qm', 'change'); return git('rev-parse', 'HEAD').trim(); };
-  const direct = (files) => { try { return { status: 0, stdout: execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...files], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH } }), error: null }; } catch (e) { return { status: e.status, stdout: e.stdout, error: e.status === null ? e : null }; } };
+  // Stand-in for the container: runs the files directly, in a copy when the fix is to be taken out first (the same two
+  // commands the sandbox runs: remove what the change added, check out the base version of the rest).
+  const direct = (files, kind, revert) => {
+    let cwd = dir;
+    if (revert) {
+      cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-revert-'));
+      t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+      fs.cpSync(dir, cwd, { recursive: true, verbatimSymlinks: true });
+      if (revert.remove.length) execFileSync('rm', ['-f', '--', ...revert.remove], { cwd });
+      if (revert.restore.length) execFileSync('git', ['--literal-pathspecs', 'checkout', revert.base, '--', ...revert.restore], { cwd, stdio: 'ignore' });
+    }
+    try { return { status: 0, stdout: execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...files], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH } }), error: null }; } catch (e) { return { status: e.status, stdout: e.stdout, error: e.status === null ? e : null }; }
+  };
   return { git, commit, direct };
 }
 const passing = "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { twice } from '../lib.mjs';\ntest('twice', () => assert.equal(twice(2), 4));\n";
@@ -203,16 +235,21 @@ test('evidence: gatherEvidence runs the changed tests of the exact head and repo
   const run = (o = {}) => gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: direct, ...o });
   const good = run();
   assert.equal(good.result, 'pass');
-  assert.equal(good.line, `Evidence (isolated run ${RUN}, head ${head}): tests=pass; node --test on 1 changed test file(s): 1 tests, 1 passed, 0 failed, 0 skipped; revert-to-red=not-run`);
+  assert.equal(good.line, `Evidence (isolated run ${RUN}, head ${head}): tests=pass; node --test on 1 changed test file(s): 1 tests, 1 passed, 0 failed, 0 skipped; revert-to-red=red (node --test red)`);
   // the sandbox gets exactly the planned files
   let seen;
-  run({ sandbox: (files) => { seen = files; return direct(files); } });
+  const reverts = [];
+  run({ sandbox: (files, kind, revert) => { seen = files; reverts.push(revert); return direct(files, kind, revert); } });
   assert.deepEqual(seen, ['scripts/tests/lib.test.mjs']);
+  // first the head as it is, then the head with the fix taken back to the merge base
+  assert.deepEqual(reverts, [undefined, { base: git('merge-base', 'HEAD', 'refs/remotes/origin/main').trim(), restore: ['scripts/lib.mjs'], remove: [] }]);
   // the checkout must be the head the review is for
   const moved = run({ head: 'b'.repeat(40) });
   assert.deepEqual([moved.result, moved.reason], ['unverified', 'head-mismatch']);
   assert.match(moved.line, new RegExp(`head ${'b'.repeat(40)}\\): tests=unverified; reason=head-mismatch`));
   assert.equal(run({ head: 'abc' }).line, '');
+  // a result whose line cannot be written is never a pass (the job that marks passing evidence reads the result)
+  for (const runId of [NaN, 0, -1, '7', undefined]) assert.deepEqual([run({ runId }).result, run({ runId }).reason, run({ runId }).line], ['unverified', 'evidence-error', ''], String(runId));
   // anything that throws is unverified, never a pass
   assert.equal(run({ sandbox: () => { throw new Error('docker missing'); } }).reason, 'evidence-error');
   assert.equal(run({ git: () => { throw new Error('git broke'); } }).reason, 'evidence-error');
@@ -233,7 +270,7 @@ test('evidence: gatherEvidence runs the changed tests of the exact head and repo
   const redScript = commit({ 'scripts/tests/lib.test.mjs': topLevel.replace(', 4)', ', 5)') });
   assert.equal(gatherEvidence({ head: redScript, runId: RUN, base: 'main', git, sandbox: direct }).result, 'fail');
   const docs = commit({ 'scripts/tests/lib.test.mjs': passing, 'package.json': '{"type":"module"}\n' });
-  const harness = gatherEvidence({ head: docs, runId: RUN, base: 'main', git, sandbox: (f) => { ran++; return direct(f); } });
+  const harness = gatherEvidence({ head: docs, runId: RUN, base: 'main', git, sandbox: (f, k, r) => { ran++; return direct(f, k, r); } });
   assert.deepEqual([harness.result, harness.reason, ran], ['unverified', 'harness-changed', 0]); // nothing from the PR ran
 });
 
@@ -242,7 +279,7 @@ test('evidence: a PR that changes no test is unverified without starting the san
   const head = commit({ 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n' });
   const never = () => { throw new Error('must not run'); };
   assert.equal(gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: never }).reason, 'no-test-changed');
-  const docs = commit({ 'scripts/lib.mjs': 'export const twice = (n) => n + n;\n', 'docs/a.md': 'b\n' });
+  const docs = commit({ 'scripts/lib.mjs': 'export const twice = (n) => n + 1; // wrong on purpose: the change under test fixes it\n', 'docs/a.md': 'b\n' }); // the source is back as it was
   assert.equal(gatherEvidence({ head: docs, runId: RUN, base: 'main', git, sandbox: never }).reason, 'docs-only');
 });
 
@@ -352,7 +389,7 @@ test('claude review: decide reports the risk scope and re-reviews an R3/T3 head 
 
 test('claude review: verify binds the evidence line into the comment and refuses an R3/T3 pass without passing evidence', () => {
   const pr = { head: { sha: H } };
-  const line = evidenceLine({ runId: RUN, head: H, result: 'pass', files: 1, detail: '3 tests, 3 passed, 0 failed, 0 skipped' });
+  const line = evidenceLine({ runId: RUN, head: H, result: 'pass', files: 1, detail: '3 tests, 3 passed, 0 failed, 0 skipped', revert: RED });
   const body = (verdict = 'pass', extra = line) => `Re-ran: ${extra}\n<!-- independent-review:v1 sha=${H} verdict=${verdict} -->\n${claudeRunMarker(RUN)}`;
   const v = (o = {}) => verifyOutcome({ structured: JSON.stringify({ verdict: 'pass', summary: 's' }), comments: [bot(body())], pr, head: H, runId: RUN, scope: 'r3', evidence: { result: 'pass', line }, ...o });
   assert.deepEqual(v(), { ok: true, why: 'pass' });
@@ -363,7 +400,8 @@ test('claude review: verify binds the evidence line into the comment and refuses
   no({ comments: [bot(body()), bot(body('pass', 'gh pr checks'))] }, /evidence line/);
   // R3/T3: no pass unless the isolated run passed
   const bad = (result, reason) => ({ result, line: evidenceLine({ runId: RUN, head: H, result, files: 1, detail: '3 tests, 2 passed, 1 failed, 0 skipped', reason }) });
-  for (const evidence of [bad('fail'), bad('unverified', 'docs-only'), { result: '', line: '' }, { result: undefined, line: undefined }, undefined, null, { result: 'PASS', line }, { result: 'pass', line: '' }, { result: 'pass', line: line.replace(H, 'b'.repeat(40)) }]) {
+  for (const evidence of [bad('fail'), bad('unverified', 'docs-only'), { result: '', line: '' }, { result: undefined, line: undefined }, undefined, null, { result: 'PASS', line }, { result: 'pass', line: '' }, { result: 'pass', line: line.replace(H, 'b'.repeat(40)) },
+    { result: 'pass', line: line.replace('revert-to-red=red (', 'revert-to-red=green (') }, { result: 'pass', line: line.replace(/; revert-to-red=.*$/, '; revert-to-red=not-run') }, { result: 'pass', line: line.replace('; revert-to-red=red (node --test red)', '') }]) {
     for (const scope of ['r3', undefined, 'unknown']) no({ scope, evidence, comments: [bot(body('pass', evidence?.line || 'x'))] }, /without passing isolated test evidence/);
   }
   // ...while a fail or an unverified verdict is still recorded as what it is
@@ -586,23 +624,30 @@ test('evidence: with backend and control-plane tests both must pass, and the lin
   const { git, commit } = repo(t);
   const head = commit({ 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n', 'scripts/tests/lib.test.mjs': passing, 'backend/app/A.php': '<?php\n', 'backend/tests/Feature/ATest.php': '<?php\n', 'backend/tests/Unit/BTest.php': '<?php\n' });
   const calls = [];
-  const fake = (results) => (files, kind) => { calls.push([kind, files]); return results[kind]; };
+  const fake = (results, back) => (files, kind, revert) => { calls.push(revert ? [kind, files, 'reverted'] : [kind, files]); return (revert ? back : results)[kind]; };
   const okNode = { status: 0, stdout: tap(), error: null };
   const okPhp = { status: 0, stdout: phpOk(), error: null };
-  const run = (results) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: fake(results) }); };
+  const redNode = { status: 1, stdout: tap({ pass: 2, fail: 1 }), error: null };
+  const redPhp = { status: 1, stdout: phpBad(), error: null };
+  const run = (results, back = { node: okNode, phpunit: redPhp }) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: fake(results, back) }); };
   const both = run({ node: okNode, phpunit: okPhp });
   assert.equal(both.result, 'pass');
-  assert.equal(both.line, `Evidence (isolated run ${RUN}, head ${head}): tests=pass; node --test on 1 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 2 changed test file(s): 9 tests, 9 passed, 0 failed, 0 skipped; revert-to-red=not-run`);
-  assert.deepEqual(calls, [['node', ['scripts/tests/lib.test.mjs']], ['phpunit', ['backend/tests/Feature/ATest.php', 'backend/tests/Unit/BTest.php']]]);
+  assert.equal(both.line, `Evidence (isolated run ${RUN}, head ${head}): tests=pass; node --test on 1 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 2 changed test file(s): 9 tests, 9 passed, 0 failed, 0 skipped; revert-to-red=red (node --test green, phpunit red)`);
+  const nodeFiles = ['scripts/tests/lib.test.mjs'];
+  const phpFiles = ['backend/tests/Feature/ATest.php', 'backend/tests/Unit/BTest.php'];
+  assert.deepEqual(calls, [['node', nodeFiles], ['phpunit', phpFiles], ['node', nodeFiles, 'reverted'], ['phpunit', phpFiles, 'reverted']]);
   assert.match(both.line, /^[A-Za-z0-9 ():;=,.-]+$/);
   const part = { kind: 'node', files: 1, detail: '1 tests, 1 passed, 0 failed, 0 skipped' };
+  assert.match(evidenceLine({ runId: RUN, head, result: 'pass', parts: [part], revert: RED }), /tests=pass; node --test on 1 changed/); // the same call with a good part is fine
   for (const parts of [[{ ...part, kind: 'playwright' }], [{ ...part, kind: 'toString' }], [{ ...part, kind: undefined }], [part, { ...part, files: 0 }], [part, { ...part, detail: 'x' }], [], null]) {
-    assert.throws(() => evidenceLine({ runId: RUN, head, result: 'pass', parts }), JSON.stringify(parts));
+    assert.throws(() => evidenceLine({ runId: RUN, head, result: 'pass', parts, revert: RED }), JSON.stringify(parts));
+    assert.throws(() => evidenceLine({ runId: RUN, head, result: 'fail', parts }), JSON.stringify(parts));
   }
   // one failing run fails the whole evidence; the other run is still reported
   const red = run({ node: okNode, phpunit: { status: 1, stdout: phpBad(), error: null } });
   assert.equal(red.result, 'fail');
-  assert.match(red.line, /tests=fail; node --test on 1 changed test file\(s\): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 2 changed test file\(s\): 3 tests, 2 passed, 1 failed, 0 skipped;/);
+  assert.match(red.line, /tests=fail; node --test on 1 changed test file\(s\): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 2 changed test file\(s\): 3 tests, 2 passed, 1 failed, 0 skipped; revert-to-red=not-run$/);
+  assert.equal(calls.length, 2); // a head that fails is not run a second time
   assert.equal(run({ node: { status: 1, stdout: tap({ pass: 2, fail: 1 }), error: null }, phpunit: okPhp }).result, 'fail');
   // one run that proves nothing leaves the whole evidence unverified, whatever the other says
   for (const results of [{ node: okNode, phpunit: { status: 125, stdout: '', error: null } }, { node: { status: 125, stdout: '', error: null }, phpunit: okPhp }, { node: okNode, phpunit: undefined }]) {
@@ -612,7 +657,7 @@ test('evidence: with backend and control-plane tests both must pass, and the lin
   }
   assert.equal(run({ node: { status: 125, stdout: '', error: null }, phpunit: { status: 1, stdout: phpBad(), error: null } }).result, 'fail'); // a real failure is not hidden by the other run's trouble
   // the job log gets both outputs
-  assert.ok(both.stdout.includes('# pass 3') && both.stdout.includes('OK (9 tests'));
+  assert.ok(both.stdout.includes('# pass 3') && both.stdout.includes('OK (9 tests') && both.stdout.includes('FAILURES!'));
 });
 
 // --- the containers and the copy are removed however a run ends ---
@@ -812,13 +857,22 @@ test('evidence: a change with frontend, backend and control-plane tests runs thr
     'frontend/src/components/A.vue': '<template/>\n', 'frontend/src/components/__tests__/A.test.js': '// x\n' });
   const calls = [];
   const out = { node: { status: 0, stdout: tap(), error: null }, phpunit: { status: 0, stdout: phpOk(), error: null }, vitest: { status: 0, stdout: vt(), error: null } };
-  const run = (results) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: (files, kind) => { calls.push([kind, files]); return results[kind]; } }); };
+  const redVitest = { status: 1, stdout: vt('  1 failed | 11 passed (12)', '  1 failed (1)'), error: null };
+  // with the fix taken out (the reverse run) only the frontend test goes red: that is enough
+  const run = (results, back = { ...out, vitest: redVitest }) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: (files, kind, revert) => { calls.push(revert ? [kind, files, 'reverted'] : [kind, files]); return (revert ? back : results)[kind]; } }); };
   const all = run(out);
   assert.equal(all.result, 'pass');
+  assert.ok(all.line.endsWith('; revert-to-red=red (node --test green, phpunit green, vitest red)'));
+  const stayed = run(out, out); // every suite still green without the fix: the tests do not need it
+  assert.deepEqual([stayed.result, stayed.reason], ['unverified', 'revert-stayed-green']);
+  assert.ok(stayed.line.includes('revert-to-red=green (node --test green, phpunit green, vitest green)'));
+  run(out);
   assert.match(all.line, /tests=pass; node --test on 1 changed test file\(s\): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 1 changed test file\(s\): 9 tests, 9 passed, 0 failed, 0 skipped; vitest on 1 changed test file\(s\): 12 tests, 12 passed, 0 failed, 0 skipped; /);
-  assert.deepEqual(calls, [['node', ['scripts/tests/lib.test.mjs']], ['phpunit', ['backend/tests/Feature/ATest.php']], ['vitest', ['frontend/src/components/__tests__/A.test.js']]]);
+  const each = [['node', ['scripts/tests/lib.test.mjs']], ['phpunit', ['backend/tests/Feature/ATest.php']], ['vitest', ['frontend/src/components/__tests__/A.test.js']]];
+  assert.deepEqual(calls, [...each, ...each.map((c) => [...c, 'reverted'])]);
   assert.match(all.line, /^[A-Za-z0-9 ():;=,.-]+$/);
-  assert.equal(run({ ...out, vitest: { status: 1, stdout: vt('  1 failed | 11 passed (12)', '  1 failed (1)'), error: null } }).result, 'fail');
+  assert.equal(run({ ...out, vitest: redVitest }).result, 'fail');
+  assert.deepEqual(calls, each); // a failure on the head is reported without a reverse run
   const broken = run({ ...out, vitest: { status: 125, stdout: '', error: null } });
   assert.deepEqual([broken.result, broken.reason], ['unverified', 'sandbox-error']);
   assert.equal(run({ ...out, vitest: undefined }).result, 'unverified');
@@ -881,4 +935,115 @@ test('evidence: runSuite for vitest downloads apart from the copy, replaces any 
   const timedOut = suite((cmd) => (cmd.startsWith('node node_modules') ? { status: null, stdout: '', error: { code: 'ETIMEDOUT' } } : null));
   assert.equal(judgeVitest(timedOut.result).reason, 'sandbox-timeout');
   assert.deepEqual([timedOut.removed.length, timedOut.left.length], [2, 0]);
+});
+
+// --- reverse acceptance: with the fix taken out, the changed tests must fail (#6872) ---
+test('evidence: fixFiles lists what a reverse acceptance takes back out: every changed file that is not a test, a document or a harness file', () => {
+  assert.deepEqual(fixFiles([ch('backend/app/A.php'), ch('scripts/new.mjs', 'A'), ch('scripts/gone.mjs', 'D'), ch('scripts/typed.mjs', 'T'), ch('.github/workflows/ci.yml'),
+    ch('scripts/tests/a.test.mjs'), ch('backend/tests/Unit/ATest.php', 'A'), ch('backend/tests/TestCase.php'), ch('docs/x.md'), ch('README.md', 'A'), ch('package.json')]),
+  { restore: ['.github/workflows/ci.yml', 'backend/app/A.php', 'scripts/gone.mjs', 'scripts/typed.mjs'], remove: ['scripts/new.mjs'] });
+  assert.deepEqual(fixFiles([ch('scripts/tests/a.test.mjs'), ch('docs/x.md')]), { restore: [], remove: [] });
+  assert.deepEqual(fixFiles([ch('a.mjs'), ch('a.mjs')]), { restore: ['a.mjs'], remove: [] });
+  for (const bad of [null, undefined, 'x', [null], [{ status: 'M' }], [ch('a', 'R')]]) assert.equal(fixFiles(bad), null, JSON.stringify(bad));
+});
+
+test('evidence: the fix is taken out inside the sandbox, by fixed commands, with paths taken literally', () => {
+  const flag = (args, name) => args[args.indexOf(name) + 1];
+  const base = 'c'.repeat(40);
+  const back = revertArgs({ dir: '/tmp/copy', name: 'ev-1', uid: 1001, gid: 118, base, restore: ['backend/app/A.php', ':(top)x', '-rf'] });
+  assert.equal(flag(back, '--network'), 'none');
+  assert.equal(flag(back, '--cap-drop'), 'ALL');
+  assert.ok(back.includes('--read-only'));
+  assert.equal(flag(back, '--user'), '1001:118');
+  assert.equal(flag(back, '--workdir'), '/w');
+  assert.deepEqual(back.filter((a, i) => back[i - 1] === '--volume'), ['/tmp/copy:/w']);
+  // --literal-pathspecs: a path such as `:(top)x` is a file name, not git pathspec magic; `--` ends the options
+  assert.deepEqual(back.slice(back.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'git', '--literal-pathspecs', 'checkout', base, '--', 'backend/app/A.php', ':(top)x', '-rf']);
+  const gone = removeArgs({ dir: '/tmp/copy', name: 'ev-1', uid: 1001, gid: 118, remove: ['scripts/new.mjs', '-rf'] });
+  assert.equal(flag(gone, '--network'), 'none');
+  assert.ok(gone.includes('--read-only'));
+  assert.deepEqual(gone.slice(gone.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'rm', '-f', '--', 'scripts/new.mjs', '-rf']);
+  const ok = { dir: '/tmp/copy', name: 'ev-1', uid: 1, gid: 1, base, restore: ['a'] };
+  for (const bad of [{ base: 'main' }, { base: 'abc' }, { base: undefined }, { restore: [] }, { restore: ['/etc/passwd'] }, { restore: ['a/../../b'] }, { restore: ['..'] }, { restore: [''] }, { restore: [7] }, { restore: 'a' }, { dir: 'rel' }, { name: 'A b' }]) {
+    assert.throws(() => revertArgs({ ...ok, ...bad }), JSON.stringify(bad));
+  }
+  for (const bad of [{ remove: [] }, { remove: ['/etc/passwd'] }, { remove: ['a/../b'] }, { remove: null }, { uid: 'x' }]) assert.throws(() => removeArgs({ dir: '/tmp/copy', name: 'ev-1', uid: 1, gid: 1, remove: ['a'], ...bad }), JSON.stringify(bad));
+});
+
+test('evidence: a pass needs the changed tests to fail once the fix is taken out; anything else is unverified', (t) => {
+  const { git, commit, direct } = repo(t);
+  // the fix and a test that needs it
+  const head = commit({ 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n', 'scripts/tests/lib.test.mjs': passing });
+  const real = gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: direct });
+  assert.equal(real.result, 'pass');
+  assert.match(real.line, /tests=pass; .*; revert-to-red=red \(node --test red\)$/);
+  // a test that passes with or without the fix proves nothing about the fix
+  const loose = commit({ 'scripts/tests/lib.test.mjs': passing.replace('assert.equal(twice(2), 4)', "assert.equal(typeof twice(2), 'number')") });
+  const green = gatherEvidence({ head: loose, runId: RUN, base: 'main', git, sandbox: direct });
+  assert.deepEqual([green.result, green.reason], ['unverified', 'revert-stayed-green']);
+  assert.match(green.line, /tests=unverified; reason=revert-stayed-green; node --test on 1 changed test file\(s\): 1 tests, 1 passed, 0 failed, 0 skipped; revert-to-red=green \(node --test green\)$/);
+  // a new source file the test imports: taking it out breaks the import, which is red
+  const added = commit({ 'scripts/extra.mjs': 'export const one = 1;\n', 'scripts/tests/lib.test.mjs': `${passing}import { one } from '../extra.mjs';\ntest('one', () => assert.equal(one, 1));\n` });
+  const seen = [];
+  const withNew = gatherEvidence({ head: added, runId: RUN, base: 'main', git, sandbox: (f, k, r) => { seen.push(r); return direct(f, k, r); } });
+  assert.equal(withNew.result, 'pass');
+  assert.deepEqual([seen[1].restore, seen[1].remove], [['scripts/lib.mjs'], ['scripts/extra.mjs']]);
+});
+
+test('evidence: a change with nothing to take out, or a reverse run that proves nothing, is unverified', (t) => {
+  const { git, commit, direct } = repo(t);
+  let runs = 0;
+  const counted = (f, k, r) => { runs++; return direct(f, k, r); };
+  // tests only: there is no fix to take out
+  const only = commit({ 'scripts/tests/lib.test.mjs': passing.replace('twice(2), 4', 'twice(2), 3') });
+  const none = gatherEvidence({ head: only, runId: RUN, base: 'main', git, sandbox: counted });
+  assert.deepEqual([none.result, none.reason, runs], ['unverified', 'nothing-to-revert', 1]);
+  assert.match(none.line, /tests=unverified; reason=nothing-to-revert; node --test on 1 changed test file\(s\): 1 tests, 1 passed, 0 failed, 0 skipped; revert-to-red=not-run$/);
+  // tests and documents only
+  const docs = commit({ 'docs/a.md': 'b\n' });
+  assert.equal(gatherEvidence({ head: docs, runId: RUN, base: 'main', git, sandbox: direct }).reason, 'nothing-to-revert');
+  // the reverse run broke down (sandbox trouble, a fatal error without a summary): not red, not green
+  const fixed = commit({ 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n', 'scripts/tests/lib.test.mjs': passing });
+  for (const broken of [{ status: 125, stdout: '', error: null }, { status: 1, stdout: '', error: null }, { status: null, stdout: '', error: { code: 'ETIMEDOUT' } }, undefined]) {
+    const u = gatherEvidence({ head: fixed, runId: RUN, base: 'main', git, sandbox: (f, k, r) => (r ? broken : direct(f, k, r)) });
+    assert.deepEqual([u.result, u.reason], ['unverified', 'revert-unverified'], JSON.stringify(broken));
+    assert.match(u.line, /; revert-to-red=unverified \(node --test unknown\)$/);
+  }
+  assert.equal(gatherEvidence({ head: fixed, runId: RUN, base: 'main', git, sandbox: (f, k, r) => { if (r) throw new Error('boom'); return direct(f, k, r); } }).reason, 'evidence-error');
+  // too many files to take out is not attempted
+  const many = commit(Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`scripts/gen/f${i}.mjs`, `export default ${i};\n`])));
+  runs = 0;
+  const big = gatherEvidence({ head: many, runId: RUN, base: 'main', git, sandbox: counted });
+  assert.deepEqual([big.result, big.reason, runs], ['unverified', 'too-many-fix-files', 1]);
+});
+
+test('evidence: runSuite takes the fix out before anything else touches the copy, and stops if that fails', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-revert-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const prDir = path.join(root, 'pr');
+  fs.mkdirSync(path.join(prDir, 'scripts', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(prDir, 'scripts', 'tests', 'a.test.mjs'), '');
+  const tmpRoot = path.join(root, 'tmp');
+  fs.mkdirSync(tmpRoot);
+  const base = 'c'.repeat(40);
+  const suite = (revert, respond = () => null) => {
+    const calls = [];
+    const docker = (args) => { calls.push(args); return respond(args) ?? { status: 0, stdout: 'ran', error: null }; };
+    const result = runSuite({ kind: 'node', files: ['scripts/tests/a.test.mjs'], prDir, tmpRoot, user: { uid: 1, gid: 1 }, tag: 'review-evidence-9', image: () => true, docker, readHead: () => '', sleep: () => {}, revert });
+    const steps = calls.filter((a) => a[0] === 'run').map((a) => a.slice(a.indexOf(SANDBOX_IMAGE) + 1, a.indexOf(SANDBOX_IMAGE) + 3).join(' '));
+    return { result, steps, removed: calls.filter((a) => a[0] === 'rm').length, left: fs.readdirSync(tmpRoot) };
+  };
+  assert.deepEqual(suite(undefined).steps, ['node --test']);
+  const both = suite({ base, restore: ['scripts/lib.mjs'], remove: ['scripts/new.mjs'] });
+  assert.deepEqual(both.steps, ['rm -f', 'git --literal-pathspecs', 'node --test']);
+  assert.equal(both.result.stdout, 'ran');
+  assert.deepEqual(suite({ base, restore: ['scripts/lib.mjs'], remove: [] }).steps, ['git --literal-pathspecs', 'node --test']);
+  assert.deepEqual(suite({ base, restore: [], remove: ['scripts/new.mjs'] }).steps, ['rm -f', 'node --test']);
+  // a revert step that fails: no test runs on a half-reverted copy, and everything is still cleaned up
+  for (const failing of ['rm', 'git']) {
+    const r = suite({ base, restore: ['scripts/lib.mjs'], remove: ['scripts/new.mjs'] }, (args) => (args.includes(failing) && args[0] === 'run' ? { status: 1, stdout: '', error: null } : null));
+    assert.ok(!r.steps.includes('node --test'), failing);
+    assert.equal(judge(r.result, ['scripts/tests/a.test.mjs']).reason, 'sandbox-error', failing);
+    assert.deepEqual([r.removed, r.left.length], [2, 0], failing);
+  }
 });
