@@ -26,7 +26,7 @@
     <button v-if="edited || check || reported" type="button" class="score-cell__edited" :class="rowAction.warning" @click="emit('history')">{{ reported ? `${WHO[source]}填的` : edited ? '改過' : '紀錄' }}</button>
     <!-- #6225: two people gave different numbers. Picking one is a normal edit; the row's 儲存 settles it. -->
     <div v-if="check" role="group" :aria-label="`${label} 兩個分數不同`" class="score-cell__check tw:flex tw:basis-full tw:flex-wrap tw:items-center tw:gap-1.5" data-testid="exam-score-check">
-      <span class="score-cell__diff tw:basis-full tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">分數不同</span>
+      <span class="score-cell__diff tw:basis-full tw:text-[var(--ds-warning-text)]">分數不同</span>
       <template v-if="editable">
         <button v-for="(o, i) in options" :key="i" type="button" :class="['score-cell__btn', actionClass, pressedClass]" :aria-pressed="picked(o)" @click="emit('change', { score: o.score, is_absent: o.is_absent })">{{ o.text }}</button>
       </template>
