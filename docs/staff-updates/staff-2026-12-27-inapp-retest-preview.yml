@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-27-inapp-retest-preview
+    published_at: "2026-12-27"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 回覆修正時可補上驗收說明
+    summary: 寫明修正和重試步驟，按「補上驗收說明」核對草稿。送出時會防止重複留言。
+    items:
+      - category: fixed
+        text: 最新公開回覆沒有明確邀請重試，或邀請後又說仍無法使用、請等通知，系統都會暫停自動結案。
+    source_refs:
+      - "changelog:2026-12-27:inapp-retest-preview"

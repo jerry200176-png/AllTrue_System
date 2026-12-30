@@ -550,3 +550,32 @@ describe('#6752 堂數制續課', () => {
     expect(shown(w)).toEqual(['bill-row-c2']);
   });
 });
+
+describe('#692 逐門續課', () => {
+  const selected = '[data-testid="bill-review-renewals"]';
+  const selectAll = '[data-testid="bill-select-all"]';
+  const one = { ...ROWS[2], remaining_sessions: 2 };
+  const two = { ...one, id: 31, student_id: 4, remaining_sessions: 1 };
+  const props = { alertRows: [one, two, { ...one, id: 90, class_type: 'tutoring' }], canDocs: true, branchId: 9, presetFilter: { key: 'renew' } };
+  it('emits only visible qualified pairs in view order, never the payment event', async () => {
+    const w = mountList(props);
+    await w.get(selectAll).trigger('click');
+    expect(w.get(selected).text()).toContain('逐門續課 2 門');
+    expect(w.find('[data-testid="bill-batch"]').exists()).toBe(false);
+    await w.get(selected).trigger('click');
+    expect(w.emitted('review-renewals')).toEqual([[{ branchId: 9, items: [{ studentId: 4, courseId: 31 }, { studentId: 3, courseId: 3 }] }]]);
+    expect(w.emitted('batch')).toBeUndefined();
+    expect(w.find(selected).exists()).toBe(false);
+  });
+  it('retires a selection on refresh, campus change or stale data', async () => {
+    const w = mountList(props);
+    for (const changes of [{ branchId: 3 }, { alertRows: [one, two] }, { loading: true }]) {
+      await w.get(selectAll).trigger('click');
+      expect(w.find(selected).exists()).toBe(true);
+      await w.setProps(changes);
+      expect(w.find(selected).exists()).toBe(false);
+    }
+    await w.setProps({ loading: false, error: '離線' });
+    expect(w.find(selectAll).exists()).toBe(false);
+  });
+});

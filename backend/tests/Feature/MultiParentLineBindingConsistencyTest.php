@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Campus;
-use App\Models\LearningRecordFeedback;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentLineBinding;
@@ -12,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\BuildsApprovedFeedback;
 use Tests\TestCase;
 
 /**
@@ -23,6 +23,7 @@ use Tests\TestCase;
  */
 class MultiParentLineBindingConsistencyTest extends TestCase
 {
+    use BuildsApprovedFeedback;
     use RefreshDatabase;
 
     private function campusWithToken(string $token = 'MULTI-PARENT-TOKEN'): Campus
@@ -197,15 +198,7 @@ class MultiParentLineBindingConsistencyTest extends TestCase
         $this->bind($student, $campus, $dad, true);
         $this->bind($student, $campus, $mom, true);
 
-        $fb = LearningRecordFeedback::create([
-            'learning_record_id' => 9001,
-            'student_id' => (int) $student->id,
-            'student_class_id' => 1,
-            'class_session_id' => null,
-            'teacher_id' => 1,
-            'campus_id' => (int) $campus->id,
-            'content' => '家長留言',
-        ]);
+        $fb = $this->approvedFeedback($student);
 
         app(FeedbackPushNotifier::class)->notifyStaffReplied($fb);
 

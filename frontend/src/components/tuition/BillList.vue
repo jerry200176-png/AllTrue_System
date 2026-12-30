@@ -81,10 +81,12 @@
 
       <SectionCard v-show="!receiptSearchOpen">
         <SelectionBar v-if="picked.length" :announce="`已選 ${picked.length} 筆`" data-testid="bill-bulk">
-          <span data-testid="bill-picked-total">已選 {{ picked.length }} 筆<template v-if="pickedOwed > 0"><span class="tw:font-normal tw:text-tpl-secondary">，到今天未收合計 <strong class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground tw:tabular-nums">{{ money(pickedOwed) }}</strong></span></template></span>
+          <span v-if="renewView">每門都要預覽並確認</span>
+          <span v-else data-testid="bill-picked-total">已選 {{ picked.length }} 筆<template v-if="pickedOwed > 0"><span class="tw:font-normal tw:text-tpl-secondary">，到今天未收合計 <strong class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground tw:tabular-nums">{{ money(pickedOwed) }}</strong></span></template></span>
           <template #actions>
             <Button variant="ghost" :class="control.row" data-testid="bill-clear-picked" @click="clearSelection">取消選取</Button>
-            <Button :class="control.row" data-testid="bill-batch" @click="$emit('batch', pickedMode, picked.map((b) => b.class_id))">{{ pickedMode === 'confirm' ? '確認入帳' : '登記' }} {{ picked.length }} 筆</Button>
+            <Button v-if="renewView" :class="control.row" data-testid="bill-review-renewals" @click="reviewRenewals">逐門續課 {{ picked.length }} 門</Button>
+            <Button v-else :class="control.row" data-testid="bill-batch" @click="$emit('batch', pickedMode, picked.map((b) => b.class_id))">{{ pickedMode === 'confirm' ? '確認入帳' : '登記' }} {{ picked.length }} 筆</Button>
           </template>
         </SelectionBar>
 
@@ -205,7 +207,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch, watchEffect } from 'vue';
+import { computed, onDeactivated, ref, watch, watchEffect } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { ChevronRight, Search, SearchX } from '@lucide/vue';
 import ActionMenu from '../ActionMenu.vue';
@@ -233,10 +235,11 @@ const props = defineProps({
   batchModes: { type: Object, default: () => ({}) },
   // { [contractId]: { waive, void, settle } } = the dangerous actions the page allows for that contract.
   rowActions: { type: Object, default: () => ({}) },
+  branchId: { type: [Number, String], default: null },
   canDocs: { type: Boolean, default: false },
   exportDisabled: { type: Boolean, default: false },
 });
-const emit = defineEmits(['student', 'documents', 'quick', 'action', 'menu', 'batch', 'export', 'retry']);
+const emit = defineEmits(['student', 'documents', 'quick', 'action', 'menu', 'review-renewals', 'batch', 'export', 'retry']);
 
 // Class sets for the pieces the shared page parts do not cover (tokens and tw: utilities only).
 const checkCol = 'tw:w-12 tw:pr-0 tw:pl-4 tw:md:pl-5';
@@ -388,8 +391,13 @@ const menuGroups = (b) => billMenuGroups(b, props);
 // Batch: only rows of the same action (登記 or 確認入帳) can be picked together, and only contracts the page's batch
 // preview accepts. A count contract with no bill yet is 登記 too (in-app #622), so it can go with the unpaid bills.
 const selected = ref(new Set());
-const modeOf = (b) => (b?.class_id != null && props.batchModes[b.class_id]) || '';
-const selectable = (b) => Boolean(modeOf(b)) && (b.kind === 'confirm' || b.kind === 'owing' || canRecordUnbilled(b));
+const renewView = computed(() => activeFilter.value === 'renew');
+const canSelectRenewal = (b) => b && canRenew(b) && !props.loading && !props.error
+  && Number.isSafeInteger(Number(props.branchId)) && Number(props.branchId) > 0
+  && (!b.src.campus_id || Number(b.src.campus_id) === Number(props.branchId))
+  && !['trial', 'tutoring'].includes(b.src.class_type) && !b.src.is_trial && b.src.payment_type !== 'monthly';
+const modeOf = (b) => renewView.value ? (canSelectRenewal(b) ? 'renew' : '') : (b?.class_id != null && props.batchModes[b.class_id]) || '';
+const selectable = (b) => renewView.value ? canSelectRenewal(b) : Boolean(modeOf(b)) && (b.kind === 'confirm' || b.kind === 'owing' || canRecordUnbilled(b));
 // Why a row has no checkbox while others do (the column stays reserved so every row lines up).
 const noPickReason = (b) => (b.kind === 'confirm' || b.kind === 'owing'
   ? '這一筆目前不能批次處理（缺少帳單或金額）'
@@ -397,13 +405,13 @@ const noPickReason = (b) => (b.kind === 'confirm' || b.kind === 'owing'
 const selectableRows = computed(() => visible.value.filter(selectable));
 const anyCheck = computed(() => selectableRows.value.length > 0);
 // Derived from every selected row (not just the visible ones), and cleared on any view change, so the bar never mixes kinds.
-const picked = computed(() => rows.value.filter((b) => selected.value.has(b.key) && selectable(b)));
+const picked = computed(() => (renewView.value ? visible : rows).value.filter((b) => selected.value.has(b.key) && selectable(b)));
 const pickedOwed = computed(() => sumOwed(picked.value));
 const pickedKind = computed(() => modeOf(picked.value[0])); // the picked action, '' when nothing is picked
 const pickedMode = computed(() => pickedKind.value || 'report');
-const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value.find((b) => b.kind !== 'issue')));
+const allKind = computed(() => pickedKind.value || (renewView.value ? 'renew' : modeOf(selectableRows.value.find((b) => b.kind !== 'issue'))));
 // 全選 takes issued bills only. A contract with no bill yet is recorded at its full price, so it is ticked one by one.
-const allRows = computed(() => selectableRows.value.filter((b) => modeOf(b) === allKind.value && b.kind !== 'issue'));
+const allRows = computed(() => selectableRows.value.filter((b) => modeOf(b) === allKind.value && (renewView.value || b.kind !== 'issue')));
 const allPicked = computed(() => allRows.value.length > 0 && allRows.value.every((b) => selected.value.has(b.key)));
 function pick(key, on) {
   const next = new Set(selected.value);
@@ -412,6 +420,16 @@ function pick(key, on) {
 }
 const pickAll = (on) => { selected.value = on ? new Set([...picked.value, ...allRows.value].map((b) => b.key)) : new Set(); };
 const clearSelection = () => { selected.value = new Set(); };
+watch(() => [props.branchId, props.alertRows, props.canDocs, props.loading, props.error], () => {
+  if (renewView.value) clearSelection();
+});
+onDeactivated(clearSelection);
+function reviewRenewals() {
+  if (!renewView.value || !picked.value.length || picked.value.length !== selected.value.size) return;
+  const items = picked.value.map(b => ({ studentId: b.student_id, courseId: Number(b.class_id) }));
+  clearSelection();
+  emit('review-renewals', { branchId: Number(props.branchId), items });
+}
 // Adjacent student in the list as filtered (drawer ↑/↓): the first visible contract of the next/previous student.
 function neighbor(studentId, dir) {
   const ids = [...new Set(visible.value.map((b) => b.student_id))];

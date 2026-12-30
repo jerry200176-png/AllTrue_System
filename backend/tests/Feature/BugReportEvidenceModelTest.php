@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\BugReport;
-use App\Models\BugReportComment;
 use App\Models\BugReportEvidence;
 use App\Models\BugReportStatusLog;
 use App\Models\User;
@@ -118,13 +117,7 @@ class BugReportEvidenceModelTest extends TestCase
             'severity' => 'low',
             'status' => 'resolved',
         ]);
-        BugReportComment::create([
-            'bug_report_id' => $bug->id,
-            'author_user_id' => $admin->id,
-            'body' => '已上線，請再試一次並確認是否修好',
-            'is_internal_note' => false,
-            'created_at' => $resolvedAt,
-        ]);
+        Carbon::withTestNow($resolvedAt, fn () => BugReportService::addComment($bug->id, $admin->id, '已上線，請再試一次並確認是否修好'));
         BugReportStatusLog::create([
             'bug_report_id' => $bug->id,
             'changed_by' => $admin->id,

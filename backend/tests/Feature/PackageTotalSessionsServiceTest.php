@@ -8,6 +8,7 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -75,10 +76,13 @@ class PackageTotalSessionsServiceTest extends TestCase
             $base = $base->addDay();
         }
         for ($k = 0; $k < $total; $k++) {
-            ClassSession::create([
+            $lesson = ClassSession::create([
                 'StudentClassID' => $course->ID, 'SessionDate' => $base->copy()->addWeeks($k)->toDateString(),
                 'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => $k < $used ? 'attended' : 'scheduled',
             ]);
+            if ($k < $used) {
+                $this->debit((int) $pkg->id, $lesson);
+            }
         }
 
         return [$pkg, $course];
@@ -105,6 +109,11 @@ class PackageTotalSessionsServiceTest extends TestCase
         ])->assertStatus(201)->json('package_id');
 
         return [$api, (int) $pkgId];
+    }
+
+    private function debit(int $pkgId, ClassSession $lesson): void
+    {
+        PackageSessionLedger::create(['package_id' => $pkgId, 'student_class_id' => $lesson->StudentClassID, 'class_session_id' => $lesson->id, 'delta' => -1, 'reason' => 'attendance']);
     }
 
     private function putTotal(self $api, int $pkgId, int $total): TestResponse
@@ -181,8 +190,7 @@ class PackageTotalSessionsServiceTest extends TestCase
         $this->assertSame(0, $res->json('extended_count'));
         $this->assertSame(array_column($tail, 'session_id'), $this->cancelledIds($pkg->id));
         $pkg->refresh();
-        // No debit rows in this fixture, so the recount from the ledger leaves all 5 lessons unused.
-        $this->assertSame([5, 5], [(int) $pkg->total_sessions, (int) $pkg->remaining_sessions]);
+        $this->assertSame([5, 3], [(int) $pkg->total_sessions, (int) $pkg->remaining_sessions]);
         $course->refresh();
         $this->assertSame([5, 5], [(int) $course->SessionCount, (int) $course->PackageTotalSessions]);
     }
@@ -210,6 +218,33 @@ class PackageTotalSessionsServiceTest extends TestCase
         $this->assertCount(2, $res->json('cancelled_sessions'));
         $this->assertSame($this->cancelledIds($pkgId), $this->sessionIds($res->json()));
         $this->assertSame(0, $res->json('extended_count'));
+    }
+
+    /** #6612: the plan's stored used counter can lag behind its ledger; the total is checked and recounted against the ledger the screen shows. */
+    public function test_a_shared_plan_total_follows_the_ledger_not_the_stored_counter(): void
+    {
+        [$api, $pkgId] = $this->sharedPool();
+        ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $pkgId)->pluck('ID'))->orderBy('SessionDate')->limit(5)->get()
+            ->each(function (ClassSession $lesson) use ($pkgId): void {
+                $lesson->update(['Status' => 'attended']);
+                $this->debit($pkgId, $lesson);
+            });
+
+        // Stored too low: 0 used, the ledger says 5.
+        CoursePackage::whereKey($pkgId)->update(['used_sessions' => 0, 'remaining_sessions' => 12]);
+        $before = $this->snapshot();
+        $this->putTotal($api, $pkgId, 4)->assertStatus(422)->assertExactJson(['message' => '新總堂數不可小於已使用堂數（5 堂）']);
+        $this->assertSame($before, $this->snapshot());
+
+        // Stored too high: 9 used. A total of 7 fits the 5 lessons really used and leaves 2, also for the refill step.
+        CoursePackage::whereKey($pkgId)->update(['used_sessions' => 9, 'remaining_sessions' => 3]);
+        $seen = null;
+        app(PackageTotalSessionsService::class)->preview(CoursePackage::findOrFail($pkgId), 7, static function (CoursePackage $package) use (&$seen): void {
+            $seen = [(int) $package->used_sessions, (int) $package->remaining_sessions];
+        });
+        $this->assertSame([5, 2], $seen);
+        $this->putTotal($api, $pkgId, 7)->assertOk()->assertJsonPath('planning.actual_consumed', 5)->assertJsonPath('planning.remaining_sessions', 2);
+        $this->assertSame([5, 2], array_values(CoursePackage::findOrFail($pkgId)->only(['used_sessions', 'remaining_sessions'])));
     }
 
     // ── The shared service ──

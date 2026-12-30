@@ -86,6 +86,42 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertStringStartsWith('20:00', (string) $sessionRows[0]->StartTime);
     }
 
+    public function test_director_can_verify_the_renewal_source_and_cannot_reuse_its_preview(): void
+    {
+        [$token, $source] = $this->hourlySource(['SessionDuration' => 60, 'Charge' => 1000, 'SessionCount' => 1, 'UsedSessions' => 0]);
+        $index = "/api/v1/student-classes?campus_id=1&student_id={$source->StudentID}&course_id={$source->ID}";
+        $page = $this->withToken($token)->getJson($index)->assertOk()->json();
+        $rows = $page['data'] ?? $page;
+        $this->assertCount(1, $rows);
+        $this->assertSame((int) $source->StudentID, $rows[0]['student_id']);
+        $this->assertSame(1, (int) $rows[0]['student']['CampusID']);
+        $this->assertSame('paid', $rows[0]['payment_status']);
+        $this->assertSame('ok', $rows[0]['usage_balance_status'] ?? 'ok');
+
+        $count = StudentClass::count();
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($token)->postJson("$base/renewal-preview", [
+            'mode' => 'purchase_batch', 'sessions' => 2, 'start_date' => '2026-06-01',
+        ])->assertOk()->assertJsonMissingPath('source_course.billing_campus_id')
+            ->assertJsonPath('source_course.id', (int) $source->ID);
+        $payload = ['sessions' => 2, 'start_date' => '2026-06-01', 'teacher_id' => (int) $source->TeacherID];
+        $preview = $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
+            ->assertOk()->assertJsonPath('source_course.billing_campus_id', 1)
+            ->assertJsonPath('source_course.student_id', (int) $source->StudentID)
+            ->assertJsonPath('source_course.id', (int) $source->ID)
+            ->assertJsonPath('source_course.schedule_mode', 'count')
+            ->assertJsonPath('proposed_course.teacher_id', (int) $source->TeacherID);
+        $this->assertSame($count, StudentClass::count());
+        $body = ['mode' => 'purchase_batch', 'payload' => $payload,
+            'preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash')];
+        $this->withToken($token)->postJson("$base/renewal-confirm", $body)->assertSuccessful()
+            ->assertJsonPath('source_course.id', (int) $source->ID)
+            ->assertJsonPath('new_course.teacher_id', (int) $source->TeacherID)
+            ->assertJsonPath('new_course.paid', 0);
+        $this->withToken($token)->postJson("$base/renewal-confirm", $body)->assertStatus(409);
+        $this->assertSame($count + 1, StudentClass::count());
+    }
+
     public function test_new_batch_uses_only_the_previewed_weekly_slots_without_moving_the_source(): void
     {
         [$token, $source] = $this->hourlySource([

@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-recent-held-preview
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新建課程時先看舊課
+    summary: 最近七天結束的同科合約若有上過的課，畫面會提醒您先核對，避免重複補登。
+    items:
+      - category: improved
+        text: 建立課程或方案後，可按「預覽改掛」看原合約和新合約的堂數會怎麼變，試算時不會移動課程。
+      - category: improved
+        text: 需要改掛時，請從行事曆開啟原堂次，選「改到其他合約」。原合約已鎖定時請先核對帳務。
+    source_refs:
+      - "changelog:2026-12-26:recent-held-preview"

@@ -122,7 +122,7 @@
                     variant="outline"
                     :class="control.row"
                     title="老師請假一次處理當日多堂代課"
-                    @click="openTeacherLeaveBatch"
+                    @click="openTeacherLeaveBatch()"
                   >老師請假</Button>
                   <label
                     v-if="!isWeekOverview && !isTeacher"
@@ -556,6 +556,8 @@
     <TeacherLeaveBatchModal
       v-if="featureSubstituteV2 && !isTeacher"
       v-model="showTeacherLeaveBatchModal"
+      :prefill="teacherLeavePrefill"
+      :branch-id="props.branchId"
       :teachers="teachers"
       :fetch-preview="previewTeacherLeaves"
       :submit-batch="batchSubstituteApi"
@@ -925,7 +927,7 @@ function applyCalendarFocus() {
   if (!course) {
     focusedCalendarCourseId.value = null;
     studentSearch.value = '';
-    calendarFocusMessage.value = '通知對象目前不在這份課表，請重新整理或確認分校。';
+    calendarFocusMessage.value = target.studentId || target.courseId ? '通知對象目前不在這份課表，請重新整理或確認分校。' : ''; // a date alone names nobody
     emit('clear-initial-context');
     return;
   }
@@ -1190,7 +1192,7 @@ const {
   showSubstituteV2Modal, substituteV2PickerRef, toastRef, substituteV2Context,
   substituteV2SessionId, substituteV2Submitting, branchNameMap,
   openSubstituteV2Modal, onSubstituteV2Submit, showTeacherLeaveBatchModal,
-  openTeacherLeaveBatch, onBatchSubstituteSubmitted,
+  openTeacherLeaveBatch, teacherLeavePrefill, onBatchSubstituteSubmitted,
 } = useCalendarSubstitute({
   branchId: computed(() => props.branchId),
   branchName: computed(() => props.branchName),
@@ -2922,7 +2924,7 @@ const { committed: sentenceCommitted } = useScheduleSentence({
   tell: (message) => calendarToast.warning(message), showModal,
   findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
   showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
-  openExtraLesson, showExtraModal, extraForm, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
+  openExtraLesson, showExtraModal, extraForm, openTeacherLeaveBatch, showTeacherLeaveBatchModal, teacherLeavePrefill, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
   openNewCourse: ({ dow, newDate, newStart, newTeacherId, subject }) => { onSlotClick(dow, 0, newDate, newTeacherId); Object.assign(modalForm.value, { start_time: newStart, course_start_date: newDate, course_subject: subject }); } });
 
 // ===== Right-click context menu =====

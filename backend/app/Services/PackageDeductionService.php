@@ -7,12 +7,16 @@ use App\Models\CoursePackage;
 use App\Models\PackageSessionLedger;
 use App\Models\StudentClass;
 use App\Support\DeadlockRetry;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class PackageDeductionService
 {
+    private const GROUP_TYPES = ['one_on_two', 'one_on_three', 'one_on_many', 'tutoring'];
+
     /**
      * Record a deduction (-1) in the package ledger.
      *
@@ -466,8 +470,7 @@ class PackageDeductionService
     {
         return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $reason, $recordedBy, $note, $requestId) {
             self::lockPackage($packageId);
-            $slot = self::groupSlot($packageId, $classSessionId);
-            if ($slot !== null && self::slotNet($packageId, $slot) < 0) {
+            if (self::attendanceSlotDebited($packageId, $classSessionId)) {
                 return false;
             }
 
@@ -481,13 +484,79 @@ class PackageDeductionService
      */
     public static function isKnownLesson(int $packageId, int $classSessionId, ?string $movingToHm = null): bool
     {
-        $slot = self::groupSlot($packageId, $classSessionId);
-        if ($slot !== null && $movingToHm !== null) {
-            $slot[1] = $movingToHm; // judged at the start time the same request moves it to
+        $ledger = self::currentLedger($packageId);
+
+        return $ledger->where('class_session_id', $classSessionId)->isNotEmpty()
+            || self::attendanceSlotDebited($packageId, $classSessionId, $movingToHm, $ledger);
+    }
+
+    /**
+     * #4470 The writer already owns the package lock. A sibling can carry its debit to another
+     * time without writing any new ledger row. Read the target and every nonzero carrier at the
+     * same current point, including our own edits. A zero-net lesson contributes nothing at any time.
+     *
+     * @param Collection<int, \stdClass>|null $ledger
+     */
+    private static function attendanceSlotDebited(
+        int $packageId,
+        ?int $lessonId,
+        ?string $movingToHm = null,
+        ?Collection $ledger = null
+    ): bool {
+        if (!$lessonId || $lessonId < 0) {
+            return false;
+        }
+        $type = DB::table('course_packages')->where('id', $packageId)->sharedLock()->value('class_type');
+        if (!in_array($type, self::GROUP_TYPES, true)) {
+            return false;
         }
 
-        return self::currentLedger($packageId)->where('class_session_id', $classSessionId)->isNotEmpty()
-            || ($slot !== null && self::slotNet($packageId, $slot) < 0);
+        $net = [];
+        foreach ($ledger ?? self::currentLedger($packageId) as $entry) {
+            $id = (int) $entry->class_session_id;
+            if ($id > 0) {
+                $net[$id] = ($net[$id] ?? 0) + (int) $entry->delta;
+            }
+        }
+        $net = array_filter($net);
+        if (!$net) {
+            return false;
+        }
+
+        // No reverse wait edge: another writer may hold a lesson and be waiting for this package.
+        // Never skip a locked lesson or mix fresh ledger rows with the caller's earlier snapshot.
+        $connection = DB::connection();
+        $query = $connection->table('ClassSession')->whereIn('id', array_keys($net + [$lessonId => 0]));
+        if ($connection instanceof MySqlConnection) {
+            $query->forceIndex('PRIMARY')->lock($connection->isMaria() ? 'lock in share mode nowait' : 'for share nowait');
+        } else {
+            $query->sharedLock();
+        }
+        try {
+            $slots = $query->get(['id', 'SessionDate', 'StartTimeHM'])->keyBy('id');
+        } catch (QueryException $e) {
+            // NOWAIT reports 3572 on MySQL and 1205 on MariaDB. Laravel retries SQLSTATE 40001
+            // at the outermost transaction, so a partially written course debit cannot survive.
+            if ($connection instanceof MySqlConnection && in_array((int) ($e->errorInfo[1] ?? 0), [3572, 1205], true)) {
+                throw new \PDOException('Group lesson changed during attendance', 40001, $e);
+            }
+            throw $e;
+        }
+
+        $target = $slots->get($lessonId);
+        if (!$target || empty($target->SessionDate) || empty($target->StartTimeHM)) {
+            return false;
+        }
+        $time = $movingToHm ?? $target->StartTimeHM;
+        $total = 0;
+        foreach ($net as $id => $delta) {
+            $sibling = $slots->get($id);
+            if ($sibling && $sibling->SessionDate === $target->SessionDate && $sibling->StartTimeHM === $time) {
+                $total += $delta;
+            }
+        }
+
+        return $total < 0;
     }
 
     /**
@@ -628,8 +697,7 @@ class PackageDeductionService
             ->where('id', $packageId)
             ->value('class_type');
 
-        $groupTypes = ['one_on_two', 'one_on_three', 'one_on_many', 'tutoring'];
-        if (!in_array($pkgClassType, $groupTypes, true)) {
+        if (!in_array($pkgClassType, self::GROUP_TYPES, true)) {
             return null;
         }
 
@@ -648,8 +716,8 @@ class PackageDeductionService
 
     /**
      * Package ledger net of every session in the slot, optionally leaving one session out: negative = the slot is
-     * debited. Ledger rows are read current; ClassSession rows plainly and never locked, because attendance writers
-     * hold them while they wait for the package lock (#4454).
+     * debited. $currentRead also locks the lessons. Attendance uses attendanceSlotDebited() to avoid
+     * waiting for a lesson while holding its package (#4454, #4470).
      *
      * @param array{0: string, 1: string} $slot
      */
@@ -681,7 +749,7 @@ class PackageDeductionService
      *
      * Deletes every existing ledger row for the package, then inserts exactly one -1
      * delta per unique (SessionDate, StartTime) slot across all member StudentClasses
-     * whose status is 'attended'. Group-class duplicates are collapsed at this step
+     * marked attended or late. Group-class duplicates are collapsed at this step
      * so the rebuilt total equals the physical number of lessons taught.
      *
      * Idempotent: running rebuild twice produces identical ledger state.
@@ -718,7 +786,21 @@ class PackageDeductionService
                 // Group attended sessions by (SessionDate, HH:MM), the slot deductions use (#4470); pick the earliest id as
                 // the representative class_session_id for the ledger row.
                 $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
-                    ->where('Status', 'attended')
+                    ->whereIn('Status', ['attended', 'late'])
+                    // A swipe matched without a lesson is self-study. Its attendance alone never proves a charge.
+                    // For these rows use the owning course's net debit, as the package under-debit audit does.
+                    ->where(function ($query) {
+                        $query->whereRaw("TRIM(COALESCE(Note, '')) <> ?", ['manual-match'])
+                            ->orWhereExists(function ($ledger) {
+                                $ledger->selectRaw('1')->from('session_deduction_ledger as d')
+                                    ->whereColumn('d.class_session_id', 'ClassSession.id')
+                                    ->whereColumn('d.student_class_id', 'ClassSession.StudentClassID')
+                                    ->groupBy('d.class_session_id', 'd.student_class_id')
+                                    ->havingRaw("IF(COUNT(d.minutes) = COUNT(*),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0");
+                            });
+                    })
                     ->orderBy('id')
                     ->get(['id', 'StudentClassID', 'SessionDate', 'StartTimeHM']);
 
