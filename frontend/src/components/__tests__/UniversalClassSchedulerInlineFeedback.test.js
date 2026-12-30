@@ -340,9 +340,11 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
   it.each([false, true])('#6893 下課前開啟，最晚下課時按預排，須重新確認才可補登（接受 %s）', async (accept) => {
     const vm = await askBeforeEnd();
     vi.setSystemTime(new Date(2026, 11, 30, 18));
-    confirmDate().click();
+    const originalButton = confirmDate();
+    originalButton.click();
     await flushPromises();
     expect(vm.form.confirmed_dates).toEqual([]);
+    expect(confirmDate()).not.toBe(originalButton);
     expect(confirmDate().textContent.trim()).toBe('補登這一天');
     expect(document.querySelector('[role="alertdialog"]').textContent).toContain('補登後會記為已上課');
     if (accept) confirmDate().click();

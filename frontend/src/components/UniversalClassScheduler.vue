@@ -871,6 +871,7 @@
       @close-auto-focus="restorePkgPaymentFocus"
     />
     <ConfirmDialog
+      :key="questionVersion"
       :open="Boolean(pendingQuestion)"
       :title="pendingQuestion?.title || ''"
       :description="pendingQuestion?.description || ''"
@@ -1225,8 +1226,11 @@ function stoppedByMissingRequired() {
 
 // One in-app question at a time; it resolves true only when the director presses the confirm button.
 const pendingQuestion = ref(null);
+const questionVersion = ref(0);
 function ask(question) {
   if (pendingQuestion.value) return Promise.resolve(false);
+  // Reopen with the safe cancel focus even when the last dialog is still animating out.
+  questionVersion.value += 1;
   return new Promise((resolve) => { pendingQuestion.value = { ...question, resolve }; });
 }
 function answerQuestion(yes) {
