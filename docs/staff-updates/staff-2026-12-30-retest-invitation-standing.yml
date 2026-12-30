@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-30-retest-invitation-standing
+    published_at: "2026-12-30"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 補發確認邀請不用再逐件核准
+    summary: 已修好的回報缺少確認邀請時，檢查都通過就會自動補發。
+    items:
+      - category: improved
+        text: 補發後三天沒有回覆才會結案。回報人留言後就不會補發。
+    source_refs:
+      - "changelog:2026-12-30:retest-invitation-standing"
