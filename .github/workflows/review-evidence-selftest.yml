@@ -1,0 +1,44 @@
+name: Review evidence self-test
+
+# Runs .github/scripts/review-evidence.mjs for real on a GitHub runner whenever a pull request changes the sandbox it
+# builds or the files that decide how the backend tests start (#6872). claude-review.yml only runs from the default
+# branch, so without this a change to the sandbox would first meet a real runner after it merged.
+# It builds the image, runs known-good control-plane and backend tests (expects pass), adds a failing test (expects
+# fail), adds a test file that checks nothing (expects unverified) and checks that no container or copy is left.
+# An ordinary pull_request job: read-only token, no secret, nothing published; it is not a required check.
+on:
+  pull_request:
+    paths:
+      - '.github/docker/**'
+      - '.github/scripts/review-evidence.mjs'
+      - '.github/scripts/review-evidence-selftest.sh'
+      - '.github/workflows/review-evidence-selftest.yml'
+      - 'backend/composer.json'
+      - 'backend/composer.lock'
+      - 'backend/phpunit.xml'
+      - 'backend/tests/bootstrap.php'
+      - 'backend/.env.example'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-evidence-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: Review evidence self-test
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run the evidence script against a known-good and a failing change
+        run: bash .github/scripts/review-evidence-selftest.sh

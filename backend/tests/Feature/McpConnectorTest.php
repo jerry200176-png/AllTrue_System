@@ -11,6 +11,7 @@ use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\BuildsMcpClient;
 use Tests\TestCase;
 
@@ -640,6 +641,13 @@ class McpConnectorTest extends TestCase
             $this->assertSame([], $ask($director, '鑰匙不見了'));
             $this->assertSame([], $ask($teacher, '怎麼取消請假？'));
 
+            $lookup = '如何查共用方案剩堂';
+            $where = '要去哪裡看共用方案還有剩堂嗎';
+            file_put_contents($root.'/docs/director-qa/balance.md', $answer($lookup, $where, 'ready', '開啟方案的堂數明細。'));
+            foreach ([$lookup, $where] as $query) {
+                $this->assertSame($lookup, $ask($director, $query)[0]['title'] ?? null, $query);
+            }
+
             foreach ([
                 'no front matter' => '可以。',
                 'unknown status' => str_replace('status: ready', 'status: raedy', $ready),
@@ -852,7 +860,7 @@ class McpConnectorTest extends TestCase
         $access = $this->connect($me)['access_token'];
 
         foreach (['my_reports', 'whoami', 'search_help'] as $tool) {
-            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => 'x'] : []), $this->bearer($access))
+            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => '還剩幾堂會提醒續課'] : []), $this->bearer($access))
                 ->assertStatus(403)->assertJsonPath('message', 'No campus assigned. Contact administrator.');
         }
 
@@ -955,12 +963,164 @@ class McpConnectorTest extends TestCase
         $teacherCard = $ask($teacher, '老師在哪裡核對預排課？');
         $this->assertStringContainsString('點名頁', $teacherCard[0]['text']);
         $this->assertNotContains($directorCard[0]['title'], array_column($ask($teacher, '預排課會算進點名進度嗎？'), 'title'));
+        $renewalThreshold = $ask($director, '學生剩幾堂時會跳出續課提醒');
+        $this->assertCount(1, $renewalThreshold);
+        $this->assertStringContainsString('剩 2 堂以下', $renewalThreshold[0]['text']);
+        $this->assertStringContainsString('系統不會自動通知家長', $renewalThreshold[0]['text']);
+        $this->assertSame([], $ask($teacher, '學生剩幾堂時會跳出續課提醒'));
         $this->assertSame([], $ask($director, '今天還有幾堂沒點名？'));
         $this->assertSame([], $ask($director, '請問學校營養午餐怎麼退費？'));
         $this->assertSame([], $ask($director, '預排課能不能寄放腳踏車？'));
         $this->assertSame([], $ask($director, '點名點名點名點名？'));
         $this->assertSame([], $ask($director, 'XYZ_404預排課會算進點名進度嗎？'));
-        $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
+        $shared = $ask($director, '各科輪流排')[0]['text'];
+        $this->assertStringContainsString('依日期輪流', $shared);
+        $this->assertStringContainsString('「預覽各科排課」', $shared);
+        $this->assertStringContainsString('「重排未來課程」', $shared);
+        $this->assertStringNotContainsString('按「各科輪流排」', $shared);
+        $this->assertStringContainsString('新批次另排課', $shared);
+    }
+
+    public function test_director_help_distinguishes_course_procedures_from_live_requests(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $ask = fn (string $query) => $this->tool($director, 'search_help', ['query' => $query, 'limit' => 1])['results'];
+
+        foreach ([
+            '共用方案還有37堂卻不能再排另一科，怎麼看未來安排' => ['多科共用方案不用轉科', '「預覽各科排課」', '「重排未來課程」'],
+            '已付清的單科剩堂怎麼換科' => ['按金額換算', '餘額留在原科', '暫停中可轉', '已結案不能轉', '已開始未點名', '最多排回剩餘堂數', '待同步', '試算通過'],
+            '暫停中還有剩堂可以結案嗎' => ['放棄剩堂', '結束課程（不再續課）', '恢復課程'],
+            '已結案可以再續課嗎' => ['「續課」'],
+            '不續課的合約有欠費，如何收款' => ['未繳', '要收就按「登記收款」', '帳單與收款'],
+            '合約有欠費怎麼改成不收' => ['改成不收', '填原因', '已有收款紀錄不能改成不收'],
+            '已結案的欠款要怎麼改成不收' => ['帳務中心', '填原因', '已有收款紀錄不能改成不收', '月底結算'],
+            '固定課表有排課但老師找不到待點名的課' => ['預排待核對', '今日已標記狀態堂次', '不要重複點名'],
+            '已取消的堂次還有扣堂紀錄，要怎麼核對' => ['查看上課紀錄', '先不要重排'],
+        ] as $query => $directions) {
+            $answer = $ask($query);
+            $this->assertCount(1, $answer);
+            foreach ($directions as $direction) {
+                $this->assertStringContainsString($direction, $answer[0]['text']);
+            }
+        }
+
+        foreach (['REF_927 共用方案還剩37堂卻排不進另一科', '共用方案還剩37堂卻排不進另一科，單號39471'] as $query) {
+            $this->assertSame([], $ask($query));
+        }
+    }
+
+    public static function remainingLessonQuestions(): array
+    {
+        return [
+            ['怎麼找還剩幾堂就快上完的學生', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩餘幾堂才算快上完', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['學生剩幾堂算快上完？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩幾堂要通知家長繳費？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['請問 學生 剩下多少堂 該提醒家長繳費？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['課程剩下幾堂需要通知家長續課呢？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['還剩幾堂就算快上完', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩幾堂時會提醒繳費？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩餘幾堂要續課？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩幾堂要通知續課', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['還剩幾堂會提醒續課', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['學生剩幾堂時會跳出續課提醒', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['請問 課程剩下多少堂時會顯示續課提醒？', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['合約還有幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有幾堂沒上，不續報怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有剩堂要怎麼結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['剩下幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['暫停中還有剩堂可以結案嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有剩堂不想上了可以結案嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['剩餘堂數可以結束課程嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['暫停的課程可以直接結案嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['有剩堂不再續報要如何結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['合約還有剩堂可以不續課嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['同科不需要跨科轉用，要怎麼結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['課程不能跨科轉用，要怎麼結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['不打算轉科，剩下的堂數怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['不想換科，只想結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['不用跨科轉用，要如何結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['不打算換科，剩下的堂數如何結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['不想轉科，只想結束課程要按哪裡', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['課程剩堂無法轉科要如何結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['剩下的堂數要如何轉給另一科', ['一科買的堂數可以給另一科用嗎？']],
+            ['剩下的堂數怎麼轉科', ['一科買的堂數可以給另一科用嗎？', '暫停的課也能跨科轉用']],
+            ['暫停中還有剩堂不能跨科轉用，可以結案嗎', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['跨科轉用後要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
+            // When both actions are requested, the better wording match can be either card.
+            ['有剩堂要跨科轉用還是結束課程', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有剩堂要怎麼結案，還是可以跨科轉用', ['課上完了怎麼結案？不續報怎麼結案？']],
+            ['還有剩堂可以跨科轉用嗎，還是結案', ['一科買的堂數可以給另一科用嗎？']],
+            ['還有剩堂可以不結案而轉科嗎', ['一科買的堂數可以給另一科用嗎？']],
+            ['課程不續課了，帳務中心還有欠款怎麼收', ['暫停的學生為什麼還在收款名單？']],
+            ['課程不續課了，還有欠款怎麼收', ['暫停的學生為什麼還在收款名單？']],
+            ['不續課了，合約有欠費如何收款', ['「等你確認」和「等你確認收款」差在哪？']],
+            ['合約有欠費，課已結束要如何收款', ['「等你確認」和「等你確認收款」差在哪？']],
+            ['已結案可以再續課嗎', ['課上完了怎麼結案？不續報怎麼結案？', '已結案的課改用續課繼續上']],
+            ['暫停中還有剩堂可以跨科轉用嗎', ['一科買的堂數可以給另一科用嗎？']],
+            ['已結案的剩堂能轉給另一科嗎', ['一科買的堂數可以給另一科用嗎？']],
+            ['已結案還能跨科轉用嗎', ['一科買的堂數可以給另一科用嗎？']],
+            ['單科剩幾堂可以轉給另一科', ['一科買的堂數可以給另一科用嗎？']],
+            ['提醒要續課但另一份合約還有幾堂，為什麼', ['提醒要續課，但同科目還有剩堂，為什麼？']],
+            ['家長端會不會顯示還剩幾堂', ['家長端看得到孩子上了幾堂、哪幾天嗎？']],
+            ['英文還有8堂，可是數學不能再排', ['一科買的堂數可以給另一科用嗎？']],
+            ['國文剩3堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['另一科剩7堂，轉分校不能轉', ['學生跨分校調課、補課被擋，怎麼辦？']],
+            ['數學還有3堂，數學怎麼不能再排', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['數學還有4堂，數學怎麼排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['自然剩7堂，理化排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['英文還有8堂，數學不能再排，單號123456', [null]],
+            ['月結學生還有3堂排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['月結學生還有三堂排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['國文還有4堂，這科排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文課還剩兩堂，這一科怎麼不能再排', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['數學剩下十二堂，數學排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['學生還有剩堂，為什麼排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['還剩 8 堂，無法排課', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['明明還有三堂，系統一直排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['同一科還剩七堂，系統不讓我排', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['國文還有四堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['國文這科還有四堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['國文還有四堂，英文這科排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['數學課程還有剩堂想轉英文，但英文不能再排', ['一科買的堂數可以給另一科用嗎？']],
+            ['數學課程還有剩堂，但英文不能再排', ['一科買的堂數可以給另一科用嗎？']],
+            // The target can follow 排, and the person doing the scheduling is not the target.
+            ['數學還有四堂，卻無法排英文', ['一科買的堂數可以給另一科用嗎？']],
+            ['英文還有八堂，不能再排數學', ['一科買的堂數可以給另一科用嗎？']],
+            ['數學課程還有剩堂，但怎麼排不進去英文', ['一科買的堂數可以給另一科用嗎？']],
+            ['同一科還有三堂，為什麼老師無法再排課', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文還有八堂，但今天無法再排', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['國文還有四堂，明天排不進去', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文還有三堂，我不能再排', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文還有八堂，不能再排英文', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['英文還有八堂，不能再排同一科', ['明明有空位卻顯示已滿或已有排課，怎麼查？']],
+            ['月結學生國文還有三堂，英文排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['月結學生還有三堂，另一科排不進去', ['一科買的堂數可以給另一科用嗎？']],
+            ['REF_927 國文還有四堂，這科排不進去', [null]],
+            ['剩5堂不能轉分校', ['學生跨分校調課、補課被擋，怎麼辦？']],
+            ['學生還有8堂不能再排，因為超排了', ['「超排」是什麼？怎麼處理？']],
+            // Everyday questions that mention a count but ask what to do.
+            ['還有幾堂沒點名要去哪裡補', ['下課後漏點名，去哪裡補登']],
+            ['還有幾堂沒點名，要在哪裡補登', ['下課後漏點名，去哪裡補登']],
+            ['學生剩幾堂會通知家長', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩幾堂會自動通知家長嗎', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['還剩2堂為什麼沒出現在續課提醒', ['提醒要續課，但同科目還有剩堂，為什麼？']],
+            ['還剩2堂為什麼一直提醒要續課', ['提醒要續課，但同科目還有剩堂，為什麼？']],
+            // A step that has not happened is background, not the request.
+            ['取消的課還在扣堂', ['「堂數待對帳／需核對」要核對什麼、去哪裡核對？']],
+            ['未結案的課程被取消了，堂數沒有補回來怎麼核對', ['「堂數待對帳／需核對」要核對什麼、去哪裡核對？']],
+            ['課程未結案，合約有欠費要如何收款', ['「等你確認」和「等你確認收款」差在哪？']],
+            ['課程還未跨科轉用，為什麼取消後堂數沒有補回來', ['「堂數待對帳／需核對」要核對什麼、去哪裡核對？']],
+            ['課程未跨科轉用，為什麼還在未繳名單', ['已經收款了，為什麼還顯示未繳？']],
+        ];
+    }
+
+    #[DataProvider('remainingLessonQuestions')]
+    public function test_remaining_lesson_questions_return_relevant_help_or_abstain(string $query, array $titles): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $results = $this->tool($director, 'search_help', ['query' => $query, 'limit' => 1])['results'];
+        $this->assertContains($results[0]['title'] ?? null, $titles, $query);
     }
 
     public function test_search_help_keeps_spaced_chinese_questions_together_without_changing_keyword_search(): void
