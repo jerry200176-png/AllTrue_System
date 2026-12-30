@@ -131,6 +131,82 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(12375, (int) $course->refresh()->Charge);
     }
 
+    /** #6879: the reschedule endpoint must recognize both a precise enrollment fee and an editor-generated fee. */
+    private function moveLastLesson(string $token, StudentClass $course, string $end): void
+    {
+        $this->withToken($token)->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $course->ID, 'old_date' => sprintf('2030-01-%02d', $course->SessionCount),
+            'old_start_time' => '18:00', 'new_date' => '2030-01-09', 'start_time' => '18:00', 'end_time' => $end,
+        ])->assertOk();
+        $course->refresh();
+    }
+
+    public function test_first_move_of_an_exact_fractional_enrollment_reprices_the_aggregate(): void
+    {
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 8, 'SessionDuration' => 150, 'Charge' => 6188]);
+        $this->lessons($course, array_fill(0, 3, ['18:00', '20:30']));
+
+        $this->moveLastLesson($token, $course, '20:00');
+        $this->assertSame(5775, (int) $course->Charge); // 2.5 + 2.5 + 2 hours
+        $this->assertSame(-825, (int) $course->actual_hours_adjustment);
+        app(HourlyContractHours::class)->settleAndRefresh($course);
+        $this->assertSame(5775, (int) $course->Charge);
+    }
+
+    public function test_returning_an_editor_shortened_lesson_to_two_hours_by_rescheduling_reprices_it(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, array_fill(0, 8, ['18:00', '20:00']));
+        $this->withToken($token)->patchJson('/api/v1/class-sessions/' . end($ids), [
+            'status' => 'scheduled', 'end_time' => '19:00',
+        ])->assertOk();
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+
+        $this->moveLastLesson($token, $course, '20:00');
+        $this->assertSame(13200, (int) $course->Charge);
+        $this->assertSame(1650, (int) DB::table('ClassSession')->where('id', end($ids))->value('session_charge'));
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertFalse($state['review']);
+        $this->assertFalse($state['differs']);
+    }
+
+    public function test_move_does_not_turn_a_manually_priced_lesson_into_an_automatic_edit(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8, 'Charge' => 12800]);
+        $shape = array_fill(0, 8, ['18:00', '20:00']);
+        $shape[7] = ['18:00', '20:00', 'scheduled', 1250];
+        $ids = $this->lessons($course, $shape);
+        $this->moveLastLesson($token, $course, '19:00');
+        $this->assertSame(12800, (int) $course->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+        $this->assertSame(1250, (int) DB::table('ClassSession')->where('id', end($ids))->value('session_charge'));
+    }
+
+    public function test_moving_a_billed_lesson_keeps_the_contract_and_invoice_intact(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, array_fill(0, 8, ['18:00', '20:00']));
+        $invoice = Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'IssueDate' => '2026-12-01', 'TotalAmount' => 13200, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+
+        $this->moveLastLesson($token, $course, '19:00');
+        $this->assertSame(13200, (int) $course->Charge);
+        $this->assertSame(13200, (int) $invoice->refresh()->TotalAmount);
+    }
+
+    public function test_first_editor_change_of_an_exact_fractional_enrollment_reprices_the_aggregate(): void
+    {
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 8, 'SessionDuration' => 150, 'Charge' => 6188]);
+        $ids = $this->lessons($course, array_fill(0, 3, ['18:00', '20:30']));
+
+        $this->withToken($token)->patchJson('/api/v1/class-sessions/' . end($ids), [
+            'status' => 'scheduled', 'end_time' => '20:00',
+        ])->assertOk();
+        $this->assertSame(5775, (int) $course->refresh()->Charge);
+    }
+
     public function test_moving_a_lesson_to_a_shorter_slot_reprices_the_contract(): void
     {
         [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
