@@ -48,9 +48,16 @@ final class CancelledLessonDebitReturnStrategy
         foreach (self::KEYS as $key) {
             if (!is_int($p[$key] ?? null) || $p[$key] < 1) throw new RuntimeException('Expected one positive identifier per field.');
         }
+
+        return self::client($actor, $role, $p['campus_id'], $owner, $lock);
+    }
+
+    /** The live in-app client behind the actor, inside its campuses (#6921 shares it). Returns the head-office account that issued it. */
+    public static function client(string $actor, ?string $role, int $campusId, ?string $owner = null, bool $lock = false): int
+    {
         $client = $role === 'pop_machine' ? InappAgentClients::forActor($actor, $lock) : null;
         if (!$client || ($owner !== null && $actor !== $owner) || InappAgentClients::denial($client, $lock) !== null
-            || !in_array($p['campus_id'], InappAgentClients::campusIds($client), true)) {
+            || !in_array($campusId, InappAgentClients::campusIds($client), true)) {
             throw new RuntimeException('Cancelled debit requester outside scope.');
         }
 
@@ -134,7 +141,8 @@ final class CancelledLessonDebitReturnStrategy
         return ['basis' => 'founder_ruling', 'basis_note' => '逐筆核准退回已取消堂次的方案扣堂 #'.$p['issue_number'], 'bug_report_id' => $p['bug_id']];
     }
 
-    private function approver(object $request): int
+    /** The one unexpired head-office approval of exactly this request, by an account that is still head office (#6921 shares it). */
+    public static function approver(object $request): int
     {
         $grant = DB::table('pop_approval_events')->where('operation_id', $request->id)->where('event_type', 'approved')
             ->where('approver_role', 'super_admin')->where('phase', 'execute')->where('token_hash', '<>', '')
@@ -166,7 +174,7 @@ final class CancelledLessonDebitReturnStrategy
     /** @param array<string,int> $p @return array<string,mixed> */
     private function applyReviewed(object $request, array $p, string $digest): array
     {
-        $actor = $this->approver($request);
+        $actor = self::approver($request);
         self::requester($request->actor, 'pop_machine', $p, lock: true);
         $report = $this->source($p);
         if ($report === null) {
@@ -183,7 +191,7 @@ final class CancelledLessonDebitReturnStrategy
         }
 
         // An approval or the requesting client's scope may have expired while waiting on a write.
-        $this->approver($request);
+        self::approver($request);
         self::requester($request->actor, 'pop_machine', $p, lock: true);
         return ['ok' => true, 'snapshot' => ['request_id' => $request->id, 'correlation_id' => $body['correlation_id'],
             'before' => $body['before'], 'after' => $body['after'], 'lesson_id' => $p['lesson_id']]];
@@ -214,7 +222,7 @@ final class CancelledLessonDebitReturnStrategy
         $request = $this->request($context);
         $p = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
         if (($snapshot['request_id'] ?? null) !== $request->id || ($snapshot['lesson_id'] ?? null) !== $p['lesson_id']) return ['ok' => false];
-        $actor = $this->approver($request);
+        $actor = self::approver($request);
         $undo = fn (bool $preview, ?string $token) => $this->debits->undo($p['lesson_id'], $snapshot['correlation_id'],
             $this->basis($p), $preview, $token, $actor)['body'];
         $preview = $undo(true, null);
@@ -224,7 +232,7 @@ final class CancelledLessonDebitReturnStrategy
         $done = $undo(false, $preview['preview_token']);
         if (!($done['eligible'] ?? false) || $done['after'] !== $preview['after']) throw new RuntimeException('Debit undo diverged.');
 
-        $this->approver($request);
+        self::approver($request);
 
         return ['ok' => true, 'correlation_id' => $done['correlation_id']];
     }

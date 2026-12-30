@@ -1,5 +1,5 @@
 # POP default policies — Phase 1 (config only, not evaluated in production yet)
-version: 6
+version: 7
 lifecycle: active
 
 rules:
@@ -63,6 +63,18 @@ rules:
       operation_id: return-cancelled-plan-debit
       risk: critical
       blast_radius: one_cancelled_lesson_plan_debit
+    require_approvals: [super_admin]
+    founder_explicit: true
+    auto_rollback_on_failed_verify: false
+    retries: 0
+    concurrency: {key: global, max_parallel: 1}
+
+  # #6921. One unmarked lesson put on the past day it was taught, reviewed by HQ. No standing or automatic approval.
+  - id: founder-exact-lesson-date-correction
+    match:
+      operation_id: lesson-date-correction
+      risk: critical
+      blast_radius: one_unmarked_lesson_date
     require_approvals: [super_admin]
     founder_explicit: true
     auto_rollback_on_failed_verify: false
