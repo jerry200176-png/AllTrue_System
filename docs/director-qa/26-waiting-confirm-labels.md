@@ -5,6 +5,7 @@ asks:
   - "等你確認收款是什麼"
   - "待確認入帳是什麼意思"
   - "這兩個狀態差在哪"
+  - "課已結束，合約有欠費要如何收款"
 audiences: [director]
 screen: tuition-collect
 evidence:
