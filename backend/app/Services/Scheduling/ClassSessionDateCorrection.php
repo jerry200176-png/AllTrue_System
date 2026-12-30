@@ -87,9 +87,10 @@ final class ClassSessionDateCorrection
         }
 
         $original = ['lesson' => self::row('ClassSession', $p['lesson_id']), 'evaluations' => $this->evaluations($p['lesson_id'])];
-        $timetable = $this->timetable($p['course_id']);
+        $timetable = RescheduleSessionService::timetable($p['course_id']);
         $state = self::hash([ClassSessionHqCorrection::version([$p['lesson_id']], [$p['course_id']], $plan === null ? [] : [(int) $plan->getKey()]), $timetable]);
         $balance = $this->balance($course, $plan);
+        $counts = self::counts($course, $plan);
         $teacher = $this->teacher($course, $from);
         $lastLog = (int) DB::table('schedule_change_log')->max('id');
         $moved = $this->mover->execute([
@@ -97,7 +98,7 @@ final class ClassSessionDateCorrection
             'start_time' => $to['start'], 'end_time' => $to['end'], 'ensure_schedule_exception' => true, 'subject' => $course->displaySubjectName(),
         ], $actorId);
 
-        $written = $this->timetable($p['course_id']);
+        $written = RescheduleSessionService::timetable($p['course_id']);
         $undo = ['lesson_id' => $p['lesson_id'], 'course_id' => $p['course_id'], 'campus_id' => $p['campus_id'], 'from' => $from, 'to' => $to,
             'original' => $original, 'balance' => $balance, 'timetable' => self::hash($written),
             'timetable_before' => array_filter($timetable, static fn (array $row, int $id): bool => ($written[$id] ?? null) !== $row, ARRAY_FILTER_USE_BOTH),
@@ -108,7 +109,7 @@ final class ClassSessionDateCorrection
             throw new RuntimeException("Lesson {$p['lesson_id']}: the date correction did more than move the lesson; rolling back.");
         }
 
-        return ['before' => ['time' => $from, 'lessons' => self::counts($balance)], 'after' => ['time' => $to, 'lessons' => self::counts($this->balance($course, $plan))],
+        return ['before' => ['time' => $from, 'lessons' => $counts], 'after' => ['time' => $to, 'lessons' => self::counts($course, $plan)],
             'evaluations' => count(array_filter($original['evaluations'], static fn (array $row): bool => $row['VoidedAt'] === null)), 'state' => $state, 'undo' => $undo];
     }
 
@@ -136,7 +137,7 @@ final class ClassSessionDateCorrection
     public function undo(array $undo, int $actorId): array
     {
         [$lesson, $course, $plan] = $this->lock($undo['campus_id'], $undo['course_id'], $undo['lesson_id']);
-        if ($lesson === null || $course === null || !$this->stands($undo) || self::hash($this->timetable($undo['course_id'])) !== $undo['timetable']) {
+        if ($lesson === null || $course === null || !$this->stands($undo) || self::hash(RescheduleSessionService::timetable($undo['course_id'])) !== $undo['timetable']) {
             return ['refused' => 'changed_since'];
         }
         $refused = $this->contract($course, $plan, $undo['campus_id'], $undo['to'], $undo['from'], back: true)
@@ -152,10 +153,7 @@ final class ClassSessionDateCorrection
         foreach ($undo['original']['evaluations'] as $row) {
             DB::table('LearningRecord')->where('id', $row['id'])->update(array_intersect_key($row, ['SessionDate' => 1, 'StartTime' => 1, 'EndTime' => 1]));
         }
-        DB::table('schedules')->where('student_course_id', $undo['course_id'])->whereIn('id', $undo['timetable_added'])->delete();
-        foreach ($undo['timetable_before'] as $row) {
-            DB::table('schedules')->updateOrInsert(['id' => $row['id']], $row);
-        }
+        RescheduleSessionService::restoreTimetable($undo['course_id'], $undo['timetable_added'], $undo['timetable_before']);
         foreach (ScheduleChangeLog::query()->whereKey($undo['log_ids'])->orderByDesc('id')->get() as $log) {
             ScheduleChangeLog::create(['from_date' => $log->to_date, 'from_time' => $log->to_time, 'to_date' => $log->from_date, 'to_time' => $log->from_time,
                 'actor_id' => $actorId, 'reason' => 'restore', 'created_at' => now()] + $log->getAttributes());
@@ -318,18 +316,12 @@ final class ClassSessionDateCorrection
         return LessonBalance::stored([(int) $course->getKey()], $plan === null ? [] : [(int) $plan->getKey()]);
     }
 
-    /**
-     * What a screen shows: the shared plan's counts when the contract draws on one.
-     * @param array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} $balance
-     * @return Counts
-     */
-    private static function counts(array $balance): array
+    /** What a screen shows: the shared plan's counts when the contract draws on one. @return Counts */
+    private static function counts(StudentClass $course, ?CoursePackage $plan): array
     {
-        $plan = array_values($balance['course_packages'])[0] ?? null;
-        $row = $plan ?? array_values($balance['StudentClass'])[0] ?? [];
-        [$used, $remaining] = $plan !== null ? ['used_sessions', 'remaining_sessions'] : ['UsedSessions', 'RemainingSessions'];
+        $counts = $plan === null ? LessonBalance::lockedContractCounts((int) $course->getKey()) : LessonBalance::lockedPlanCounts($plan);
 
-        return ['used' => isset($row[$used]) ? (int) $row[$used] : null, 'remaining' => isset($row[$remaining]) ? (int) $row[$remaining] : null];
+        return ['used' => $counts['used'] ?? null, 'remaining' => $counts['remaining'] ?? null];
     }
 
     /** @return list<array<string, mixed>> */
@@ -337,13 +329,6 @@ final class ClassSessionDateCorrection
     {
         return array_values(DB::table('LearningRecord')->where('ClassSessionID', $lessonId)->orderBy('id')->sharedLock()
             ->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'VoidedAt'])->map(static fn (object $row): array => (array) $row)->all());
-    }
-
-    /** The contract's timetable rows. @return array<int, array<string, mixed>> keyed by id */
-    private function timetable(int $courseId): array
-    {
-        return DB::table('schedules')->where('student_course_id', $courseId)->orderBy('id')->lockForUpdate()->get()
-            ->mapWithKeys(static fn (object $row): array => [(int) $row->id => (array) $row])->all();
     }
 
     /** @return array<string, mixed> */
