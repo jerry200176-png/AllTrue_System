@@ -258,6 +258,34 @@ final class HourlyContractActualHoursTest extends TestCase
 
         // The one-hour lesson no longer counts; its replacement (or the lesson still to schedule) is a two-hour one.
         $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $this->withToken($token)->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => end($ids)])->assertOk();
+        $this->assertRestoredShortLesson($course);
+    }
+
+    private function assertRestoredShortLesson(StudentClass $course): void
+    {
+        $course->refresh();
+        $this->assertSame(12375, (int) $course->Charge);
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertSame([900, false, false], [$state['actual_minutes'], $state['review'], $state['differs']]);
+        $this->assertSame(8, DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('Status', 'scheduled')->count());
+    }
+
+    public function test_undoing_leave_after_billing_preserves_the_invoice_and_flags_the_difference(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->withToken($token)->patchJson('/api/v1/class-sessions/' . end($ids), ['status' => 'leave'])->assertOk();
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $invoice = Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'IssueDate' => '2026-12-01', 'TotalAmount' => 13200, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        $before = $invoice->fresh()->getRawOriginal();
+        $this->withToken($token)->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => end($ids)])->assertOk();
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $this->assertSame($before, $invoice->fresh()->getRawOriginal());
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertSame([900, true, true], [$state['actual_minutes'], $state['locked'], $state['differs']]);
     }
 
     public function test_leave_after_a_lesson_editor_retime_releases_the_recorded_delta_exactly_once(): void
@@ -274,6 +302,21 @@ final class HourlyContractActualHoursTest extends TestCase
         $state = app(HourlyContractHours::class)->settle((int) $course->ID);
         $this->assertSame([960, false, false], [$state['actual_minutes'], $state['review'], $state['differs']]);
         $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $this->withToken($token)->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => end($ids)])->assertOk();
+        $this->assertRestoredShortLesson($course);
+    }
+
+    public function test_calendar_leave_and_undo_settle_the_short_lesson_through_the_marker(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertRestoredShortLesson($course);
+        $this->withToken($token)->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => end($ids)])->assertOk();
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $marker = \App\Models\Schedule::where('student_course_id', $course->ID)->where('status', 'leave')->sole();
+        $this->withToken($token)->postJson("/api/v1/schedules/{$marker->id}/undo-leave")->assertOk();
+        $this->assertRestoredShortLesson($course);
     }
 
     public function test_variable_replacement_hours_and_leave_delta_agree_on_the_slip_and_lookup(): void

@@ -10,6 +10,7 @@ use App\Models\Schedule;
 use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Billing\HourlyContractHours;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\Scheduling\ContractScheduleQuota;
 use Carbon\Carbon;
@@ -340,8 +341,17 @@ class CourseLeaveCascadeService
         }
 
         [$rows, $extendedEndDate] = self::appendTailAfterLeave($courseId, $leaveSessionDate, $leaveSession);
+        self::settleHourlyLeave($course);
 
         return [$rows, $extendedEndDate, $leaveSessionDate, (int) $leaveSession->id];
+    }
+
+    /** Run inside the caller's transaction, after the original lesson and any replacement have both settled. */
+    private static function settleHourlyLeave(StudentClass $course): void
+    {
+        if (HourlyContractHours::governs($course)) {
+            app(HourlyContractHours::class)->settle((int) $course->ID);
+        }
     }
 
     /** Non-cancelled lessons of the course on one date. */
@@ -1151,6 +1161,7 @@ class CourseLeaveCascadeService
         // ambiguous mandatory tail, restore only this occurrence and flag it.
         if (!$appendedSession) {
             self::restoreLeaveSession($leaveSession, $actorId);
+            self::settleHourlyLeave($course);
             $end = $manual ? ClassSession::where('StudentClassID', $courseId)->max('SessionDate') : $course->EndDate;
             return [self::fetchCourseSessionRows($courseId), $end ? Carbon::parse($end)->toDateString() : null, $normalizedLeaveDate, $warning];
         }
@@ -1214,6 +1225,7 @@ class CourseLeaveCascadeService
                 ->update(['EndDate' => substr((string) $extendedEndDate, 0, 10)]);
         }
 
+        self::settleHourlyLeave($course);
         $rows = self::fetchCourseSessionRows($courseId);
         return [$rows, $extendedEndDate ? substr((string) $extendedEndDate, 0, 10) : null, $normalizedLeaveDate, null];
     }
