@@ -474,7 +474,7 @@ import {
   trustStudentRows,
   trustDecisionTitle,
   trustCardSummary,
-  trustCourseLine,
+  trustCourseLines,
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
@@ -880,8 +880,8 @@ const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
     const name = formatDirectorPersonName(person);
     const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
     // #6894: a course line (subject and lessons left) says which course; the generic reason repeats the title.
-    const course = item.target === 'course-mgmt' ? trustCourseLine(person) : '';
-    return { person, details: course ? [course] : details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+    const courses = item.target === 'course-mgmt' ? trustCourseLines(item, person.student_id) : [];
+    return { person, details: courses.length ? courses : details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
   });
   // One student on a course-search item: the button sits on the card, with no list to open first.
   return { item, students: labelled, direct: labelled.length === 1 && item.target === 'course-mgmt' ? labelled[0] : null };

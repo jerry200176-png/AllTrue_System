@@ -8,6 +8,7 @@ import {
   trustStudentRows,
   trustCardSummary,
   trustCourseLine,
+  trustCourseLines,
 } from './trustDecisionDisplay.js';
 
 const dupItem = {
@@ -147,4 +148,10 @@ assert.equal(
   '測試生：還有堂數，沒排未來的課',
   'two courses of one student: the rows name them, the title does not pick one',
 );
+// One student, two courses waiting: both are named.
+assert.deepEqual(
+  trustCourseLines({ people: [oneCourse, { ...oneCourse, subject_name: '英文', remaining_sessions: 5 }, { student_id: 6, subject_name: '國文' }] }, 5),
+  ['數學 · 剩 3 堂', '英文 · 剩 5 堂'],
+);
+assert.deepEqual(trustCourseLines({ people: [{ student_id: 5, student_name: '測試生' }] }, 5), []);
 console.log('trustDecisionDisplay.test.js: #6894 assertions passed');

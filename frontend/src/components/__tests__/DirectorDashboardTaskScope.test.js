@@ -241,6 +241,12 @@ describe('director home and the work behind each count', () => {
     expect(JSON.parse(sessionStorage.getItem('alltrue_ops_trust_focus'))).toMatchObject({ student_id: 91, student_name: '合成學生', decision_key: 'stranded_paid' });
     view.unmount();
 
+    // Two courses of one student: the button names both.
+    await open({ 'operations-trust': () => reply(center([{ ...stranded, people: [person, { ...person, student_class_id: 82, subject_name: '英文', remaining_sessions: 5 }] }])) });
+    expect(view.get('.director-trust-note article button').text()).toContain('數學 · 剩 3 堂');
+    expect(view.get('.director-trust-note article button').text()).toContain('英文 · 剩 5 堂');
+    view.unmount();
+
     await open({ 'operations-trust': () => reply(center([stranded, { key: 'calendar_duplicate', severity: 'warning', target: 'duplicate-review', title: '偵測到 1 組跨約重複堂', why: 'x', next_step: 'y', action_label: '去審核重疊課', has_drilldown: false, people: [] }])) });
     expect(view.get('.director-trust-note summary strong').text()).toBe('2 件待處理');
     expect(view.get('.director-trust-note summary strong').classes()).toEqual(expect.arrayContaining(['director-trust-note__count--warn']));

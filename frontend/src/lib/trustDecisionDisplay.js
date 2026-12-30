@@ -28,6 +28,15 @@ export function trustCourseLine(person) {
   return subject ? [subject, left > 0 ? `剩 ${left} 堂` : ''].filter(Boolean).join(' · ') : '';
 }
 
+/** Every course of one student on an item, so a second course is never hidden behind the first. */
+export function trustCourseLines(item, studentId, limit = 20) {
+  const lines = trustPeopleSlice(item, limit)
+    .filter(person => Number(person?.student_id) === Number(studentId))
+    .map(trustCourseLine)
+    .filter(Boolean);
+  return [...new Set(lines)];
+}
+
 /** Unique student names for card headline. */
 export function trustPeopleSummary(item) {
   const names = trustPeopleSlice(item)
