@@ -111,6 +111,38 @@ describe('新增課程主畫面版面（#6884 §8.5）', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ['自動固定排課（按堂數）', (form) => { form.total_classes = 4; }, 'session'],
+    ['月結制', (form) => { form.payment_type = 'monthly'; form.settlement_day = 5; form.end_date = '2027-02-28'; }, 'monthly'],
+  ])('Q6：%s 送出的繳費日期也是空值，單價與計價單位不變', async (_name, fill, paymentType) => {
+    createUniversalClassSchedule.mockResolvedValue({ student_class_id: 1 });
+    const alerts = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const wrapper = await mountScheduler({ initialCourseStartDate: '2027-01-06', initialCalendarYmd: '2027-01-06' });
+    const vm = wrapper.vm;
+    vm.form.student_id = 1;
+    vm.form.teacher_id = 2;
+    vm.form.days_of_week = [3]; // 2027-01-06 is a Wednesday
+    vm.form.price_per_session = 1350;
+    // A value left in the form by any other code path must not reach the request.
+    vm.form.paid_at = '2026-12-01';
+    fill(vm.form);
+    await flushPromises();
+
+    await vm.submit();
+    await flushPromises();
+
+    expect(alerts.mock.calls).toEqual([]);
+    expect(createUniversalClassSchedule).toHaveBeenCalledTimes(1);
+    const payload = createUniversalClassSchedule.mock.calls[0][0];
+    expect(payload.scheduling_policy).toBe('auto_recurrence');
+    expect(payload.payment_type).toBe(paymentType);
+    expect(payload.paid_at).toBeNull();
+    expect(payload.price_per_session).toBe(1350);
+    expect(payload.rate_unit).toBe('session');
+    alerts.mockRestore();
+    wrapper.unmount();
+  });
+
   it('#36：不再另外顯示「開課日：…」資訊條；開課日仍在欄位與月曆上', async () => {
     const wrapper = await mountScheduler({ initialCourseStartDate: '2027-01-06', initialCalendarYmd: '2027-01-06' });
 
