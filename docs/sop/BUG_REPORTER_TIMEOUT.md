@@ -1,27 +1,27 @@
-# Bug reporter-verify timeout (manual operational)
+# Bug reporter-verify timeout
 
-> Founder 2A automatic close runs daily at 08:20 Taipei on the production Laravel scheduler. It invokes `--auto` (resolved queue, 3 days, max 20 per run, oldest first, plain public reply). The `bugs-reporter-timeout` entry in Scheduler Evidence shows completed, zero work, failed, or missing executions. GitHub remains available for the existing manual preview and apply paths.
+Use this guide to distinguish a system timeout from a reporter's confirmation. Only the reporter can confirm a fix. After deployment and production verification, give the reporter a plain-language update. Explain that no action is required and how to report a remaining problem. Preserve the public reply and its delivery evidence.
 
-**Status:** Manual operational capability — **not** fully automated.  
-**Owner:** Founder / CTO Agent  
-**Cadence:** Weekly dry-run; apply only after reviewing output  
-**Command:** `php artisan bugs:close-stale-resolved [--dry-run] [--days=7] [--actor=USER_ID] [--reviewed-ids=ID,ID]`
-**Policy:** [`docs/governance/EVIDENCE_CONTRACT.md`](../governance/EVIDENCE_CONTRACT.md)
+The [December 19 decision, item 9](../governance/FOUNDER_STANDING_DECISIONS.md#batch-20261219) replaced the former 14-day automatic window. The [December 30 decision, item 3](../governance/FOUNDER_STANDING_DECISIONS.md#all-ai-operation-2026-12-30) explains the reporter's role. The previous manual-only description and seven-day minimum are superseded. The [Evidence Contract](../governance/EVIDENCE_CONTRACT.md#reporter-verify-timeout-in-app) and the implemented eligibility checks still apply.
 
 ## Semantics
 
-| Event | Result |
-|-------|--------|
-| Reporter confirms | `closed` via `reporter-verify` (`closed_by_reporter` in product UX) |
-| 7 days after verified resolve and public staff ask-to-retest, no reporter reply since resolve, no regression signal | Eligible for individually reviewed `closed_by_timeout` |
-| Reporter replied after resolve, including same-second timestamp | **Excluded** from timeout; investigate the reply |
-| No recent public staff ask-to-retest, or ask newer than 7 days | **Excluded** from timeout |
-| `triaged`, latest public comment is staff's and >= 14 days old, no reporter reply after it (internal notes ignored) | Eligible (same `--reviewed-ids` gate, listed as `[awaiting_reporter]`): public comment `超過 14 天沒收到回覆，先結案。直接在這裡回覆就會重開。` then `closed` with note `closed_by_timeout — awaiting reporter reply 14 days` |
-| Reporter adds a public comment on a `closed_by_timeout` bug | Reopened to `triaged` (note `reopened_by_reporter_reply`); staff/super_admin comments and reporter-verified closes never reopen |
-| Reporter says still broken | `in_progress` via reporter-verify |
-| Resolved without `[resolution_evidence]` **or** valid append-only production evidence | **Excluded** from timeout (do not auto-close) |
+| Path | Days | Minimum for `--days` | Limit per run or request | State after a public reporter reply to a timeout |
+| --- | --- | --- | --- | --- |
+| `auto` | 3 | fixed | 20 | `in_progress` |
+| `manual` | 7 | 3 | reviewed IDs | `in_progress` |
+| `awaiting_reporter` | 14 | fixed | reviewed IDs | `triaged` |
+| `inapp-report-reporter-timeout` | 14 | fixed | 20 | `in_progress` |
+
+- **Resolved reports.** Both the latest resolution and the effective publication of the latest qualifying public staff invitation must have aged through the selected window. Count from the later event. A newer public staff reply supersedes an earlier invitation, even when the newer text fails the invitation check. A draft or a missing publication record cannot establish delivery on its own.
+- **Production evidence.** The latest resolve needs its `[resolution_evidence]` marker or valid append-only production verification for that report at or after that resolution. Keep reports with missing evidence, ambiguous support origin, an unqualified invitation or a new reporter reply out of routine timeout closure. This includes a reporter reply at the resolution timestamp. Investigate regression signals. The individually reviewed self-filed exception in [the service](../../backend/app/Services/BugReportService.php) is limited to its existing manual path. Never infer support authorship just from matching user IDs.
+- **Waiting for a reporter.** The separate `triaged` queue requires an actual staff question as the latest public comment, no later reporter response and a full waiting window since that question. Internal notes do not restart it. Review each candidate. The daily automatic run excludes this queue.
+- **Managed operation.** The [POP strategy](../../backend/app/Operations/Strategies/InappReportReporterTimeoutStrategy.php) considers resolved reports only. Its own window and request cap apply. Its existing approval and execution requirements remain in force.
+- **Reopening.** The service reads the latest closure reason. A reporter's public reply after a timeout records `reopened_by_reporter_reply` and restores the state shown above. An ordinary staff reply does not reopen the report. Reporter-confirmed closure is separate. A reporter who selects “still broken” on a resolved report returns it to `in_progress`.
 
 ## Dry-run / apply
+
+Owner for the existing manual procedure is the Founder or authorized operator. Start with a preview in the approved environment. The [manual workflow](../../.github/workflows/bug-reporter-timeout.yml) retains its existing access controls.
 
 ```bash
 cd backend
@@ -29,24 +29,16 @@ php artisan bugs:close-stale-resolved --dry-run
 php artisan bugs:close-stale-resolved --actor=<super_admin_user_id> --reviewed-ids=<individually_reviewed_ids>
 ```
 
-The dry-run is a **candidate list, not approval to close**. For each ID, read the
-public thread and related issues, check for later regression signals, and only
-then include it in `--reviewed-ids`. The apply command refuses missing, duplicate,
-or ineligible IDs before changing any status; unlisted candidates stay resolved.
-The command and service enforce a minimum of seven calendar days even if a caller
-passes a lower `--days` value; the command rejects malformed or shorter values.
-The machine recognizes a public staff retest request near the latest resolve;
-ambiguous free text is excluded rather than assumed to be a request. Neither
-the machine check nor a seven-day wait proves reporter acceptance.
-
-Idempotent: a service re-run yields `already_closed_by_timeout`. Does not delete comments or rewrite history.
+The preview lists candidates. For each ID, read the public thread, related issues, delivery evidence and regression signals before including it in `--reviewed-ids`. Use the same window for preview and apply. The [command](../../backend/app/Console/Commands/CloseStaleResolvedBugsCommand.php) rejects malformed and below-minimum values. The service clamps lower values to its minimum. Only the manual resolved window takes `--days`. The command refuses missing, duplicate or ineligible IDs before manual apply. Unlisted candidates keep their prior state. The separate historical `--legacy` procedure has its own scope and approval.
 
 ## Scheduler
 
-The production `Kernel` registers `bugs-reporter-timeout` with private output and failure evidence. The 08:20 slot includes the 30-minute grace period before the 09:00 Pi Health check. Before the first approved deployment, confirm that the retired GitHub `schedule` source has no queued, waiting or running jobs. Verify the first run in Scheduler Evidence and check its outcome against the In-app queue.
+The production [Laravel scheduler](../../backend/app/Console/Kernel.php) registers `bugs-reporter-timeout` daily at 08:20 Taipei. It runs `--auto` with neither `--days` nor `--reviewed-ids`. Excess eligible reports wait for a later run, oldest resolution first. Check Scheduler Evidence for completion, zero work, failure or missing execution. Match the result against the in-app queue, the public reply and the status log. A scheduled time alone proves nothing about an individual report.
 
 ## Failure / retry
 
-- Command exits non-zero if no actor user.
-- Per-bug failures are skipped and logged (`bug_closed_by_timeout` / `bugs_close_stale_resolved`).
-- Safe to retry (idempotent).
+- A missing actor fails the command. Check aggregate counts and skipped IDs even after a successful run.
+- Eligibility is checked again under lock. Inspect the public comment and status before retrying. An existing timeout may return `already_closed_by_timeout`. Preserve its history and avoid duplicate messages.
+- Record a system timeout as `closed_by_timeout`. Keep user confirmation, system closure and delivered fixes separate in reporting.
+
+Run `python3 -B scripts/tests/test_evidence_contract_timeouts.py` to compare the four paths with the PHP constants and command default. The [feature tests](../../backend/tests/Feature/BugReporterTimeoutTest.php) cover the behavior, including reporter replies and reopening.

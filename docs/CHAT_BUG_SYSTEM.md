@@ -151,13 +151,17 @@ This metadata only preserves GitHub tracking ownership. It does not resolve the 
 | 步驟 | 動作 |
 |------|------|
 | C1 | `in_progress` → `resolved`（若仍在 `triaged`，先轉 `in_progress` 再轉 `resolved`）。舊的 SSH allowlist 路徑 2026-10-19 停用、2026-11-11 刪除。現行能力與執行先決條件只看 [DELIVERY_LIFECYCLE 的 In-app 自動化對照表](sop/DELIVERY_LIFECYCLE.md#in-app-自動化對照表)；code／catalog 已登錄不等於 scoped requester 憑證、Founder 旗標或 runtime 執行授權已就緒。`bug-followup-comment.yml` 只留言、不改狀態，且使用 production SSH，受 machine ban 限制者不得觸發；不能由 catalog 已登錄 `inapp-report-resolve-after-deploy` 推定 Phase A／follow-up 已有無 SSH 替代路徑 |
-| C2 | **公開留言**：已上線、請至 Bug 回報頁按「確認已修好」或「問題仍存在」；原追蹤問題已完整交付、正式路徑已驗證且公開回覆已讀回後，依 F14 關 GitHub issue；待回報者驗收入站內狀態 |
-| C3 | in-app `closed` 由回報者 `reporter-verify` 或逾時流程完成；若「仍存在」→ 回到 B1，重開或新開 GitHub issue |
+| C2 | 正式路徑驗證通過才標「已修好」。受管公開回覆要說明修了什麼、主任無須操作，以及可選的「確認已修好」和「問題仍存在」。完整交付並讀回公開回覆後，依 F14 處理 GitHub issue。保留站內驗收狀態。 |
+| C3 | 回報人親自確認與[系統逾時結案](sop/BUG_REPORTER_TIMEOUT.md#semantics)分開記錄，不能代按。已修好後逾時結案再收到回報人留言，重開為 `in_progress`。等待補資料逾時後再留言則回到 `triaged`。若問題仍存在，回到 B1，優先沿原單追蹤。 |
 | C4 | 有 deployable 修復時，依 AGENTS.md 新增 `docs/changes/` 片段 |
 
 **進度回覆（機器操作）**：`inapp-report-progress-reply` 與分診、上線後回寫同屬 POP 機器操作，只用範本代碼貼固定白話回覆（已收到／已找到原因處理中／已更新請確認），不收自由文字、不改狀態；範本與規則見 [DELIVERY_LIFECYCLE 自動化對照表](sop/DELIVERY_LIFECYCLE.md#in-app-自動化對照表)。
 
-**上線留言範本（公開）**：#___ 已於 YYYY-MM-DD 上線（PR #___）。請您更新頁面後按「確認已修好」；若仍有問題請按「問題仍存在」並簡述，我們會再追。
+依 [2026-12-30 結案決議](governance/FOUNDER_STANDING_DECISIONS.md#all-ai-operation-2026-12-30)，舊版要求主任按鈕及附內部編號的範本已停用。以下是上線並驗證後的示例。首句須符合該案的實際結果。
+
+> 課表的顯示問題已修好，上線後也檢查過了。您不用做任何事。如果想自行查看，請重新整理頁面後確認。正常請按「確認已修好」，仍有問題請按「問題仍存在」。
+
+留言必須走既有受管流程。按鈕文字齊全只符合部分狀態檢查，逾時流程還會核對[邀請內容](../backend/app/Operations/Inapp/InappRetestReply.php)、最新公開回覆的來源、有效送達時間、上線證據與後續回覆。不能為啟動計時而重送或自行補發。
 
 **API 強制（#3750）**：從 Bug 回報頁／`POST /api/v1/bugs/{id}/status` 標記 `resolved` 時，**最新一則公開留言**必須同時含「確認已修好」與「問題仍存在」，否則回 422 `missing_both_outcomes_reply`；選「已解決」時留言框會預填範本。字串來源：`BugReportService::RESOLVE_REPLY_REQUIRED_PHRASES`。
 

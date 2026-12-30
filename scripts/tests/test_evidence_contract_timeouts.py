@@ -14,6 +14,8 @@ import unittest
 
 ROOT = Path(__file__).parents[2]
 DOC = ROOT / "docs/governance/EVIDENCE_CONTRACT.md"
+SOP = ROOT / "docs/sop/BUG_REPORTER_TIMEOUT.md"
+POP = ROOT / "backend/app/Operations/Strategies/InappReportReporterTimeoutStrategy.php"
 SOURCES = {
     "BugReportService": ROOT / "backend/app/Services/BugReportService.php",
     "CloseStaleResolvedBugsCommand": ROOT / "backend/app/Console/Commands/CloseStaleResolvedBugsCommand.php",
@@ -74,7 +76,43 @@ def read_all() -> tuple[str, dict[str, str]]:
     return DOC.read_text(encoding="utf-8"), {k: p.read_text(encoding="utf-8") for k, p in SOURCES.items()}
 
 
+def check_sop(sop: str, sources: dict[str, str], pop: str) -> list[str]:
+    """One row per path. A manual default is not a minimum, and POP has its own window."""
+    command = sources["CloseStaleResolvedBugsCommand"]
+    default = re.search(r"\{--days=(\d+)\s", command)
+    if not default:
+        return ["manual --days default missing"]
+    auto, service, operation = map(php_int_constants, (command, sources["BugReportService"], pop))
+    # path, days, minimum override, cap, state on reporter reply
+    expected = {
+        "auto": [auto["AUTO_DAYS"], "fixed", auto["AUTO_MAX_PER_RUN"], "in_progress"],
+        "manual": [int(default[1]), service["REPORTER_TIMEOUT_MIN_DAYS"], "reviewed IDs", "in_progress"],
+        "awaiting_reporter": [service["AWAITING_REPORTER_TIMEOUT_DAYS"], "fixed", "reviewed IDs", "triaged"],
+        "inapp-report-reporter-timeout": [operation["DAYS"], "fixed", operation["MAX_IDS"], "in_progress"],
+    }
+    rows = [line.split("|")[1:-1] for line in sop.splitlines() if line.startswith("|") and line.endswith("|")]
+    table = [[cell.strip().strip("`") for cell in row] for row in rows if row]
+    return [f"timeout SOP: missing, duplicate or stale {path} row" for path, values in expected.items()
+            if [row[1:] for row in table if row[0] == path] != [list(map(str, values))]]
+
+
 class EvidenceContractTimeoutsTest(unittest.TestCase):
+    def test_operational_paths_match_their_own_sources(self):
+        _, sources = read_all()
+        self.assertEqual(check_sop(SOP.read_text(encoding="utf-8"), sources, POP.read_text(encoding="utf-8")), [])
+
+    def test_sop_rejects_old_minimum_wrong_reopen_and_pop_using_auto_window(self):
+        _, sources = read_all()
+        sop, pop = SOP.read_text(encoding="utf-8"), POP.read_text(encoding="utf-8")
+        for path, index, old in [("manual", 3, "7"), ("auto", 5, "triaged"), ("awaiting_reporter", 5, "in_progress"),
+                                 ("inapp-report-reporter-timeout", 2, "3")]:
+            with self.subTest(path=path):
+                line = next(row for row in sop.splitlines() if row.startswith(f"| `{path}` |"))
+                cells = line.split("|")
+                cells[index] = f" {old} "
+                altered = sop.replace(line, "|".join(cells))
+                self.assertTrue(any(path in p for p in check_sop(altered, sources, pop)))
+
     def test_doc_matches_php_constants(self):
         doc, sources = read_all()
         self.assertEqual(mismatches(doc, sources), [])

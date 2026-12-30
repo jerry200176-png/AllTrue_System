@@ -447,7 +447,7 @@ rules:
   - id: REL-014
     domain: release
     when: "站內回報的修正已上線"
-    do: "改成已解決，並公開回覆請對方確認"
+    do: "核實正式版及上線後結果，標已修好並公開說明無須操作及如何回報仍有問題"
     never: "只關 GitHub issue 不算完成；不要代替回報者按確認"
     who_decides: agent
     source: "docs/CHAT_BUG_SYSTEM.md § Phase C — 上線後回寫 in-app（與 B4 綁定）"
@@ -455,11 +455,10 @@ rules:
   - id: REL-015
     domain: release
     when: "站內回報改成已解決後，一直沒人回覆"
-    do: "等 3 天，每次最多結最舊的 20 件；對方再留言就重開"
+    do: "已修好與最新有效公開邀請都滿 3 天，無新回覆才可自動結案，每次最多 20 件、最舊優先。回報人再留言回處理中，等補資料逾時則回已分診"
     never: "沒有正式環境證據的不能結"
     who_decides: agent
-    source: "docs/governance/FOUNDER_STANDING_DECISIONS.md § 2026-12-19（六）（一次回答十題；FSD-2026-12-19-BATCH）"
-    conflict: CON-001
+    source: "docs/sop/BUG_REPORTER_TIMEOUT.md § Semantics"
 
   - id: REL-016
     domain: release
@@ -590,21 +589,9 @@ rules:
     who_decides: agent
     source: "docs/sop/DELIVERY_LIFECYCLE.md § Freshness gate (mandatory)"
 
+# CON-001、CON-002 已於 2026-12-30 依 FSD-2026-12-19-BATCH 第 9 項、FSD-2026-12-30-ALL-AI 第 3 項及 BugReportService 校正。
+# 人工期限及逾時後重開狀態見 docs/sop/BUG_REPORTER_TIMEOUT.md § Semantics。歷史差異見 #6750。
 conflicts:
-  - id: CON-001
-    topic: "站內回報人工逾時結案，最少要等幾天"
-    a_source: "docs/sop/BUG_REPORTER_TIMEOUT.md § Dry-run / apply"
-    a_says: "指令與服務最少等 7 天，給更小的天數也不行"
-    b_source: "docs/governance/EVIDENCE_CONTRACT.md § Reporter-verify timeout (in-app)"
-    b_says: "預設 7 天，下限是 3 天"
-
-  - id: CON-002
-    topic: "逾時結案後回報者又留言，重開成什麼狀態"
-    a_source: "docs/sop/BUG_REPORTER_TIMEOUT.md § Semantics"
-    a_says: "一律重開成已分診"
-    b_source: "docs/governance/EVIDENCE_CONTRACT.md § Awaiting-reporter timeout (`triaged`)"
-    b_says: "等回報者補資料的重開成已分診；已解決後逾時的重開成處理中"
-
   - id: CON-003
     topic: "R3 安全審查的通過標記，由誰貼才算數"
     a_source: "docs/sop/DELIVERY_LIFECYCLE.md § 關卡標記"
