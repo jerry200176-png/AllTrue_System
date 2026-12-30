@@ -6,7 +6,7 @@ The [December 19 decision, item 9](../governance/FOUNDER_STANDING_DECISIONS.md#b
 
 ## Semantics
 
-| Path | Days | Minimum for `--days` | Limit per run or request | State after a public reporter reply to a timeout |
+| Path | Days | Minimum for `--days` | Limit per run or request | State after a regular reporter replies publicly |
 | --- | --- | --- | --- | --- |
 | `auto` | 3 | fixed | 20 | `in_progress` |
 | `manual` | 7 | 3 | reviewed IDs | `in_progress` |
@@ -17,7 +17,7 @@ The [December 19 decision, item 9](../governance/FOUNDER_STANDING_DECISIONS.md#b
 - **Production evidence.** The latest resolve needs its `[resolution_evidence]` marker or valid append-only production verification for that report at or after that resolution. Keep reports with missing evidence, ambiguous support origin, an unqualified invitation or a new reporter reply out of routine timeout closure. This includes a reporter reply at the resolution timestamp. Investigate regression signals. The individually reviewed self-filed exception in [the service](../../backend/app/Services/BugReportService.php) is limited to its existing manual path. Never infer support authorship just from matching user IDs.
 - **Waiting for a reporter.** The separate `triaged` queue requires an actual staff question as the latest public comment, no later reporter response and a full waiting window since that question. Internal notes do not restart it. Review each candidate. The daily automatic run excludes this queue.
 - **Managed operation.** The [POP strategy](../../backend/app/Operations/Strategies/InappReportReporterTimeoutStrategy.php) considers resolved reports only. Its own window and request cap apply. Its existing approval and execution requirements remain in force.
-- **Reopening.** The service reads the latest closure reason. A reporter's public reply after a timeout records `reopened_by_reporter_reply` and restores the state shown above. An ordinary staff reply does not reopen the report. Reporter-confirmed closure is separate. A reporter who selects “still broken” on a resolved report returns it to `in_progress`.
+- **Reopening.** The service reads the latest closure reason. A regular reporter's public reply after a timeout records `reopened_by_reporter_reply` and restores the state shown above. The [comment controller](../../backend/app/Http/Controllers/BugReportController.php) sends a self-filing `super_admin` through `addSelfFiledAdminPublicComment`. That path does not reopen a timeout closure. Do not promise a reopen in this case. Ordinary staff replies and reporter-confirmed closures also do not trigger timeout reopening. A reporter who selects “still broken” on a resolved report returns it to `in_progress`.
 
 ## Dry-run / apply
 
