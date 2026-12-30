@@ -5,8 +5,8 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, dockerRun, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { MAX_TEST_FILES, MYSQL_IMAGE, PYTHON_RUNNER, PYTHON_UNRUNNABLE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, dockerRun, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgePython, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, pythonArgs, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -32,7 +32,7 @@ test('evidence: classify sorts changed paths by what they are, by path alone', (
     'frontend/src/components/__tests__/a b.test.js': 'test:other', 'frontend/src/views/__tests__/A.test.js': 'test:other', 'frontend/src/components/__tests__/A.test.ts': 'test:other',
     'frontend/src/a.spec.js': 'test:other',
     'frontend/src/a.test.ts': 'test:other', 'frontend/e2e/login.spec.js': 'test:other', 'frontend/e2e-fullstack/origins.js': 'test:other',
-    'scripts/tests/test_x.py': 'test:other', 'scripts/tests/y.test.sh': 'test:other', 'scripts/tests/odd name.test.mjs': 'test:other',
+    'scripts/tests/test_x.py': 'test:python', 'scripts/tests/y.test.sh': 'test:other', 'scripts/tests/odd name.test.mjs': 'test:other',
     'scripts/tests/a$(id).test.mjs': 'test:other', 'tools/z.test.mjs': 'test:other',
     'package.json': 'harness', 'package-lock.json': 'harness', '.npmrc': 'harness', '.node-version': 'harness', '.nvmrc': 'harness',
     'backend/phpunit.xml': 'harness', 'backend/composer.json': 'harness', 'backend/composer.lock': 'harness', 'backend/tests/bootstrap.php': 'harness', 'backend/.env.example': 'harness',
@@ -1074,4 +1074,179 @@ test('evidence: runSuite takes the fix out before anything else touches the copy
     assert.equal(judge(r.result, ['scripts/tests/a.test.mjs']).reason, 'sandbox-error', failing);
     assert.deepEqual([r.removed, r.left.length], [2, 0], failing);
   }
+});
+
+// --- Python script tests (scripts/tests/test_*.py), run the way ci.yml discovers them (#6872) ---
+const py = (o = {}) => { const n = { files: 1, tests: 5, failed: 0, skipped: 0, unproven: 0, ...o }; return `.....\n----------------------------------------------------------------------\nRan ${n.tests} tests in 0.1s\n\nOK\nreview-evidence-python: files=${n.files} tests=${n.tests} failed=${n.failed} skipped=${n.skipped} unproven=${n.unproven}\n`; };
+
+test('evidence: Python script tests are a kind of their own; one that needs what the sandbox cannot give stays unsupported', () => {
+  assert.equal(classify('scripts/tests/test_deploy_activation_state.py'), 'test:python');
+  assert.equal(classify('scripts/tests/test_a.py'), 'test:python');
+  // not a discovered test: other names, other directories, sub-directories, odd characters
+  for (const p of ['scripts/tests/helper.py', 'scripts/tests/__init__.py', 'scripts/tests/sub/test_a.py', 'scripts/tests/test_a.pyc', 'scripts/tests/test-a.py', 'scripts/tests/test_a b.py',
+    'scripts/tests/test_.py', 'scripts/tests/fixtures/test_a.py', 'tests/test_a.py', 'scripts/bug-writeback/test_writeback_cursor.py', 'scripts/credential-fingerprint-audit.test.py']) assert.equal(classify(p), 'test:other', p);
+  assert.equal(classify('scripts/post-deploy-verify.py'), 'fix');
+  // NGINX refuses to start without the capabilities the sandbox drops: this file cannot be proven here
+  assert.deepEqual(PYTHON_UNRUNNABLE, ['scripts/tests/test_alltrue_mtls_relay.py']);
+  for (const p of PYTHON_UNRUNNABLE) {
+    assert.equal(classify(p), 'test:other', p);
+    assert.ok(fs.existsSync(new URL(`../../${p}`, import.meta.url)), `${p} is gone: drop it from the list`);
+    assert.deepEqual(planEvidence([ch('scripts/x.py'), ch(p)]), { result: 'unverified', reason: 'unsupported-tests' });
+  }
+  assert.deepEqual(planEvidence([ch('scripts/post-deploy-verify.py'), ch('scripts/tests/test_b.py', 'A'), ch('scripts/tests/test_a.py'), ch('scripts/tests/test_gone.py', 'D'), ch('docs/x.md')]),
+    { result: 'run', files: ['scripts/tests/test_a.py', 'scripts/tests/test_b.py'] });
+  // the packages the tests import come from the image; the file CI installs them from is part of the harness
+  assert.equal(classify('scripts/requirements-credential-expiry.txt'), 'harness');
+  // the fix behind a Python test is taken out like any other
+  assert.deepEqual(fixFiles([ch('scripts/post-deploy-verify.py'), ch('scripts/new.sh', 'A'), ch('scripts/tests/test_a.py'), ch('docs/x.md')]), { restore: ['scripts/post-deploy-verify.py'], remove: ['scripts/new.sh'] });
+});
+
+test('evidence: Python tests run offline by one fixed program that loads only the changed files', () => {
+  const flag = (args, name) => args[args.indexOf(name) + 1];
+  const files = ['scripts/tests/test_a.py', 'scripts/tests/test_deploy_activation_state.py'];
+  const run = pythonArgs({ dir: '/tmp/copy', name: 'ev-python', files, uid: 1001, gid: 118 });
+  assert.equal(flag(run, '--network'), 'none');
+  assert.equal(flag(run, '--cap-drop'), 'ALL');
+  assert.equal(flag(run, '--security-opt'), 'no-new-privileges');
+  assert.ok(run.includes('--read-only'));
+  assert.equal(flag(run, '--user'), '1001:118');
+  assert.equal(flag(run, '--workdir'), '/w');
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--volume'), ['/tmp/copy:/w']);
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--env'), ['HOME=/tmp', 'CI=true', 'PYTHONDONTWRITEBYTECODE=1']);
+  // python3 -c <the program below> <file names>: no pip, no setup.py, no module or path taken from the PR's settings
+  assert.deepEqual(run.slice(run.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'python3', '-c', PYTHON_RUNNER, 'test_a.py', 'test_deploy_activation_state.py']);
+  for (const never of ['--privileged', '--cap-add', '--env-file', '--pid', '--device', 'pip', 'pytest']) assert.ok(!run.includes(never), never);
+  assert.doesNotMatch(run.filter((a) => a !== PYTHON_RUNNER).join(' '), /docker\.sock|GITHUB_|ACTIONS_|TOKEN|--network host/);
+  for (const bad of [{ files: [] }, { files: null }, { files: ['scripts/tests/a.test.mjs'] }, { files: ['scripts/tests/test_a.py', '-v'] }, { files: ['scripts/tests/sub/test_a.py'] }, { files: ['scripts/tests/test_*.py'] },
+    { files: ['scripts/tests/test_alltrue_mtls_relay.py'] }, { dir: 'rel' }, { name: 'A' }, { uid: '0' }]) {
+    assert.throws(() => pythonArgs({ dir: '/tmp/copy', name: 'ev-python', files, uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
+  }
+  // the program: ci.yml's own discovery (same start directory, so the same imports), one file at a time, and one summary
+  assert.match(fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'), /python3 -m unittest discover -s scripts\/tests -p 'test_\*\.py'/);
+  assert.match(PYTHON_RUNNER, /defaultTestLoader\.discover\('scripts\/tests', pattern=name\)/);
+  assert.match(PYTHON_RUNNER, /sys\.exit\(1 if total\['failed'\] else 0\)/);
+  // the image has what the script tests import or call and CI's runner provides
+  const df = fs.readFileSync(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url), 'utf8');
+  for (const tool of ['python3-yaml', 'openssh-client']) assert.match(df, new RegExp(`apt-get install [^\\n]*\\b${tool}\\b`), tool);
+  assert.doesNotMatch(df, /pip install|nginx/);
+});
+
+test('evidence: the fixed Python program reports what each file did (run for real: CI and the sandbox image both have python3)', (t) => {
+  assert.equal(spawnSync('python3', ['--version']).status, 0, 'python3 is needed to run this test');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'py-runner-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'scripts', 'tests');
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (name, body) => fs.writeFileSync(path.join(dir, name), body);
+  const cls = (body) => `import unittest\nclass T(unittest.TestCase):\n${body}\n`;
+  write('test_ok.py', cls('    def test_a(self):\n        self.assertEqual(1, 1)\n    def test_b(self):\n        self.assertTrue(True)'));
+  write('test_red.py', cls('    def test_a(self):\n        self.assertEqual(1, 2)\n    def test_b(self):\n        pass'));
+  write('test_empty.py', '# nothing here\n');
+  write('test_skipped.py', cls('    def test_a(self):\n        self.skipTest("no tool")'));
+  write('test_broken.py', 'import module_that_is_not_there\n');
+  write('test_other.py', cls('    def test_never_asked_for(self):\n        raise SystemExit(3)'));
+  const go = (...names) => { const r = spawnSync('python3', ['-c', PYTHON_RUNNER, ...names], { cwd: root, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }); return { status: r.status, last: r.stdout.trim().split('\n').at(-1) }; };
+  assert.deepEqual(go('test_ok.py'), { status: 0, last: 'review-evidence-python: files=1 tests=2 failed=0 skipped=0 unproven=0' });
+  assert.deepEqual(go('test_ok.py', 'test_red.py'), { status: 1, last: 'review-evidence-python: files=2 tests=4 failed=1 skipped=0 unproven=0' });
+  assert.deepEqual(go('test_empty.py', 'test_ok.py'), { status: 0, last: 'review-evidence-python: files=2 tests=2 failed=0 skipped=0 unproven=1' });
+  assert.deepEqual(go('test_skipped.py'), { status: 0, last: 'review-evidence-python: files=1 tests=1 failed=0 skipped=1 unproven=1' });
+  assert.deepEqual(go('test_broken.py'), { status: 1, last: 'review-evidence-python: files=1 tests=1 failed=1 skipped=0 unproven=0' }); // a file that cannot be imported is a failure
+  assert.deepEqual(go('test_other.py'), { status: 1, last: 'review-evidence-python: files=1 tests=1 failed=1 skipped=0 unproven=0' }); // a test that tries to end the process
+  // what the judge makes of the real output
+  const real = (...names) => { const r = spawnSync('python3', ['-c', PYTHON_RUNNER, ...names], { cwd: root, encoding: 'utf8' }); return judgePython({ status: r.status, stdout: r.stdout, stderr: r.stderr, error: null }, names); };
+  assert.deepEqual(real('test_ok.py'), { result: 'pass', detail: '2 tests, 2 passed, 0 failed, 0 skipped' });
+  assert.deepEqual(real('test_ok.py', 'test_red.py'), { result: 'fail', detail: '4 tests, 3 passed, 1 failed, 0 skipped' });
+  assert.deepEqual(real('test_empty.py', 'test_ok.py'), { result: 'unverified', reason: 'no-tests-ran' });
+  assert.deepEqual(real('test_skipped.py'), { result: 'unverified', reason: 'no-tests-ran' });
+  assert.equal(real('test_broken.py').result, 'fail');
+});
+
+test('evidence: judgePython passes only an exit 0 whose summary covers every file with a test that ran', () => {
+  const j = (o = {}, files = ['scripts/tests/test_a.py']) => judgePython({ status: 0, stdout: py(), error: null, ...o }, files);
+  assert.deepEqual(j(), { result: 'pass', detail: '5 tests, 5 passed, 0 failed, 0 skipped' });
+  assert.deepEqual(j({ stdout: py({ tests: 9, skipped: 2, files: 2 }) }, ['a', 'b']), { result: 'pass', detail: '9 tests, 7 passed, 0 failed, 2 skipped' });
+  assert.deepEqual(j({ status: 1, stdout: py({ failed: 2 }) }), { result: 'fail', detail: '5 tests, 3 passed, 2 failed, 0 skipped' });
+  assert.deepEqual(j({ status: 1, stdout: py({ tests: 1, failed: 3 }) }), { result: 'fail', detail: '1 tests, 0 passed, 3 failed, 0 skipped' }); // class-level errors can outnumber tests
+  assert.equal(j({ status: 1, stdout: py({ failed: 1, unproven: 1, files: 2 }) }, ['a', 'b']).result, 'fail'); // a real failure beside an empty file is a failure
+  const no = (o, reason, files) => assert.deepEqual(j(o, files), { result: 'unverified', reason }, reason);
+  no({ stdout: py({ unproven: 1 }) }, 'no-tests-ran');
+  no({ stdout: py({ tests: 0 }) }, 'no-tests-ran');
+  no({ stdout: py({ tests: 3, skipped: 3 }) }, 'no-tests-ran');
+  no({ stdout: py({ failed: 1 }) }, 'inconsistent-summary'); // a failure in a green exit
+  no({ status: 1 }, 'inconsistent-summary'); // a red exit without a failure in the summary
+  no({ stdout: py({ files: 1 }) }, 'inconsistent-summary', ['a', 'b']); // fewer files than were asked for
+  no({ stdout: py({ files: 3 }) }, 'inconsistent-summary', ['a', 'b']);
+  no({}, 'inconsistent-summary', null);
+  no({ stdout: 'Ran 5 tests in 0.1s\n\nOK\n' }, 'no-test-summary'); // unittest's own text is not the summary
+  no({ stdout: '' }, 'no-test-summary');
+  no({ status: 1, stdout: 'Traceback (most recent call last):\n' }, 'no-test-summary'); // the program died before its summary
+  no({ stdout: ' review-evidence-python: files=1 tests=5 failed=0 skipped=0 unproven=0\n' }, 'no-test-summary');
+  no({ stdout: 'review-evidence-python: files=1 tests=5 failed=0 skipped=0\n' }, 'no-test-summary');
+  // text a test printed earlier cannot replace the real, later summary
+  assert.equal(j({ status: 1, stdout: `${py()}${py({ failed: 1 })}` }).result, 'fail');
+  no({ stdout: `${py()}${py({ unproven: 1 })}` }, 'no-tests-ran');
+  for (const status of [2, 125, 126, 127, 137, null, undefined, '0']) no({ status }, 'sandbox-error');
+  no({ error: { code: 'ETIMEDOUT' } }, 'sandbox-timeout');
+  no({ error: { code: 'ENOBUFS' } }, 'sandbox-output-too-large');
+  no({ error: { code: 'ENOENT' } }, 'sandbox-error');
+  assert.deepEqual(judgePython(null, ['a']), { result: 'unverified', reason: 'sandbox-error' });
+});
+
+test('evidence: a change with a Python test runs it, names it in the line and needs it red without the fix', (t) => {
+  const { git, commit } = repo(t);
+  const head = commit({ 'scripts/post-deploy-verify.py': 'X = 1\n', 'scripts/tests/test_deploy.py': '# x\n', 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n', 'scripts/tests/lib.test.mjs': passing });
+  const calls = [];
+  const out = { node: { status: 0, stdout: tap(), error: null }, python: { status: 0, stdout: py(), error: null } };
+  const redPy = { status: 1, stdout: py({ failed: 1 }), error: null };
+  const run = (results, back = { ...out, python: redPy }) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: (files, kind, revert) => { calls.push(revert ? [kind, files, 'reverted'] : [kind, files]); return (revert ? back : results)[kind]; } }); };
+  const all = run(out);
+  assert.equal(all.result, 'pass');
+  assert.equal(all.line, `Evidence (isolated run ${RUN}, head ${head}): tests=pass; node --test on 1 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; python unittest on 1 changed test file(s): 5 tests, 5 passed, 0 failed, 0 skipped; revert-to-red=red (node --test green, python unittest red)`);
+  assert.match(all.line, /^[A-Za-z0-9 ():;=,.-]+$/);
+  const each = [['node', ['scripts/tests/lib.test.mjs']], ['python', ['scripts/tests/test_deploy.py']]];
+  assert.deepEqual(calls, [...each, ...each.map((c) => [...c, 'reverted'])]);
+  assert.equal(run({ ...out, python: redPy }).result, 'fail');
+  assert.deepEqual(calls, each);
+  const stayed = run(out, out);
+  assert.deepEqual([stayed.result, stayed.reason], ['unverified', 'revert-stayed-green']);
+  const empty = run({ ...out, python: { status: 0, stdout: py({ unproven: 1 }), error: null } });
+  assert.deepEqual([empty.result, empty.reason], ['unverified', 'no-tests-ran']);
+  // each suite is judged by its own reader
+  assert.equal(run({ ...out, python: out.node }).reason, 'no-test-summary');
+  assert.equal(run({ ...out, node: out.python }).reason, 'no-test-summary');
+  // the summary must cover the files that were asked for
+  assert.equal(run({ ...out, python: { status: 0, stdout: py({ files: 2 }), error: null } }).reason, 'inconsistent-summary');
+});
+
+test('evidence: runSuite for Python runs the one offline command on the copy and cleans up', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-python-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const prDir = path.join(root, 'pr');
+  fs.mkdirSync(path.join(prDir, 'scripts', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(prDir, 'scripts', 'tests', 'test_a.py'), '');
+  const tmpRoot = path.join(root, 'tmp');
+  fs.mkdirSync(tmpRoot);
+  const suite = (respond = () => ({ status: 0, stdout: py(), error: null }), revert) => {
+    const calls = [];
+    let result, thrown;
+    try { result = runSuite({ kind: 'python', files: ['scripts/tests/test_a.py'], revert, prDir, tmpRoot, user: { uid: 1, gid: 1 }, tag: 'review-evidence-9', image: () => true, docker: (args) => { calls.push(args); return respond(args); }, readHead: () => { throw new Error('not needed'); }, sleep: () => {} }); } catch (e) { thrown = e; }
+    return { result, thrown, runs: calls.filter((a) => a[0] === 'run'), removed: calls.filter((a) => a[0] === 'rm').map((a) => a[2]), left: fs.readdirSync(tmpRoot) };
+  };
+  const good = suite();
+  assert.equal(judgePython(good.result, ['scripts/tests/test_a.py']).result, 'pass');
+  assert.equal(good.runs.length, 1);
+  assert.deepEqual(good.runs[0].slice(good.runs[0].indexOf(SANDBOX_IMAGE) + 1), ['python3', '-c', PYTHON_RUNNER, 'test_a.py']);
+  assert.equal(good.runs[0][good.runs[0].indexOf('--network') + 1], 'none');
+  assert.notEqual(good.runs[0][good.runs[0].indexOf('--volume') + 1].split(':')[0], prDir); // a copy, never the checkout
+  assert.deepEqual([good.removed.length, good.left.length], [2, 0]);
+  // the fix is taken out first, in its own containers, then the same command
+  const back = suite(undefined, { base: H, restore: ['scripts/post-deploy-verify.py'], remove: ['scripts/new.sh'] });
+  assert.deepEqual(back.runs.map((a) => a[a.indexOf(SANDBOX_IMAGE) + 1]), ['rm', 'git', 'python3']);
+  const threw = suite((args) => { if (args.includes('python3')) throw new Error('docker vanished'); return { status: 0, stdout: '', error: null }; });
+  assert.match(String(threw.thrown), /docker vanished/);
+  assert.deepEqual([threw.removed.length, threw.left.length], [2, 0]);
+  const timedOut = suite((args) => (args.includes('python3') ? { status: null, stdout: '', error: { code: 'ETIMEDOUT' } } : { status: 0, stdout: '', error: null }));
+  assert.equal(judgePython(timedOut.result, ['scripts/tests/test_a.py']).reason, 'sandbox-timeout');
+  assert.deepEqual([timedOut.removed.length, timedOut.left.length], [2, 0]);
+  assert.equal(runSuite({ kind: 'python', files: ['scripts/tests/test_a.py'], prDir, tmpRoot, user: { uid: 1, gid: 1 }, tag: 'review-evidence-9', image: () => false, docker: () => { throw new Error('must not run'); }, readHead: () => '', sleep: () => {} }).status, 125);
 });
