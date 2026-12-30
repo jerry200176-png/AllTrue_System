@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{Campus, ClassSession, Schedule};
-use App\Services\PackageDeductionService;
+use App\Services\{PackageDeductionService, SessionDeductionService};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -15,29 +15,14 @@ final class CancelledLessonCapacityTest extends TestCase
 {
     use CancelledLessonFixtures, RefreshDatabase;
 
-    #[TestWith([false]), TestWith([true])]
-    public function test_restoration_joins_an_already_debited_group_slot_only_at_its_target_time(bool $patch): void
-    {
-        [$plan, , $rows] = $this->groupPlan(4);
-        [$cancelled, $sibling] = $rows['2027-01-01'];
-        $this->seedCancellation($cancelled);
-        $sibling->update(['Status' => 'attended']);
-        $this->assertTrue(PackageDeductionService::deductForSession($plan->id, $sibling->StudentClassID, $sibling->id));
-        $this->restore($cancelled, patchStatus: true, times: ['start_time' => '18:00', 'end_time' => '19:00'])
-            ->assertConflict()->assertJsonPath('code', 'restore_quota_full');
-        $this->restore($cancelled, patchStatus: $patch)->assertOk();
-        $this->assertSame('scheduled', $cancelled->fresh()->Status);
-        $this->assertSame(-1, PackageDeductionService::slotNet($plan->id, ['2027-01-01', '20:00']));
-    }
-
-    #[TestWith(['reversed']), TestWith(['other_plan']), TestWith(['one_on_one'])]
-    public function test_restoration_cannot_borrow_an_ineligible_debit(string $case): void
+    #[TestWith([false]), TestWith([true]), TestWith([false, 'reversed']), TestWith([false, 'other_plan']), TestWith([false, 'one_on_one'])]
+    public function test_restoration_joins_an_already_debited_group_slot_only_at_its_target_time(bool $patch, ?string $case = null): void
     {
         [$plan, $members, $rows] = $this->groupPlan(4);
         [$cancelled, $sibling] = $rows['2027-01-01'];
         $this->seedCancellation($cancelled);
         $sibling->update(['Status' => 'attended']);
-        $this->lesson($members[0], '2027-01-29');
+        if ($case) $this->lesson($members[0], '2027-01-29');
         if ($case === 'one_on_one') $plan->update(['class_type' => 'one_on_one']);
         if ($case === 'other_plan') {
             [$plan, , $other] = $this->groupPlan(4);
@@ -46,8 +31,16 @@ final class CancelledLessonCapacityTest extends TestCase
         }
         $this->assertTrue(PackageDeductionService::deductForSession($plan->id, $sibling->StudentClassID, $sibling->id));
         if ($case === 'reversed') $this->assertTrue(PackageDeductionService::reverseForSession($plan->id, $sibling->StudentClassID, $sibling->id));
-        $this->restore($cancelled)->assertConflict()->assertJsonPath('code', 'restore_quota_full');
-        $this->assertSame('cancelled', $cancelled->fresh()->Status);
+        if ($case) {
+            $this->restore($cancelled)->assertConflict()->assertJsonPath('code', 'restore_quota_full');
+            $this->assertSame('cancelled', $cancelled->fresh()->Status);
+            return;
+        }
+        $this->restore($cancelled, patchStatus: true, times: ['start_time' => '18:00', 'end_time' => '19:00'])
+            ->assertConflict()->assertJsonPath('code', 'restore_quota_full');
+        $this->restore($cancelled, patchStatus: $patch)->assertOk();
+        $this->assertSame('scheduled', $cancelled->fresh()->Status);
+        $this->assertSame(-1, PackageDeductionService::slotNet($plan->id, ['2027-01-01', '20:00']));
     }
 
     #[TestWith([false, false]), TestWith([true, false]), TestWith([false, true])]
@@ -137,6 +130,17 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame($state, $lesson->refresh()->Status);
         $this->assertSame('2027-01-01', substr((string) $lesson->SessionDate, 0, 10));
         $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-12-24']);
+    }
+
+    #[TestWith([120, 2]), TestWith([60, 3]), TestWith([null, 2])]
+    public function test_makeups_count_unlinked_attendance_once(?int $minutes, int $available): void
+    {
+        $course = $this->course(['SessionCount' => 2, 'RemainingSessions' => 2, 'SessionDuration' => 120]);
+        if ($minutes) $this->assertTrue(SessionDeductionService::deductForSession($course->ID, null, minutes: $minutes));
+        else $this->studySign($course->StudentID)->update(['StudentClassID' => $course->ID, 'SessionDeducted' => true, 'Memo' => '']);
+        foreach (['2027-01-03', '2027-01-10', '2027-01-17', '2027-01-24'] as $i => $date) {
+            $this->submitRequest($this->scheduleRequest($course, $date))->assertStatus($i < $available ? 201 : 409);
+        }
     }
 
     #[TestWith(['extra', false]), TestWith(['normal', true]), TestWith(['normal', false])]

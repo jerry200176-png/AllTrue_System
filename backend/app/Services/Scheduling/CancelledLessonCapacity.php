@@ -97,19 +97,17 @@ final class CancelledLessonCapacity
         // Charge each debit once. Unmatched attendance evidence still reserves its full lesson.
         $usage = ContractScheduleQuota::usage([$id])[$id] ?? null;
         if ($usage === null) return false;
-        $recorded = $split['recorded'];
-        $debited = DB::table('session_deduction_ledger')->where('student_class_id', $id)
-            ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)
-            ->whereIn('class_session_id', $recorded->pluck('id'))->groupBy('class_session_id')
-            ->havingRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) > 0")
-            ->pluck('class_session_id');
-        $pending = $recorded->whereIn('Status', [SessionStatus::LEAVE_REQUESTED, SessionStatus::RESCHEDULED])->whereNotIn('id', $debited);
-        if ($pending->isNotEmpty()) {
-            $signed = StudentSignIn::whereIn('ClassSessionID', $pending->pluck('id'))->active()->where('SessionDeducted', true);
-            $pending = $pending->whereNotIn('id', $signed->pluck('ClassSessionID'));
-        }
+        $debits = DB::table('session_deduction_ledger')->where('student_class_id', $id)
+            ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)->sharedLock()
+            ->selectRaw("COALESCE(class_session_id, 0) AS lesson, SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) AS net")
+            ->groupBy('lesson')->having('net', '>', 0)->pluck('net', 'lesson');
+        $unpaid = $split['recorded']->whereNotIn('id', $debits->keys());
+        $loose = max(0, $usage['loose'] - ($debits[0] ?? 0)); // Unlinked debits already contribute their ledger minutes.
+        $pending = $unpaid->whereIn('Status', [SessionStatus::LEAVE_REQUESTED, SessionStatus::RESCHEDULED]);
+        $signed = StudentSignIn::whereIn('ClassSessionID', $pending->pluck('id'))->active()->where('SessionDeducted', true);
+        if ($pending->isNotEmpty()) $pending = $pending->whereNotIn('id', $signed->pluck('ClassSessionID'));
         $used = max(0, SessionDeductionService::currentUsedMinutes($id, $unit));
-        $unbilled = ($recorded->count() - $debited->count() - $pending->count() + $usage['loose']) * $unit;
+        $unbilled = ($unpaid->count() - $pending->count() + $loose) * $unit;
 
         return $used + $unbilled + $held + $booked + $pending->sum($reserved) <= (int) $course->SessionCount * $unit;
     }
