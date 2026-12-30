@@ -802,7 +802,7 @@ final class PopOperationService
             Strategies\BackfilledPastLessonsRemovalStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
             Strategies\ExactPackageSubjectCorrectionStrategy::class,
-            Strategies\ExactPackageReassign2219Strategy::class,
+            Strategies\ExactPackageReassign2219Strategy::class, Strategies\PackageTotalSessionsAdjustStrategy::class,
         ], true);
     }
 
@@ -1519,7 +1519,7 @@ final class PopOperationService
         }
 
         // ADR-POP-015: super_admin is the fallback quorum; InappStandingPolicy may approve instead (quorumRoles).
-        if (InappStandingPolicy::governs($entry) && $policy === InappStandingPolicy::ID && $roles === ['super_admin']) {
+        if ((InappStandingPolicy::governs($entry) && $policy === InappStandingPolicy::ID || Strategies\PackageTotalSessionsAdjustStrategy::governs($entry)) && $roles === ['super_admin']) {
             return $roles;
         }
 
