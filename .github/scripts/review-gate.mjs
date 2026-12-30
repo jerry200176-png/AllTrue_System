@@ -166,7 +166,8 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   if (claudePass(comments, head, implementers)) return g;
   const old = carried(mine, head, r3Pass, samePatch);
   if (old) return { ok: true, via: `r3-carried:${old.slice(0, 7)}`, from: old };
-  return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}${unproven ? `; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` : ''}` };
+  if (unproven) return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` };
+  return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
 }
 
 function codexGate(comments, head, owner, samePatch = () => false, authorApp = null, implementers = null) {
