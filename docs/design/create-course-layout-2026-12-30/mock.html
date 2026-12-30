@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- ABOUTME: Static design mock of the reorganised 新增課程 form (#6884 §8.5). Fake data only; not wired to the app. -->
+<!-- ABOUTME: Open with ?state=main | advanced | hourly | backfill to see each state; used to render the review screenshots. -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新增課程 版面重整設計稿（假資料）</title>
+<style>
+  :root {
+    --bg: #eef2f7; --card: #ffffff; --ink: #0f2540; --ink2: #5b6b80; --line: #dde5ee; --field: #f4f7fa;
+    --primary: #f26a00; --primary-wash: #fff1e6; --ok: #177245; --ok-wash: #e4f4ea; --navy: #0b1f3a;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #1c2a3d; font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: var(--ink); font-size: 16px; line-height: 1.5; }
+  .overlay { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 12px 24px; }
+  .dialog { background: var(--bg); border-radius: 24px; width: 100%; max-width: 1120px; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 20px; padding: 14px 24px 10px; flex-wrap: wrap; }
+  header h1 { font-size: 22px; margin: 0; }
+  .mode { display: inline-flex; background: #e3e9f1; border-radius: 12px; padding: 4px; }
+  .mode button { border: 0; background: transparent; padding: 8px 16px; min-height: 44px; border-radius: 9px; font: inherit; color: var(--ink2); }
+  .mode button.on { background: #fff; color: var(--ink); font-weight: 700; }
+  .body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; padding: 4px 24px 12px; }
+  .card { background: var(--card); border-radius: 20px; padding: 14px 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+  .full { grid-column: 1 / -1; }
+  label.f { display: block; font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+  .req { color: var(--primary); }
+  .input { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 8px 12px; background: var(--field); border: 1px solid var(--line); border-radius: 10px; font-variant-numeric: tabular-nums; }
+  .input .caret { color: var(--ink2); font-size: 12px; }
+  .input.ph { color: #8a97a8; background: #fff; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { min-height: 44px; border: 0; background: #fff; font: inherit; color: var(--ink2); }
+  .seg button.on { background: var(--navy); color: #fff; font-weight: 700; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .estimate { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; background: var(--field); border-radius: 12px; padding: 10px 14px; font-variant-numeric: tabular-nums; }
+  .estimate b { font-size: 22px; }
+  .estimate span { color: var(--ink2); }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  .slot { display: grid; grid-template-columns: 1.1fr 1fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .slot .end { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .slot.adv { grid-template-columns: 1.1fr 1fr 1fr auto; }
+  .slot-extra { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: -2px 0 10px; }
+  .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px dashed #b9c5d3; border-radius: 10px; background: #fff; color: var(--ink); font: inherit; }
+  details, .adv-box { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 6px; }
+  .adv-title { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; }
+  .adv-title .n { color: var(--ink2); font-weight: 400; font-size: 14px; }
+  .radio { display: flex; gap: 8px; flex-wrap: wrap; }
+  .radio span { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; white-space: nowrap; }
+  .radio span.on { border-color: var(--navy); font-weight: 700; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #9aa8b9; display: inline-block; }
+  .on .dot { border-color: var(--navy); box-shadow: inset 0 0 0 3px #fff; background: var(--navy); }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .cal-head b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .cal-head .nav { border: 1px solid var(--line); background: #fff; border-radius: 10px; min-height: 44px; padding: 0 12px; font: inherit; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+  .cal .w { color: var(--ink2); font-size: 13px; padding: 2px 0; }
+  .cal .d { border: 1px solid #edf1f6; border-radius: 10px; min-height: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 15px; background: #fff; }
+  .cal .d.out { color: #a9b4c2; }
+  .cal .d.plan { background: var(--primary-wash); border-color: #f7c79f; font-weight: 700; }
+  .cal .d.done { background: var(--ok-wash); border-color: #a9d9bd; font-weight: 700; color: var(--ok); }
+  .cal .d small { font-size: 10px; color: var(--primary); line-height: 1; }
+  .cal.pick .d:not(.out) { border-style: dashed; border-color: #9aa8b9; }
+  .legend { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 14px; }
+  .chip { padding: 2px 10px; border-radius: 999px; background: var(--field); color: var(--ink2); }
+  .chip.plan { background: var(--primary-wash); color: #a14a00; } .chip.done { background: var(--ok-wash); color: var(--ok); }
+  .summary { margin-top: 10px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .summary b { color: var(--ink); }
+  footer { display: flex; justify-content: flex-end; gap: 10px; padding: 6px 24px 14px; }
+  .btn { min-height: 44px; padding: 0 20px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font: inherit; font-weight: 700; color: var(--ink); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .only-phone { display: none; }
+  .tag { position: fixed; right: 8px; top: 8px; background: var(--primary); color: #fff; font-size: 12px; padding: 2px 10px; border-radius: 999px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) {
+    .overlay { padding: 0; }
+    .dialog { border-radius: 0; min-height: 100vh; }
+    header { padding: 14px 16px 8px; gap: 10px; }
+    .body { grid-template-columns: 1fr; padding: 0 12px 8px; gap: 10px; }
+    .card { padding: 14px; border-radius: 16px; }
+    .grid { gap: 10px 10px; }
+    .slot, .slot.adv { grid-template-columns: 1fr 1fr 1fr; }
+    .slot .end { grid-column: 1 / -1; }
+    .only-desktop { display: none !important; }
+    .only-phone { display: block; } button.only-phone { display: inline-flex; }
+    footer { padding: 8px 12px 16px; position: sticky; bottom: 0; background: var(--bg); }
+    footer .btn { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="overlay"><div class="dialog">
+  <header>
+    <h1>新增課程</h1>
+    <div class="mode"><button class="on">一般課程</button><button>多科共用方案</button></div>
+  </header>
+
+  <div class="body">
+    <section class="card">
+      <div class="grid">
+        <div><label class="f">學生 <span class="req">*</span></label><div class="input">測試學生甲<span class="caret">▾</span></div></div>
+        <div><label class="f">老師 <span class="req">*</span></label><div class="input">測試老師乙<span class="caret">▾</span></div></div>
+        <div><label class="f">科目 <span class="req">*</span></label><div class="input">數學<span class="caret">▾</span></div></div>
+        <div><label class="f">上課類型 <span class="req">*</span></label><div class="input"><span data-s="main advanced backfill">一對一</span><span data-s="hourly">一對二</span><span class="caret">▾</span></div></div>
+
+        <div class="full"><label class="f">計費方式</label>
+          <div class="seg">
+            <button data-on="main advanced backfill">✓ 按堂計費</button>
+            <button data-on="hourly">按小時計費</button>
+          </div>
+        </div>
+
+        <div><label class="f"><span data-s="main advanced backfill">單堂費用</span><span data-s="hourly">每小時費用</span> <span class="req">*</span></label><div class="input"><span data-s="main advanced backfill">1200</span><span data-s="hourly">825</span></div></div>
+        <div><label class="f">購買堂數 <span class="req">*</span></label><div class="input">8</div></div>
+
+        <div class="full estimate">
+          <span>預估費用</span>
+          <b data-s="main advanced backfill">NT$ 9,600</b><b data-s="hourly">NT$ 16,500</b>
+          <span data-s="main advanced backfill">每堂 NT$ 1,200 × 8 堂</span>
+          <span data-s="hourly">每小時 NT$ 825 × 20 小時（8 堂，每堂 2.5 小時）</span>
+        </div>
+
+        <div><label class="f">開課日 <span class="req">*</span></label><div class="input">12/30（三）<span class="caret">▾</span></div></div>
+        <div><label class="f">繳費方式 <span class="req">*</span></label><div class="input">按堂數<span class="caret">▾</span></div></div>
+      </div>
+
+      <div style="margin-top:14px">
+        <h2>每週上課時段</h2>
+        <div class="slot">
+          <div class="input">週三<span class="caret">▾</span></div>
+          <div class="input">16:00<span class="caret">▾</span></div>
+          <div class="input"><span data-s="main advanced backfill">2 小時</span><span data-s="hourly">2.5 小時</span><span class="caret">▾</span></div>
+          <div class="end"><span data-s="main advanced backfill">～18:00</span><span data-s="hourly">～18:30</span></div>
+        </div>
+        <div class="slot-extra" data-s="advanced">
+          <div class="input">這個時段的科目：數學<span class="caret">▾</span></div>
+          <div class="input">這個時段的老師：測試老師乙<span class="caret">▾</span></div>
+        </div>
+        <button class="link">＋ 加一個時段</button>
+        <div class="summary only-phone">預排 <b>8 堂</b>：12/30（三）起每週三，到 2/17</div>
+        <button class="link only-phone" style="margin-top:8px">看月曆／補登已上過的課</button>
+      </div>
+
+      <div class="adv-box" data-s="main hourly backfill">
+        <div class="adv-title">▸ 進階設定 <span class="n only-desktop">排課方式、扣堂方式、老師空檔、分校、教室、備註</span></div>
+      </div>
+
+      <div class="adv-box" data-s="advanced">
+        <div class="adv-title">▾ 進階設定</div>
+        <div class="grid">
+          <div><label class="f">排課方式</label><div class="input">自動固定排課<span class="caret">▾</span></div></div>
+          <div><label class="f">上課教室</label><div class="input">未指定<span class="caret">▾</span></div></div>
+          <div class="full"><label class="f">扣堂方式</label>
+            <div class="radio"><span class="on"><i class="dot"></i>每次上課扣一堂</span><span><i class="dot"></i>依實際上課時長換算</span></div>
+          </div>
+          <div class="full"><label class="f">幫我找老師有空的時段</label>
+            <div class="slot" style="margin:0"><div class="input">16:00<span class="caret">▾</span></div><div class="input">21:00<span class="caret">▾</span></div><button class="link" style="border-style:solid">尋找老師空檔</button><span></span></div>
+          </div>
+          <div><label class="f">每個時段各自選科目／老師</label><div class="radio"><span class="on"><i class="dot"></i>開</span><span><i class="dot"></i>關</span></div></div>
+          <div><label class="f">同一天上兩個時段</label><div class="radio"><span><i class="dot"></i>開</span><span class="on"><i class="dot"></i>關</span></div></div>
+          <div class="full"><label class="f">上課分校</label><div class="input">內湖分校（原分校）<span class="caret">▾</span></div></div>
+          <div class="full"><label class="f">備註</label><div class="input ph">　</div></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="card only-desktop" data-keep>
+      <div class="cal-head"><button class="nav">上個月</button><b>2027-01</b><button class="nav">下個月</button></div>
+      <div class="cal" id="cal"></div>
+      <div class="legend"><span class="chip plan">系統預排</span><span class="chip done" data-s="backfill">補登已上</span><span class="chip">開課 12/30</span></div>
+      <div class="summary" data-s="main advanced hourly">預排 <b>8 堂</b>：12/30（三）起每週三，到 2/17</div>
+      <div class="summary" data-s="backfill">補登已上 <b>2 堂</b>（會直接扣堂）＋預排 <b>6 堂</b>。點日期可加入或取消補登。</div>
+      <div style="margin-top:10px">
+        <button class="link" data-s="main advanced hourly">補登已上過的課</button>
+        <button class="link" data-s="backfill" style="border-style:solid">完成補登</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer><button class="btn">取消</button><button class="btn primary">建立課程</button></footer>
+</div></div>
+<div class="tag">設計稿・假資料</div>
+<script>
+  const state = new URLSearchParams(location.search).get('state') || 'main';
+  for (const el of document.querySelectorAll('[data-s]')) el.hidden = !el.dataset.s.split(' ').includes(state);
+  for (const el of document.querySelectorAll('[data-on]')) el.classList.toggle('on', el.dataset.on.split(' ').includes(state));
+  const cal = document.getElementById('cal');
+  cal.classList.toggle('pick', state === 'backfill');
+  for (const w of '一二三四五六日') cal.insertAdjacentHTML('beforeend', `<div class="w">${w}</div>`);
+  let cells;
+  if (state === 'backfill') {
+    // December 2026 starts on a Tuesday; the two Wednesdays before 開課日 are picked as already taught.
+    document.querySelector('.cal-head b').textContent = '2026-12';
+    cells = [[30, 'out']];
+    for (let d = 1; d <= 31; d++) cells.push([d, d === 30 ? 'plan' : ([16, 23].includes(d) ? 'done' : ''), d === 30 ? '開課' : ([16, 23].includes(d) ? '已上' : '')]);
+    for (let d = 1; d <= 3; d++) cells.push([d, 'out']);
+  } else {
+    // January 2027 starts on a Friday; Wednesdays are 6, 13, 20, 27.
+    cells = [[28, 'out'], [29, 'out'], [30, 'out plan', '開課'], [31, 'out']];
+    for (let d = 1; d <= 31; d++) cells.push([d, [6, 13, 20, 27].includes(d) ? 'plan' : '']);
+    for (let d = 1; d <= 7; d++) cells.push([d, 'out' + (d === 3 ? ' plan' : '')]);
+  }
+  for (const [d, cls, note] of cells) cal.insertAdjacentHTML('beforeend', `<div class="d ${cls}">${d}${note ? `<small>${note}</small>` : ''}</div>`);
+</script>
+</body>
+</html>
