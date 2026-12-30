@@ -1394,6 +1394,10 @@ class ClassSessionController extends Controller
                 return response()->json(['message' => '取消期間同一日期／時段已有其他有效堂次，為避免重複排課，未復原。'], 422);
             }
 
+            // A taught lesson takes its place back too: another booking or subject may have used it since (#6911).
+            if (in_array($previousStatus, self::ATTENDED_STATUSES, true)) {
+                CancelledLessonCapacity::guard($studentClass, $session, $plan);
+            }
             if ($previousStatus === 'scheduled') {
                 // Undoing an audited past "not held" restores its existing reservation, not a new booking.
                 if (data_get($audit->getAttribute('new_data'), 'source') !== 'not_held'
