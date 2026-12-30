@@ -13,4 +13,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && printf 'memory_limit=-1\n' > /usr/local/etc/php/conf.d/review-evidence.ini
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer

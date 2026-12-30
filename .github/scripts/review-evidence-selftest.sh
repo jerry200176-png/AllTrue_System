@@ -2,7 +2,8 @@
 # ABOUTME: Runs review-evidence.mjs for real on a GitHub runner: builds the sandbox image, then expects `pass` for a
 # ABOUTME: change that touches known-good tests, `fail` once a failing test is added, and no container or copy left.
 # Called by review-evidence-selftest.yml on pull requests that change the sandbox. No secret is used or needed.
-# The three backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG).
+# The three backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG); the
+# first frontend file needs the generated release-note modules (the sync step).
 set -euo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
@@ -30,7 +31,8 @@ expect() { # $1 = what, $2 = wanted, $3 = got
 }
 
 for f in scripts/tests/pr-overlap.test.mjs backend/tests/Unit/BugSafetyScreenTest.php \
-  backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php; do
+  backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php \
+  frontend/src/components/__tests__/KeptPageCampus.test.js frontend/src/composables/__tests__/supabaseMutationContract.test.js; do
   [ -f "$f" ] || { echo "::error::review-evidence self-test: $f is gone; pick another known-good test in $0"; exit 1; }
   printf '\n// review-evidence self-test\n' >> "$f"
 done

@@ -1,4 +1,4 @@
-// ABOUTME: Runs the test files an R3/T3 PR changed (control-plane node tests, backend PHPUnit), on its exact head, inside a container without network or secrets,
+// ABOUTME: Runs the test files an R3/T3 PR changed (control-plane node tests, backend PHPUnit, frontend vitest), on its exact head, inside a container without network or secrets,
 // ABOUTME: and reports pass / fail / unverified for claude-review.yml. Runs from the default branch only (#6872).
 // Trust model: this script, its test command and its list of files come from the default branch. The PR head is data:
 // it is read with git (never executed on the runner) and executed only inside the sandbox, on a throwaway copy. The
@@ -26,14 +26,22 @@ const NODE_TEST = /^(scripts|\.github\/scripts)\/[A-Za-z0-9_./-]+\.test\.mjs$/;
 const PHP_TEST = /^backend\/tests\/(Unit|Feature)\/[A-Za-z0-9_/]+Test\.php$/;
 // Files that decide how a suite behaves: a PR that changes one could change what a run means.
 const HARNESS = ['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc',
-  'backend/phpunit.xml', 'backend/composer.json', 'backend/composer.lock', 'backend/tests/bootstrap.php', 'backend/.env.example'];
+  'backend/phpunit.xml', 'backend/composer.json', 'backend/composer.lock', 'backend/tests/bootstrap.php', 'backend/.env.example',
+  'frontend/package.json', 'frontend/package-lock.json', 'frontend/vitest.config.js', 'frontend/.npmrc'];
+// The two globs of frontend/vitest.config.js: component and composable tests under a __tests__ directory. Other
+// frontend tests (plain-node files under src/lib, files listed one by one in the config, Playwright) are not run here.
+const VITEST_TEST = /^frontend\/src\/(components|composables)\/(?:[A-Za-z0-9_.-]+\/)*__tests__\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.test\.js$/;
 
-// By path alone. `test:node` and `test:phpunit` are what this script can run; `test:other` is a test it cannot run yet; `fix` is every
+// By path alone. `test:node`, `test:phpunit` and `test:vitest` are what this script can run; `test:other` is a test it
+// cannot run yet; `test:support` is backend test code that is not a test itself (base classes, fixtures, workers): it
+// stays at the PR's version, is not run by itself and does not stop the changed tests from being run; `fix` is every
 // other file that is not a document (the files a reverse acceptance run would take back out).
 export function classify(p) {
   if (HARNESS.includes(p)) return 'harness';
   if (NODE_TEST.test(p)) return 'test:node';
   if (PHP_TEST.test(p)) return 'test:phpunit';
+  if (VITEST_TEST.test(p)) return 'test:vitest';
+  if (/^backend\/tests\/.+\.php$/.test(p) && !/Test\.php$/.test(p)) return 'test:support';
   if (/^(backend\/tests|scripts\/tests|tests)\//.test(p) || /^frontend\/e2e[^/]*\//.test(p) || /\.(test|spec)\.[a-z]+$/.test(p)) return 'test:other';
   if (/^docs\//.test(p) || /\.md$/.test(p)) return 'doc';
   return 'fix';
@@ -61,7 +69,7 @@ export function planEvidence(changes) {
   const kinds = changes.map((c) => ({ ...c, kind: classify(c.path) }));
   if (kinds.some((c) => c.kind === 'harness')) return unverified('harness-changed');
   if (kinds.every((c) => c.kind === 'doc')) return unverified('docs-only');
-  const tests = kinds.filter((c) => c.kind.startsWith('test:') && c.status !== 'D');
+  const tests = kinds.filter((c) => c.kind.startsWith('test:') && c.kind !== 'test:support' && c.status !== 'D');
   if (!tests.length) return unverified('no-test-changed');
   if (tests.some((c) => c.kind === 'test:other')) return unverified('unsupported-tests');
   const files = [...new Set(tests.map((c) => c.path))].sort();
@@ -187,6 +195,66 @@ export function judge(run, files = []) {
   return { result: 'pass', detail };
 }
 
+// The packages frontend/package-lock.json names. Network, kept apart from the PR like composerArgs: `dir` holds the
+// two manifests only. --ignore-scripts: no package's install script runs (none is needed to run the unit tests).
+export function npmArgs({ dir, name, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  return [...confined({ dir, name, uid, gid }), '--env', 'HOME=/tmp', '--env', 'NPM_CONFIG_UPDATE_NOTIFIER=false', '--workdir', '/w',
+    SANDBOX_IMAGE, 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'];
+}
+
+const frontend = ({ dir, name, uid, gid }) => [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only',
+  '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'NO_COLOR=1', '--env', 'NPM_CONFIG_UPDATE_NOTIFIER=false', '--workdir', '/w/frontend', SANDBOX_IMAGE];
+
+// What `npm run test:unit` does first (package.json `pretest:unit`): writes the generated release-note modules that
+// App.vue imports. Without network; package.json is unchanged (harness), the scripts it starts are PR code in the sandbox.
+export function syncArgs({ dir, name, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  return [...frontend({ dir, name, uid, gid }), 'npm', 'run', 'sync-release-notes'];
+}
+
+// vitest on the listed files, without network, with ci.yml's pool. --expect.requireAssertions: a test that executes
+// no assertion fails, so a pass means every test asserted something (the whole suite passes with it).
+export function vitestArgs({ dir, name, files, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  if (!Array.isArray(files) || !files.length || files.some((f) => !VITEST_TEST.test(f))) throw new Error('vitest files');
+  return [...frontend({ dir, name, uid, gid }), 'node', 'node_modules/vitest/vitest.mjs', 'run', '--pool=threads', '--expect.requireAssertions',
+    ...files.map((f) => f.slice('frontend/'.length))];
+}
+
+// vitest's final summary: ` Test Files  1 failed | 2 passed (3)` and `      Tests  1 failed | 10 passed | 1 skipped (12)`
+// (or `Tests  no tests`). -> {tests, passed, failed, skipped, failedFiles} or null unless both lines are there.
+export function readVitest(out) {
+  if (typeof out !== 'string') return null;
+  const last = (label) => [...out.matchAll(new RegExp(`^ *${label} +(no tests|(?:\\d+ [a-z]+(?: \\| )?)+ \\((\\d+)\\))$`, 'gm'))].at(-1);
+  const files = last('Test Files');
+  const tests = last('Tests');
+  if (!files || !tests) return null;
+  const count = (m, word) => Number(m[1].match(new RegExp(`(\\d+) ${word}\\b`))?.[1] ?? 0);
+  return { tests: Number(tests[2] ?? 0), passed: count(tests, 'passed'), failed: count(tests, 'failed'), skipped: count(tests, 'skipped') + count(tests, 'todo'), failedFiles: count(files, 'failed') };
+}
+
+// run: {status, stdout, error} of the vitest container. A file that fails to load fails as a file (its tests are
+// never collected), so the line counts it as one failure.
+export function judgeVitest(run) {
+  if (!run || typeof run !== 'object') return unverified('sandbox-error');
+  if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
+  if (run.error?.code === 'ENOBUFS') return unverified('sandbox-output-too-large');
+  if (run.error || (run.status !== 0 && run.status !== 1)) return unverified('sandbox-error');
+  const sum = readVitest(run.stdout);
+  if (!sum) return unverified('no-test-summary');
+  // No test collected: a file that defines none (vitest says so) proves nothing; otherwise the files failed to load,
+  // which is a failure (and, with the fix taken out, the red a reverse acceptance looks for).
+  if (sum.tests === 0 && (run.status === 0 || sum.failedFiles === 0 || run.stdout.includes('No test suite found in file'))) return unverified('no-tests-ran');
+  if (run.status === 0 && sum.passed === 0) return unverified('no-tests-ran');
+  // Failed tests already make their file a failed file; files count only when no test failed (they never loaded).
+  const unloaded = sum.failed === 0 ? sum.failedFiles : 0;
+  const detail = `${sum.tests + unloaded} tests, ${sum.passed} passed, ${sum.failed + unloaded} failed, ${sum.skipped} skipped`;
+  if (run.status === 1) return { result: 'fail', detail };
+  if (sum.failed !== 0 || sum.failedFiles !== 0) return unverified('inconsistent-summary');
+  return { result: 'pass', detail };
+}
+
 // PHPUnit's final summary: `OK (N tests, M assertions)` or `Tests: N, Assertions: M, Failures: F, ...`, whichever
 // comes last. -> {tests, assertions, failed, skipped, risky} or null.
 export function readPhpunit(out) {
@@ -219,7 +287,7 @@ export function judgePhpunit(run) {
   return { result: 'pass', detail };
 }
 
-const RUNNERS = { node: 'node --test', phpunit: 'phpunit' };
+const RUNNERS = { node: 'node --test', phpunit: 'phpunit', vitest: 'vitest' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
 // fixed words only, never from text the PR controls.
 // parts: [{kind, files, detail}] per suite that produced counts; `files` + `detail` alone mean one node run.
@@ -262,7 +330,7 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
           .map(({ kind, files }) => {
             const ran = sandbox(files, kind);
             if (typeof ran?.stdout === 'string') stdout += ran.stdout;
-            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : judgePhpunit(ran)) };
+            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : kind === 'phpunit' ? judgePhpunit(ran) : judgeVitest(ran)) };
           });
         const parts = runs.filter((x) => x.detail);
         const failed = runs.some((x) => x.result === 'fail');
@@ -295,6 +363,19 @@ export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker
     const dir = path.join(tmp, 'w');
     fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
     if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
+    if (kind === 'vitest') {
+      // Download apart from the PR copy, bring the packages in (replacing whatever the PR shipped under that name), then
+      // everything else without network.
+      const deps = path.join(tmp, 'deps');
+      fs.mkdirSync(deps);
+      for (const f of ['package.json', 'package-lock.json']) fs.writeFileSync(path.join(deps, f), readHead(`frontend/${f}`));
+      if (docker(npmArgs({ dir: deps, name, ...user }), minutes(10)).status !== 0) return BROKEN;
+      const modules = path.join(dir, 'frontend', 'node_modules');
+      fs.rmSync(modules, { recursive: true, force: true });
+      fs.cpSync(path.join(deps, 'node_modules'), modules, { recursive: true, verbatimSymlinks: true });
+      if (docker(syncArgs({ dir, name, ...user }), minutes(5)).status !== 0) return BROKEN;
+      return docker(vitestArgs({ dir, name, files, ...user }), minutes(20));
+    }
     // phpunit. Settings come from the untouched checkout (unchanged files, or the plan said harness-changed).
     const plain = (rel) => { const f = path.join(prDir, rel); if (!fs.lstatSync(f).isFile()) throw new Error(`${rel} is not a plain file`); return fs.readFileSync(f, 'utf8'); };
     placeFile(path.join(dir, 'backend', 'phpunit.evidence.xml'), phpunitConfig(plain('backend/phpunit.xml'), files));
