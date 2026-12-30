@@ -245,8 +245,8 @@ class LeaveSuccessorShiftTest extends TestCase
         $this->shift('preview', ['class_session_id' => $skipped[0]['class_session_id']])->assertOk()->assertJsonPath('eligible', true);
     }
 
-    /** In-app #433: a plain leave/cancel of the last lesson whose tail lands on the renewal said 「改選其他日期／時間」. */
-    public function test_plain_leave_or_cancel_into_the_renewal_slot_explains_the_tail(): void
+    /** In-app #433: a plain leave of the last lesson whose tail lands on the renewal said 「改選其他日期／時間」. A cancel has no tail (#6686). */
+    public function test_plain_leave_into_the_renewal_slot_explains_the_tail_and_a_cancel_just_cancels(): void
     {
         $last = $this->sessions['2026-11-24'];
         $before = $this->fingerprint();
@@ -254,7 +254,7 @@ class LeaveSuccessorShiftTest extends TestCase
             $this->withHeaders(['Authorization' => 'Bearer ' . $this->token])
                 ->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $last]),
             $this->withHeaders(['Authorization' => 'Bearer ' . $this->token])
-                ->patchJson('/api/v1/class-sessions/' . $last, ['status' => 'cancelled']),
+                ->patchJson('/api/v1/class-sessions/' . $last, ['status' => 'leave']),
         ];
         foreach ($responses as $response) {
             $response->assertStatus(422)
@@ -265,6 +265,11 @@ class LeaveSuccessorShiftTest extends TestCase
             $this->assertStringNotContainsString('請改選其他日期', (string) $response->json('message'));
         }
         $this->assertSame($before, $this->fingerprint(), 'nothing is written');
+
+        $rows = DB::table('ClassSession')->count();
+        $this->withHeaders(['Authorization' => 'Bearer ' . $this->token])
+            ->patchJson('/api/v1/class-sessions/' . $last, ['status' => 'cancelled'])->assertOk();
+        $this->assertSame(['cancelled', $rows], [DB::table('ClassSession')->where('id', $last)->value('Status'), DB::table('ClassSession')->count()]);
     }
 
     public function test_not_applicable_when_the_tail_fits_before_the_renewal(): void
