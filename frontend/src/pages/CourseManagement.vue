@@ -837,7 +837,7 @@
     <UniversalClassScheduler
       v-if="showBackfillModal"
       title="新增課程"
-      :submit-label="schedulerMode === 'create' ? '建立課程並寫入堂次' : '建立課程'"
+      submit-label="建立課程"
       :branch-id="props.branchId"
       :branch-name="currentBranchName"
       :partner-campuses="partnerCampuses"
