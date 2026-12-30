@@ -127,22 +127,46 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame($before, $this->planned($course));
     }
 
-    public function test_a_pending_parent_leave_blocks_makeup_cancellation_without_releasing_the_place(): void
+    #[TestWith([false]), TestWith([true])]
+    public function test_a_pending_parent_leave_keeps_only_the_minutes_of_the_makeup(bool $restored): void
     {
-        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120]);
         $id = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
         $lesson = ClassSession::whereDate('SessionDate', '2027-01-03')->firstOrFail();
+        if ($restored) {
+            $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertOk();
+            $this->restore($lesson)->assertOk();
+        }
         $this->student->update(['Phone' => '0912111001']);
         $token = $this->flushHeaders()->postJson('/api/v1/parent/login', [
             'Name' => $this->student->name, 'Phone' => $this->student->Phone,
         ])->assertOk()->json('token');
         $this->http($token)->postJson("/api/v1/parent/sessions/{$lesson->id}/leave")->assertOk();
 
-        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertConflict();
+        if (!$restored) $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertConflict();
         $this->assertSame('leave_requested', $lesson->refresh()->Status);
-        $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'scheduled']);
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => $restored ? 'cancelled' : 'scheduled']);
         $this->assertDatabaseHas('exception_workflows', ['class_session_id' => $lesson->id, 'status' => 'open']);
         $this->assertSame([], $this->held($course));
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-10'))->assertCreated();
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-17'))->assertConflict()->assertJsonPath('code', 'booking_quota_full');
+        $this->assertSame(1, (int) $course->refresh()->RemainingSessions);
+    }
+
+    #[TestWith([false]), TestWith([true])]
+    public function test_a_rescheduled_half_lesson_with_unmatched_attendance_still_holds_a_full_place(bool $signed): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120]);
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated();
+        $lesson = ClassSession::whereDate('SessionDate', '2027-01-03')->firstOrFail();
+        $lesson->update(['Status' => 'rescheduled']);
+        if ($signed) {
+            $this->studySign((int) $course->StudentID)->update([
+                'StudentClassID' => $course->ID, 'ClassSessionID' => $lesson->id, 'SessionDeducted' => true,
+                'Memo' => '', 'SignInDT' => '2027-01-03 15:00:00',
+            ]);
+        }
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-10'))->assertStatus($signed ? 409 : 201);
     }
 
     public function test_cancel_makeup_releases_the_place_only_when_the_lesson_still_matches(): void

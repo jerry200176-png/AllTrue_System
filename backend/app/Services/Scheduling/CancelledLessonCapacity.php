@@ -2,8 +2,9 @@
 
 namespace App\Services\Scheduling;
 
-use App\Models\{ClassSession, CoursePackage, Student, StudentClass};
+use App\Models\{ClassSession, CoursePackage, Student, StudentClass, StudentSignIn};
 use App\Services\{PackageDeductionService, SessionDeductionService, SharedPackagePlanningService, TeacherClassCalendar};
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -74,7 +75,7 @@ final class CancelledLessonCapacity
         $others = $others->whereNull('releaseMark');
         $id = (int) $course->getKey();
         // The calendar writes the makeup before materializing its lesson, in this same transaction.
-        $lessonIds = $others->where('Status', 'scheduled')->pluck('id')->push($lesson->getKey())->filter()->all();
+        $lessonIds = $others->whereIn('Status', SessionStatus::PLANNED_STATUSES)->pluck('id')->push($lesson->getKey())->filter()->all();
         $extras = TeacherClassCalendar::reservationMakeupSlots($id, (int) $course->StudentID, $lessonIds);
         $actual = SessionDeductionService::isActualDurationActive($course) && $course->resolvedStandardLessonMinutes() !== null;
         if (!$actual && $extras->isEmpty()) return (ContractScheduleQuota::roomForNewLessons([$course], $others)[$id] ?? 0) > 0;
@@ -100,10 +101,15 @@ final class CancelledLessonCapacity
             ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)
             ->whereIn('class_session_id', $recorded->pluck('id'))->groupBy('class_session_id')
             ->havingRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) > 0")
-            ->pluck('class_session_id')->count();
+            ->pluck('class_session_id');
+        $pending = $recorded->whereIn('Status', [SessionStatus::LEAVE_REQUESTED, SessionStatus::RESCHEDULED])->whereNotIn('id', $debited);
+        if ($pending->isNotEmpty()) {
+            $signed = StudentSignIn::whereIn('ClassSessionID', $pending->pluck('id'))->active()->where('SessionDeducted', true);
+            $pending = $pending->whereNotIn('id', $signed->pluck('ClassSessionID'));
+        }
         $used = max(0, SessionDeductionService::currentUsedMinutes($id, $unit));
-        $unbilled = ($recorded->count() - $debited + $usage['loose']) * $unit;
+        $unbilled = ($recorded->count() - $debited->count() - $pending->count() + $usage['loose']) * $unit;
 
-        return $used + $unbilled + $held + $booked <= (int) $course->SessionCount * $unit;
+        return $used + $unbilled + $held + $booked + $pending->sum($reserved) <= (int) $course->SessionCount * $unit;
     }
 }

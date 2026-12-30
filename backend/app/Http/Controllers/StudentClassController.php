@@ -4920,12 +4920,9 @@ class StudentClassController extends Controller
         }
 
         $attendance = [];
-        $ids = StudentSignIn::where('StudentClassID', $classId)->active()
-            ->whereNotNull('ClassSessionID')->pluck('ClassSessionID');
+        $ids = StudentSignIn::where('StudentClassID', $classId)->active()->whereNotNull('ClassSessionID')->pluck('ClassSessionID');
         foreach ($ids as $id) {
-            if ((int) $id > 0) {
-                $attendance[(int) $id] = true;
-            }
+            if ((int) $id > 0) $attendance[(int) $id] = true;
         }
 
         return [$locked + $attendance, $activeApproved, $attendance];
