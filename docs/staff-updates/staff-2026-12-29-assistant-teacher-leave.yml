@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-29-assistant-teacher-leave
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會處理老師請假
+    summary: 試點分校在首頁打一句話，就能打開老師請假的視窗。
+    items:
+      - category: added
+        text: 打「陳老師 下週三 請假」，會列出那天要找代課的課，按確認才會存。
+    source_refs:
+      - "changelog:2026-12-29:assistant-teacher-leave"

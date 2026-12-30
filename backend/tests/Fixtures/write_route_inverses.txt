@@ -60,6 +60,8 @@ POST api/v1/admin/lessons/keep-one => POST api/v1/admin/duplicate-sessions/p2-re
 POST api/v1/admin/lessons/mark-not-held => POST api/v1/class-sessions/{id}/restore
 POST api/v1/admin/lessons/{id}/move-from-waived => POST api/v1/admin/lessons/{id}/move-from-waived/undo
 POST api/v1/admin/lessons/{id}/move-from-waived/undo => POST api/v1/admin/lessons/{id}/move-from-waived (move it again after a fresh preview)
+POST api/v1/admin/lessons/{id}/return-cancelled-debit => POST api/v1/admin/lessons/{id}/return-cancelled-debit/undo
+POST api/v1/admin/lessons/{id}/return-cancelled-debit/undo => POST api/v1/admin/lessons/{id}/return-cancelled-debit (return it again after a fresh preview)
 POST api/v1/admin/pop-inapp-agent-clients
 POST api/v1/admin/qa/parent-fixture
 POST api/v1/admin/qa/parent-fixture/session
@@ -240,6 +242,7 @@ POST api/v1/payment-reports/director-record
 POST api/v1/payment-reports/director-record-batch
 POST api/v1/payment-reports/legacy-flag-clear
 POST api/v1/payment-reports/{id}/reassign
+POST api/v1/payment-reports/{id}/receipt/send-to-parents => none: a director sends a confirmed receipt to verified parents. LINE delivery cannot be recalled and changes no billing data (#6815)
 POST api/v1/pending-swipes/{pendingSwipe}/assign-student
 POST api/v1/pending-swipes/{pendingSwipe}/match
 POST api/v1/pop/machine/operations/requests/{requestId}/dry-run
@@ -290,6 +293,8 @@ POST api/v1/student-classes/{studentClass}/charge-correction
 POST api/v1/student-classes/{studentClass}/confirm-payment
 POST api/v1/student-classes/{studentClass}/continue-tutoring
 POST api/v1/student-classes/{studentClass}/contract-amendment
+POST api/v1/student-classes/{studentClass}/contract-amendment/lesson => POST api/v1/student-classes/{studentClass}/contract-amendment/revert (audit-bound rollback of the latest selected reduction, restoring its contract and exact lesson and calendar rows)
+POST api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview => none: validates the selected occurrence and issues a preview token
 POST api/v1/student-classes/{studentClass}/contract-amendment/preview
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert/preview

@@ -38,6 +38,7 @@ final class TriageReporterHistoryTest extends TestCase
         $page->assertJsonPath('data.1.status', 'closed')
             ->assertJsonPath('data.1.campus_id', 2)
             ->assertJsonPath('data.1.comments_count', 1)
+            ->assertJsonPath('data.1.latest_public_comment_id', null)
             ->assertJsonPath('data.1.attachments_count', 1)
             ->assertJsonPath('next_since_id', $closed->id);
 
@@ -45,6 +46,48 @@ final class TriageReporterHistoryTest extends TestCase
         $this->assertSame([$last->id], array_column($next->json('data'), 'id'));
         $this->getJson($url . '&since_id=' . $last->id, $headers)->assertOk()
             ->assertJsonCount(0, 'data')->assertJsonPath('next_since_id', null);
+    }
+
+    public function test_reporter_reply_updates_an_older_report_on_both_lists_even_when_two_replies_share_a_second(): void
+    {
+        $reporter = $this->user('T');
+        $campus = (int) CampusFactory::new()->create()->id;
+        UserCampus::create(['CampusID' => $campus, 'UserID' => $reporter->id, 'Approved' => 1]);
+        $older = $this->bug($reporter, 'triaged', $campus);
+        BugReport::whereKey($older->id)->update(['created_at' => now()->subDay(), 'updated_at' => now()->subDay()]);
+        $this->bug($reporter, 'triaged', $campus);
+        $this->travelTo(now()->addMinute()->startOfSecond());
+        $triage = $this->headers();
+        $staff = ['X-User-Id' => (string) $reporter->id];
+        foreach (['First reply', 'Second reply'] as $body) {
+            $id = $this->postJson("/api/v1/bugs/{$older->id}/comments", compact('body'), $staff)->assertCreated()->json('id');
+            $this->getJson('/api/v1/bugs?sort=updated_at_desc', $staff)->assertOk()
+                ->assertJsonPath('data.0.id', $older->id)->assertJsonPath('data.0.latest_public_comment_id', $id);
+            $this->getJson('/api/v1/triage/bug-reports', $triage)->assertOk()
+                ->assertJsonPath('data.0.updated_at', now()->toIso8601String())
+                ->assertJsonPath('data.0.latest_public_comment_id', $id);
+        }
+        $this->assertTrue($older->fresh()->updated_at->eq(now()));
+        $this->assertSame('triaged', $older->fresh()->status);
+        $this->assertSame(0, $older->statusLogs()->count());
+    }
+
+    public function test_internal_notes_never_advance_public_activity_or_the_reporter_comment_count(): void
+    {
+        $triage = $this->headers();
+        $reporter = $this->user('T');
+        $bug = $this->bug($reporter, 'in_progress', 1);
+        $public = BugReportService::addReporterCommentAndReopen($bug->id, $reporter->id, 'Public reply');
+        $last = $bug->fresh()->updated_at;
+        $this->travelTo(now()->addMinute());
+        BugReportService::addComment($bug->id, $this->user('S')->id, 'Private fixture', true);
+        $row = BugReportService::listForUser($reporter->id, [1])['data'][0];
+        $this->assertSame(1, $row['comments_count']);
+        $this->assertSame($public->id, $row['latest_public_comment_id']);
+        $this->getJson('/api/v1/triage/bug-reports', $triage)->assertOk()
+            ->assertJsonPath('data.0.updated_at', $last->toIso8601String())
+            ->assertJsonPath('data.0.latest_public_comment_id', $public->id)
+            ->assertDontSee('Private fixture');
     }
 
     public function test_reporter_filter_combines_with_status_without_changing_unfiltered_reads(): void

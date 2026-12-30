@@ -19,8 +19,8 @@ function mountCalendar(overrides = {}) {
       ],
       createEnabled: overrides.createEnabled ?? true,
       todayYmd: overrides.todayYmd || '2026-09-17',
-      initialYear: 2026,
-      initialMonth: 9,
+      initialYear: overrides.initialYear ?? 2026,
+      initialMonth: overrides.initialMonth ?? 9,
     },
   });
 }
@@ -46,6 +46,39 @@ describe('CourseSessionCalendar', () => {
     expect(wrapper.get('.csc-legend').text()).toMatch(/預排.*未點名/);
     await cell('2026-09-16').trigger('click');
     expect(wrapper.emitted('select-day')[0][0]).toEqual({ date: '2026-09-16' });
+  });
+
+  it('opens January from the December 1/2 cell without selecting or creating a lesson', async () => {
+    const wrapper = mountCalendar({
+      initialMonth: 12, todayYmd: '2026-12-29',
+      sessions: [{ date: '2027-01-02', id: 58, status: 'scheduled', startTime: '17:00', endTime: '19:00' }],
+    });
+    const jump = wrapper.get('[aria-label="切換至 2027 年 1 月查看 1/2"]');
+    expect(jump.text()).toContain('1/2');
+    expect(jump.attributes('data-date')).toBeUndefined();
+    await jump.trigger('click');
+    expect(wrapper.get('.csc-month').text()).toBe('2027年1月');
+    expect(wrapper.get('[data-testid="csc-time-2027-01-02"]').text()).toBe('17:00');
+    expect(wrapper.emitted('select-day')).toBeFalsy();
+    expect(wrapper.emitted('create-day')).toBeFalsy();
+    await wrapper.get('[data-testid="csc-day-2027-01-02"]').trigger('click');
+    expect(wrapper.emitted('select-day')).toEqual([[{ date: '2027-01-02' }]]);
+  });
+
+  it('keeps a previous-month jump read-only and outside drag targets', async () => {
+    const wrapper = mountCalendar({
+      initialYear: 2027, initialMonth: 1, todayYmd: '2026-12-29', createEnabled: false,
+      sessions: [{ date: '2027-01-02', id: 58, status: 'scheduled', startTime: '17:00' }],
+    });
+    await wrapper.setProps({ canMoveSession: () => true });
+    const jump = wrapper.get('[aria-label="切換至 2026 年 12 月查看 12/31"]');
+    expect(jump.text()).toContain('12/31');
+    await wrapper.get('[data-testid="csc-day-2027-01-02"]').trigger('dragstart');
+    await jump.trigger('drop');
+    await jump.trigger('click');
+    expect(wrapper.get('.csc-month').text()).toBe('2026年12月');
+    expect(wrapper.get('[data-testid="csc-day-2026-12-31"]').attributes('disabled')).toBeDefined();
+    for (const event of ['select-day', 'create-day', 'move-session']) expect(wrapper.emitted(event)).toBeFalsy();
   });
 
   it('emits create-day only for empty future dates', async () => {

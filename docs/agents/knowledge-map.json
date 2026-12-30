@@ -1,0 +1,134 @@
+{
+  "schema": "alltrue-knowledge-map.v1",
+  "purpose": "Single machine-readable entrypoint for local and cloud AI agents working inside AllTrue_System. Contains only public-safe engineering rules, architecture links, and preventive invariants (no PII, credentials, or production incident details).",
+  "private_companion": "Local/authorized operators also have alltrue-offsite-heartbeat/knowledge/map.json, knowledge/learning/absorption-map.json, and `python3 -B tools/knowledge.py --gaps` / `<keywords>` for cross-repo operational memory and learning absorption tracking.",
+  "start_here": [
+    {
+      "id": "rules-index",
+      "when": "Before touching governance, security, monitoring, release, or data boundaries",
+      "path": "docs/agents/RULES_INDEX.yml",
+      "verify": "python3 -B docs/agents/check_rules_index.py"
+    },
+    {
+      "id": "regression-lessons",
+      "when": "Before changing backend/ or frontend/src/ in scheduling, attendance, billing, or notifications",
+      "path": "docs/AI_REGRESSION_LESSONS.md",
+      "verify": "Check module index table at bottom of file for R-series lessons"
+    },
+    {
+      "id": "architecture-maps",
+      "when": "Before changing critical domain flows or cross-domain seams",
+      "path": "docs/architecture/README.md",
+      "verify": "Cross-check diagram against live code; code wins if doc is stale"
+    },
+    {
+      "id": "inapp-product-loop",
+      "when": "Handling any in-app feedback or bug report from triage through release verification",
+      "path": ".agents/skills/alltrue-inapp-product-loop/SKILL.md",
+      "verify": "Follow docs/plans/INAPP_PRODUCT_LOOP_EXECUTION_POLICY_V1.md; never equate merged with deployed or accepted"
+    },
+    {
+      "id": "merge-and-risk-policy",
+      "when": "Opening PRs, running reviews, checking land queue, or deciding T0-T3 boundaries",
+      "path": "docs/governance/RISK_BASED_MERGE_POLICY.md",
+      "verify": "docs/sop/DELIVERY_LIFECYCLE.md"
+    },
+    {
+      "id": "design-system-subtraction",
+      "when": "Editing any Vue screen in frontend/src/",
+      "path": "docs/RULE_DESIGN_SYSTEM.md",
+      "verify": "npm run lint:ui-ratchet && node scripts/design/impeccable-baseline.mjs check"
+    }
+  ],
+  "engineering_principles": [
+    {
+      "id": "verify-real-runtime",
+      "source": "Addy Osmani / Boris Cherny / DevFest 2026",
+      "rule": "Unit tests green and HTTP 200 do not prove the feature works in a real browser or production build. Run build + real browser or integration verification for user-facing changes."
+    },
+    {
+      "id": "ui-subtraction-first",
+      "source": "Founder Standing Principle",
+      "rule": "Fix confusing UX in order: delete blocking rule or dead feature > automate prerequisite step > merge duplicate entries > last resort: copy change. Never add explanatory smallprint to mask a broken workflow."
+    },
+    {
+      "id": "honest-stage-separation",
+      "source": "Agent Team Three Moves",
+      "rule": "Strictly separate verified, merged, deployed, and user-accepted. Mark reversible non-policy details with a one-line '暫定：...' note in PR summary."
+    },
+    {
+      "id": "fail-closed-external-effects",
+      "source": "DevFest 2026 / Security Baseline",
+      "rule": "Guard money, attendance, deletion, and outbound notifications (LINE/Telegram/email) server-side with campus scope, verified bindings, and replay/snapshot checks."
+    },
+    {
+      "id": "proactive-sibling-sweep",
+      "source": "Root-Cause Delivery",
+      "rule": "When fixing one reported bug, sweep sibling entrypoints and dead-ends in the same family so directors do not hit the next trap and lose trust."
+    },
+    {
+      "id": "clean-context-independent-verification",
+      "source": "Anthropic Harness / Founder 2026-12-29 Policy",
+      "rule": "Verify complex changes in a fresh, uncontaminated context reading original requirements and exact-head evidence directly; do not inherit author chat memory or rely on self-attestation."
+    },
+    {
+      "id": "event-driven-wakeup-and-source-receipts",
+      "source": "OpenAI Performance Factory / Desk & Cairn (2026-12-29 Study Pack)",
+      "rule": "Keep ticket state on the GitHub issue/PR, stop polling loops when blocked on external events, and attach verifiable source receipts and supersession links rather than repeating stale chat summaries."
+    }
+  ],
+  "preventive_invariants": [
+    {
+      "id": "shared-package-pricing-and-capacity",
+      "domain": "billing+scheduling",
+      "rule": "Never sum an unbilled shared package once per subject in combined notices; when shared capacity is full, expose all sibling subjects regardless of active list filters.",
+      "tests": [
+        "backend/tests/Feature/PaymentMessageTemplateTest.php",
+        "backend/tests/Feature/SharedPoolRebalanceTest.php"
+      ]
+    },
+    {
+      "id": "fixed-weekday-history-preservation",
+      "domain": "scheduling+attendance",
+      "rule": "Editing fixed class weekdays must preserve pre-cutoff schedules and attendance; only sync future sessions on/after effective date and fail closed if history storage is missing.",
+      "tests": [
+        "backend/tests/Feature/ClassSessionUpdateTest.php"
+      ]
+    },
+    {
+      "id": "keepalive-and-campus-scope-isolation",
+      "domain": "frontend",
+      "rule": "Every async action, confirmation dialog, modal preview, and clipboard write in KeepAlive pages must release busy locks on deactivation and abort stale responses after campus or student switch.",
+      "tests": [
+        "frontend/src/components/__tests__/DirectorDashboardTaskScope.test.js",
+        "frontend/src/components/__tests__/PaymentSlipModal.test.js"
+      ]
+    },
+    {
+      "id": "dynamic-import-offline-retry",
+      "domain": "frontend+release",
+      "rule": "On-demand staff controls must stay out of parent startup bundles and recover from offline JS/CSS failures in real Chromium (bypassing module-map negative cache only on the verified preloaded chunk).",
+      "unit_test_scope": "AppLazyControls.test.js covers Vitest lazy mount/render; production parent startup bundle verified at 218,754 / 230,000 bytes on deploy 52551511476 (8187f25f9) after #6803 merged.",
+      "browser_harness_status": "#6803 merged and deployed on 2026-12-29 (8187f25f9); keep parent startup bundle below 230,000 bytes and verify real-browser offline retry whenever lazy staff-control chunks change.",
+      "tests": [
+        "frontend/src/components/__tests__/AppLazyControls.test.js"
+      ]
+    },
+    {
+      "id": "paused-vs-closed-no-dead-ends",
+      "domain": "billing+contracts",
+      "rule": "Distinguish paused (Stop=1, closed_reason empty) from permanently closed contracts; never trap directors in circular 'please do X first' messages where X is blocked by the same state.",
+      "tests": [
+        "backend/tests/Feature/SiblingContractTransferTest.php"
+      ]
+    },
+    {
+      "id": "recipient-and-channel-error-separation",
+      "domain": "notifications",
+      "rule": "Separate missing campus messaging channel from unbound parent; check both before replay locks; bind delivery confirmation to recipient snapshot so silent binding swaps cannot misdeliver.",
+      "tests": [
+        "backend/tests/Feature/InvoiceSlipReplayGuardTest.php"
+      ]
+    }
+  ]
+}

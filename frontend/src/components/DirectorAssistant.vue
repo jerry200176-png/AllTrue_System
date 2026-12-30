@@ -45,14 +45,14 @@ import { Input } from './ui/input';
 import { useSpeechInput } from '../composables/useSpeechInput.js';
 import { recordSentence } from '../lib/assistantLog.js';
 import { askModel, mayAskModel, modelNames, proposedSentence } from '../lib/assistantModel.js';
-import { parseSlotSearch, parseTeacherChange, requestShape, suggestSlots } from '../lib/assistantRequests.js';
+import { parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from '../lib/assistantRequests.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, offer, readAssistantSentence } from '../lib/directorAssistant.js';
 import { captureRequestScope } from '../lib/requestScope.js';
 import { fetchTeachersAvailability } from '../lib/substituteApi.js';
 import { dayOfWeekFromDate } from '../lib/calendarFormat.js';
-import { onlyName, parseScheduleSentence, sentenceRange, sentenceShape, spokenDate } from '../lib/scheduleSentence.js';
+import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange, sentenceShape, spokenDate } from '../lib/scheduleSentence.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 
 const KEPT_ANSWERS = 3;
@@ -178,10 +178,11 @@ async function send(sentence, courseId = null) {
   const request = readAssistantSentence(asked);
   const branchId = Number(props.branchId);
   const token = props.getToken(); // the account that typed it, also when another one signs in while it looks
+  let { kind } = request;
   let ctx = null; // what the rules read, once it is here
   const record = (understood, action = null, lessons = null) => {
-    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots'].includes(request.kind) ? requestShape(asked, ctx) : {}) };
-    const intent = { teacher: 'substitute', slots: 'add-lesson' }[request.kind] ?? action ?? shape.intent;
+    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots', 'teacher-leave'].includes(kind) ? requestShape(asked, ctx) : {}) };
+    const intent = { teacher: 'substitute', slots: 'add-lesson', 'teacher-leave': 'teacher-leave' }[kind] ?? action ?? shape.intent;
     return recordSentence({ token, branchId, shape: { ...shape, intent }, understood, action });
   };
   if (request.answer && !request.maybeName) {
@@ -198,8 +199,8 @@ async function send(sentence, courseId = null) {
   const today = ymdInTaipei();
   busy.value = true;
   try {
-    const people = ['teacher', 'slots'].includes(request.kind);
-    const [{ items: lessons }, teachers] = await inTime([fetchClassSessionsProjection({ token, branchId, ...sentenceRange(today) }), people ? readTeachers(branchId, token) : []]);
+    const people = ['teacher', 'slots', 'teacher-leave'].includes(kind);
+    let [{ items: lessons }, teachers] = await inTime([fetchClassSessionsProjection({ token, branchId, ...sentenceRange(today) }), people ? readTeachers(branchId, token) : []]);
     const moved = () => {
       if (!dropped() && isCurrent()) return false;
       record(null);
@@ -216,14 +217,30 @@ async function send(sentence, courseId = null) {
     }
     ctx = { sessions: lessons, teachers, today, courseId };
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' }).format(new Date());
-    const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
-      : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
+    let result = kind === 'teacher' ? parseTeacherChange(asked, ctx) : kind === 'slots' ? parseSlotSearch(asked, ctx, time)
+      : kind === 'teacher-leave' ? parseTeacherLeave(asked, ctx) : null;
+    if (!result) {
+      kind = 'lesson';
+      result = parseScheduleSentence(asked, lessons, today);
+      if (!people && !result.ok && !result.understood && mentionsLesson(asked).leave) { // 「陳大文 明天 請假」: it may be a teacher's full name
+        [teachers] = await inTime([readTeachers(branchId, token).catch(() => [])]);
+        if (moved()) return;
+        const away = parseTeacherLeave(asked, { ...ctx, teachers });
+        if (away) [kind, ctx, result] = ['teacher-leave', { ...ctx, teachers }, away];
+      }
+    }
     if (!result.ok) {
-      const guess = result.understood || result.choices?.length ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
+      const guess = result.understood || result.choices?.length || kind === 'teacher-leave' ? '' : await secondReading(asked, { lessons, teachers, branchId, token, today, current: () => !dropped() && isCurrent() });
       if (moved()) return;
       record(result.understood === true, null, lessons);
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
       return say(...(choices?.length ? [result.message, { choices }] : answerNotUnderstood(result.message, guess)));
+    }
+    if (kind === 'teacher-leave') {
+      const { intent, teacherId, start, end, answer } = result;
+      say(answer, { done: true });
+      emit('navigate', { target: 'calendar', date: start, action: { intent, branchId, teacherId, date: start, dateEnd: end, isCurrent, report: record(true, intent, lessons) } });
+      return;
     }
     const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes, subject }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
       action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, subject, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });

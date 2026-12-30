@@ -53,7 +53,7 @@ final class ClassSessionWaivedMove
 
             // A corrected time can differ from the cancelled booking. Only the destination
             // contract is relevant outside the overlapping slot. Do not infer a refund.
-            if ($refusal === null && $to !== null && ($pending = $this->cancelledDebit($to, (string) $lesson->SessionDate)) !== null) {
+            if ($refusal === null && $to !== null && ($pending = self::cancelledDebit($to, (string) $lesson->SessionDate)) !== null) {
                 $refusal = ['cancelled_target_debit_unsettled', '要搬入的合約當天有已取消卻仍有扣堂紀錄的課。請先核對該堂的扣退，再重新預覽。', ['conflict_session_id' => $pending]];
             }
 
@@ -102,10 +102,12 @@ final class ClassSessionWaivedMove
      * The destination contract and its plan are locked by lock(). Use current reads
      * on preview and confirmation, even inside a pre-existing repeatable-read view.
      * A reversal on a different contract or plan cannot cancel this one's charge.
+     * Without a day: the contract's first such lesson on any date.
      */
-    private function cancelledDebit(StudentClass $target, string $day): ?int
+    public static function cancelledDebit(StudentClass $target, ?string $day): ?int
     {
-        $ids = DB::table('ClassSession')->where('StudentClassID', $target->getKey())->where('SessionDate', $day)
+        $ids = DB::table('ClassSession')->where('StudentClassID', $target->getKey())
+            ->when($day !== null, static fn ($q) => $q->where('SessionDate', $day))
             ->whereIn(DB::raw('LOWER(Status)'), ['cancelled', 'voided'])
             ->orderBy('id')->sharedLock()->pluck('id');
         if ($ids->isEmpty()) return null;

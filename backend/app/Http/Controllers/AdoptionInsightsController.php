@@ -7,6 +7,7 @@ use App\Models\Campus;
 use App\Models\LearningRecord;
 use App\Models\ScheduleDiscrepancy;
 use App\Models\User;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\StaffCapabilityAuthorizer;
 use App\Models\UserLoginActivity;
 use App\Models\UserCampus;
@@ -902,31 +903,16 @@ class AdoptionInsightsController extends Controller
 
     private function buildParentFeedbackMetrics(int $branchId, Carbon $from, Carbon $to): array
     {
-        $approvedCount = LearningRecord::query()
-            ->from('LearningRecord as lr')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')
-            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+        // One lesson cohort for both counts. Editing a reply to an older
+        // lesson can affect the inbox, never the current week's rate.
+        $totals = LearningRecordFeedbackScope::eligible()
             ->where('st.CampusID', $branchId)
-            ->where('lr.Status', 'approved')
             ->whereBetween('lr.SessionDate', [$from->toDateString(), $to->toDateString()])
-            ->count();
-
-        $repliedCount = DB::table('learning_record_feedbacks as lf')
-            ->join('LearningRecord as lr', 'lr.id', '=', 'lf.learning_record_id')
-            ->join('Student as st', 'st.id', '=', 'lf.student_id')
-            ->where('st.CampusID', $branchId)
-            ->where('lr.Status', 'approved')
-            ->whereBetween('lf.updated_at', [$from, $to])
-            ->distinct('lf.learning_record_id')
-            ->count('lf.learning_record_id');
-
-        $unreadBacklog = DB::table('learning_record_feedbacks')
-            ->where('campus_id', $branchId)
-            ->where(function ($q) {
-                $q->whereNull('last_read_by_director_at')
-                    ->orWhereColumn('last_read_by_director_at', '<', 'updated_at');
-            })
-            ->count();
+            ->selectRaw('COUNT(*) as approved_count, COUNT(lf.id) as replied_count')
+            ->first();
+        $approvedCount = (int) $totals->approved_count;
+        $repliedCount = (int) $totals->replied_count;
+        $unreadBacklog = LearningRecordFeedbackScope::unreadForDirector($branchId);
 
         $replyRate = $approvedCount > 0 ? round(($repliedCount / $approvedCount) * 100, 1) : 0.0;
 

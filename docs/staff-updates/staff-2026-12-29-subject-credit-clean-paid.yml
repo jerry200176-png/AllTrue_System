@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-29-subject-credit-clean-paid
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 更正帳單或撤銷收款後仍可跨科轉用
+    summary: 已付清課程不受作廢舊單、撤銷重登或更正帳單阻擋。
+    items:
+      - category: fixed
+        text: 合約若有已作廢且無餘額的舊帳單、已抵銷的撤銷收款紀錄或帳單更正紀錄，不再永久擋下跨科轉用。
+      - category: improved
+        text: 跨科轉用被「過去未點名」擋下時，會直接列出未點名的堂數與日期。
+    source_refs:
+      - "changelog:2026-12-29:subject-credit-clean-paid"

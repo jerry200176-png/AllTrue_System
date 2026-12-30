@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-29-course-month-navigation
+    published_at: "2026-12-29"
+    audiences:
+      - director
+    importance: digest
+    title: 課程月曆可點日期切換月份
+    summary: 在課程管理的月曆，前後月份的日期會標出月、日和方向。
+    items:
+      - category: improved
+        text: 例如在十二月底點「1/2」，就能切到一月查看當天的課。切換月份不會新增或移動課程。
+    source_refs:
+      - "changelog:2026-12-29:course-month-navigation"
