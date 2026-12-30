@@ -55,13 +55,29 @@ test('director acceptance: approved assessment rollback prompt can be cancelled 
     const blocked = await installReadOnlyAppGuard(context, ORIGIN, { allowTransactionTelemetry: true });
     diagnostic.stage('navigate-assessment');
     await navigate(page, '學習評量');
-    await page.locator('#lr-review-tab-approved').click();
-    await page.getByRole('button', { name: '卡片', exact: true }).click();
-    diagnostic.stage('assessment-editor');
+    await dismissOverlays(page);
+    diagnostic.stage('assessment-approved-tab');
+    const approvedTab = page.locator('#lr-review-tab-approved');
+    await approvedTab.waitFor({ state: 'visible', timeout: 15_000 });
+    await approvedTab.click();
+    await expect(approvedTab).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+    diagnostic.stage('assessment-card-view');
+    const cardViewBtn = page.getByRole('button', { name: '卡片', exact: true });
+    await cardViewBtn.click();
+    await expect(cardViewBtn).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    diagnostic.stage('assessment-list-ready');
     const card = page.locator('.lr-record-card')
       .filter({ has: page.getByRole('button', { name: '退回待審', exact: true }) })
       .filter({ has: page.getByRole('button', { name: '編輯評量', exact: true }) }).first();
-    await card.getByRole('button', { name: '退回待審', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+    const cardRollback = card.getByRole('button', { name: '退回待審', exact: true });
+    const loadErrorReload = page.locator('.lr-error-state button').first();
+    await cardRollback.or(loadErrorReload).waitFor({ state: 'visible', timeout: 30_000 });
+    if (await loadErrorReload.isVisible().catch(() => false)) {
+      // Transient production read error: click the read-only reload button once.
+      await loadErrorReload.click();
+      await cardRollback.waitFor({ state: 'visible', timeout: 30_000 });
+    }
+    diagnostic.stage('assessment-editor');
     await card.getByRole('button', { name: '編輯評量', exact: true }).click();
     const editor = page.locator('.lr-modal--learning-form');
     const rollback = editor.getByRole('button', { name: '退回待審', exact: true });
