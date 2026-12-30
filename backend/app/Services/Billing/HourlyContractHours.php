@@ -49,7 +49,7 @@ final class HourlyContractHours
 
     /**
      * @param iterable<StudentClass> $courses
-     * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool, differs:bool}>
+     * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, excluded_editor_delta:int, locked:bool, review:bool, differs:bool}>
      *         by contract id, governed contracts only. adjustment = what Charge should carry; locked = money is recorded
      *         (never changed here); review = a person must decide (never changed here either): more lessons than bought,
      *         a lesson without a readable length, a fee that is not rate x stored hours (discount, typed amount), or
@@ -151,7 +151,7 @@ final class HourlyContractHours
 
     /**
      * @param list<object> $lessons all rows, including excluded lessons with a recorded fee
-     * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool, differs:bool}
+     * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, excluded_editor_delta:int, locked:bool, review:bool, differs:bool}
      */
     private function state(StudentClass $course, array $lessons, bool $billed): array
     {
@@ -209,9 +209,8 @@ final class HourlyContractHours
         $charge = (int) $course->Charge;
         // Only offset a removed lesson's automatic fee movement if the stored total still contains it.
         // The offset then lives in actual_hours_adjustment, so another settlement will not refund it twice.
-        if ($charge - $stored === $soldAt + $alreadyInCharge + $excludedDelta) {
-            $alreadyInCharge += $excludedDelta;
-        }
+        $pairedDelta = $charge - $stored === $soldAt + $alreadyInCharge + $excludedDelta ? $excludedDelta : 0;
+        $alreadyInCharge += $pairedDelta;
         // Only a fee that is exactly rate x stored hours (plus what this class and the lesson editor put in) is moved.
         // A discount, a hand-typed total or a hand-typed lesson fee cannot be told from old wrong data: a person decides.
         $adjustment = $exact - ($soldAt - $typedStandard) - $alreadyInCharge;
@@ -233,6 +232,7 @@ final class HourlyContractHours
             'actual_minutes' => (int) round($all + $unscheduled),
             'adjustment' => $adjustment,
             'stored_adjustment' => $stored,
+            'excluded_editor_delta' => $pairedDelta,
             'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
             'review' => $review = $unreadable || $counted > $bought || !$explained || !$knownLength,
             'differs' => $adjustment !== $stored

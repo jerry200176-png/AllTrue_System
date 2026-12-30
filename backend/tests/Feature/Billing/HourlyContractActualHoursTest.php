@@ -233,6 +233,30 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertNull($course->actual_hours_adjustment);
     }
 
+    public static function excludedEditorFees(): array
+    {
+        return [['20:00', '21:00', 825, 825], ['18:30', '21:30', 2475, -825]];
+    }
+
+    #[DataProvider('excludedEditorFees')]
+    public function test_switch_to_per_session_removes_both_sides_of_the_leave_compensation(
+        string $start, string $end, int $lessonFee, int $offset
+    ): void {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $ids = $this->lessons($course, array_fill(0, 8, ['19:30', '21:30']));
+        $url = '/api/v1/class-sessions/' . end($ids);
+        $this->withToken($token)->patchJson($url, ['status' => 'scheduled', 'start_time' => $start, 'end_time' => $end])
+            ->assertOk()->assertJsonPath('session.session_charge', $lessonFee);
+        $this->assertSame(13200 - $offset, (int) $course->refresh()->Charge);
+        $this->withToken($token)->patchJson($url, ['status' => 'leave'])->assertOk();
+        $this->assertSame([13200, $offset], [(int) $course->refresh()->Charge, (int) $course->actual_hours_adjustment]);
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'rate_per_30min' => 1000, 'rate_unit' => 'session', 'sessions_purchased' => 8,
+        ])->assertOk();
+        $this->assertSame(8000, (int) $course->refresh()->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+    }
+
     public function test_a_much_lower_rate_reprices_a_settled_contract_instead_of_zeroing_it(): void
     {
         [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);

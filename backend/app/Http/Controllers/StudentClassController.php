@@ -2369,7 +2369,7 @@ class StudentClassController extends Controller
                 $unclampedCharge = $newBase + $oldChargeSnapshot - $oldBase;
             }
             $newCharge = !$sameHourlyTerms && $previousLessonAdjustments === []
-                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase)
+                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase, $lockedCourse)
                 : null;
             // in-app #551 (Founder 2026-11-16, choice A): the unit price was changed to 0 on a contract with no money
             // on it yet (not paid, no live bill, no payment report, not a shared-package member): the fee follows to 0,

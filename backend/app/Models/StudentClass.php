@@ -560,7 +560,7 @@ class StudentClass extends Model
      * (old Charge − old base) only when the course has per-lesson session_charge adjustments (#798).
      * Shared by course edit and 調整合約總堂數 so the two writers agree (in-app #472). Null = leave Charge as is.
      */
-    public static function chargeAfterChange(int $classId, int $oldCharge, int $oldBase, int $newBase): ?int
+    public static function chargeAfterChange(int $classId, int $oldCharge, int $oldBase, int $newBase, ?self $before = null): ?int
     {
         if ($newBase <= 0) {
             return null;
@@ -571,6 +571,14 @@ class StudentClass extends Model
         // drops it. (Without adjustments Charge restarts from the base and HourlyContractHours works it out again.)
         $row = DB::table('StudentClass')->where('ID', $classId)->first(['actual_hours_adjustment', 'rate_unit']);
         $leftHourly = (string) ($row->rate_unit ?? '') !== 'hour' ? (int) ($row->actual_hours_adjustment ?? 0) : 0;
+        // A removed lesson's editor delta and its hourly compensation must leave together.
+        // Read the previous contract under the writer's lock, before the new unit replaces the old pricing evidence.
+        if ($hasAdjustments && $before && (int) $before->ID === $classId && $before->rate_unit === 'hour' && ($row->rate_unit ?? '') !== 'hour') {
+            $state = app(\App\Services\Billing\HourlyContractHours::class)->forCourses([$before])[$classId] ?? null;
+            if ($state !== null && !$state['review'] && !$state['locked']) {
+                $leftHourly = $state['stored_adjustment'] + $state['excluded_editor_delta'];
+            }
+        }
 
         return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase - $leftHourly : 0));
     }
