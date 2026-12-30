@@ -127,6 +127,24 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertSame($before, $this->planned($course));
     }
 
+    public function test_a_pending_parent_leave_blocks_makeup_cancellation_without_releasing_the_place(): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $id = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
+        $lesson = ClassSession::whereDate('SessionDate', '2027-01-03')->firstOrFail();
+        $this->student->update(['Phone' => '0912111001']);
+        $token = $this->flushHeaders()->postJson('/api/v1/parent/login', [
+            'Name' => $this->student->name, 'Phone' => $this->student->Phone,
+        ])->assertOk()->json('token');
+        $this->http($token)->postJson("/api/v1/parent/sessions/{$lesson->id}/leave")->assertOk();
+
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertConflict();
+        $this->assertSame('leave_requested', $lesson->refresh()->Status);
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'scheduled']);
+        $this->assertDatabaseHas('exception_workflows', ['class_session_id' => $lesson->id, 'status' => 'open']);
+        $this->assertSame([], $this->held($course));
+    }
+
     public function test_cancel_makeup_releases_the_place_only_when_the_lesson_still_matches(): void
     {
         $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
@@ -140,7 +158,12 @@ final class CancelledLessonCapacityTest extends TestCase
         $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'scheduled']);
         $this->assertSame([], $this->held($course));
 
-        $lesson->update(['EndTime' => $end]);
+        $lesson->update(['EndTime' => $end, 'Status' => 'rescheduled']);
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertConflict();
+        $this->assertSame('rescheduled', $lesson->refresh()->Status);
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'status' => 'scheduled']);
+
+        $lesson->update(['Status' => 'scheduled']);
         $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertOk();
         $this->assertCount(1, $this->held($course));
         $this->assertSame([], $this->planned($course, reload: true));
@@ -166,6 +189,25 @@ final class CancelledLessonCapacityTest extends TestCase
         }
         $this->restore($lesson, patchStatus: $patch)->assertStatus($foreign ? 409 : 200);
         $this->assertSame($foreign ? 'cancelled' : 'scheduled', $lesson->refresh()->Status);
+    }
+
+    #[TestWith([false]), TestWith([true]), TestWith([false, true])]
+    public function test_partial_makeup_survives_a_second_cancellation_only_at_its_original_time(bool $changed, bool $sendTime = false): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1, 'SessionDuration' => 120]);
+        $id = $this->submitRequest($this->scheduleRequest($course, '2027-01-03'))->assertCreated()->json('id');
+        $this->submitRequest($this->scheduleRequest($course, '2027-01-10'))->assertCreated();
+        $lesson = ClassSession::whereDate('SessionDate', '2027-01-03')->firstOrFail();
+        $this->http()->postJson("/api/v1/schedules/{$id}/cancel-makeup")->assertOk();
+        $this->restore($lesson)->assertOk();
+        if ($changed) {
+            $lesson->refresh()->update(['EndTime' => '15:30:00']);
+            Schedule::whereKey($id)->update(['end_time' => '15:30:00']);
+        }
+        $times = $sendTime ? ['start_time' => '15:00', 'end_time' => '16:00'] : [];
+        $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled'] + $times)->assertOk();
+        $this->restore($lesson, patchStatus: true)->assertStatus($changed ? 409 : 200);
+        $this->assertSame($changed ? 'cancelled' : 'scheduled', $lesson->refresh()->Status);
     }
 
     #[TestWith([false, 201, 409]), TestWith([true, 200, 422])]

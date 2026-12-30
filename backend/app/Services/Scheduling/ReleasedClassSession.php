@@ -21,11 +21,31 @@ final class ReleasedClassSession
         $audit = ScheduleAuditLog::query()->where('session_id', $session->getKey())
             ->where('action_type', 'update')->latest('id')->first();
         if (!$audit?->recordsNamedCancellation() || data_get($audit->new_data, 'source') !== null) return;
+        $makeupId ??= self::restoredMakeupId($audit);
         if ($makeupId !== null) self::write([$audit], ['cancelled_makeup_id' => $makeupId]);
         $restorable = $audit->recordsRestorableCancellation();
         if (!self::settleReplacement($course, $session, $restorable) && $restorable && self::wouldRefill($course)) {
             self::write([$audit], ['source' => self::SOURCE]);
         }
+    }
+
+    /** Only carry the preceding cancellation's link for the same lesson and slot. The calendar rechecks the schedule owner and times. */
+    private static function restoredMakeupId(ScheduleAuditLog $audit): ?int
+    {
+        $prior = ScheduleAuditLog::query()->where('session_id', $audit->session_id)->where('action_type', 'update')
+            ->where('id', '<', $audit->getKey())->where('old_data->Status', '!=', 'cancelled')
+            ->where('new_data->Status', 'cancelled')->latest('id')->first();
+        $id = $prior?->new_data['cancelled_makeup_id'] ?? null;
+        if (!$id) return null;
+        // PATCH may send HH:MM while the database returns HH:MM:SS.
+        $slot = static fn (?array $row): array => [
+            $row['StudentClassID'] ?? null, $row['SessionDate'] ?? null,
+            ContractSlotParser::normalizeHm((string) ($row['StartTime'] ?? '')),
+            ContractSlotParser::normalizeHm((string) ($row['EndTime'] ?? '')),
+        ];
+        $original = $slot($prior->new_data);
+        if (in_array(null, $original, true)) return null;
+        return $original === $slot($audit->old_data) && $original === $slot($audit->new_data) ? (int) $id : null;
     }
 
     public static function replacementNotHeld(ClassSession $session): void

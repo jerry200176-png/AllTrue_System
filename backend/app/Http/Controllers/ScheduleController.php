@@ -23,6 +23,7 @@ use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Support\DeadlockRetry;
+use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -1702,26 +1703,27 @@ class ScheduleController extends Controller
                 (string) $schedule->schedule_date, (string) $schedule->start_time, true)) {
                 abort(\App\Support\LearningRecordMutableOwnership::lockedResponse());
             }
-            $schedule->update(['status' => 'cancelled']);
-
+            $lesson = null;
             if ($schedule->student_course_id && $schedule->schedule_date && $schedule->start_time) {
                 $candidates = ClassSession::where('StudentClassID', $schedule->student_course_id)
                     ->whereDate('SessionDate', $schedule->schedule_date)
                     ->where('StartTime', $schedule->start_time)
-                    ->where('Status', 'scheduled')
+                    ->whereIn('Status', SessionStatus::PLANNED_STATUSES)
                     ->orderBy('id')->lockForUpdate()->limit(2)->get();
                 abort_if($candidates->count() > 1, 409, '同一時間有多堂課，請先核對要取消的堂次。');
-                if ($lesson = $candidates->first()) {
-                    $end = ContractSlotParser::normalizeHm((string) $schedule->end_time);
-                    if ($end === null || $end !== ContractSlotParser::normalizeHm((string) $lesson->EndTime)) {
-                        abort(response()->json(['message' => '補課結束時間已變動，請先核對課表再取消。'], 409));
-                    }
-                    $course = StudentClass::query()->whereKey($lesson->StudentClassID)->lockForUpdate()->firstOrFail();
-                    CancelledLessonCapacity::lockPlan($course);
-                    $lesson->update(['Status' => 'cancelled']);
-                    ReleasedClassSession::mark($course, $lesson, (int) $schedule->getKey());
-                }
+                $lesson = $candidates->first();
+                abort_if($lesson && $lesson->Status !== SessionStatus::SCHEDULED, 409, '補課已調課或有待審請假，請先核對課表再取消。');
             }
+            $end = ContractSlotParser::normalizeHm((string) $schedule->end_time);
+            if ($lesson && ($end === null || $end !== ContractSlotParser::normalizeHm((string) $lesson->EndTime))) {
+                abort(response()->json(['message' => '補課結束時間已變動，請先核對課表再取消。'], 409));
+            }
+            $schedule->update(['status' => 'cancelled']);
+            if (!$lesson) return;
+            $course = StudentClass::query()->whereKey($lesson->StudentClassID)->lockForUpdate()->firstOrFail();
+            CancelledLessonCapacity::lockPlan($course);
+            $lesson->update(['Status' => 'cancelled']);
+            ReleasedClassSession::mark($course, $lesson, (int) $schedule->getKey());
         }, DeadlockRetry::ATTEMPTS);
 
         return response()->json(['message' => 'Makeup class cancelled', 'id' => $schedule->id]);
