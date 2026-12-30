@@ -566,9 +566,12 @@ class StudentClass extends Model
 
         // #6879: the exact-hours adjustment is the system's own, not stale data: it stays in Charge either way
         // (it is already inside $oldCharge - $oldBase when that difference is kept).
-        $exactHours = (int) DB::table('StudentClass')->where('ID', $classId)->value('actual_hours_adjustment');
+        // It belongs to hourly pricing only: a contract now priced per lesson drops it (HourlyContractHours clears the column).
+        $row = DB::table('StudentClass')->where('ID', $classId)->first(['actual_hours_adjustment', 'rate_unit']);
+        $exactHours = (int) ($row->actual_hours_adjustment ?? 0);
+        $hourly = (string) ($row->rate_unit ?? '') === 'hour';
 
-        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase : $exactHours));
+        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase - ($hourly ? 0 : $exactHours) : ($hourly ? $exactHours : 0)));
     }
 
     /**

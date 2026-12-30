@@ -162,6 +162,46 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(12375, (int) $course->refresh()->Charge); // 3 x 2 h + 1 h + 4 unscheduled x 2 h
     }
 
+    public function test_unscheduled_ninety_minute_lessons_count_as_ninety_minutes(): void
+    {
+        // Stored 5 h for 3 x 1.5 h: one lesson exists; the two not scheduled yet are 90 minutes each, not 5 h / 3.
+        [, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 5, 'SessionDuration' => 90, 'Charge' => 4125]);
+        $this->lessons($course, [['18:00', '19:30']]);
+
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertSame(3713, (int) $course->refresh()->Charge);
+    }
+
+    public function test_unscheduled_lessons_of_an_unknown_length_are_left_for_a_person(): void
+    {
+        // Stored 16 h for 8 lessons, but the contract now says 90-minute lessons: what the missing four were sold at is unknown.
+        [, $course] = $this->contract(['SessionDuration' => 90]);
+        $this->lessons($course, [...array_fill(0, 3, ['19:30', '21:30', 'attended']), ['20:00', '21:00']]);
+
+        $state = app(HourlyContractHours::class)->settle((int) $course->ID);
+
+        $this->assertTrue($state['review']);
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+    }
+
+    public function test_switching_to_a_price_per_lesson_drops_the_hours_adjustment(): void
+    {
+        [$token, $course] = $this->contract(['UsedSessions' => 0, 'RemainingSessions' => 8]);
+        $this->lessons($course, [...array_fill(0, 7, ['19:30', '21:30']), ['20:00', '21:00']]);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])->putJson("/api/v1/student-classes/{$course->ID}", [
+            'rate_per_30min' => 1000, 'rate_unit' => 'session', 'sessions_purchased' => 8,
+        ])->assertOk();
+
+        $course->refresh();
+        $this->assertSame(8000, (int) $course->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+    }
+
     public function test_a_fee_typed_for_one_lesson_is_left_alone(): void
     {
         [, $course] = $this->contract(['Charge' => 12450]); // one lesson priced by hand at 900 instead of 1,650
@@ -169,8 +209,12 @@ final class HourlyContractActualHoursTest extends TestCase
 
         $state = app(HourlyContractHours::class)->settle((int) $course->ID);
 
-        $this->assertSame([0, true], [$state['adjustment'], $state['review']]);
+        $this->assertSame([0, true, true], [$state['adjustment'], $state['review'], $state['differs']]);
         $this->assertSame(12450, (int) $course->refresh()->Charge);
+        // 15 hours on a fee the system will not touch: still listed for a person, and noted in the lookup.
+        $this->artisan('billing:hourly-hours-audit', ['--json' => true])->expectsOutputToContain('"student_class_id":' . $course->ID . ',')->assertSuccessful();
+        $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
+        $this->assertStringContainsString('實際上課時數與合約金額不同', $row['money_note']);
     }
 
     public static function moneyOnIt(): array
@@ -212,7 +256,8 @@ final class HourlyContractActualHoursTest extends TestCase
 
         $row = $this->getJson(self::LOOKUP . "?ids={$course->ID}", $this->superAdmin())->assertOk()->json('data.0');
 
-        $this->assertSame([12375, 15, '尚未開帳單'], [$row['charge'], $row['quantity'], $row['money_note']]);
+        // The screen prints rate x quantity = rate_x_sessions: 825 x 15 = 12,375.
+        $this->assertSame([12375, 15, 12375, '尚未開帳單'], [$row['charge'], $row['quantity'], $row['rate_x_sessions'], $row['money_note']]);
     }
 
     public static function notHourlyCountContracts(): array

@@ -28,7 +28,7 @@ class AuditHourlyContractHours extends Command
             ->chunkById(200, function ($courses) use ($hours, &$rows): void {
                 $campuses = DB::table('Student')->whereIn('id', $courses->pluck('StudentID')->all())->pluck('CampusID', 'id');
                 foreach ($hours->forCourses($courses) as $id => $state) {
-                    if ($state['adjustment'] === $state['stored_adjustment']) {
+                    if (!$state['differs']) {
                         continue;
                     }
                     $rows[] = [

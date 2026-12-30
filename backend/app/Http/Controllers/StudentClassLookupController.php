@@ -77,7 +77,7 @@ class StudentClassLookupController extends Controller
 
     /**
      * @param array<int, string> $campusNames
-     * @param array{actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}|null $hours #6879: an hourly count contract's lesson hours
+     * @param array{actual_minutes:int, locked:bool, differs:bool}|null $hours #6879: an hourly count contract's lesson hours
      * @return array<string, mixed>
      */
     private function row(StudentClass $c, array $campusNames, ?string $status, int $invoiceCount, ?array $hours = null): array
@@ -91,7 +91,7 @@ class StudentClassLookupController extends Controller
             self::STATUS_NOTE[$status] ?? null,
             // #6879: the exact-hours adjustment is part of the fee by rule, not a difference to explain.
             $charge !== null && $base !== null && $charge !== $base + (int) $c->actual_hours_adjustment ? '總費用與單價×堂數不同' : null,
-            $hours !== null && $hours['adjustment'] !== $hours['stored_adjustment']
+            $hours !== null && $hours['differs']
                 ? ($hours['locked'] ? '實際上課時數與帳單不同' : '實際上課時數與合約金額不同') : null,
         ]);
 
@@ -112,7 +112,8 @@ class StudentClassLookupController extends Controller
             'rate_unit' => (string) $c->rate_unit === 'hour' ? 'hour' : 'session',
             // An hourly count contract shows the summed hours of its lessons (#6879); 15 or 4.5, not the stored whole hours.
             'quantity' => $base === null ? null : ($hours === null ? $c->pricedQuantity() : $hours['actual_minutes'] / 60),
-            'rate_x_sessions' => $base,
+            // Shown as rate x quantity = this, so it is the product of the quantity above; the note compares the stored base.
+            'rate_x_sessions' => $base === null || $hours === null ? $base : (int) round($rate * $hours['actual_minutes'] / 60),
             'has_invoice' => $invoiceCount > 0,
             'money_note' => implode('；', $notes),
         ];

@@ -49,10 +49,12 @@ final class HourlyContractHours
 
     /**
      * @param iterable<StudentClass> $courses
-     * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}>
+     * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool, differs:bool}>
      *         by contract id, governed contracts only. adjustment = what Charge should carry; locked = money is recorded
      *         (never changed here); review = a person must decide (never changed here either): more lessons than bought,
-     *         a lesson without a readable length, or a fee that is not rate x stored hours (discount, typed amount).
+     *         a lesson without a readable length, a fee that is not rate x stored hours (discount, typed amount), or
+     *         unscheduled lessons whose length is unknown. differs = the fee does not stand on the lessons' hours:
+     *         what the lookup notes and the inventory lists.
      */
     public function forCourses(iterable $courses): array
     {
@@ -91,6 +93,10 @@ final class HourlyContractHours
     {
         return DB::transaction(function () use ($courseId): ?array {
             $course = StudentClass::query()->where('ID', $courseId)->lockForUpdate()->first();
+            // Left hourly pricing: chargeAfterChange() already took the adjustment out of the fee; forget it here.
+            if ($course instanceof StudentClass && (string) $course->rate_unit !== 'hour' && $course->actual_hours_adjustment !== null) {
+                $course->forceFill(['actual_hours_adjustment' => null])->save();
+            }
             $state = $course instanceof StudentClass ? ($this->forCourses([$course])[$courseId] ?? null) : null;
             if ($state === null || $state['locked'] || $state['review'] || $state['adjustment'] === $state['stored_adjustment']) {
                 return $state;
@@ -102,6 +108,20 @@ final class HourlyContractHours
 
             return $state;
         });
+    }
+
+    /** Average length of the contract's weekly slots in minutes (SessionDuration where a slot has none of its own); 0 = unknown. */
+    private static function plannedLessonMinutes(StudentClass $course): float
+    {
+        $default = (int) $course->SessionDuration;
+        $lengths = (int) $course->week > 0 ? [$default] : [];
+        foreach (range(1, 6) as $n) {
+            if ((int) $course->{"week{$n}"} > 0) {
+                $lengths[] = (int) $course->{"duration{$n}"} >= 30 ? (int) $course->{"duration{$n}"} : $default;
+            }
+        }
+
+        return $lengths === [] ? (float) $default : array_sum($lengths) / count($lengths);
     }
 
     /** The lesson editor's per-lesson difference, on the contract it has locked: fee movements stay in Billing (FIT-18). */
@@ -120,7 +140,7 @@ final class HourlyContractHours
 
     /**
      * @param list<object> $lessons this contract's lessons that count
-     * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}
+     * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool, differs:bool}
      */
     private function state(StudentClass $course, array $lessons, bool $billed): array
     {
@@ -150,7 +170,13 @@ final class HourlyContractHours
                 $typed = true;
             }
         }
-        $unscheduled = max(0, $bought - count($lessons)) * ((int) $course->TotalHours * 60 / $bought);
+        // A lesson not scheduled yet counts at the contract's own lesson length, not at the rounded hours / lessons
+        // (3 x 90 minutes is stored as 5 hours = 100 minutes each). Where that length does not reproduce the stored
+        // hours, what was sold is unknown: a person decides.
+        $missing = max(0, $bought - count($lessons));
+        $length = self::plannedLessonMinutes($course);
+        $knownLength = $missing === 0 || ($length > 0 && (int) round($length * $bought / 60) === (int) $course->TotalHours);
+        $unscheduled = $missing * ($knownLength ? $length : (int) $course->TotalHours * 60 / $bought);
         $exact = (int) round($rate * ($minutes + $unscheduled) / 60);
         $soldAt = (int) round($rate * (int) $course->TotalHours);
         $stored = (int) $course->actual_hours_adjustment;
@@ -164,7 +190,9 @@ final class HourlyContractHours
             'adjustment' => $exact - ($soldAt - $typedStandard) - $alreadyInCharge,
             'stored_adjustment' => $stored,
             'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
-            'review' => $unreadable || count($lessons) > $bought || !$explained,
+            'review' => $review = $unreadable || count($lessons) > $bought || !$explained || !$knownLength,
+            'differs' => $exact - ($soldAt - $typedStandard) - $alreadyInCharge !== $stored
+                || ($review && (int) round($all + $unscheduled) !== (int) $course->TotalHours * 60),
         ];
     }
 }
