@@ -275,6 +275,67 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
             (int) CoursePackage::find($pkg)->total_sessions]);
     }
 
+    /** Clause 7 is a ceiling in code: a deployment setting can lower the caps, never raise them past 3 and 10. */
+    public function test_a_setting_cannot_raise_the_daily_caps_and_can_lower_them(): void
+    {
+        config(['pop_package_total_cut.daily_cap_per_campus' => 99, 'pop_package_total_cut.daily_cap_company' => 99]);
+        array_map(fn () => $this->approvedToday(1), range(1, 3));
+        $id = $this->drafted($this->package(12, 10), 8);
+        $request = fn () => DB::table('pop_operation_requests')->where('id', $id)->first();
+        $this->assertFalse($this->policy->capAvailable($request()), 'campus cap stays 3');
+
+        DB::table('pop_approval_events')->delete();
+        array_map(fn (int $campus) => $this->approvedToday($campus), [2, 2, 2, 3, 3, 3, 4, 4, 4, 5]);
+        $this->assertFalse($this->policy->capAvailable($request()), 'company cap stays 10');
+
+        DB::table('pop_approval_events')->delete();
+        $this->approvedToday(1);
+        $this->assertTrue($this->policy->capAvailable($request()));
+        config(['pop_package_total_cut.daily_cap_per_campus' => 1]);
+        $this->assertFalse($this->policy->capAvailable($request()), 'a lower setting is honoured');
+        // One setting at a time, so each is seen to block by itself.
+        config(['pop_package_total_cut.daily_cap_per_campus' => 3, 'pop_package_total_cut.daily_cap_company' => 'x']);
+        $this->assertFalse($this->policy->capAvailable($request()), 'a setting that is not a number allows nothing');
+        config(['pop_package_total_cut.daily_cap_per_campus' => -5, 'pop_package_total_cut.daily_cap_company' => 10]);
+        $this->assertFalse($this->policy->capAvailable($request()), 'a negative setting allows nothing');
+    }
+
+    /** Clause 11 fails closed: a run the rule approved that nobody sampled within 8 days stops the rule until a check is recorded. */
+    public function test_an_overdue_weekly_spot_check_stops_the_rule_until_one_is_recorded(): void
+    {
+        $run = $this->executedByPolicy();
+        Carbon::setTestNow(now()->addDays(8)->subMinute());
+        $this->assertTrue($this->policy->active(), 'still inside the 8 days');
+
+        Carbon::setTestNow(now()->addMinutes(2));
+        $this->assertSame([false, true, false], [$this->policy->active(), $this->policy->reviewOverdue(), $this->policy->tripped()]);
+        $waiting = $this->drafted($this->package(12, 10), 8);
+        $this->assertSame('disabled', $this->policy->approvePending($this->service)['status']);
+        $this->assertSame('awaiting_approval', $this->stored($waiting));
+
+        // A recorded verdict on a run of that period clears it (a pass; a fail would trip the rule instead).
+        $this->artisan('pop:package-total-cut-review', ['--request' => $run, '--result' => 'pass'])->assertExitCode(0);
+        $this->assertSame([true, false], [$this->policy->active(), $this->policy->reviewOverdue()]);
+    }
+
+    /** While another process holds the decision lock, this one decides nothing: two executors cannot both take the last slot of a cap. */
+    public function test_a_second_decider_waits_while_the_decision_lock_is_held(): void
+    {
+        $id = $this->drafted($this->package(12, 10), 8);
+        config(['database.connections.other' => config('database.connections.' . config('database.default'))]);
+        $other = DB::connection('other');
+        $name = \App\Operations\PopLockName::for('alltrue:pop:standing-policy:package-total-cut');
+        $this->assertSame(1, (int) $other->selectOne('SELECT GET_LOCK(?, 0) AS got', [$name])->got);
+        try {
+            $this->assertSame(['status' => 'busy', 'approved' => [], 'denied' => []], $this->policy->approvePending($this->service));
+            $this->assertSame(['awaiting_approval', 0], [$this->stored($id), DB::table('pop_approval_events')->where('operation_id', $id)->count()]);
+        } finally {
+            $other->selectOne('SELECT RELEASE_LOCK(?) AS released', [$name]);
+            DB::purge('other');
+        }
+        $this->assertSame([$id], $this->policy->approvePending($this->service)['approved'], 'and decides once the lock is free');
+    }
+
     public static function killSwitches(): array
     {
         return ['clause 9: flag off' => ['flag'], 'clause 9: policy frozen' => ['frozen'], 'policy re-versioned' => ['version'],
@@ -369,6 +430,14 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         $this->artisan('pop:package-total-cut-review', ['--request' => $standing, '--result' => 'pass'])->assertExitCode(0);
         $this->artisan('pop:package-total-cut-review', ['--request' => $standing, '--result' => 'fail'])->assertExitCode(1);
         $this->assertTrue($this->policy->active(), 'a recorded verdict is not overwritten');
+        $this->assertSame(1, DB::table('pop_approval_events')->where('operation_id', $standing)->whereIn('event_type', ['spot_check_passed', 'spot_check_failed'])->count());
+        try {
+            DB::table('pop_operation_requests')->where('id', $standing)->delete();
+            $this->policy->recordSpotCheck($standing, false);
+            $this->fail('a run whose request row is gone cannot be judged');
+        } catch (RuntimeException $e) {
+            $this->assertSame('spot_check_target_is_not_a_standing_run', $e->getMessage());
+        }
     }
 
     /** The other standing rule is untouched: this rule approves nothing but its own operation, and the executor asks both. */

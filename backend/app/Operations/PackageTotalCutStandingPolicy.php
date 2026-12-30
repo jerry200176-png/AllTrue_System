@@ -20,10 +20,12 @@ use Throwable;
  * What is checked where:
  *   clauses 1-5 and 10 are hard checks of PackageTotalSessionsAdjustStrategy (the plan must be ok);
  *   clauses 6 and 8 arrive as the plan's `policy_blockers`; any blocker is a denial;
- *   clause 7  capAvailable(): at most 3 standing approvals per campus and 10 for the company per Asia/Taipei day;
+ *   clause 7  capAvailable(): at most 3 standing approvals per campus and 10 for the company per Asia/Taipei day.
+ *             The two numbers are constants here; a deployment setting can only lower them;
  *   clause 9  active(): the env flag (default off) and `lifecycle: active` in the policy file, both needed;
  *   clause 10 weeklyCorrections(): the runs this rule approved in the last 7 days, by id;
- *   clause 11 recordSpotCheck(): one sampled run found wrong switches the rule off (tripped()) until a new policy version.
+ *   clause 11 recordSpotCheck(): one sampled run found wrong switches the rule off (tripped()) until a new policy version;
+ *             reviewOverdue(): a run nobody sampled within REVIEW_DAYS switches it off until a verdict is recorded.
  *
  * An approval is recorded through the same PopOperationService path a person's approval takes (approver_role `policy`),
  * and the executor re-checks assertKillSwitchesOpen() right before the run, so a switch thrown after approval still stops it.
@@ -35,6 +37,11 @@ final class PackageTotalCutStandingPolicy
     public const FILE = 'package-total-cut.yaml';
     /** Stored as pop_approval_events.event_type, never pruned: a failed check must outlive audit-log retention. */
     private const SPOT_CHECK = ['pass' => 'spot_check_passed', 'fail' => 'spot_check_failed'];
+    /** Clause 7. Raising either number needs a change to the clause first, then to this line; config cannot do it. */
+    private const MAX_PER_CAMPUS = 3;
+    private const MAX_COMPANY = 10;
+    /** Clause 11 asks for a sample every week; one day of slack before the rule stops itself. */
+    private const REVIEW_DAYS = 8;
 
     public function __construct(private readonly PopOperationCatalog $catalog) {}
 
@@ -67,7 +74,23 @@ final class PackageTotalCutStandingPolicy
         return ($d['id'] ?? null) === self::ID && ($d['lifecycle'] ?? null) === 'active'
             && ctype_digit((string) ($d['version'] ?? '')) && (int) $d['version'] > 0
             && ($d['operations'] ?? null) === [PackageTotalSessionsAdjustStrategy::OPERATION]
-            && !$this->tripped();
+            && !$this->tripped() && !$this->reviewOverdue();
+    }
+
+    /**
+     * Clause 11, failing closed: true when a run this rule approved is older than REVIEW_DAYS and no spot-check verdict
+     * has been recorded since it ran. Recording a verdict (on any run of the rule) clears it; a `fail` then trips the rule.
+     */
+    public function reviewOverdue(): bool
+    {
+        $lastVerdict = DB::table('pop_approval_events')->whereIn('event_type', self::SPOT_CHECK)->where('approver', 'like', 'policy:' . self::ID . '@%')->max('created_at');
+
+        return DB::table('pop_execution_records as x')->join('pop_operation_requests as r', 'r.id', '=', 'x.operation_id')
+            ->where('r.operation_id', PackageTotalSessionsAdjustStrategy::OPERATION)->where('x.phase', 'execute')->where('x.result', 'succeeded')
+            ->where('x.created_at', '<', now()->subDays(self::REVIEW_DAYS))
+            ->when($lastVerdict !== null, fn ($q) => $q->where('x.created_at', '>', $lastVerdict))
+            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('pop_approval_events')->whereColumn('operation_id', 'r.id')
+                ->where('event_type', 'approved')->where('approver_role', 'policy'))->exists();
     }
 
     /** Clause 11: a failed spot check recorded against this policy version. Only a new version clears it. */
@@ -133,8 +156,16 @@ final class PackageTotalCutStandingPolicy
             ->where('r.id', '!=', $request->id)->where('e.created_at', '>=', now('Asia/Taipei')->startOfDay()->setTimezone(config('app.timezone')))
             ->pluck('r.parameters')->map(fn ($p): int => (int) (json_decode((string) $p, true)['campus_id'] ?? 0));
 
-        return $campus > 0 && $today->filter(fn (int $c): bool => $c === $campus)->count() < (int) config('pop_package_total_cut.daily_cap_per_campus', 3)
-            && $today->count() < (int) config('pop_package_total_cut.daily_cap_company', 10);
+        return $campus > 0 && $today->filter(fn (int $c): bool => $c === $campus)->count() < self::cap('daily_cap_per_campus', self::MAX_PER_CAMPUS)
+            && $today->count() < self::cap('daily_cap_company', self::MAX_COMPANY);
+    }
+
+    /** The configured cap, never above the clause's number; anything that is not a whole number allows nothing. */
+    private static function cap(string $key, int $ceiling): int
+    {
+        $set = config('pop_package_total_cut.' . $key, $ceiling);
+
+        return is_int($set) ? max(0, min($set, $ceiling)) : 0;
     }
 
     /** Kill switches for a request this rule approved: the rule still active, same version, requester client still usable. */
@@ -220,6 +251,13 @@ final class PackageTotalCutStandingPolicy
      */
     public function recordSpotCheck(string $requestId, bool $correct): void
     {
+        // Under the request's row lock: two reviewers recording at once cannot both find "no verdict yet".
+        DB::transaction(fn () => $this->storeSpotCheck($requestId, $correct));
+    }
+
+    private function storeSpotCheck(string $requestId, bool $correct): void
+    {
+        DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
         $approval = DB::table('pop_approval_events as e')->join('pop_operation_requests as r', 'r.id', '=', 'e.operation_id')
             ->where('r.id', $requestId)->where('r.operation_id', PackageTotalSessionsAdjustStrategy::OPERATION)
             ->where('e.event_type', 'approved')->where('e.approver_role', 'policy')->first(['e.commit_sha', 'e.parameters_hash']);
