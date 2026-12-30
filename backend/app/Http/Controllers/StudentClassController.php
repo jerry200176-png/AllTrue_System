@@ -2356,7 +2356,8 @@ class StudentClassController extends Controller
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
             && $this->syncUnbilledHourlyQuantity($studentClass, $mapped, $scheduleSlotsForRebuild);
-        if ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped)) {
+        if (($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped))
+            && !BillingCorrection::retainsException($lockedCourse, $studentClass)) {
             $oldBase = $oldRateUnitSnapshot === 'hour'
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
@@ -3037,6 +3038,7 @@ class StudentClassController extends Controller
             if ($newEndDate !== null) {
                 $locked->EndDate = $newEndDate;
             }
+            BillingCorrection::recordException($locked, (string) $payload['reason']);
             $locked->save();
 
             $adjustedInvoiceCount = 0;
@@ -3248,6 +3250,7 @@ class StudentClassController extends Controller
             }
 
             $locked->Charge = $newCharge;
+            BillingCorrection::recordException($locked, (string) $payload['reason']);
             $locked->save();
 
             $actor = request()->attributes->get('auth_user');

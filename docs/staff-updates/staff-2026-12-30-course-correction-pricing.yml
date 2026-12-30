@@ -10,5 +10,7 @@ updates:
     items:
       - category: fixed
         text: 到「課程管理」選「更正帳務」，核對堂數和金額後確認。總部單獨更正費用時須填原因。
+      - category: fixed
+        text: 主任只修改課程備註時，總部核定的金額會保留。
     source_refs:
       - "changelog:2026-12-30:course-correction-pricing"

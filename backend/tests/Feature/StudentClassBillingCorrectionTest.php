@@ -791,6 +791,72 @@ class StudentClassBillingCorrectionTest extends TestCase
         }
     }
 
+    public static function hqSavedCases(): array
+    {
+        return [
+            'unbilled count' => ['count', 'session', false, 'billing-correction'],
+            'billed count' => ['count', 'session', true, 'billing-correction'],
+            'billed monthly session' => ['date', 'session', true, 'charge-correction'],
+            'billed monthly hourly' => ['date', 'hour', true, 'charge-correction'],
+            'monthly count change' => ['date', 'session', true, 'billing-correction'],
+        ];
+    }
+
+    #[DataProvider('hqSavedCases')]
+    public function test_hq_amount_survives_director_resaving_unchanged_prices(string $mode, string $unit, bool $billed, string $endpoint): void
+    {
+        $this->pinClockBeforeFixtureDates();
+        [$director] = $this->director();
+        [$hq, $hqId] = $this->director();
+        User::query()->whereKey($hqId)->update(['type' => 'S']);
+        $student = $this->student();
+        $amount = $unit === 'hour' ? 17600 : 8800;
+        $course = $this->course($student->id, ['ScheduleMode' => $mode, 'rate_unit' => $unit, 'Charge' => $amount]);
+        $path = "/api/v1/student-classes/{$course->ID}";
+        $bill = $billed ? $this->openInvoice($student->id, $course->ID, '2026-08-25', $amount) : null;
+        $target = $mode === 'date' && $endpoint === 'billing-correction' ? 7 : 8;
+        $input = ['new_session_count' => $target, 'new_charge' => 8100, 'reason' => '合成案例約定金額'];
+        if ($mode === 'count') {
+            $preview = $this->withToken($hq)->postJson("$path/billing-correction", $input + ['preview' => true])
+                ->assertOk()->json('confirmation_token');
+            $this->withToken($hq)->postJson("$path/billing-correction", $input + ['confirmation_token' => $preview])->assertOk();
+        } else {
+            $this->withToken($hq)->postJson("$path/$endpoint", $input)->assertOk();
+        }
+        $this->assertSame(8100, (int) $course->fresh()->Charge);
+        if ($bill) {
+            $this->assertSame(8100, (int) $bill->fresh()->TotalAmount);
+        }
+
+        $this->withToken($director)->putJson($path, [
+            'subject' => 'Math', 'teacher_id' => 99, 'class_type' => 'one_on_one',
+            'rate_per_30min' => 1100, 'rate_unit' => $unit, 'sessions_purchased' => $target, 'remaining_sessions' => $target,
+            'payment_type' => $mode === 'date' ? 'monthly' : 'session', 'scheduling_policy' => 'auto_recurrence',
+            'settlement_day' => $mode === 'date' ? 5 : null, 'monthly_sessions' => $mode === 'date' ? $target : null,
+            'room_id' => null, 'Memo' => '只改備註',
+        ])->assertOk();
+        if ($bill) {
+            $this->assertSame(8100, (int) $bill->fresh()->TotalAmount);
+            $this->assertSame(8100, (int) InvoiceItem::where('InvoiceID', $bill->id)->sum('Amount'));
+        }
+        $this->assertSame('只改備註', $course->fresh()->Memo);
+        $this->assertSame(8100, (int) $course->fresh()->Charge);
+        $this->assertSame($target, (int) $course->fresh()->SessionCount);
+        $correction = DB::table('invoice_corrections')->where('student_class_id', $course->ID)
+            ->where('kind', 'hq_charge_exception')->sole();
+        $this->assertSame((int) $hqId, (int) $correction->operator_user_id);
+        $this->assertSame($amount, (int) $correction->old_charge);
+        $this->assertSame(8100, (int) $correction->new_charge);
+        $this->assertNull($correction->original_invoice_id);
+        $this->assertNull($correction->replacement_invoice_id);
+        $this->assertSame('sha256:' . hash('sha256', $input['reason']), $correction->reason);
+        if (!$billed) {
+            // A real unit-price change still uses Rate × count.
+            $this->withToken($director)->putJson($path, ['rate_per_30min' => 1200])->assertOk();
+            $this->assertSame(9600, (int) $course->fresh()->Charge);
+        }
+    }
+
     public function test_only_headquarters_can_preview_and_confirm_an_exception_with_reason_and_no_entitlement_change(): void
     {
         [$director] = $this->director();

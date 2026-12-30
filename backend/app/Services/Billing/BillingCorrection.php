@@ -21,6 +21,48 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillingCorrection
 {
+    private const HQ_EXCEPTION = 'hq_charge_exception';
+
+    /** Same contract and pricing terms, regardless of the memo, teacher or room being edited. */
+    private static function pricingState(StudentClass $course): string
+    {
+        return hash('sha256', json_encode([
+            (int) $course->getKey(), (string) $course->ScheduleMode, (string) ($course->rate_unit ?: 'session'),
+            (float) $course->Rate, (int) $course->SessionCount, $course->pricedQuantity(), (int) $course->Charge,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** Inside the correction transaction, before save. No invoice is replaced by this operation. */
+    public static function recordException(StudentClass $locked, string $reason): void
+    {
+        if (!self::canSetAgreedCharge() || (int) $locked->Charge === $locked->rateTimesQuantity()
+            || !$locked->isDirty(['Charge', 'SessionCount'])) {
+            return;
+        }
+        if (!BillCorrection::schemaReady()) {
+            abort(response()->json(['message' => '更正功能的資料表尚未準備完成。', 'code' => 'unavailable'], 503));
+        }
+
+        DB::table('invoice_corrections')->insert([
+            'kind' => self::HQ_EXCEPTION, 'student_class_id' => $locked->getKey(), 'campus_id' => $locked->student?->CampusID,
+            'old_charge' => (int) $locked->getOriginal('Charge'), 'new_charge' => (int) $locked->Charge,
+            'operator_user_id' => request()->attributes->get('auth_user')?->id,
+            'reason' => 'sha256:' . hash('sha256', $reason), 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(),
+            'state_hash' => self::pricingState($locked), 'created_at' => now(),
+        ]);
+    }
+
+    /** An ordinary save sends the unit and rate even for a memo edit. #798 still repairs unexplained amounts. */
+    public static function retainsException(StudentClass $before, StudentClass $after): bool
+    {
+        if ((int) $before->Charge === $before->rateTimesQuantity() || self::pricingState($before) !== self::pricingState($after)) {
+            return false;
+        }
+
+        return BillCorrection::schemaReady() && DB::table('invoice_corrections')->where('student_class_id', $before->getKey())
+            ->where('kind', self::HQ_EXCEPTION)->latest('id')->lockForUpdate()->value('state_hash') === self::pricingState($before);
+    }
+
     // Middleware resolves this role from the account. Never take it from a correction payload.
     private static function canSetAgreedCharge(): bool
     {
@@ -315,6 +357,7 @@ final class BillingCorrection
             self::requireSingleBill($classId, $openInvoices);
             $locked->SessionCount = $newCount;
             $locked->Charge = $newCharge;
+            self::recordException($locked, $reason);
             $locked->save();
             foreach ($openInvoices as $invoice) {
                 if ((int) ($invoice->PaidAmount ?? 0) !== 0) {
