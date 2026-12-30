@@ -35,7 +35,7 @@ test('evidence: classify sorts changed paths by what they are, by path alone', (
 
 test('evidence: parseChanges reads git diff --name-status -z and refuses anything else', () => {
   assert.deepEqual(parseChanges('M\0a.mjs\0A\0b c.md\0D\0d\0T\0e\0'), [ch('a.mjs'), ch('b c.md', 'A'), ch('d', 'D'), ch('e', 'T')]);
-  for (const bad of ['', 'M\0', 'M\0a\0X', 'R100\0a\0b\0', 'U\0a\0', 'M\0\0', null, undefined, 7]) assert.equal(parseChanges(bad), null, JSON.stringify(bad));
+  for (const bad of ['', 'M\0', 'M\0a\0X', 'M\0ab', 'M\0a\0A\0bc', 'R100\0a\0b\0', 'U\0a\0', 'M\0\0', null, undefined, 7]) assert.equal(parseChanges(bad), null, JSON.stringify(bad));
 });
 
 test('evidence: planEvidence runs only the changed node tests and names why anything else cannot be verified', () => {
@@ -141,6 +141,7 @@ test('evidence: test output printed to the job log cannot issue workflow command
   const out = safeLog('ok\n::set-output name=result::pass\n  ::error::x\n##[set-output name=result;]pass\n\u001b[31mred\u0007\n' + 'x\n'.repeat(100), 5);
   const lines = out.split('\n');
   assert.equal(lines.length, 5);
+  assert.equal(safeLog('\u001b[31mred\u0007 caf\u00e9'), '  | ?[31mred? caf?');
   for (const l of safeLog('::set-output name=result::pass\n ::add-mask::x\n##[group]y\r::warning::z').split('\n')) {
     assert.ok(l.startsWith('  | '), l);
     assert.doesNotMatch(l, /::|##\[|[\r\u001b\u0007]/);
@@ -241,6 +242,10 @@ test('review gate: an R3/T3 Claude App pass without isolated test evidence is no
   const codex = { user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, has_unresolved_findings: false, status: 'completed' } })} -->` };
   assert.deepEqual(gate([codex, bot(reviewMarker(H), { evidenceRun: false }), second], 'r3'), { ok: true, via: 'codex' });
   assert.deepEqual(gate([bot(reviewMarker(H), { evidenceRun: false }), posted(reviewMarker(H), 'chatgpt-codex-connector')], 'r3'), { ok: true, via: 'independent-review' });
+  // the explanation is only for a pass that lacks evidence, not for one that is blocked for another reason
+  const findings = { ...codex, body: codex.body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  assert.match(gate([findings, pass, second], 'r3').why, /^Codex reported unresolved findings on aaaaaaa$/);
+  assert.match(gate([findings, bot(reviewMarker(H), { evidenceRun: false }), second], 'r3').why, /^Codex reported unresolved findings on aaaaaaa; the Claude App pass on aaaaaaa has no isolated test evidence/);
   // an `unverified` marker is neither a pass nor a veto
   const unverified = bot(`<!-- independent-review:v1 sha=${H} verdict=unverified -->`);
   assert.equal(gate([unverified], 'lower').ok, false);
@@ -284,6 +289,7 @@ test('claude review: decide reports the risk scope and re-reviews an R3/T3 head 
   assert.equal(d().scope, 'lower');
   for (const scope of ['r3', 'R3', undefined, null, '', 'lower ']) assert.equal(d({ scope }).scope, 'r3', String(scope)); // anything but exactly `lower` is R3
   assert.equal(d({ pr: null, scope: 'lower' }).scope, 'lower');
+  for (const scope of ['r3', undefined, 'x']) assert.equal(d({ pr: null, scope }).scope, 'r3', String(scope)); // also when the review is skipped
   const pass = (o) => bot(reviewMarker(H), o);
   assert.equal(d({ comments: [pass()] }).run, false);
   assert.equal(d({ comments: [pass({ evidenceRun: false })] }).run, false); // R0-R2: a verified pass settles the head

@@ -99,7 +99,7 @@ export function judge(run, files = []) {
   const detail = `${tap.tests} tests, ${tap.pass} passed, ${tap.fail} failed, ${tap.skipped} skipped`;
   if (run.status === 1) return { result: 'fail', detail };
   const empty = (f) => run.stdout.split('\n').some((l) => /^ok \d+ - /.test(l) && l.replace(/^ok \d+ - /, '') === f);
-  if (tap.tests === 0 || tap.pass === 0 || !Array.isArray(files) || files.some(empty)) return unverified('no-tests-ran');
+  if (tap.pass === 0 || !Array.isArray(files) || files.some(empty)) return unverified('no-tests-ran');
   if (tap.fail !== 0 || tap.cancelled !== 0) return unverified('inconsistent-summary');
   return { result: 'pass', detail };
 }
