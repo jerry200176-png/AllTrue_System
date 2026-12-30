@@ -484,7 +484,7 @@
           </div>
 
           <BugReportLoggedReview
-            v-if="isSuperAdmin && productLoop?.logged_not_done && !detail.safety_hold"
+            v-if="isSuperAdmin && (productLoop?.logged_not_done || detail.status !== 'closed') && !detail.safety_hold"
             :key="detail.id" :bug-id="detail.id" :self-filed="isReporter"
           />
 

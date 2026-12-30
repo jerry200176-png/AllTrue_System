@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-30-case-approval-on-report
+    published_at: "2026-12-30"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 在回報裡就能核准退堂和公開回覆
+    summary: 需要總部核准的申請，會直接出現在那一筆回報裡。
+    items:
+      - category: added
+        text: 開啟回報就能看到要退回哪位學生的哪一堂課、方案堂數前後各是多少，核對後再按核准。
+      - category: added
+        text: 等待核准的公開回覆會顯示完整文字和核准期限。資料有變時不能核准，要重新準備。
+    source_refs:
+      - "changelog:2026-12-30:case-approval-on-report"

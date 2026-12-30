@@ -631,6 +631,94 @@ class PopInappFollowupCommentTest extends TestCase
         self::assertSame('in_progress', $this->bug->fresh()->status);
     }
 
+    /** #6913: head office approves the waiting request from the report itself. */
+    private function pendingCase(?int $viewer = null): \Illuminate\Testing\TestResponse
+    {
+        $this->app->instance(PopOperationService::class, $this->service);
+        $raw = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $viewer ?? $this->admin, 'token' => $raw, 'expires_at' => now()->addYear()]);
+
+        return $this->withToken($raw)->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id);
+    }
+
+    private function staff(string $type): int
+    {
+        $id = (int) User::create(['LoginName' => 'case-'.uniqid(), 'Name' => 'Synthetic staff', 'PSW' => 'test-only', 'type' => $type, 'phone' => '0900000002'])->id;
+        \App\Models\UserCampus::create(['CampusID' => $this->campus, 'UserID' => $id, 'Admin' => $type === 'D' ? 1 : 0, 'Approved' => 1]);
+
+        return $id;
+    }
+
+    public function test_head_office_reads_and_approves_the_waiting_reissue_from_the_report(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $before = [$this->bug->fresh()->getAttributes(), DB::table('pop_operation_requests')->get()->toArray(), $this->bug->comments()->count()];
+        $case = $this->pendingCase()->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('data');
+        self::assertSame(['kind' => 'public_reply', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => str_repeat('d', 40),
+            'reissue' => true, 'public_reply' => $input['public_reply'], 'approve_before' => now()->addMinutes(13)->toIso8601String()], $case);
+        self::assertEquals($before, [$this->bug->fresh()->getAttributes(), DB::table('pop_operation_requests')->get()->toArray(), $this->bug->comments()->count()]);
+        self::assertSame(0, DB::table('pop_approval_events')->where('event_type', 'approved')->count());
+
+        $this->postJson('/api/v1/pop/operations/requests/'.$id.'/approvals',
+            ['approval_reference' => 'founder-go-case-test', 'commit_sha' => $case['commit_sha']])->assertOk()->assertJsonPath('data.status', 'approved');
+        $this->pendingCase()->assertOk()->assertJsonPath('data', null);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        $this->pendingCase()->assertOk()->assertJsonPath('data', null);
+    }
+
+    public function test_an_expiring_or_changed_reissue_offers_nothing_to_approve(): void
+    {
+        $this->draft($this->reissueParams());
+        $drafted = now();
+        Carbon::setTestNow($drafted->copy()->addMinutes(13)->subSecond());
+        $this->pendingCase()->assertJsonPath('data.state', 'ready');
+        Carbon::setTestNow($drafted->copy()->addMinutes(13));
+        $this->pendingCase()->assertOk()->assertExactJson(['data' => ['kind' => 'public_reply', 'state' => 'stale']]);
+        Carbon::setTestNow($drafted->copy()->addMinute());
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
+            'body' => '問題還在', 'is_internal_note' => false, 'created_at' => now()]);
+        $this->pendingCase()->assertOk()->assertExactJson(['data' => ['kind' => 'public_reply', 'state' => 'stale']]);
+    }
+
+    public function test_an_older_catalog_or_another_campus_is_never_offered(): void
+    {
+        $id = $this->draft($this->reissueParams());
+        DB::table('pop_operation_requests')->where('id', $id)->decrement('catalog_version');
+        $this->pendingCase()->assertExactJson(['data' => ['kind' => 'public_reply', 'state' => 'stale']]);
+        DB::table('pop_operation_requests')->where('id', $id)->increment('catalog_version');
+        $this->pendingCase()->assertJsonPath('data.state', 'ready');
+        $this->bug->forceFill(['CampusID' => (int) Campus::factory()->create()->id])->save();
+        $this->pendingCase()->assertOk()->assertJsonPath('data', null);
+    }
+
+    public function test_only_the_issuing_head_office_account_can_approve_and_other_roles_read_nothing(): void
+    {
+        $this->draft($this->reissueParams());
+        $this->pendingCase($this->staff('S'))->assertOk()->assertExactJson(['data' => ['kind' => 'public_reply', 'state' => 'other_approver']]);
+        foreach (['D', 'T'] as $type) {
+            $this->pendingCase($this->staff($type))->assertForbidden()->assertJsonMissingPath('data');
+        }
+    }
+
+    public function test_the_newest_reissue_replaces_an_expired_one_and_the_old_endpoint_stays_silent(): void
+    {
+        $input = $this->reissueParams();
+        $this->draft($input);
+        Carbon::setTestNow(now()->addMinutes(20));
+        $second = $this->draft($this->params(['expected_status' => 'resolved', 'public_reply' => $input['public_reply'], 'request_id' => 'followup-two']), 'followup-two');
+        $this->pendingCase()->assertJsonPath('data.request_id', $second)->assertJsonPath('data.state', 'ready');
+        $this->getJson('/api/v1/pop/operations/inapp-decline-reviews/'.$this->bug->id)->assertOk()->assertJsonPath('data', null);
+    }
+
+    public function test_a_reply_the_standing_rule_can_send_shows_no_expired_notice(): void
+    {
+        $id = $this->draft($this->params());
+        $this->pendingCase()->assertJsonPath('data.request_id', $id)->assertJsonPath('data.reissue', false);
+        Carbon::setTestNow(now()->addMinutes(20));
+        $this->pendingCase()->assertOk()->assertJsonPath('data', null);
+    }
+
     private function selfFiledReply(array $extra = []): array
     {
         $this->bug->forceFill(['reporter_user_id' => $this->admin])->save();
