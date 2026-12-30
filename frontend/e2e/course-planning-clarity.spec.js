@@ -550,6 +550,7 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   const path = `/api/v1/student-classes/${course.id}/add-session`;
   const success = '已補登月結堂次，待老師填寫評量';
   const submissions = [];
+  let failedOnce = false;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.install({ time: new Date('2026-08-20T20:00:00+08:00') });
   await context.route((url) => url.origin !== origin, route => route.abort('blockedbyclient'));
@@ -558,7 +559,13 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
       && !isKnownStatefulRead(origin, 'GET', url), route => {
     const { pathname } = new URL(route.request().url());
     if (route.request().method() === 'POST') {
-      if (pathname === path + '/check') return route.fulfill({ json: { can_add: true, conflict_type: 'none', is_ended: true } });
+      if (pathname === path + '/check') {
+        if (!failedOnce && route.request().postDataJSON().duration_minutes === 47) {
+          failedOnce = true;
+          return route.fulfill({ status: 503, json: {} });
+        }
+        return route.fulfill({ json: { can_add: true, conflict_type: 'none', is_ended: true } });
+      }
       if (pathname === path) {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 201, json: { message: success, no_total_increase: true } });
@@ -594,7 +601,17 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   await billingHelp.locator('summary').click();
   const autoApprove = modal.getByLabel('同時核准評量並登記出席');
   await expect(autoApprove).not.toBeChecked();
-  await modal.getByLabel('時長（分鐘）').fill('45');
+  const duration = modal.getByLabel('時長（分鐘）');
+  const submit = modal.getByRole('button', { name: '確認送出' });
+  await duration.fill('');
+  await expect(modal.getByText('時長請填 30 到 480 分鐘的整數。')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await duration.fill('47');
+  await expect(modal.getByText('暫時無法核對課表，請重新檢查。')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await modal.getByRole('button', { name: '重新檢查' }).click();
+  await expect(submit).toBeEnabled();
+  await duration.fill('45');
   await autoApprove.check();
   await modal.getByRole('button', { name: '確認補登（已上課＋自動核准）' }).click();
   const confirm = page.getByRole('alertdialog', { name: '這堂課已經過去，要補登嗎？' });
@@ -610,6 +627,7 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   expect(submissions).toHaveLength(1);
   expect(submissions[0].duration_minutes).toBe(45);
   expect(submissions[0].auto_approve).toBe(false);
+  expect(submissions[0].expected_is_ended).toBe(true);
 });
 
 for (const [width, entry] of [[360, 'list'], [1280, 'list'], [360, 'pinned'], [360, 'unavailable'], [360, 'handoff'], [360, 'reopen']]) {
