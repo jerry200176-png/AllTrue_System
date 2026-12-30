@@ -1338,14 +1338,60 @@ test('claude lane: the app cannot pass a PR it opened or pushed to; unknown impl
   assert.equal(claudeGate([posted(reviewMarker(H), CLAUDE_APP)], { authorApp: CLAUDE_APP }).ok, false); // the session's own marker still never passes
 });
 
-test('claude lane: R3 still needs the existing second reviewer; a Claude marker never satisfies it', () => {
+// R3/T3 (Founder 2026-12-30, #6858): one valid Claude App pass meets the gate's review requirement, second reviewer
+// included. Same claudePass() conditions as R0-R2; every veto (any fail marker, Codex findings on the head) still wins.
+const r3Gate = (comments, o = {}) => claudeGate(comments, { scope: 'r3', ...o });
+
+test('claude lane: one valid Claude App pass is enough for R3, with no connector marker and no Codex review', () => {
   const pass = bot(reviewMarker(H));
-  assert.equal(claudeGate([pass], { scope: 'r3' }).ok, false);
-  assert.equal(claudeGate([pass, bot(gateMarker('security-data-reviewer', H))], { scope: 'r3' }).ok, false);
-  assert.equal(claudeGate([codex(clean()), pass], { scope: 'r3' }).ok, false);
-  for (const scope of ['r3', undefined, 'unknown']) assert.equal(reviewGate([pass], H, OWNER, scope, () => false, null, []).ok, false, String(scope));
-  assert.equal(claudeGate([pass, posted(gateMarker('security-data-reviewer', H), 'chatgpt-codex-connector')], { scope: 'r3' }).ok, true);
-  assert.equal(claudeGate([pass, posted(gateMarker('security-data-reviewer', H))], { scope: 'r3' }).ok, false); // typed with the owner token
+  assert.deepEqual(r3Gate([pass]), { ok: true, via: 'claude-review' });
+  for (const scope of ['r3', undefined, 'unknown']) assert.equal(reviewGate([pass], H, OWNER, scope, () => false, null, []).ok, true, String(scope));
+  assert.deepEqual(r3Gate([codex(clean()), pass]), { ok: true, via: 'codex' }); // Codex clean first, Claude as the second reviewer
+  assert.equal(r3Gate([codex(clean(H, { status: 'failed', has_unresolved_findings: true })), pass]).ok, true); // Codex could not run
+  assert.equal(r3Gate([posted(reviewMarker(H), 'chatgpt-codex-connector'), pass]).ok, true);
+  // the connector path is unchanged, with or without a Claude pass
+  assert.equal(r3Gate([pass, posted(gateMarker('security-data-reviewer', H), 'chatgpt-codex-connector')]).ok, true);
+  assert.equal(r3Gate([codex(clean()), posted(gateMarker('security-data-reviewer', H), 'meta-muse-ai')]).ok, true);
+  // without a valid Claude pass R3 still needs the connector marker
+  assert.deepEqual(r3Gate([codex(clean())]), { ok: false, why: `R3 needs a security-data-reviewer marker on ${H.slice(0, 7)}` });
+  assert.equal(r3Gate([codex(clean()), posted(gateMarker('security-data-reviewer', H))]).ok, false); // typed with the owner token
+  // only the review marker is the Claude verdict: a gate marker from claude[bot] is not a pass
+  assert.equal(r3Gate([codex(clean()), bot(gateMarker('security-data-reviewer', H))]).ok, false);
+});
+
+test('claude lane: for R3 the pass must meet every Claude lane condition (identity, head, edit record, run, self-review)', () => {
+  const bad = [
+    { user: { login: OWNER, type: 'User' } },                 // a cloud session: owner account through the Claude connector
+    { user: { login: CLAUDE_LOGIN, type: 'User' } },
+    { user: { login: CLAUDE_LOGIN } },
+    { user: { login: 'claude', type: 'Bot' } },
+    { performed_via_github_app: null }, { performed_via_github_app: { slug: 'chatgpt-codex-connector' } },
+    { unedited: false }, { unedited: undefined }, { updated_at: '2026-12-24T01:05:00Z' }, { created_at: 'yesterday', updated_at: 'yesterday' },
+    { reviewRun: false }, { reviewRun: undefined }, { reviewRun: 'true' },
+    { body: reviewMarker('b'.repeat(40)) },                    // another head
+  ];
+  // With Codex clean on the head the first lane holds, so only the second-reviewer check decides; without Codex the
+  // first lane decides. Neither may let an invalid Claude comment through.
+  for (const o of bad) for (const first of [[], [codex(clean())]]) assert.equal(r3Gate([...first, bot(reviewMarker(H), o)]).ok, false, JSON.stringify([first.length, o]));
+  assert.equal(r3Gate([codex(clean()), bot(reviewMarker('b'.repeat(40)))], { samePatch: () => true }).ok, false); // no carry from an older head
+  for (const implementers of [[CLAUDE_APP], ['x', CLAUDE_APP], null, undefined, 'claude', {}]) {
+    for (const first of [[], [codex(clean())]]) assert.equal(r3Gate([...first, bot(reviewMarker(H))], { implementers }).ok, false, JSON.stringify([first.length, implementers]));
+  }
+  // a cloud session's own marker (app `claude`, author the owner account) never passes, whatever the PR was opened through
+  for (const authorApp of [CLAUDE_APP, null]) assert.equal(r3Gate([codex(clean()), posted(reviewMarker(H), CLAUDE_APP)], { authorApp }).ok, false, String(authorApp));
+});
+
+test('claude lane: for R3 a Claude pass never overrides a fail marker or Codex findings on the head', () => {
+  const pass = bot(reviewMarker(H));
+  const findings = { ok: false, why: `Codex reported unresolved findings on ${H.slice(0, 7)}` };
+  assert.deepEqual(r3Gate([codex(clean(H, { has_unresolved_findings: true })), pass]), findings);
+  assert.deepEqual(r3Gate([codex(clean(H, { status: 'completed', has_unresolved_findings: null })), pass]), findings);
+  assert.equal(r3Gate([codex(clean(H, { status: 'in_progress' })), pass]).ok, false); // an active Codex review is waited for
+  assert.equal(r3Gate([pass, bot(failMarker)]).ok, false); // Claude's own fail
+  const ownerFails = [`<!-- independent-review:v1 sha=${H} verdict=fail -->`, gateMarker('security-data-reviewer', H, 'fail'), gateMarker('qa-lead', H, 'fail')];
+  for (const body of ownerFails) for (const app of ['chatgpt-codex-connector', 'meta-muse-ai', null]) assert.equal(r3Gate([pass, posted(body, app)]).ok, false, `${body} ${app}`);
+  assert.equal(r3Gate([codex(clean()), pass, posted(ownerFails[0], 'chatgpt-codex-connector')]).ok, false);
+  assert.equal(r3Gate([pass, posted(`<!-- independent-review:v1 sha=${'b'.repeat(40)} verdict=fail -->`, 'chatgpt-codex-connector')]).ok, true); // a fail on another head
 });
 
 test('claude lane: Codex findings or an unfinished Codex review on the head are not overridden', () => {

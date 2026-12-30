@@ -11,8 +11,10 @@
 // R3/T3 (declared, or path-derived minimum; unknown/duplicate/odd declaration fails closed) additionally needs an owner `gate:security-data-reviewer:v1 sha=<head> verdict=pass`
 // marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane.
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
-//   3. Claude App lane (R0-R2 only, #6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
+//   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
 //      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
+//      For R3/T3 that one valid pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
+//      an R3 PR's only reviewer; the vetoes above (any fail marker, Codex findings or an active review on the head) stay.
 // Runs from the default branch only; never checks out or executes PR code.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -144,6 +146,9 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && failOf(head).test(c.body || ''))) return { ok: false, why: `Claude review verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok || scope === 'lower') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
+  // Founder 2026-12-30 (#6858): a valid Claude App pass on the exact head is enough for R3/T3, with no connector marker
+  // and no Codex review required. Same claudePass() as the R0-R2 lane, never a copy; the vetoes above already ran.
+  if (claudePass(comments, head, implementers)) return g;
   const old = carried(mine, head, r3Pass, samePatch);
   if (old) return { ok: true, via: `r3-carried:${old.slice(0, 7)}`, from: old };
   return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
@@ -208,8 +213,8 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
-  // Claude App lane: exact head only (no trivial-rebase carry; a new head gets a new review). R3's second reviewer
-  // (reviewGate's r3Pass) reads owner connector comments only, so this lane never satisfies it.
+  // Claude App lane: exact head only (no trivial-rebase carry; a new head gets a new review). For R3 the same
+  // claudePass() also meets the second-reviewer requirement in reviewGate.
   if (claudePass(comments, head, implementers)) return { ok: true, via: 'claude-review' };
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
