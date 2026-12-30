@@ -30,12 +30,18 @@ const PHP_TEST = /^backend\/tests\/(Unit|Feature)\/[A-Za-z0-9_/]+Test\.php$/;
 // Files that decide how a suite behaves: a PR that changes one could change what a run means.
 const HARNESS = ['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc',
   'backend/phpunit.xml', 'backend/composer.json', 'backend/composer.lock', 'backend/tests/bootstrap.php', 'backend/.env.example',
-  'frontend/package.json', 'frontend/package-lock.json', 'frontend/vitest.config.js', 'frontend/.npmrc'];
+  'frontend/package.json', 'frontend/package-lock.json', 'frontend/vitest.config.js', 'frontend/.npmrc',
+  'scripts/requirements-credential-expiry.txt'];
 // The two globs of frontend/vitest.config.js: component and composable tests under a __tests__ directory. Other
 // frontend tests (plain-node files under src/lib, files listed one by one in the config, Playwright) are not run here.
+// The script tests ci.yml discovers: `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (top level only).
+const PYTHON_TEST = /^scripts\/tests\/test_[A-Za-z0-9_]+\.py$/;
+// Script tests the sandbox cannot run: NGINX will not start without the capabilities every container here drops, so
+// this file would fail for a reason that says nothing about the PR. A change to it stays `unsupported-tests`.
+export const PYTHON_UNRUNNABLE = ['scripts/tests/test_alltrue_mtls_relay.py'];
 const VITEST_TEST = /^frontend\/src\/(components|composables)\/(?:[A-Za-z0-9_.-]+\/)*__tests__\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.test\.js$/;
 
-// By path alone. `test:node`, `test:phpunit` and `test:vitest` are what this script can run; `test:other` is a test it
+// By path alone. `test:node`, `test:phpunit`, `test:vitest` and `test:python` are what this script can run; `test:other` is a test it
 // cannot run yet; `test:support` is backend test code that is not a test itself (base classes, fixtures, workers): it
 // stays at the PR's version, is not run by itself and does not stop the changed tests from being run; `fix` is every
 // other file that is not a document (the files a reverse acceptance run would take back out).
@@ -44,8 +50,9 @@ export function classify(p) {
   if (NODE_TEST.test(p)) return 'test:node';
   if (PHP_TEST.test(p)) return 'test:phpunit';
   if (VITEST_TEST.test(p)) return 'test:vitest';
+  if (PYTHON_TEST.test(p) && !PYTHON_UNRUNNABLE.includes(p)) return 'test:python';
   if (/^backend\/tests\/.+\.php$/.test(p) && !/Test\.php$/.test(p)) return 'test:support';
-  if (/^(backend\/tests|scripts\/tests|tests)\//.test(p) || /^frontend\/e2e[^/]*\//.test(p) || /\.(test|spec)\.[a-z]+$/.test(p)) return 'test:other';
+  if (/^(backend\/tests|scripts\/tests|tests)\//.test(p) || /^frontend\/e2e[^/]*\//.test(p) || /\.(test|spec)\.[a-z]+$/.test(p) || /(^|\/)test_[^/]*\.py$/.test(p)) return 'test:other';
   if (/^docs\//.test(p) || /\.md$/.test(p)) return 'doc';
   return 'fix';
 }
@@ -230,6 +237,53 @@ export function judge(run, files = []) {
   return { result: 'pass', detail };
 }
 
+// The program every Python run executes: ci.yml's own discovery (same start directory, so the same imports), one changed
+// file at a time, and one summary line this script reads. `unproven` counts files in which no test passed and none
+// failed: a file without a test, or one whose tests were all skipped. A file that cannot be imported is a failed test.
+export const PYTHON_RUNNER = `import sys, unittest
+total = dict(files=0, tests=0, failed=0, skipped=0, unproven=0)
+for name in sys.argv[1:]:
+    suite = unittest.defaultTestLoader.discover('scripts/tests', pattern=name)
+    result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
+    failed = len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses)
+    skipped = len(result.skipped) + len(result.expectedFailures)
+    total['files'] += 1
+    total['tests'] += result.testsRun
+    total['failed'] += failed
+    total['skipped'] += skipped
+    if failed == 0 and result.testsRun - skipped <= 0:
+        total['unproven'] += 1
+print('review-evidence-python: ' + ' '.join(k + '=' + str(v) for k, v in total.items()), flush=True)
+sys.exit(1 if total['failed'] else 0)
+`;
+
+// Without network, on the copy. The packages the tests import (PyYAML) and the tools they call are in the image:
+// nothing is installed here and no file of the PR decides how the run is started.
+export function pythonArgs({ dir, name, files, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  if (!Array.isArray(files) || !files.length || files.some((f) => !PYTHON_TEST.test(f) || PYTHON_UNRUNNABLE.includes(f))) throw new Error('python files');
+  return [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'PYTHONDONTWRITEBYTECODE=1', '--workdir', '/w',
+    SANDBOX_IMAGE, 'python3', '-c', PYTHON_RUNNER, ...files.map((f) => f.slice('scripts/tests/'.length))];
+}
+
+// run: the sandbox process; files: the planned files. The exit code decides; the program's last summary line must
+// agree with it and cover every file that was asked for.
+export function judgePython(run, files) {
+  if (!run || typeof run !== 'object') return unverified('sandbox-error');
+  if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
+  if (run.error?.code === 'ENOBUFS') return unverified('sandbox-output-too-large');
+  if (run.error || (run.status !== 0 && run.status !== 1)) return unverified('sandbox-error');
+  const last = typeof run.stdout === 'string' ? [...run.stdout.matchAll(/^review-evidence-python: files=(\d+) tests=(\d+) failed=(\d+) skipped=(\d+) unproven=(\d+)$/gm)].at(-1) : null;
+  if (!last) return unverified('no-test-summary');
+  const [count, tests, failed, skipped, unproven] = last.slice(1).map(Number);
+  if (!Array.isArray(files) || count !== files.length || (run.status === 1) !== (failed > 0)) return unverified('inconsistent-summary');
+  const passed = Math.max(0, tests - failed - skipped);
+  const detail = `${tests} tests, ${passed} passed, ${failed} failed, ${skipped} skipped`;
+  if (run.status === 1) return { result: 'fail', detail };
+  if (unproven > 0 || passed === 0) return unverified('no-tests-ran');
+  return { result: 'pass', detail };
+}
+
 // The packages frontend/package-lock.json names. Network, kept apart from the PR like composerArgs: `dir` holds the
 // two manifests only. --ignore-scripts: no package's install script runs (none is needed to run the unit tests).
 export function npmArgs({ dir, name, uid, gid }) {
@@ -326,7 +380,7 @@ export function judgePhpunit(run) {
   return { result: 'pass', detail };
 }
 
-const RUNNERS = { node: 'node --test', phpunit: 'phpunit', vitest: 'vitest' };
+const RUNNERS = { node: 'node --test', phpunit: 'phpunit', vitest: 'vitest', python: 'python unittest' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
 // fixed words only, never from text the PR controls.
 // parts: [{kind, files, detail}] per suite that produced counts; `files` + `detail` alone mean one node run.
@@ -384,7 +438,7 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
         const run = (revert) => suites.map(({ kind, files }) => {
           const ran = sandbox(files, kind, revert);
           if (typeof ran?.stdout === 'string') stdout += ran.stdout;
-          return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : kind === 'phpunit' ? judgePhpunit(ran) : judgeVitest(ran)) };
+          return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : kind === 'phpunit' ? judgePhpunit(ran) : kind === 'vitest' ? judgeVitest(ran) : judgePython(ran, files)) };
         });
         const runs = run();
         const parts = runs.filter((x) => x.detail);
@@ -435,6 +489,7 @@ export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker
     if (revert?.remove?.length && docker(removeArgs({ dir, name, ...user, remove: revert.remove }), minutes(5)).status !== 0) return BROKEN;
     if (revert?.restore?.length && docker(revertArgs({ dir, name, ...user, base: revert.base, restore: revert.restore }), minutes(5)).status !== 0) return BROKEN;
     if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
+    if (kind === 'python') return docker(pythonArgs({ dir, name, files, ...user }), minutes(15));
     if (kind === 'vitest') {
       // Download apart from the PR copy, bring the packages in (replacing whatever the PR shipped under that name), then
       // everything else without network.
