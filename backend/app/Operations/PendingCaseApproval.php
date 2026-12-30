@@ -7,7 +7,7 @@ namespace App\Operations;
 
 use App\Models\{BugReport, ClassSession, CoursePackage, StudentClass};
 use App\Operations\Inapp\{FirstAnswerReview, InappRequesterGuard, InappSafetyHold};
-use App\Operations\Strategies\{CancelledLessonDebitReturnStrategy, InappReportFollowupCommentStrategy};
+use App\Operations\Strategies\{CancelledLessonDebitReturnStrategy, InappReportFollowupCommentStrategy, PackageTotalSessionsAdjustStrategy};
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +31,7 @@ final class PendingCaseApproval
     private const KINDS = [
         CancelledLessonDebitReturnStrategy::OPERATION => 'debit_return',
         InappReportFollowupCommentStrategy::OPERATION => 'public_reply',
+        PackageTotalSessionsAdjustStrategy::OPERATION => 'package_total_cut',
     ];
 
     public function __construct(
@@ -73,24 +74,32 @@ final class PendingCaseApproval
         $issuerOnly = FirstAnswerReview::required($request, $parameters);
         if ($issuerOnly && $this->requester->attributionUserId($request) !== $actorId) return ['kind' => $kind, 'state' => 'other_approver'];
 
-        $content = $this->isCurrent($request, $parameters)
-            ? ($kind === 'debit_return' ? $this->debitReturn($request, $parameters) : $this->publicReply($parameters)) : null;
+        $plan = $this->currentPlan($request, $parameters);
+        $content = $plan === null ? null : match ($kind) {
+            'debit_return' => $this->debitReturn($request, $parameters),
+            'package_total_cut' => $this->packageTotalCut($plan),
+            default => $this->publicReply($parameters),
+        };
         if ($content === null) {
             // The standing rule may still answer an open report by itself, so its expired draft needs nobody.
-            return $kind === 'debit_return' || $issuerOnly ? ['kind' => $kind, 'state' => 'stale'] : null;
+            return $kind !== 'public_reply' || $issuerOnly ? ['kind' => $kind, 'state' => 'stale'] : null;
         }
 
         return ['kind' => $kind, 'state' => 'ready', 'request_id' => (string) $request->id,
             'commit_sha' => $this->service->localDeploymentSha()] + $content;
     }
 
-    /** The same preview again must give the result head office is about to approve. @param array<string,mixed> $parameters */
-    private function isCurrent(object $request, array $parameters): bool
+    /**
+     * The same preview again must give the result head office is about to approve; null when it does not.
+     * @param array<string,mixed> $parameters
+     * @return array<string,mixed>|null
+     */
+    private function currentPlan(object $request, array $parameters): ?array
     {
-        if ((int) $request->catalog_version !== $this->catalog->version()) return false;
+        if ((int) $request->catalog_version !== $this->catalog->version()) return null;
         $entry = $this->catalog->operation((string) $request->operation_id);
         $reviewed = $this->previewed($request)['digest'] ?? null;
-        if (($entry['lifecycle'] ?? null) !== 'active' || !is_string($reviewed)) return false;
+        if (($entry['lifecycle'] ?? null) !== 'active' || !is_string($reviewed)) return null;
         $configured = (int) DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS seconds', [], false)->seconds;
         DB::statement('SET SESSION innodb_lock_wait_timeout = '.self::LOCK_WAIT_SECONDS);
         try {
@@ -101,12 +110,12 @@ final class PendingCaseApproval
                 if (DeadlockRetry::causedBy($cause)) throw new RuntimeException('Case data is in use.', 0, $error);
             }
 
-            return false;
+            return null;
         } finally {
             DB::statement('SET SESSION innodb_lock_wait_timeout = '.$configured);
         }
 
-        return ($plan['ok'] ?? false) === true && hash_equals($reviewed, (string) ($plan['digest'] ?? ''));
+        return ($plan['ok'] ?? false) === true && hash_equals($reviewed, (string) ($plan['digest'] ?? '')) ? $plan : null;
     }
 
     /** @return array<string,mixed> */
@@ -142,5 +151,20 @@ final class PendingCaseApproval
             'lesson_date' => Carbon::parse($lesson->SessionDate)->toDateString(),
             'lesson_start' => substr((string) $lesson->StartTime, 0, 5), 'lesson_end' => substr((string) $lesson->EndTime, 0, 5),
             'before' => $counts($preview['before']), 'after' => $counts($preview['after'])];
+    }
+
+    /** Every lesson that goes is listed: the approver has to recognise the ones that stay wanted. @param array<string,mixed> $current @return array<string,mixed>|null */
+    private function packageTotalCut(array $current): ?array
+    {
+        $plan = CoursePackage::query()->with('student')->whereKey($current['package_id'])->where('campus_id', $current['campus_id'])->first();
+        if (!$plan) return null;
+        $courses = StudentClass::query()->whereKey(array_column($current['cancel_sessions'], 'course_id'))->get()->keyBy('ID');
+        $lessons = array_map(static fn (array $s): array => ['subject' => $courses->get($s['course_id'])?->displaySubjectName(),
+            'date' => $s['date'], 'start' => $s['start'], 'end' => $s['end']], $current['cancel_sessions']);
+        usort($lessons, static fn (array $a, array $b): int => [$a['date'], $a['start']] <=> [$b['date'], $b['start']]);
+        $counts = static fn (int $total): array => ['total' => $total, 'remaining' => $total - $current['used_sessions']];
+
+        return ['student' => $plan->student?->name, 'plan' => $plan->name, 'used' => $current['used_sessions'],
+            'before' => $counts($current['from_total']), 'after' => $counts($current['to_total']), 'lessons' => $lessons];
     }
 }

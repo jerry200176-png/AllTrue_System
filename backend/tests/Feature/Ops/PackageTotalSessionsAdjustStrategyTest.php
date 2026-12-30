@@ -10,6 +10,7 @@ use App\Models\AuthToken;
 use App\Models\BugReport;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Models\User;
@@ -420,6 +421,47 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
             $this->assertLessThanOrEqual($new, ClassSession::where('StudentClassID', $course)->whereNotIn('Status', ['cancelled'])->count(), "case {$i}");
             $this->assertSame($used, ClassSession::where('StudentClassID', $course)->where('Status', 'attended')->count(), "case {$i}");
         }
+    }
+
+    /** #6913: on the report itself head office sees whose plan, both totals and every lesson that goes, then approves that request. */
+    public function test_head_office_reviews_and_approves_a_waiting_cut_on_its_report(): void
+    {
+        $pkg = $this->package(12, 2, 10);
+        Student::whereKey(CoursePackage::find($pkg)->student_id)->update(['name' => '合成學生']);
+        $subject = StudentClass::where('PackageID', $pkg)->firstOrFail()->displaySubjectName();
+        $bug = $this->openReport();
+        $p = $this->params($pkg, 8, null, ['bug_id' => $bug, 'github_issue_url' => 'https://github.com/acme/school/issues/' . self::ISSUE]);
+        $id = (string) $this->service->createDraft(self::OP, $p, 'idem-card', 'machine:api-client:7', 'pop_machine', [1], 7)['id'];
+        $hq = User::create(['LoginName' => 'hq@test.com', 'Name' => 'U', 'PSW' => 'x', 'type' => 'S', 'phone' => 912345678]);
+        AuthToken::create(['user_id' => $hq->id, 'token' => 'hq-token', 'expires_at' => now()->addDay()]);
+        $this->withHeaders(['Authorization' => 'Bearer hq-token', 'Accept' => 'application/json']);
+        $read = fn (?int $report = null) => $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/' . ($report ?? $bug))->assertOk();
+        $read()->assertJsonPath('data', null); // not previewed yet
+        $this->service->runDryRun($id, 'machine:api-client:7', 7, 'pop_machine', [1]);
+        $before = $this->state($pkg);
+
+        $case = $read()->json('data');
+        $lessons = ClassSession::whereIn('id', $this->tail($pkg, 8))->orderBy('SessionDate')->pluck('SessionDate')
+            ->map(fn ($day) => ['subject' => $subject, 'date' => substr((string) $day, 0, 10), 'start' => '16:00', 'end' => '18:00'])->all();
+        $this->assertSame(['kind' => 'package_total_cut', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => self::SHA, 'student' => '合成學生', 'plan' => 'plan',
+            'used' => 2, 'before' => ['total' => 12, 'remaining' => 10], 'after' => ['total' => 8, 'remaining' => 6], 'lessons' => $lessons], $case);
+        $this->assertCount(4, $case['lessons']);
+        $this->assertSame($before, $this->state($pkg));
+        $read($this->openReport())->assertJsonPath('data', null); // another report never shows it
+        // The issue names the newest report; put it back on the cited one before going on.
+        BugReport::whereKey(BugReport::max('id'))->delete();
+
+        // A listed lesson moved since the preview: the reason is shown, and nothing to approve.
+        $last = (int) max($p['expected_cancel_session_ids']);
+        ClassSession::whereKey($last)->update(['StartTime' => '19:00:00', 'EndTime' => '21:00:00']);
+        $read()->assertExactJson(['data' => ['kind' => 'package_total_cut', 'state' => 'stale']]);
+        ClassSession::whereKey($last)->update(['StartTime' => '16:00:00', 'EndTime' => '18:00:00']);
+
+        $this->postJson("/api/v1/pop/operations/requests/{$id}/approvals", ['approval_reference' => 'founder-go-card', 'commit_sha' => $case['commit_sha']])->assertOk();
+        $read()->assertJsonPath('data', null);
+        $this->assertSame($before, $this->state($pkg), 'approval alone writes nothing');
+        $this->artisan('pop:execute-approved', ['--request' => $id])->assertExitCode(0);
+        $this->assertSame(8, (int) CoursePackage::find($pkg)->total_sessions);
     }
 
     /** No standing rule covers this operation here: each request needs a super admin, and nothing else can approve it. */

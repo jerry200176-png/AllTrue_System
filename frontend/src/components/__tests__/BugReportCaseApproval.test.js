@@ -12,6 +12,10 @@ const debit = {
   ...ids, kind: 'debit_return', student: '合成學生', subject: '數學', plan: '合成方案', lesson_date: '2026-12-16',
   lesson_start: '19:00', lesson_end: '21:00', before: { used: 8, remaining: 0 }, after: { used: 7, remaining: 1 },
 };
+const cut = {
+  ...ids, kind: 'package_total_cut', student: '合成學生', plan: '合成方案', used: 55, before: { total: 90, remaining: 35 }, after: { total: 72, remaining: 17 },
+  lessons: [{ subject: '國文', date: '2027-08-27', start: '17:00', end: '19:00' }, { subject: '數學', date: '2027-09-03', start: '17:00', end: '19:00' }],
+};
 let wrapper;
 async function open(data, selfFiled = false) {
   getLoggedReview.mockResolvedValueOnce(data);
@@ -42,6 +46,26 @@ describe('waiting case request on a report', () => {
     expect(approveCaseRequest).toHaveBeenCalledExactlyOnceWith('request-9', { commit_sha: ids.commit_sha, approval_reference: 'founder-go-case-6913' });
     expect(approveLoggedReview).not.toHaveBeenCalled();
     expect(w.get('[role="status"]').text()).toBe('已核准。系統會再核對一次，資料沒變才會退回。');
+  });
+
+  it('shows both plan totals and every lesson a cut cancels, then approves that request once', async () => {
+    const w = await open(cut);
+    const text = w.text().replace(/\s+/g, ' ');
+    for (const part of ['調降方案總堂數', '合成學生', '合成方案', '90 → 72', '35 → 17', '已用 55 堂不變', '取消的課2 堂', '2027/08/27 17:00–19:00 國文', '2027/09/03 17:00–19:00 數學']) expect(text).toContain(part);
+    expect(text).not.toContain('已取消的課');
+    approveCaseRequest.mockResolvedValueOnce({ request_id: 'request-9', status: 'approved' });
+    await submit();
+    expect(approveCaseRequest).not.toHaveBeenCalled();
+    dialog('confirm').click();
+    await flushPromises();
+    expect(approveCaseRequest).toHaveBeenCalledExactlyOnceWith('request-9', { commit_sha: ids.commit_sha, approval_reference: 'founder-go-case-6913' });
+    expect(w.get('[role="status"]').text()).toBe('已核准。系統會再核對一次，資料沒變才會調降。');
+  });
+
+  it('offers a cut that cancels no lesson', async () => {
+    const w = await open({ ...cut, lessons: [] });
+    expect(w.find('form').exists()).toBe(true);
+    expect(w.text()).toContain('沒有已排的課會取消');
   });
 
   it('shows the whole reply and its deadline, and warns that it cannot be taken back', async () => {
@@ -96,6 +120,7 @@ describe('waiting case request on a report', () => {
   it.each([
     [{ kind: 'public_reply', state: 'stale' }, '要重新準備後才能核准'],
     [{ kind: 'debit_return', state: 'stale' }, '要重新準備後才能核准'],
+    [{ kind: 'package_total_cut', state: 'stale' }, '要重新準備後才能核准'],
     [{ kind: 'public_reply', state: 'other_approver' }, '要由另一位總部管理員核准'],
   ])('explains %o without an approve button', async (data, message) => {
     const w = await open(data);
@@ -107,6 +132,7 @@ describe('waiting case request on a report', () => {
   it.each([
     { ...debit, before: undefined }, { ...debit, student: null }, { ...reply, public_reply: ' ' }, { ...reply, approve_before: 'soon' }, { ...reply, request_id: '' },
     { ...ids, kind: 'something_else' }, { ...debit, state: 'unknown' },
+    { ...cut, lessons: undefined }, { ...cut, lessons: [{ subject: '數學', date: '2027-09-03', start: '17:00' }] }, { ...cut, used: null }, { ...cut, plan: '' },
   ])('refuses to offer an incomplete request %#', async (data) => {
     const w = await open(data);
     expect(w.find('form').exists()).toBe(false);
