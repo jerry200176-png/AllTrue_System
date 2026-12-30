@@ -18,6 +18,9 @@ rules:
       - autoland.yml
       # Runs .github/scripts/review-gate.mjs from the default branch only; never checks out or runs PR code.
       - review-gate.yml
+      # workflow_run after the required-check workflows: checks out the default branch only, the decide job skips
+      # fork PRs before any secret is used, and the reviewer reads the diff through `gh` without running PR code.
+      - claude-review.yml
       # workflow_run restricted to branches [main]; target SHA must have a
       # successful main CI run before deploy.
       - deploy.yml

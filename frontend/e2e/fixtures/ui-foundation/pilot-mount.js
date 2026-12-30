@@ -89,6 +89,9 @@ createApp({
       const tab = ref(params.get('tab') || 'overview');
       const d = (date, extra = {}) => ({ id: Number(date.slice(-2)), date, startTime: '19:00', start_time: '19:00', ...extra });
       const units = [d('2026-09-01'), d('2026-09-08'), d('2026-09-15'), d('2026-09-17', { id: 217 }), d('2026-09-22'), d('2026-09-24', { isProjected: true, kind: 'projected', id: 0 }), d('2026-09-29', { isProjected: true, kind: 'projected', id: 0 })];
+      // in-app 697 (#6792): opt-in lessons on the first day of the next month, so the September grid's last row has somewhere
+      // to jump to. Two lessons that day make the cell read "17:30 +1", the label the old phone layout cut to an ellipsis.
+      if (mode === 'next-month-lesson') units.push(d('2026-10-01', { id: 1001, startTime: '17:30', start_time: '17:30' }), d('2026-10-01', { id: 1002 }));
       const label = (_c, date) => (date === '2026-09-17' ? '請假' : date < '2026-09-15' ? '已上' : '');
       const drawer = () => h(PageComponent, {
         course: { id: 7, student_name: '測試學生甲', subject: '數學', teacher_name: '測試老師', class_type: 'one_on_one', status: 'active', payment_type: 'session', room_name: 'A' },

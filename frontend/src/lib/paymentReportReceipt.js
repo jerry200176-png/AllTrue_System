@@ -37,6 +37,9 @@ export function buildReceiptItemDescription(api = {}) {
 export function adaptPaymentReportReceipt(api, reportId) {
   const periodStart = api?.period_start || null;
   const periodEnd = api?.period_end || null;
+  const attended = Array.isArray(api?.attended_dates) ? api.attended_dates : [];
+  const sessions = Array.isArray(api?.session_dates) ? api.session_dates : attended.map(date => ({ date, expected: false }));
+  const subject = api?.subject && !api.subject.includes('、') ? api.subject : '';
   return {
     receipt_number: humanizeDocumentRef(api?.receipt_no) || '—',
     report_id: reportId,
@@ -58,8 +61,8 @@ export function adaptPaymentReportReceipt(api, reportId) {
       note: api?.note || '',
       confirmed_at: api?.confirmed_at || null,
       confirmed_by: api?.confirmed_by || null,
-      session_dates: Array.isArray(api?.session_dates) ? api.session_dates : [],
-      attended_dates: Array.isArray(api?.attended_dates) ? api.attended_dates : [],
+      session_dates: sessions.map(s => s.subject || !subject ? s : { ...s, subject }),
+      attended_dates: attended,
       class_type: api?.class_type || '',
       class_type_label: api?.class_type_label || '',
       course_lifecycle_label: api?.course_lifecycle_label || '',
@@ -102,6 +105,20 @@ function receiptAmount(value) {
   return `NT$ ${Number(value).toLocaleString('zh-TW')}`;
 }
 
+// Stored lesson times are local clock readings. Never infer an endpoint from the contract duration.
+function lessonClock(value) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(String(value ?? '').trim());
+  return match ? `${match[1].padStart(2, '0')}:${match[2]}` : '';
+}
+
+export function formatReceiptTime(session) {
+  const start = lessonClock(session.start_time);
+  const end = lessonClock(session.end_time);
+  if (start && end) return `${start}–${end}`;
+  if (start) return `${start} 起`;
+  return end ? `至 ${end}` : '時間未記錄';
+}
+
 /** Build the same human-readable fields shown in ReceiptModal. */
 export function buildReceiptCopyText(snapshot = {}, receiptNumber = '—') {
   const lines = ['電子收據'];
@@ -121,18 +138,13 @@ export function buildReceiptCopyText(snapshot = {}, receiptNumber = '—') {
 
   const sessionDates = Array.isArray(snapshot.session_dates) ? snapshot.session_dates : [];
   if (sessionDates.length) {
-    lines.push(`上課日期：${sessionDates.slice(0, 16).map((session) => session.date || '—').join('、')}`);
-    lines.push('本次計費課程：');
-    sessionDates.slice(0, 16).forEach((session, index) => {
+    lines.push(`上課日期與時間（共 ${sessionDates.length} 堂）`);
+    sessionDates.forEach((session, index) => {
       const lesson = session.lesson ? `第${session.lesson}堂 ` : `第${index + 1}堂 `;
-      const time = session.start_time
-        ? ` ${session.start_time}${session.end_time ? `-${session.end_time}` : ''}`
-        : '';
       const subject = session.subject ? ` · ${session.subject}` : '';
       const expected = session.expected ? '（預計）' : '';
-      lines.push(`- ${lesson}${session.date || '—'}${time}${subject}${expected}`);
+      lines.push(`- ${lesson}${session.date || '—'} ${formatReceiptTime(session)}${subject}${expected}`);
     });
-    if (sessionDates.length > 16) lines.push(`- 共 ${sessionDates.length} 堂`);
   }
   lines.push(`收款日期：${snapshot.paid_at || '—'}`);
   lines.push(`收款方式：${RECEIPT_METHOD_LABELS[snapshot.method] || snapshot.method || '—'}`);

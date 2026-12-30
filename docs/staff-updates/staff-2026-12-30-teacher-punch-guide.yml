@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-30-teacher-punch-guide
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 整天沒打卡，可下載空白工時核對表
+    summary: 在「老師打卡」展開「查看完整打卡紀錄與匯出」，選好匯出月份，即可在清單下方下載核對表。
+    items:
+      - category: improved
+        text: 整天缺卡請填實際分校及上下班時間，交行政核對。下載不會補建出勤。若只漏刷退，在當天的上班紀錄按「補卡」。
+    source_refs:
+      - "changelog:2026-12-30:teacher-punch-guide"

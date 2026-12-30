@@ -749,7 +749,7 @@ class PackageDeductionService
      *
      * Deletes every existing ledger row for the package, then inserts exactly one -1
      * delta per unique (SessionDate, StartTime) slot across all member StudentClasses
-     * whose status is 'attended'. Group-class duplicates are collapsed at this step
+     * marked attended or late. Group-class duplicates are collapsed at this step
      * so the rebuilt total equals the physical number of lessons taught.
      *
      * Idempotent: running rebuild twice produces identical ledger state.
@@ -786,7 +786,21 @@ class PackageDeductionService
                 // Group attended sessions by (SessionDate, HH:MM), the slot deductions use (#4470); pick the earliest id as
                 // the representative class_session_id for the ledger row.
                 $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
-                    ->where('Status', 'attended')
+                    ->whereIn('Status', ['attended', 'late'])
+                    // A swipe matched without a lesson is self-study. Its attendance alone never proves a charge.
+                    // For these rows use the owning course's net debit, as the package under-debit audit does.
+                    ->where(function ($query) {
+                        $query->whereRaw("TRIM(COALESCE(Note, '')) <> ?", ['manual-match'])
+                            ->orWhereExists(function ($ledger) {
+                                $ledger->selectRaw('1')->from('session_deduction_ledger as d')
+                                    ->whereColumn('d.class_session_id', 'ClassSession.id')
+                                    ->whereColumn('d.student_class_id', 'ClassSession.StudentClassID')
+                                    ->groupBy('d.class_session_id', 'd.student_class_id')
+                                    ->havingRaw("IF(COUNT(d.minutes) = COUNT(*),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                        SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0");
+                            });
+                    })
                     ->orderBy('id')
                     ->get(['id', 'StudentClassID', 'SessionDate', 'StartTimeHM']);
 
