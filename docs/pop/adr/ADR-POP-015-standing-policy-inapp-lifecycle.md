@@ -192,3 +192,26 @@ and leaves classification, status and business data untouched.
 After a lost response, read the public comment and receipt before any action.
 On rollback, withdraw unexecuted first-answer drafts and leave existing answers
 in place. Never reclassify an inquiry to send it.
+
+### Replacement confirmation invitation for a resolved report (#6886)
+
+Use `inapp-report-followup-comment` with `expected_status=resolved` only
+when an existing verified resolution lacks a valid public invitation. The
+issue must be open or completed, have a trusted SourceRef and match this
+report. Recheck all comments, attachments and the current source proof.
+Stop if the reporter has responded since resolution, including an ambiguous
+same-second reply, or the latest public support response already starts a
+deadline. A closed report is ineligible.
+
+Use the current resolution wording checks, both outcome buttons and the
+trusted issue link. Legacy templates cannot establish delivery on this path.
+The issuing super admin reviews this exact reply individually. The same daily
+budget applies to first replies, replacement invitations and regular replies.
+Standing approval cannot authorize a replacement. Execution checks the live
+approval, issuer, scope and source again before publishing.
+
+Verify the receipt and the publication time against the scheduler's eligibility
+check for this report three days later. The operation never closes or reopens
+the report. A failed verification may follow a successful public post. Check
+the comment and receipt before taking further action. Withdraw pending drafts
+on rollback and retain every public reply, decision and execution record.

@@ -1108,13 +1108,14 @@ class BugReportService
      *
      * @return list<array{bug_id:int,resolved_at:string,retest_requested_at:string,days_resolved:int}>
      */
-    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null, bool $ownResolveReply = false): array
+    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null, bool $ownResolveReply = false, ?int $onlyBugId = null): array
     {
         $days = max(self::REPORTER_TIMEOUT_MIN_DAYS, $days);
         $now = $now ?: Carbon::now();
         $cutoff = $now->copy()->subDays($days);
 
         $resolvedBugs = BugReport::query()->where('status', 'resolved')
+            ->when($onlyBugId !== null, fn ($q) => $q->whereKey($onlyBugId))
             ->get(['id', 'reporter_user_id', 'CampusID']);
         $out = [];
         foreach ($resolvedBugs as $bug) {
