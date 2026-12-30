@@ -579,7 +579,7 @@
         @unread-change="onUnreadChange"
       />
       <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" :initial-action="calendarInitialAction" @clear-initial-action="calendarInitialAction = null" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :initial-renewals="studentRenewalsForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive :key="'tuition-collect:' + pageCacheRevision"><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" />
@@ -1537,6 +1537,7 @@ const initialTeacherIdForNav = ref(null);
 const studentFocusIdForNav = ref(null);
 const studentFocusCourseIdForNav = ref(null);
 const studentFocusIntentForNav = ref('');
+const studentRenewalsForNav = ref(null);
 const calendarResetToken = ref(0);
 const calendarInitialIntent = ref('');
 const calendarInitialStudentId = ref(null);
@@ -1932,6 +1933,9 @@ function onNavigateFromNotifications(payload = {}) {
   learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);
   // An explicit 未填 request (dashboard card, student shortcut) drops a stale 家長回饋 intent (Codex #5774 P2).
   if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;
+  studentRenewalsForNav.value = target === 'students' && active.value === 'tuition-collect'
+    && intent === 'renew-selection' && payload.selection?.branchId === Number(currentBranch.value)
+    ? payload.selection : null;
   if (target === 'students') {
     const normalizedStudentId = Number(studentId);
     const normalizedCourseId = Number(courseId);
@@ -2006,6 +2010,7 @@ function onNavigateFromCourseManagement(payload) {
 }
 
 function clearStudentNavigationContext() {
+  studentRenewalsForNav.value = null;
   studentFocusIdForNav.value = null;
   studentFocusCourseIdForNav.value = null;
   studentFocusIntentForNav.value = '';

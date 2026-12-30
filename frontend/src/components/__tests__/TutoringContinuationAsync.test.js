@@ -3,15 +3,18 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { renewalAssignment, renewalTimeError, submitRenewalBatch } from '../../lib/renewalBatch';
 import { renewalSessionPrice } from '../../lib/coursePricing';
+import { getStudentCourseSubjectDisplayLabel } from '../../lib/studentCourseSubjectDisplay.js';
 import { describe, expect, it, vi } from 'vitest';
 
 const source = readFileSync(`${process.cwd()}/src/pages/StudentsList.vue`, 'utf8');
-const open = source.slice(source.indexOf('const openAddSessionsForCourse ='), source.indexOf('const submitAddSessions ='));
+// Isolate only the single-course handler. The selection queue registers Vue watchers at setup.
+const open = source.slice(source.indexOf('const openAddSessionsForCourse ='), source.indexOf('const renewals = useRenewalSelection('));
 const submit = source.slice(source.indexOf('const submitAddSessions ='), source.indexOf('const submitRenewMonthly ='));
 function setup() {
   let resolveAuth;
   const auth = new Promise(resolve => { resolveAuth = resolve; });
   const context = {
+    renewals: { scope: null, uncertain: false, loading: false, problem: '' }, pageLifetime: { active: true },
     newBatch: { value: {} }, studentsPageActive: { value: true }, showSessionsModal: { value: true },
     renewalAssignment, renewalTimeError, submitRenewalBatch, beginRenewalReview: () => ({ owns: () => true, ask: vi.fn() }),
     addSessionsSubmitting: { value: false }, selectedCourse: { value: { id: 7, class_type: 'tutoring' } },
@@ -19,8 +22,7 @@ function setup() {
     addSessionCount: { value: 4 }, addSessionStartDate: { value: '2026-10-01' }, tutoringEndDate: { value: '' },
     addSessionsError: { value: '' }, addSessionPrice: { value: null }, renewalSessionPrice,
     isTutoringCourse: c => c?.class_type === 'tutoring', isTrialCourse: c => c?.class_type === 'trial', isPackageMember: c => Boolean(c?.PackageID),
-    getSubjectLabel: subject => subject === 'Science' ? '自然科學' : subject,
-    formatDuplicatePurchaseHint: ({ subject }) => `\\n\\n已有相同「${subject}」續課批次，請先確認是否已經續報過。`,
+    getStudentCourseSubjectDisplayLabel,
     supabase: { auth: { getSession: () => auth } },
     fetch: vi.fn(async () => ({ ok: false, json: async () => ({ message: 'conflict' }) })),
     alert: vi.fn(), goToTrialConversion: vi.fn(),
@@ -109,9 +111,31 @@ describe('tutoring continuation async identity', () => {
     expect(c.addSessionsSubmitting.value).toBe(false);
   });
 
-  it('keeps duplicate paid-course renewal guidance visible in the modal without exposing an internal course id', async () => {
+  it('discards the old paid-course request when the student page unmounts during auth', async () => {
     const { context: c, resolveAuth } = setup();
     c.selectedCourse.value = { id: 7, class_type: 'one_on_one', subject: 'Science' };
+    const pending = c.handlers.submitAddSessions();
+    expect(c.addSessionsSubmitting.value).toBe(true);
+    c.pageLifetime.active = false;
+    resolveAuth();
+    await pending;
+    expect(c.fetch).not.toHaveBeenCalled();
+    expect(c.addSessionsSubmitting.value).toBe(false);
+    expect(c.addSessionsError.value).toBe('');
+  });
+
+  it('keeps duplicate paid-course renewal guidance visible in the modal without exposing an internal course id', async () => {
+    await checkDuplicateGuidance('自然科學', '自然科學');
+  });
+
+  it.each([
+    ['自然', '自然'],
+    [undefined, '理化'],
+  ])('keeps the displayed subject %s in duplicate guidance', checkDuplicateGuidance);
+
+  async function checkDuplicateGuidance(name, expected) {
+    const { context: c, resolveAuth } = setup();
+    c.selectedCourse.value = { id: 7, class_type: 'one_on_one', subject: 'Science', subject_name: name };
     c.fetch.mockResolvedValue({ ok: false, json: async () => ({
       message: '偵測到相同學生、科目、開課日與堂數的既有批次，請先確認是否已續報過。',
       duplicate_course: { id: 99 },
@@ -124,9 +148,9 @@ describe('tutoring continuation async identity', () => {
     expect(c.fetch).toHaveBeenCalledWith('/api/v1/student-classes/7/purchase-batch', expect.objectContaining({
       body: JSON.stringify({ sessions: 4, start_date: '2026-10-01', mode: 'new_purchase' }),
     }));
-    expect(c.addSessionsError.value).toContain('已有相同「自然科學」續課批次');
+    expect(c.addSessionsError.value).toContain(`已有相同「${expected}」續課批次`);
     expect(c.addSessionsError.value).not.toContain('#99');
     expect(c.alert).not.toHaveBeenCalled();
     expect(c.addSessionsSubmitting.value).toBe(false);
-  });
+  }
 });

@@ -11,6 +11,10 @@
 // R3/T3 (declared, or path-derived minimum; unknown/duplicate/odd declaration fails closed) additionally needs an owner `gate:security-data-reviewer:v1 sha=<head> verdict=pass`
 // marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane.
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
+//   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
+//      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
+//      For R3/T3 that one valid pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
+//      an R3 PR's only reviewer; the vetoes above (any fail marker, Codex findings or an active review on the head) stay.
 // Runs from the default branch only; never checks out or executes PR code.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -37,6 +41,61 @@ const viaReviewer = (c, authorApp = null) => {
 const SHA40 = /^[0-9a-f]{40}$/;
 const STATE = /<!-- codex-review-state:v1 ([\s\S]*?) -->/g;
 export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verdict=pass -->`;
+
+// --- Claude App lane (#6858; Founder 2026-12-30 之二 #1: same vendor may review from a clean context, but only under an
+// identity GitHub itself records). The reviewer is the Claude GitHub App: a Bot account whose comments carry app `claude`.
+// That is not REVIEWER_APPS: cloud sessions post as the owner account through the Claude connector (also app `claude`),
+// so the app slug alone cannot tell reviewer from implementer; such a comment never passes. Only the Bot account does. Any workflow that runs the action can make claude[bot] post text, so the comment alone is
+// not enough: it must cite one run of CLAUDE_REVIEW_WORKFLOW (default branch, this repo, titled for this PR and head)
+// whose verdict job succeeded; that job runs from its own fresh default-branch checkout, apart from the reviewer's
+// workspace, and succeeds only for a pass verdict (claude-review.mjs verify).
+export const CLAUDE_APP = 'claude';
+export const CLAUDE_LOGIN = 'claude[bot]';
+export const CLAUDE_REVIEW_WORKFLOW = '.github/workflows/claude-review.yml';
+export const CLAUDE_REVIEW_JOB = 'Claude independent review';
+export const claudeRunTitle = (n, sha) => `claude-review pr=${n} sha=${sha}`;
+export const claudeRunMarker = (id) => `<!-- claude-review-run:v1 run=${id} -->`;
+export const byClaude = (c) => c?.user?.login === CLAUDE_LOGIN && c.user.type === 'Bot' && c.performed_via_github_app?.slug === CLAUDE_APP;
+// run: actions/runs/<id>; jobs: its jobs over ALL attempts. Pure; anything missing or unexpected is false.
+// The verdict job must have succeeded in some attempt: a "Re-run all jobs" of a reviewed head skips it (the verdict
+// comment already exists), and that later skip must not withdraw the evidence the earlier attempt produced.
+export function reviewRunOk(run, jobs, id, n, head, repo, base = 'main') {
+  if (!run || run.id !== id || String(run.path || '').split('@')[0] !== CLAUDE_REVIEW_WORKFLOW) return false;
+  if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo || run.head_branch !== base) return false;
+  if (!['workflow_run', 'workflow_dispatch'].includes(run.event) || run.display_title !== claudeRunTitle(n, head)) return false;
+  if (run.status !== 'completed' || run.conclusion !== 'success' || !Array.isArray(jobs)) return false;
+  return jobs.some((j) => j?.name === CLAUDE_REVIEW_JOB && j.status === 'completed' && j.conclusion === 'success');
+}
+// Sets `reviewRun` on every comment: true only for a claude[bot] pass marker on head citing exactly one run that
+// reviewRunOk accepts. readRun(id) -> {run, jobs}; a throw, a missing run or a second citation means false.
+export function bindRuns(comments, n, head, repo, readRun) {
+  return comments.map((c) => {
+    let reviewRun = false;
+    const body = c?.body || '';
+    const cited = [...body.matchAll(/<!-- claude-review-run:v1 run=([^ ]*) -->/g)];
+    if (byClaude(c) && body.includes(reviewMarker(head)) && cited.length === 1 && /^[1-9]\d{0,15}$/.test(cited[0][1])) {
+      try { const id = Number(cited[0][1]); const r = readRun(id); reviewRun = reviewRunOk(r?.run, r?.jobs, id, n, head, repo); } catch { /* fail closed */ }
+    }
+    return { ...c, reviewRun };
+  });
+}
+// [CLAUDE_APP] when the app's Bot identity (claude[bot]) took part in implementing the PR, [] when it did not, or null when that cannot be read (the Claude lane then stays shut).
+// pr: pulls/N; commits: pulls/N/commits (the API stops at 250, so 250 means possibly truncated); activity: the head
+// branch's push record (repos/activity). The app counts when it opened the PR, authored or committed a commit, or pushed.
+export function implementersOf(pr, commits, activity, repo) {
+  if (typeof pr?.user?.login !== 'string' || pr.head?.repo?.full_name !== repo) return null;
+  if (!Array.isArray(commits) || !commits.length || commits.length >= 250 || commits.some((c) => !c?.commit?.author || !c.commit.committer)) return null;
+  if (!Array.isArray(activity) || !activity.length || activity.some((a) => typeof a?.actor?.login !== 'string')) return null;
+  const who = [pr.user.login, ...activity.map((a) => a.actor.login),
+    ...commits.flatMap((c) => [c.author?.login, c.committer?.login, c.commit.author.name, c.commit.committer.name])];
+  return who.includes(CLAUDE_LOGIN) ? [CLAUDE_APP] : [];
+}
+// The self-review block: only with a readable implementer list that does not hold the app's Bot identity. authorApp is
+// not it: a cloud session opens its PR as the owner account through the Claude connector (authorApp `claude`), which is
+// a different identity from claude[bot] and cannot post as it; a PR claude[bot] itself opened is in implementersOf.
+const claudePass = (comments, head, implementers) => Array.isArray(implementers) && !implementers.includes(CLAUDE_APP)
+  && comments.some((c) => byClaude(c) && c.unedited === true && c.reviewRun === true && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at
+    && (c.body || '').includes(reviewMarker(head)));
 
 const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
 export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|amp|lt|gt|apos));/gi,
@@ -74,22 +133,28 @@ export const gateMarker = (role, sha, verdict = 'pass') => `<!-- gate:${role}:v1
 // samePatch(oldSha, notRun) => true only when the PR's own diff at oldSha is byte-identical to head's and every SHA in
 // notRun (Codex could-not-run states, see codexGate) is oldSha or its ancestor (I/O layer; fails closed).
 // A carried verdict also names the reviewed SHA in full: {ok: true, via: '<kind>-carried:<sha7>', from: <sha40>}.
-export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null) {
-  const g = codexGate(comments, head, owner, samePatch, authorApp);
+// implementers: implementersOf() for the PR; anything but an array keeps the Claude App lane shut.
+export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null, implementers = null) {
+  const g = codexGate(comments, head, owner, samePatch, authorApp, implementers);
   if (!Array.isArray(comments) || !owner || !SHA40.test(head || '')) return g;
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
   if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
+  // A Claude App fail blocks every lane too (by login alone: blocking is always safe).
+  if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && failOf(head).test(c.body || ''))) return { ok: false, why: `Claude review verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok || scope === 'lower') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
+  // Founder 2026-12-30 (#6858): a valid Claude App pass on the exact head is enough for R3/T3, with no connector marker
+  // and no Codex review required. Same claudePass() as the R0-R2 lane, never a copy; the vetoes above already ran.
+  if (claudePass(comments, head, implementers)) return g;
   const old = carried(mine, head, r3Pass, samePatch);
   if (old) return { ok: true, via: `r3-carried:${old.slice(0, 7)}`, from: old };
   return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
 }
 
-function codexGate(comments, head, owner, samePatch = () => false, authorApp = null) {
+function codexGate(comments, head, owner, samePatch = () => false, authorApp = null, implementers = null) {
   if (!SHA40.test(head || '')) return { ok: false, why: 'PR head SHA unknown' };
   if (!Array.isArray(comments) || !owner) return { ok: false, why: 'PR comments unreadable' };
   const short = head.slice(0, 7);
@@ -148,6 +213,9 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
+  // Claude App lane: exact head only (no trivial-rebase carry; a new head gets a new review). For R3 the same
+  // claudePass() also meets the second-reviewer requirement in reviewGate.
+  if (claudePass(comments, head, implementers)) return { ok: true, via: 'claude-review' };
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
   // One exception (#5210): a usage-limited Codex writes {status:'failed', has_unresolved_findings:true} without
@@ -321,6 +389,21 @@ function editNodes(n) {
   } catch { return []; }
 }
 
+// I/O for the Claude App lane, read only when claude[bot] left a pass marker on this head. Any failure leaves the
+// lane shut (implementers null, no run bound) without touching the other lanes.
+function claudeEvidence(n, head, comments) {
+  const shut = { comments: bindRuns(comments, n, head, REPO, () => null), implementers: null };
+  if (!comments.some((c) => byClaude(c) && (c.body || '').includes(reviewMarker(head)))) return shut;
+  try {
+    const pages = (p) => JSON.parse(gh('api', `/repos/${REPO}/${p}`, '--paginate', '--slurp')).flat();
+    const pr = api(`pulls/${n}`);
+    const implementers = implementersOf(pr, pages(`pulls/${n}/commits?per_page=100`),
+      pages(`activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}&per_page=100`), REPO);
+    const readRun = (id) => ({ run: api(`actions/runs/${id}`), jobs: pages(`actions/runs/${id}/jobs?filter=all&per_page=100`).flatMap((p) => p.jobs) });
+    return { comments: bindRuns(comments, n, head, REPO, readRun), implementers };
+  } catch { return shut; }
+}
+
 // Reads the PR's comments and evaluates the head; any read failure is unknown (never passes).
 export function readReview(n, head) {
   try {
@@ -329,7 +412,8 @@ export function readReview(n, head) {
     const authorApp = api(`issues/${n}`).performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
     // REST first, edit record second: an edit after the REST read cannot add a marker to what was read; one before
     // the GraphQL read shows up there as edited or as a different body.
-    return reviewGate(bindEdits(comments, editNodes(n)), head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
+    const claude = claudeEvidence(n, head, comments);
+    return reviewGate(bindEdits(claude.comments, editNodes(n)), head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp, claude.implementers);
   } catch (e) { return { ok: false, why: `PR comments unreadable (${e.message.split('\n')[0]})` }; }
 }
 

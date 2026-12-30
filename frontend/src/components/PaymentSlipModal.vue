@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
+  <Dialog :open="show && active" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
     <DialogContent
       data-testid="slip-modal-panel"
       aria-label="繳費單"
@@ -21,7 +21,7 @@
 
         <Alert v-else-if="error" tone="danger" class="slip-error">
           <p class="tw:m-0 tw:text-tpl-body">{{ error }}</p>
-          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="load">再試一次</Button>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="load(lastTarget)">再試一次</Button>
         </Alert>
 
         <template v-else-if="doc">
@@ -32,34 +32,44 @@
         </template>
       </div>
 
-      <Alert v-if="actionError && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
-        <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
+      <Alert v-if="(actionError || deliveryPending) && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
+        <p class="tw:m-0 tw:text-tpl-body">{{ deliveryPending || actionError }}</p>
       </Alert>
 
-      <Alert v-if="notBound && doc" tone="warning" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-not-bound">
-        <p class="tw:m-0 tw:text-tpl-body">這位學生的家長還沒綁定本校 LINE，所以還不能直接傳。請先用「複製文字」或「下載圖片」傳給家長。</p>
+      <Alert v-if="doc && (sharedEstimate || notBound)" tone="warning" class="tw:mx-4 tw:mb-3 tw:w-auto tw:sm:mx-6"
+        :data-testid="sharedEstimate ? 'slip-estimate' : 'slip-not-bound'">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <p v-if="sharedEstimate" class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">這筆共用課還沒開帳單。請到帳務中心核對並傳送正式帳單。</p>
+          <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">目前沒有已驗證且可接收學費通知的家長。請核對本校的家長綁定與通知設定。</p>
+          <Button v-if="sharedEstimate && reviewBilling" type="button" :class="control.row" data-testid="slip-review-billing" @click="reviewBilling()">帳務中心</Button>
+          <Button type="button" variant="outline" :class="control.row" data-testid="slip-refresh"
+            :disabled="sending || exporting || copying" @click="refreshEligibility">重新查詢</Button>
+        </div>
+      </Alert>
+      <Alert v-else-if="recipientNote && doc" tone="info" class="tw:mx-4 tw:mb-3 tw:w-auto tw:sm:mx-6" data-testid="slip-checked">
+        <p class="tw:m-0 tw:text-tpl-body">{{ recipientNote }}</p>
       </Alert>
 
       <Alert v-if="sentNotice && doc" tone="success" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-sent-notice">
         <p class="tw:m-0 tw:text-tpl-body">{{ sentNotice }}</p>
       </Alert>
 
-      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
+      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:max-md:grid tw:max-md:grid-cols-2 tw:max-md:[&>button]:px-1 tw:max-md:[&>button]:whitespace-normal tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- #6573: always here. No bill yet goes out by its course; no bound parent is said on press, not hidden. -->
-        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
+        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting || sharedEstimate || !!deliveryPending" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
-          {{ sending ? '傳送中…' : '傳給家長' }}
+          {{ sending ? '傳送中…' : deliveryPending ? '待核對' : '傳給家長' }}
         </Button>
         <!-- in-app #553: the same content as text, for pasting into a message. -->
-        <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" @click="copyText">
+        <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" :disabled="sending" @click="copyText">
           <FileText aria-hidden="true" class="tw:size-4" />
           {{ { done: '已複製文字', failed: '複製失敗，請再試一次' }[textCopy] || '複製文字' }}
         </Button>
-        <Button type="button" variant="outline" :class="control.row" :disabled="copying || exporting" @click="copyToClipboard">
+        <Button type="button" variant="outline" :class="control.row" :disabled="copying || exporting || sending" @click="copyToClipboard">
           <Copy aria-hidden="true" class="tw:size-4" />
-          {{ copying ? '已複製' : '複製到剪貼簿' }}
+          {{ copying ? '已複製' : '複製圖片' }}
         </Button>
-        <Button type="button" :class="control.row" data-testid="slip-download" :disabled="exporting" @click="downloadPng">
+        <Button type="button" :class="control.row" data-testid="slip-download" :disabled="exporting || sending" @click="downloadPng">
           <Download aria-hidden="true" class="tw:size-4" />
           下載圖片
         </Button>
@@ -69,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
 import { Copy, Download, FileText, Send } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
 import { Alert } from '@/components/ui/alert';
@@ -80,22 +90,28 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
-import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { loadSlipData, sendSlipToParents, recipientCount, deliveryChannels } from '../lib/slipData.js';
+import { useScopedConfirm } from '../composables/useConfirmDialog';
+import { captureRequestScope } from '../lib/requestScope.js';
 
 const props = defineProps({
   show: Boolean,
   invoiceId: { type: Number, default: null },
   studentClassId: { type: Number, default: null },
+  reviewBilling: { type: Function, default: null },
   // Where focus goes on close when the opener is gone (same as ReceiptModal).
   returnFocusTo: { type: Object, default: null },
 });
-defineEmits(['close']);
+const emit = defineEmits(['close']);
+const active = ref(true);
 
 const loading = ref(false);
 const error = ref('');
 const raw = ref(null);
+const confirmForSlip = useScopedConfirm(raw);
 const doc = computed(() => (raw.value ? paymentSlipView(raw.value) : null));
+const sharedEstimate = computed(() => !raw.value?.invoice_id && raw.value?.package_id > 0 && !(raw.value?.payable_invoice_id > 0));
+const recipientNote = ref('');
 const docRef = ref(null);
 const copying = ref(false);
 const textCopy = ref('');
@@ -107,6 +123,7 @@ const actionError = ref('');
 // #6425
 const sending = ref(false);
 const sentNotice = ref('');
+const deliveryPending = ref('');
 const notBound = ref(false);
 let returnFocusEl = null;
 let panelEl = null;
@@ -140,7 +157,7 @@ async function renderLineImage() {
     const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
     if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
   }
-  throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
+  throw new Error('繳費單圖片太大，無法直接傳送。請改用下載圖片。');
 }
 
 async function warmUp() {
@@ -153,19 +170,32 @@ async function warmUp() {
 
 // A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
 let loadSeq = 0;
-async function load() {
-  if (!props.invoiceId && !props.studentClassId) return;
-  const seq = ++loadSeq;
+let lastTarget;
+let currentScope = () => false;
+function invalidate() {
+  ++loadSeq;
+  raw.value = null;
+  copying.value = false;
+  textCopy.value = '';
+}
+async function load(target = { invoiceId: props.invoiceId, studentClassId: props.studentClassId }) {
+  invalidate();
+  if (!target.invoiceId && !target.studentClassId) return;
+  lastTarget = target;
+  currentScope = captureRequestScope();
+  const seq = loadSeq;
   loading.value = true;
   error.value = '';
   actionError.value = '';
   sentNotice.value = '';
+  deliveryPending.value = '';
   notBound.value = false;
+  recipientNote.value = '';
   sending.value = false;
-  raw.value = null;
   try {
-    const data = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
+    const data = await loadSlipData(target);
     if (seq !== loadSeq) return;
+    if (!currentScope()) throw new Error('使用者或分校已變動，請重新開啟。');
     raw.value = data;
     loading.value = false;
     await nextTick();
@@ -179,17 +209,31 @@ async function load() {
   } finally {
     if (seq === loadSeq) exporting.value = false;
     // The retry button unmounts while loading; keep keyboard focus inside the dialog.
-    if (props.show) nextTick(() => panelEl?.focus?.());
+    if (seq === loadSeq && props.show) nextTick(() => panelEl?.focus?.());
   }
 }
-watch(() => props.show, (v) => { if (v) load(); }, { immediate: true });
+watch(() => [active.value, props.show, props.invoiceId, props.studentClassId], () => {
+  if (active.value && props.show) load();
+  else invalidate();
+}, { immediate: true });
+onBeforeUnmount(invalidate);
+// KeepAlive retains the owner's props, and the portal can outlive its page.
+// Close the dialog now. An owner that retains it must get a fresh preview on return.
+onDeactivated(() => {
+  active.value = false;
+  invalidate();
+  if (props.show) emit('close');
+});
+onActivated(() => { active.value = true; });
 
 async function downloadPng() {
-  if (!docRef.value) return;
+  const slip = raw.value;
+  if (!docRef.value || !slip || sending.value) return;
   actionError.value = '';
   exporting.value = true;
   try {
     const blob = await renderBlob();
+    if (raw.value !== slip || !currentScope()) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.download = doc.value.filename;
@@ -197,32 +241,70 @@ async function downloadPng() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    actionError.value = '圖片產生失敗，請再試一次';
+    if (raw.value === slip) actionError.value = '圖片產生失敗，請再試一次';
   } finally {
-    exporting.value = false;
+    if (raw.value === slip) exporting.value = false;
   }
 }
 
 const SLIP_MONEY_FIELDS = ['status', 'total_amount', 'paid_amount', 'remaining'];
+function showRecipientCount(slip) {
+  notBound.value = recipientCount(slip) === 0;
+  recipientNote.value = recipientCount(slip) > 0
+    ? `本校已驗證家長有 ${recipientCount(slip)} 位。請核對繳費單，尚未傳送。`
+    : '';
+}
+
+// Refresh only the preview, including its current amount and binding count. A send always needs another click.
+async function refreshEligibility() {
+  if (!props.show || !raw.value || sending.value || exporting.value || copying.value) return;
+  const expected = loadSeq + 1;
+  await load(slipTarget(raw.value));
+  if (props.show && loadSeq === expected && raw.value) showRecipientCount(raw.value);
+}
+
 function showChanged(fresh, message = '這張繳費單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。') {
+  copying.value = false;
+  textCopy.value = '';
   raw.value = fresh;
   sending.value = false; // sendToParents' finally only frees the button for the slip it started on
   actionError.value = message;
 }
 // The slip on screen, as the server knows it: its bill when it has one, else its course.
 const slipTarget = (slip) => (slip.invoice_id ? { invoiceId: slip.invoice_id } : { studentClassId: slip.student_class_id });
+function checkPreview(slip, fresh, recipientsChanged = false) {
+  if (fresh?.send_snapshot !== slip.send_snapshot || SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
+    showChanged(fresh);
+    return false;
+  }
+  if (recipientsChanged || fresh?.recipient_snapshot !== slip.recipient_snapshot
+    || recipientCount(fresh) !== recipientCount(slip) || recipientCount(fresh) === 0) {
+    showChanged(fresh, '');
+    showRecipientCount(fresh);
+    return false;
+  }
+  return true;
+}
 async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
-  if (!slip || sending.value) return;
+  if (!slip || sending.value || deliveryPending.value) return;
+  if (!currentScope()) {
+    actionError.value = '使用者或分校已變動，請重新開啟。';
+    return;
+  }
   // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
-  notBound.value = slip.parent_line_bound === 0;
+  if (sharedEstimate.value) return;
+  notBound.value = recipientCount(slip) === 0;
   if (notBound.value) return;
-  if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單的圖片和金額傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
-  if (raw.value !== slip) return;
+  const recipients = recipientCount(slip) > 0 ? `${recipientCount(slip)} 位已驗證的家長` : '已綁定的家長';
+  const { ask } = confirmForSlip();
+  if (!await ask({ title: '傳給家長？', message: `會把這張繳費單傳給${recipients}（${deliveryChannels(slip)}）。傳出後收不回。`, confirmLabel: '傳送' })) return;
+  if (raw.value !== slip || sending.value || exporting.value || deliveryPending.value || !currentScope()) return;
   sending.value = true;
   actionError.value = '';
+  recipientNote.value = '';
   sentNotice.value = '';
   try {
     // The picture shows the bill as loaded when the dialog opened; the server writes the text from the bill as it is now.
@@ -232,27 +314,36 @@ async function sendToParents() {
     // the check and the text all come from one payload.
     if (!slip.invoice_id && slip.payable_invoice_id > 0) {
       const bill = await loadSlipData({ invoiceId: slip.payable_invoice_id });
-      if (raw.value === slip) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
+      if (raw.value === slip && currentScope()) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
       return;
     }
     const fresh = await loadSlipData(slipTarget(slip));
-    if (raw.value !== slip) return;
-    if (fresh?.send_snapshot !== slip.send_snapshot || SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
-      showChanged(fresh);
+    if (raw.value !== slip || !currentScope() || !checkPreview(slip, fresh)) return;
+    const image = await renderLineImage();
+    if (raw.value !== slip || !currentScope()) return;
+    const body = await sendSlipToParents(slip, image);
+    if (raw.value !== slip || !currentScope()) return;
+    if ((recipientCount(slip) != null && body?.total !== recipientCount(slip)) || !Number.isInteger(body?.sent)
+      || !Number.isInteger(body.total) || body.sent < 1 || body.sent > body.total) {
+      deliveryPending.value = '無法確認傳送結果，請先與家長核對，避免重複傳送。';
       return;
     }
-    const image = await renderLineImage();
-    if (raw.value !== slip) return;
-    const body = await sendSlipToParents(slip, image);
-    if (raw.value !== slip) return;
     sentNotice.value = body.sent < body.total
-      ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
+      ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位未確認，請先核對。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
-    if (raw.value !== slip) return;
-    if (e.code === 'slip_changed') {
+    if (raw.value !== slip || !currentScope()) return;
+    if (e.code === 'delivery_unknown') {
+      deliveryPending.value = e.message;
+      return;
+    }
+    if (e.code === 'no_verified_campus_parent') {
+      notBound.value = true;
+      return;
+    }
+    if (e.code === 'slip_changed' || e.code === 'slip_recipients_changed') {
       const fresh = await loadSlipData(slipTarget(slip)).catch(() => null);
-      if (raw.value === slip && fresh) return showChanged(fresh);
+      if (raw.value === slip && currentScope() && fresh && !checkPreview(slip, fresh, e.code === 'slip_recipients_changed')) return;
     }
     if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';
   } finally {
@@ -261,26 +352,32 @@ async function sendToParents() {
 }
 
 async function copyText() {
+  const slip = raw.value;
+  if (!slip || sending.value || !currentScope()) return;
   try {
     await navigator.clipboard.writeText(slipPlainText(doc.value));
+    if (raw.value !== slip) return;
     textCopy.value = 'done';
   } catch {
+    if (raw.value !== slip) return;
     textCopy.value = 'failed';
   }
-  setTimeout(() => { textCopy.value = ''; }, 2000);
+  setTimeout(() => { if (raw.value === slip) textCopy.value = ''; }, 2000);
 }
 
 async function copyToClipboard() {
-  if (!docRef.value) return;
+  const slip = raw.value;
+  if (!docRef.value || !slip || sending.value || !currentScope()) return;
   actionError.value = '';
   try {
     // Pass the promise straight in: Safari only allows clipboard writes
     // started synchronously inside the click.
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderBlob() })]);
+    if (raw.value !== slip) return;
     copying.value = true;
-    setTimeout(() => { copying.value = false; }, 2000);
+    setTimeout(() => { if (raw.value === slip) copying.value = false; }, 2000);
   } catch {
-    actionError.value = '複製失敗，請使用下載功能';
+    if (raw.value === slip) actionError.value = '複製失敗，請使用下載功能';
   }
 }
 </script>

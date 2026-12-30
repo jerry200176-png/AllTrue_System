@@ -9,6 +9,7 @@ use App\Operations\Strategies\UnpaidHiddenClosuresStrategy;
 use App\Models\PaymentReport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class UnpaidHiddenClosuresStrategyTest extends TestCase
@@ -140,7 +141,9 @@ final class UnpaidHiddenClosuresStrategyTest extends TestCase
         self::assertSame('settled_pending', $this->reason(9102));
     }
 
-    public function test_execute_receipt_failure_rolls_back_the_closure_flips(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_execute_receipt_failure_rolls_back_the_closure_flips(bool $lockTimeout): void
     {
         // #4458: a DB-only exact repair commits with its execute receipt (snapshot) or not at all.
         $service = new PopOperationService(new PopOperationCatalog(dirname(__DIR__, 4) . '/operations/catalog.yaml'));
@@ -149,14 +152,21 @@ final class UnpaidHiddenClosuresStrategyTest extends TestCase
         $service->runDryRun($id, 'user:1', 1, 'super_admin', []);
         $token = $service->approve($id, 'founder-go-unpaid-hidden-test-' . substr($id, 0, 8), 'user:2', 'super_admin', $sha, 2, [], 15)['token'];
         $injected = false;
-        DB::connection()->beforeExecuting(function ($query, $bindings) use (&$injected): void {
+        DB::connection()->beforeExecuting(function ($query, $bindings) use (&$injected, $lockTimeout): void {
             if (!$injected && str_starts_with(strtolower($query), 'insert') && str_contains($query, '`pop_execution_records`') && in_array('execute', $bindings, true)) {
                 $injected = true;
+                if ($lockTimeout) {
+                    throw new \Illuminate\Database\QueryException('mysql', $query, [],
+                        new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+                }
                 throw new \RuntimeException('synthetic execute receipt persistence failure');
             }
         });
+        $level = DB::transactionLevel();
+        self::assertGreaterThan(0, $level);
         $run = $service->run($id, 'execute', $token, $sha, 'pop-pi-local');
         self::assertTrue($injected);
+        self::assertSame($level, DB::transactionLevel());
         self::assertSame(['execution_failed'], $run['errors']);
         self::assertSame(['settled', 'completed'], [$this->reason(9101), $this->reason(9102)]);
         $receipts = DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->get();
