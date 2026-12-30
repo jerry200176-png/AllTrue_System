@@ -115,9 +115,9 @@ final class LessonDateCorrectionTest extends TestCase
 
         self::assertSame('succeeded', $preview['result']);
         $plan = $preview['plan'];
-        self::assertSame(['date' => self::WRONG, 'start' => '18:00', 'end' => '20:00'], $plan['before']['time']);
-        self::assertSame(['date' => self::TAUGHT, 'start' => '18:00', 'end' => '20:00'], $plan['after']['time']);
-        self::assertSame(['used' => 0, 'remaining' => 8], $plan['before']['lessons']);
+        self::assertEquals(['date' => self::WRONG, 'start' => '18:00', 'end' => '20:00'], $plan['before']['time']);
+        self::assertEquals(['date' => self::TAUGHT, 'start' => '18:00', 'end' => '20:00'], $plan['after']['time']);
+        self::assertEquals(['used' => 0, 'remaining' => 8], $plan['before']['lessons']);
         self::assertSame($plan['before']['lessons'], $plan['after']['lessons']);
         self::assertSame([1, []], [$plan['evaluations'], $plan['conflicts']]);
         self::assertSame(['原時間：2027-01-06 18:00–20:00', '新時間：2026-12-23 18:00–20:00', '已用堂數：0 → 0（不變）', '剩餘堂數：8 → 8（不變）',
@@ -176,7 +176,7 @@ final class LessonDateCorrectionTest extends TestCase
             'total_sessions' => 10, 'used_sessions' => 3, 'remaining_sessions' => 7])->getKey();
         DB::table('StudentClass')->where('ID', $this->course->ID)->update(['PackageID' => $plan]);
         $id = $this->draft();
-        self::assertSame(['used' => 3, 'remaining' => 7], $this->preview($id)['plan']['after']['lessons']);
+        self::assertEquals(['used' => 3, 'remaining' => 7], $this->preview($id)['plan']['after']['lessons']);
         self::assertSame('succeeded', $this->phase($id, 'execute', $this->approve($id))['result']);
         self::assertSame([3, 7], array_values((array) DB::table('course_packages')->where('id', $plan)->first(['used_sessions', 'remaining_sessions'])));
 
@@ -515,7 +515,7 @@ final class LessonDateCorrectionTest extends TestCase
                 $values[$column->Field] = match (true) {
                     str_contains($column->Type, 'int'), str_contains($column->Type, 'decimal') => 1,
                     str_contains($column->Type, 'date'), str_contains($column->Type, 'timestamp') => now(),
-                    str_contains($column->Type, 'text') => '{}',
+                    str_contains($column->Type, 'text'), $column->Type === 'json' => '{}',
                     str_starts_with($column->Type, 'enum') => explode("'", $column->Type)[1],
                     default => 'x',
                 };

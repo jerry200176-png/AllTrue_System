@@ -123,7 +123,8 @@ final class ClassSessionDateCorrection
         $ids = static fn (array $rows): array => array_column($rows, 'id');
         $evaluations = $this->evaluations($undo['lesson_id']);
 
-        return $lesson !== null && $course !== null && self::slot($lesson) === $undo['to'] && $this->untouched($lesson, $course) === null
+        // == on the maps: a MySQL JSON column hands the stored receipt back with its keys in another order.
+        return $lesson !== null && $course !== null && self::slot($lesson) == $undo['to'] && $this->untouched($lesson, $course) === null
             && $ids($evaluations) === $ids($undo['original']['evaluations'])
             && array_filter($evaluations, static fn (array $row): bool => $row['SessionDate'] !== $undo['to']['date']) === []
             && $this->balance($course, $plan) == $undo['balance'];
