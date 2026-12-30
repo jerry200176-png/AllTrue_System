@@ -6,7 +6,7 @@
 - 新增後端 PHPUnit：差異裡 `backend/tests/Unit`、`backend/tests/Feature` 的 `*Test.php` 會被實跑。資料庫是當場起、跑完即刪的 MySQL 8.0 容器（沒有任何網路、資料放記憶體、沿用 `phpunit.xml` 的拋棄式帳密）；PHPUnit 容器只共用它的 loopback，連不到任何其他主機。不跑任何 `migrate` 指令，資料表由測試自己建。跑法完全比照 `ci.yml` 的分片（paratest＋Laravel 平行執行器、每個工作行程一個資料庫），因為有測試只在這種跑法下成立。
 - `composer install --no-scripts --no-plugins --no-autoloader` 是唯一需要網路的一步，而且與 PR 分開：在只放 `composer.json`、`composer.lock` 的目錄裡下載，PR 的複本不掛進去；下載完才把套件複製進複本，並在斷網容器裡產生類別對照表。`composer.json`／`composer.lock`、`phpunit.xml`、`tests/bootstrap.php`、`.env.example` 有改動就標「無法驗證」。
 - 兩種測試都有改時兩邊都要過；任一邊失敗就是 `fail`，任一邊證明不了就是 `unverified`。證據文字分段列出各自的結果。
-- PHPUnit 的摘要必須顯示有斷言實際執行（斷言數大於 0）才算通過。
+- PHPUnit 的摘要必須顯示有斷言實際執行（斷言數大於 0）才算通過；摘要裡有 Risky（沒有任何斷言的測試）也算「無法驗證」，避免它搭著別的測試的斷言過關。
 - 不論怎麼結束（失敗、逾時、出錯），兩個容器與暫存複本都會被移除。
 - 新增 `.github/workflows/review-evidence-selftest.yml`：PR 改到沙箱相關檔案時，在 GitHub runner 上真的建映像並跑一次（依序預期 pass、fail、unverified，且沒有殘留）。不帶任何 secret、不是必要檢查。
 - 還沒做：反向驗收（下一張）；前端測試與 `backend/tests` 底下其他檔案（基底類別、輔助檔）仍標「無法驗證」。

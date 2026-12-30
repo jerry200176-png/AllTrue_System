@@ -188,14 +188,14 @@ export function judge(run, files = []) {
 }
 
 // PHPUnit's final summary: `OK (N tests, M assertions)` or `Tests: N, Assertions: M, Failures: F, ...`, whichever
-// comes last. -> {tests, assertions, failed, skipped} or null.
+// comes last. -> {tests, assertions, failed, skipped, risky} or null.
 export function readPhpunit(out) {
   if (typeof out !== 'string') return null;
   const all = [...out.matchAll(/^(?:OK \((\d+) tests?, (\d+) assertions?\)|Tests: (\d+), Assertions: (\d+)((?:, [A-Za-z ]+: \d+)*)\.)$/gm)];
   if (!all.length) return null;
   const [, okTests, okAssertions, tests, assertions, rest = ''] = all.at(-1);
   const count = (...names) => names.reduce((n, name) => n + Number(rest.match(new RegExp(`, ${name}: (\\d+)`))?.[1] ?? 0), 0);
-  return { tests: Number(okTests ?? tests), assertions: Number(okAssertions ?? assertions), failed: count('Failures', 'Errors'), skipped: count('Skipped', 'Incomplete') };
+  return { tests: Number(okTests ?? tests), assertions: Number(okAssertions ?? assertions), failed: count('Failures', 'Errors'), skipped: count('Skipped', 'Incomplete'), risky: count('Risky') };
 }
 
 // run: {status, stdout, error} of the PHPUnit container. Exit 1 (failures) or 2 (errors) with a summary is a failure;
@@ -213,6 +213,9 @@ export function judgePhpunit(run) {
   if (sum.failed !== 0) return unverified('inconsistent-summary');
   if (sum.tests - sum.skipped <= 0) return unverified('no-tests-ran');
   if (sum.assertions <= 0) return unverified('no-assertions-ran'); // PHPUnit counts the assertions that executed
+  // `Risky` is a test that asserted nothing. PHPUnit exits 0 for it here (no failOnRisky in backend/phpunit.xml), and
+  // the total above is the other tests' assertions: such a test must not pass on their strength.
+  if (sum.risky !== 0) return unverified('risky-tests');
   return { result: 'pass', detail };
 }
 

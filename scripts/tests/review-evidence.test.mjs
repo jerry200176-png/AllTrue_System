@@ -526,14 +526,14 @@ const phpOk = (tests = 9, assertions = 42) => `PHPUnit 11.5.58 by Sebastian Berg
 const phpBad = (rest = 'Failures: 1') => `PHPUnit 11.5.58\n\nF..\n\nFAILURES!\nTests: 3, Assertions: 5, ${rest}.\n`;
 
 test('evidence: readPhpunit takes the final PHPUnit summary', () => {
-  assert.deepEqual(readPhpunit(phpOk()), { tests: 9, assertions: 42, failed: 0, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpOk(1, 1).replace('1 tests, 1 assertions', '1 test, 1 assertion')), { tests: 1, assertions: 1, failed: 0, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpBad()), { tests: 3, assertions: 5, failed: 1, skipped: 0 });
-  assert.deepEqual(readPhpunit(phpBad('Errors: 2, Failures: 1, Skipped: 1, Incomplete: 1, Risky: 1')), { tests: 3, assertions: 5, failed: 3, skipped: 2 });
-  assert.deepEqual(readPhpunit('OK, but there were issues!\nTests: 4, Assertions: 9, Warnings: 1, Deprecations: 2, Skipped: 1.\n'), { tests: 4, assertions: 9, failed: 0, skipped: 1 });
+  assert.deepEqual(readPhpunit(phpOk()), { tests: 9, assertions: 42, failed: 0, skipped: 0, risky: 0 });
+  assert.deepEqual(readPhpunit(phpOk(1, 1).replace('1 tests, 1 assertions', '1 test, 1 assertion')), { tests: 1, assertions: 1, failed: 0, skipped: 0, risky: 0 });
+  assert.deepEqual(readPhpunit(phpBad()), { tests: 3, assertions: 5, failed: 1, skipped: 0, risky: 0 });
+  assert.deepEqual(readPhpunit(phpBad('Errors: 2, Failures: 1, Skipped: 1, Incomplete: 1, Risky: 1')), { tests: 3, assertions: 5, failed: 3, skipped: 2, risky: 1 });
+  assert.deepEqual(readPhpunit('OK, but there were issues!\nTests: 4, Assertions: 9, Warnings: 1, Deprecations: 2, Skipped: 1.\n'), { tests: 4, assertions: 9, failed: 0, skipped: 1, risky: 0 });
   // text a test printed earlier cannot replace the real, later summary
-  assert.deepEqual(readPhpunit(`OK (99 tests, 99 assertions)\n${phpBad()}`), { tests: 3, assertions: 5, failed: 1, skipped: 0 });
-  assert.deepEqual(readPhpunit(`Tests: 9, Assertions: 9, Failures: 9.\n${phpOk(2, 2)}`), { tests: 2, assertions: 2, failed: 0, skipped: 0 });
+  assert.deepEqual(readPhpunit(`OK (99 tests, 99 assertions)\n${phpBad()}`), { tests: 3, assertions: 5, failed: 1, skipped: 0, risky: 0 });
+  assert.deepEqual(readPhpunit(`Tests: 9, Assertions: 9, Failures: 9.\n${phpOk(2, 2)}`), { tests: 2, assertions: 2, failed: 0, skipped: 0, risky: 0 });
   for (const bad of ['', 'No tests executed!', '  OK (3 tests, 3 assertions)', 'OK (x tests, 3 assertions)', 'Tests: 3', null, undefined]) assert.equal(readPhpunit(bad), null, String(bad));
 });
 
@@ -551,6 +551,12 @@ test('evidence: judgePhpunit passes only an exit 0 whose summary shows a test th
   no({ stdout: phpBad() }, 'inconsistent-summary');
   no({ stdout: phpOk(3, 0) }, 'no-assertions-ran'); // tests that assert nothing prove nothing
   no({ stdout: 'OK, but there were issues!\nTests: 3, Assertions: 0, Risky: 3.\n' }, 'no-assertions-ran');
+  // a test that asserts nothing is `risky`, and PHPUnit still exits 0 (backend/phpunit.xml has no failOnRisky): it must
+  // not pass on the strength of the assertions another test made
+  no({ stdout: 'OK, but there were issues!\nTests: 2, Assertions: 1, Risky: 1.\n' }, 'risky-tests');
+  no({ stdout: 'OK, but there were issues!\nTests: 9, Assertions: 40, PHPUnit Deprecations: 3, Skipped: 1, Risky: 2.\n' }, 'risky-tests');
+  assert.equal(j({ stdout: 'OK, but there were issues!\nTests: 9, Assertions: 40, PHPUnit Deprecations: 3, Skipped: 1.\n' }).result, 'pass'); // deprecations and a skip are not that
+  assert.equal(j({ status: 1, stdout: 'Tests: 2, Assertions: 1, Failures: 1, Risky: 1.\n' }).result, 'fail'); // a failure stays a failure
   for (const status of [3, 125, 126, 127, 137, 255, null, undefined, '0']) no({ status }, 'sandbox-error');
   no({ error: { code: 'ETIMEDOUT' } }, 'sandbox-timeout');
   no({ error: { code: 'ENOBUFS' } }, 'sandbox-output-too-large');
