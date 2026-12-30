@@ -1509,6 +1509,7 @@
 <script setup>
 // Autonomous delivery canary: no runtime behavior change.
 import { ymdInTaipei } from '@/lib/sessionDates.js';
+import { humanizeApiErrorMessage } from '@/lib/humanizeApiErrorMessage.js';
 import { fetchAllPages } from '@/lib/pagedFetchAll.js';
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { Button } from '@/components/ui/button';
@@ -5733,7 +5734,7 @@ const persistEdit = async () => {
           teacher_id: form.teacher_id || null,
           // Past sessions keep the former teacher; default effective date = today.
           ...(String(form.original_teacher_id || '') !== String(form.teacher_id || '') && form.teacher_id
-            ? { teacher_effective_date: form.teacher_effective_date || new Date().toLocaleDateString('sv-SE') }
+            ? { teacher_effective_date: form.teacher_effective_date || ymdInTaipei() }
             : {}),
           class_type: form.class_type,
           ...trialTargetPayload(form),
@@ -5825,19 +5826,23 @@ const persistEdit = async () => {
         }
         const err = await res.json().catch(() => ({}));
         if (!current()) return;
-        const details = err?.errors
-          ? Object.values(err.errors).flat().filter(Boolean).join(' ')
-          : '';
+        // Laravel repeats the first validation error in both message and errors.
+        const message = slotSaveErrorMessage(err?.conflicts, form.day_time_slots,
+          humanizeApiErrorMessage(err?.message, '更新失敗，請檢查欄位後再試。'));
+        const fields = Object.values(err?.errors || {}).flat().filter(Boolean).map(text => humanizeApiErrorMessage(text));
+        const details = [...new Set(fields)].filter(text => text !== message).join(' ');
         editSaveError.value = {
           code: err?.code || '',
           // The clash itself shows under its slot row; this alert only points there.
-          message: slotSaveErrorMessage(err?.conflicts, form.day_time_slots, err?.message || '更新失敗，請檢查欄位後再試。'),
+          message,
           details,
           hint: editabilityNextStepLabel(editabilityNextStepForError(err)),
           nextStep: editabilityNextStepForError(err),
           transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(originalSnapshot || '{}')),
           conflicts: Array.isArray(err?.conflicts) ? err.conflicts : [], // shown under the matching slot row (in-app #613)
         };
+        // The settings alert already explains how to correct this date.
+        if (err?.errors?.teacher_effective_date) return;
         toastRef.value?.show?.({
           title: '儲存失敗',
           description: [editSaveError.value.message, details, editSaveError.value.hint].filter(Boolean).join(' '),
