@@ -67,7 +67,65 @@ final class MonthlyBillFreeze
                 'charge' => (int) $billing['charge'],
                 'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($sc, $billingPeriod),
             ];
+            if ($repriced) {
+                self::syncRepricedLine($invoice, $sc, $projection);
+            }
             $invoice->save();
+        }
+    }
+
+    /**
+     * #4991 B2: both first-payment paths have just frozen the ordinary monthly lesson snapshot.
+     * Only carry a previously balanced, single course line along with that exact price change.
+     * The caller holds the invoice lock and saves the header in this same transaction.
+     *
+     * @param array<string, mixed>|null $before resolver result under the bill lock, before the payment
+     */
+    public static function syncRepricedLine(Invoice $invoice, StudentClass $course, ?array $before): void
+    {
+        $old = (int) $invoice->getRawOriginal('TotalAmount');
+        $total = (int) $invoice->TotalAmount;
+        if ($old === $total || $old <= 0 || $total <= 0
+            || ($before['amount_source'] ?? null) !== 'billable_sessions' || empty($before['repriceable'])
+            || ($before['stored_total_amount'] ?? null) !== $old || ($before['total_amount'] ?? null) !== $total
+            || ($before['net_applied'] ?? null) !== 0 || $invoice->getRawOriginal('Status') !== 'unpaid'
+            || $invoice->zero_amount_reason !== null || $course->ScheduleMode !== 'date'
+            || (int) $invoice->StudentClassID !== (int) $course->getKey() || (int) $invoice->StudentID !== (int) $course->StudentID) {
+            return;
+        }
+
+        $snapshot = $invoice->billing_snapshot;
+        $sessions = $snapshot['sessions'] ?? [];
+        if (($snapshot['source'] ?? null) !== 'monthly_billable_sessions' || ($snapshot['charge'] ?? null) !== $total
+            || !is_array($sessions) || !$sessions || count($sessions) !== ($snapshot['period_sessions'] ?? null)) {
+            return;
+        }
+
+        // Recheck cardinality and ownership under lock, not from an eager-loaded collection.
+        // An old mismatch, even on a single row, is a separate accounting decision.
+        if ($invoice->getConnection()->transactionLevel() < 1 || ($invoice->relationLoaded('items') && $invoice->items->isEmpty())) {
+            return;
+        }
+        $items = $invoice->items()->orderBy('id')->limit(2)->lockForUpdate()->get();
+        $line = $items->first();
+        if ($items->count() !== 1 || !$line || (int) $line->StudentClassID !== (int) $course->getKey()
+            || (int) $line->Amount !== $old) {
+            return;
+        }
+        foreach ($sessions as $session) {
+            $date = $session['date'] ?? null;
+            if (!is_string($date) || substr($date, 0, 7) !== ($snapshot['billing_period'] ?? null)
+                || ($line->PeriodStart !== null && $date < $line->PeriodStart)
+                || ($line->PeriodEnd !== null && $date > $line->PeriodEnd)) {
+                return;
+            }
+        }
+
+        if (!$line->forceFill(['Amount' => $total])->save()) {
+            throw new \RuntimeException('Monthly invoice line update failed');
+        }
+        if ($invoice->relationLoaded('items')) {
+            $invoice->setRelation('items', $items);
         }
     }
 }

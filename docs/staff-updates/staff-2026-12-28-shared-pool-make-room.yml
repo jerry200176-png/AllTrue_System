@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-shared-pool-make-room
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 共用堂數排滿也能臨時加課
+    summary: 多科共用堂數時，另一科臨時加一堂，系統會自動換掉最遠的一堂週課。
+    items:
+      - category: fixed
+        text: 共用堂數被固定週課排滿時，另一科可以直接加課，不用先續課；視窗會先告訴你換掉哪一堂。
+      - category: improved
+        text: 自己手動排的課不會被換掉。
+    source_refs:
+      - "changelog:2026-12-28:shared-pool-make-room"

@@ -48,6 +48,7 @@ describe('Shared package close explanation (#5494)', () => {
       await w.get('[data-testid="contract-toggle"]').trigger('click');
       expect(w.get('[data-testid="contract-package-close"]').text()).toBe(reason);
       const support = w.get('[data-testid="contract-package-close-review"]');
+      expect(support.text()).toBe('結束整個方案');
       expect(support.attributes('aria-describedby')).toBe(w.get('[data-testid="contract-package-close"]').attributes('id'));
       await support.trigger('click');
       expect(w.emitted('row-action')).toEqual([['packageCloseReview']]);

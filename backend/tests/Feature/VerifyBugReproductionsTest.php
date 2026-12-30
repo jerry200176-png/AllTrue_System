@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Campus;
 use App\Models\Student;
+use App\Services\CancelledSessionDebitCensus;
+use App\Services\Scheduling\DeductionBasis;
 use App\Support\SchedulerEvidence;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -73,6 +75,7 @@ class VerifyBugReproductionsTest extends TestCase
             $this->assertSame($decoded['regressed'], $job['observed_result']['regressed']);
             $this->assertSame(array_column($decoded['conditions'], 'key'), array_column($job['observed_result']['conditions'], 'key'));
             $this->assertSame('failed', $job['run_status']);
+            $this->assertSame([['active' => 0, 'stopped' => 0]], array_column($job['observed_result']['conditions'], 'unmarked_counts'));
             $this->assertFalse($summary['execution_healthy']);
             $this->assertFalse($job['zero_work']);
             $this->assertSame($raw, file_get_contents($output));
@@ -86,7 +89,7 @@ class VerifyBugReproductionsTest extends TestCase
     {
         $campus = Campus::factory()->create();
         $student = Student::create([
-            'name' => '重現閘測試生', 'CampusID' => $campus->id, 'ClassID' => 1,
+            'name' => '重現閘測試生', 'CampusID' => $campus->getKey(), 'ClassID' => 1,
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
         $scId = DB::table('StudentClass')->insertGetId([
@@ -111,13 +114,206 @@ class VerifyBugReproductionsTest extends TestCase
 
     // ---- #4659 root-cause-layer invariants: each flags a seeded bad state, passes a clean one, honours its baseline. ----
 
-    /** @return array<string,mixed> condition row from the command's JSON output */
+    /**
+     * @return array<string,mixed> condition row from the command's JSON output
+     * @phpstan-impure Runs the command again after every fixture change.
+     */
     private function condition(string $key): array
     {
         Artisan::call('bugs:verify-reproductions', ['--json' => true]);
         $json = json_decode(Artisan::output(), true);
 
         return collect($json['conditions'])->firstWhere('key', $key);
+    }
+
+    #[DataProvider('taipeiInstants')]
+    public function test_past_unmarked_counts_only_unresolved_earlier_dates_and_separates_stopped_courses(string $instant): void
+    {
+        Carbon::setTestNow(Carbon::parse($instant, 'Asia/Taipei'));
+        $yesterday = now()->subDay()->toDateString();
+        $course = $this->course();
+        $closed = $this->course(['Stop' => 1]);
+        $pending = $this->classSession($course, 'scheduled', $yesterday);
+        $old = $this->classSession($closed, 'scheduled', now()->subMonth()->toDateString());
+        $this->classSession($course, 'scheduled', now()->toDateString());
+        $this->classSession($course, 'scheduled', now()->addDay()->toDateString());
+        foreach (['cancelled', 'attended', 'completed', 'leave'] as $ix => $status) {
+            $this->classSession($course, $status, now()->subDays(3 + $ix)->toDateString());
+        }
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertFalse($row['enforced']);
+        $this->assertSame(2, $row['count']);
+        $this->assertSame('OPEN', $row['state']);
+        $this->assertSame(1, $row['detail']['active']);
+        $this->assertSame(1, $row['detail']['stopped']);
+        $this->assertSame(0, $row['unevaluated']);
+        $this->assertSame($row, $this->condition($key));
+        $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $pending)->value('Status'));
+
+        \App\Models\StudentSignIn::create([
+            'StudentID' => DB::table('StudentClass')->where('ID', $course)->value('StudentID'),
+            'StudentClassID' => $course, 'ClassSessionID' => $pending,
+            'SignInDT' => $yesterday.' 10:00:00', 'SignOutDT' => $yesterday.' 12:00:00', 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        $this->assertSame(1, $this->condition($key)['count'], 'an approved leave resolves the mark without a debit');
+        DB::table('StudentSingIn')->where('ClassSessionID', $pending)->update(['VoidedAt' => now()]);
+        $this->assertSame(2, $this->condition($key)['count'], 'voiding the only evidence places the lesson back in review');
+        DB::table('StudentSingIn')->where('ClassSessionID', $pending)->update([
+            'VoidedAt' => null, 'Status' => 'attended', 'SessionDeducted' => true,
+        ]);
+        $post = fn (string $event) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $closed, 'class_session_id' => $old, 'event_type' => $event, 'source' => 'attendance',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $post('deduct');
+        $this->assertSame('OPEN-CLEARED', $this->condition($key)['state']);
+        $post('reverse');
+        $this->assertSame(1, $this->condition($key)['detail']['stopped']);
+    }
+
+    public function test_other_students_evidence_never_establishes_a_clean_or_actionable_unmarked_count(): void
+    {
+        $mine = $this->course();
+        $other = $this->course();
+        $id = $this->classSession($mine, 'scheduled', now()->subDays(3)->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => DB::table('StudentClass')->where('ID', $other)->value('StudentID'),
+            'StudentClassID' => $other, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDays(3), 'Status' => 'attended', 'SessionDeducted' => false,
+        ]);
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(0, $row['count']);
+        $this->assertSame(['census_error', 'active', 'stopped', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
+    }
+
+
+    public function test_past_unmarked_scheduler_summary_keeps_valid_totals_only(): void
+    {
+        $date = CarbonImmutable::parse('2042-06-08 12:00:00', SchedulerEvidence::TIMEZONE);
+        $job = 'bugs-verify-reproductions';
+        $output = SchedulerEvidence::outputPath($job, $date);
+        $ledger = SchedulerEvidence::ledgerPath($date);
+        SchedulerEvidence::ensureDirectories();
+        @unlink($ledger);
+        try {
+            $active = $this->course();
+            $stopped = $this->course(['Stop' => 1]);
+            $this->classSession($active, 'scheduled', '2020-04-01');
+            $this->classSession($stopped, 'scheduled', '2020-04-02');
+            $this->classSession($stopped, 'scheduled', '2020-04-03');
+            $row = $this->condition('past_unmarked_lesson');
+            $this->assertSame(3, $row['count']);
+            $row['detail']['private_note'] = 'synthetic-private-diagnostic';
+            $bad = [
+                ['key' => 'package_over_debit'], ['count' => '3'], ['count' => 4], ['census_error' => 1],
+                ['truncated' => true], ['detail' => null], ['detail' => ['active' => 3]],
+                ['detail' => ['active' => '1', 'stopped' => 2]],
+                ['detail' => ['active' => -1, 'stopped' => 4]],
+                ['detail' => ['active' => 1, 'stopped' => 2, 'mismatch_count' => 9]],
+            ];
+            $payload = ['regressed' => 0, 'conditions' => [$row, ...array_map(
+                static fn (array $over) => array_replace($row, $over), $bad
+            )]];
+            file_put_contents($output, json_encode($payload, JSON_THROW_ON_ERROR));
+            SchedulerEvidence::recordCompletion($job, 'success', $date);
+            $result = SchedulerEvidence::summarize($date->toDateString(), $date)['jobs'][$job]['observed_result'];
+            $this->assertSame([['active' => 1, 'stopped' => 2]], array_column($result['conditions'], 'unmarked_counts'));
+            $this->assertSame(3, $result['conditions'][0]['count']);
+            $this->assertCount(1 + count($bad), $result['conditions']);
+            $this->assertStringNotContainsString('synthetic-private-diagnostic', json_encode($result, JSON_THROW_ON_ERROR));
+        } finally {
+            @unlink($output);
+            @unlink($ledger);
+        }
+    }
+
+    public function test_past_unmarked_unknown_sign_in_owner_cannot_clear_the_lesson(): void
+    {
+        $course = $this->course();
+        $id = $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => 0, 'StudentClassID' => null, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDay(), 'SignOutDT' => now()->subDay()->addHours(2), 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(0, $row['count']);
+
+        DB::table('StudentSingIn')->where('ClassSessionID', $id)->update(['VoidedAt' => now()]);
+        $this->assertSame(1, $this->condition($key)['count']);
+    }
+
+    public function test_past_unmarked_missing_course_or_missing_debit_owner_is_counted_once_per_lesson(): void
+    {
+        $course = $this->course(['Stop' => 1]);
+        $day = now()->subDays(4)->toDateString();
+        $id = $this->classSession($course, 'scheduled', $day);
+        $missing = $course + 100000;
+        $this->assertFalse(DB::table('StudentClass')->where('ID', $missing)->exists());
+        \Illuminate\Support\Facades\Schema::withoutForeignKeyConstraints(function () use ($id, $missing, $day): void {
+            $this->classSession($missing, 'scheduled', $day);
+            $this->classSession($missing, 'scheduled', now()->toDateString());
+            $this->classSession($missing, 'cancelled', now()->subDays(6)->toDateString());
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $missing, 'class_session_id' => $id, 'event_type' => 'deduct',
+                'source' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertSame(2, $row['unevaluated']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(0, $row['count']);
+        $this->assertSame($row, $this->condition($key));
+    }
+
+    public function test_past_unmarked_same_student_other_contract_cannot_mask_a_lesson_or_inflate_uncertainty(): void
+    {
+        $course = $this->course();
+        $owner = DB::table('StudentClass')->where('ID', $course)->value('StudentID');
+        $other = $this->course(['StudentID' => $owner]);
+        $id = $this->classSession($course, 'scheduled', now()->subDays(2)->toDateString());
+        $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => $owner, 'StudentClassID' => $other, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDays(2), 'SignOutDT' => now()->subDays(2)->addHours(2), 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $other, 'class_session_id' => $id, 'event_type' => 'deduct',
+            'source' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(1, $row['count']);
+        $this->assertSame(1, $row['detail']['active']);
+    }
+
+    public function test_past_unmarked_failed_read_is_incomplete_and_does_not_disclose_diagnostics(): void
+    {
+        $this->app->bind(\App\Services\Scheduling\PastUnmarkedLessonCensus::class, static function () {
+            throw new \RuntimeException('synthetic-private-diagnostic');
+        });
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['census_error']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertStringNotContainsString('synthetic-private-diagnostic', Artisan::output());
+    }
+
+    public function test_past_unmarked_orphaned_campus_requires_review_not_a_false_zero(): void
+    {
+        $course = $this->course();
+        DB::table('Student')->where('id', DB::table('StudentClass')->where('ID', $course)->value('StudentID'))
+            ->update(['CampusID' => 0]);
+        $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(0, $row['count']);
     }
 
     public function test_6590_taught_session_end_not_after_start_counts_only_taught_lessons_with_bad_times(): void
@@ -280,18 +476,14 @@ class VerifyBugReproductionsTest extends TestCase
     {
         $key = 'cancelled_session_with_net_debit';
         $pkg = $this->package();
-        $sc = $this->course(['PackageID' => $pkg]);
-        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
-            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
-            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        $sc = $this->course(['PackageID' => $pkg, 'SessionDuration' => 60]);
 
         $attended = $this->classSession($sc, 'attended');
         $this->packageDebit($pkg, $sc, $attended, 'attendance');
-        $course($attended, 'deduct');
+        $this->courseEvent($sc, $attended, 'deduct');
         $leave = $this->classSession($sc, 'leave');
         $this->packageDebit($pkg, $sc, $leave, 'attendance');
-        $course($leave, 'deduct');
+        $this->courseEvent($sc, $leave, 'deduct');
         $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
 
         $reversed = $this->classSession($sc, 'cancelled');
@@ -300,8 +492,8 @@ class VerifyBugReproductionsTest extends TestCase
             'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
             'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $course($reversed, 'deduct', 90);
-        $course($reversed, 'reverse', 90);
+        $this->courseEvent($sc, $reversed, 'deduct', 90);
+        $this->courseEvent($sc, $reversed, 'reverse', 90);
         $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
 
         $packageOnly = $this->classSession($sc, 'cancelled');
@@ -309,26 +501,157 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
 
         $courseOnly = $this->classSession($sc, 'cancelled');
-        $course($courseOnly, 'deduct');
+        $this->courseEvent($sc, $courseOnly, 'deduct');
         $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
 
         $both = $this->classSession($sc, 'cancelled');
         $this->packageDebit($pkg, $sc, $both, 'attendance');
-        $course($both, 'deduct');
+        $this->courseEvent($sc, $both, 'deduct');
         $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
 
         $partial = $this->classSession($sc, 'cancelled');
-        $course($partial, 'deduct', 90);
-        $course($partial, 'reverse', 30);
+        $this->courseEvent($sc, $partial, 'deduct', 90);
+        $this->courseEvent($sc, $partial, 'reverse', 30);
         $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
 
-        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        // One whole 60-minute lesson minus a 30-minute reversal still leaves 30 minutes.
         $mixed = $this->classSession($sc, 'cancelled');
-        $course($mixed, 'deduct');
-        $course($mixed, 'reverse', 30);
+        $this->courseEvent($sc, $mixed, 'deduct');
+        $this->courseEvent($sc, $mixed, 'reverse', 30);
         $result = $this->condition($key);
-        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
+        $this->assertSame(5, $result['count'], 'a partial minute reversal cannot clear a whole lesson');
         $this->assertFalse($result['enforced']);
+    }
+
+    private function courseEvent(int $course, int $lesson, string $event, ?int $minutes = null): void
+    {
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $course, 'class_session_id' => $lesson,
+            'event_type' => $event, 'source' => 'attendance', 'minutes' => $minutes,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_cancelled_debit_uses_the_ledger_courses_billing_unit_and_keeps_contracts_separate(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $fixed = $this->course(['SessionDuration' => 90]);
+        $actual = $this->course([
+            'SessionDuration' => 60, 'standard_lesson_minutes' => 120,
+            'deduction_basis' => DeductionBasis::ACTUAL_DURATION,
+        ]);
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+
+        // After a move, offsetting postings on the new course must not hide a debit on the old one.
+        $moved = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($actual, $moved, 'deduct', null);
+        $this->courseEvent($actual, $moved, 'reverse', 90);
+        $this->courseEvent($fixed, $moved, 'reverse', null);
+        $this->assertSame(1, $this->condition($key)['count'], '120 - 90 remains on the old course');
+        config(['perfflags.actual_duration_deduction_enabled' => false]);
+        $this->assertSame(0, $this->condition($key)['count'], 'flag off uses the ledger course duration (60)');
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+        $this->courseEvent($actual, $moved, 'reverse', 30);
+
+        $even = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $even, 'deduct', null);
+        $this->courseEvent($fixed, $even, 'reverse', 90);
+        $whole = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $whole, 'deduct', null);
+        $this->courseEvent($fixed, $whole, 'reverse', null);
+        $this->assertSame(0, $this->condition($key)['count'], 'full and split reversals both clear');
+
+        $long = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $long, 'deduct', 120);
+        $this->courseEvent($fixed, $long, 'reverse', null);
+        $this->assertSame(1, $this->condition($key)['count'], '120 minutes minus one 90 minute unit');
+        $this->courseEvent($fixed, $long, 'reverse', 30);
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    public function test_cancelled_mixed_debit_needing_a_missing_contract_is_unknown_unless_another_ledger_proves_it(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $package = $this->package();
+        $course = $this->course(['PackageID' => $package]);
+        $missing = (int) DB::table('StudentClass')->max('ID') + 1;
+        $lesson = $this->classSession($course, 'cancelled');
+        $this->courseEvent($missing, $lesson, 'deduct', null);
+        $this->courseEvent($missing, $lesson, 'reverse', 30);
+        $row = $this->condition($key);
+        $this->assertSame([0, 1, 0, 'INCOMPLETE', false], [
+            $row['count'], $row['unevaluated'], $row['census_error'], $row['state'], $row['enforced'],
+        ]);
+
+        $this->packageDebit($package, $course, $lesson, 'attendance');
+        $row = $this->condition($key);
+        $this->assertSame([1, 0, 'OPEN'], [$row['count'], $row['unevaluated'], $row['state']]);
+        $this->assertSame(['census_error', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
+    }
+
+    public function test_cancelled_mixed_units_without_recorded_duration_stay_unknown_in_both_directions(): void
+    {
+        $package = $this->package();
+        $fixed = $this->course(['SessionDuration' => null, 'PackageID' => $package]);
+        $a = $this->classSession($fixed, 'cancelled');
+        $this->courseEvent($fixed, $a, 'deduct');
+        $this->courseEvent($fixed, $a, 'reverse', 60);
+        $other = $this->course(['SessionDuration' => 0]);
+        $b = $this->classSession($other, 'cancelled');
+        $this->courseEvent($other, $b, 'deduct', 90);
+        $this->courseEvent($other, $b, 'reverse');
+
+        $row = $this->condition('cancelled_session_with_net_debit');
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        // The same missing units do not stop a positive balance that needs no conversion.
+        $this->courseEvent($fixed, $this->classSession($fixed, 'cancelled', '2020-01-02'), 'deduct');
+        $this->courseEvent($other, $this->classSession($other, 'cancelled', '2020-01-02'), 'deduct', 45);
+        $this->packageDebit($package, $fixed, $a, 'attendance');
+        $this->assertSame(['mismatch_count' => 3, 'unevaluated' => 1, 'truncated' => false],
+            (new CancelledSessionDebitCensus())->run());
+    }
+
+    public function test_cancelled_mixed_units_can_use_an_active_standard_even_without_session_duration(): void
+    {
+        $course = $this->course([
+            'SessionDuration' => null, 'standard_lesson_minutes' => 90,
+            'deduction_basis' => DeductionBasis::ACTUAL_DURATION,
+        ]);
+        $lesson = $this->classSession($course, 'cancelled');
+        $this->courseEvent($course, $lesson, 'deduct');
+        $this->courseEvent($course, $lesson, 'reverse', 60);
+        $census = new CancelledSessionDebitCensus();
+
+        config(['perfflags.actual_duration_deduction_enabled' => false]);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 1, 'truncated' => false], $census->run());
+        config(['perfflags.actual_duration_deduction_enabled' => true]);
+        $this->assertSame(['mismatch_count' => 1, 'unevaluated' => 0, 'truncated' => false], $census->run());
+        $this->courseEvent($course, $lesson, 'reverse', 30);
+        $this->assertSame(['mismatch_count' => 0, 'unevaluated' => 0, 'truncated' => false], $census->run());
+    }
+
+    public function test_cancelled_debit_reads_mixed_courses_in_one_query_and_emits_totals_only(): void
+    {
+        foreach ([45, 60, 90] as $duration) {
+            $course = $this->course(['SessionDuration' => $duration]);
+            $lesson = $this->classSession($course, 'cancelled');
+            $this->courseEvent($course, $lesson, 'deduct', null);
+            $this->courseEvent($course, $lesson, 'reverse', 60);
+        }
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $totals = (new CancelledSessionDebitCensus())->run();
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        $this->assertCount(1, $queries);
+        $this->assertStringStartsWith('SELECT ', ltrim($queries[0]['query']));
+        $this->assertSame(['mismatch_count' => 1, 'unevaluated' => 0, 'truncated' => false], $totals);
     }
 
     public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
@@ -488,7 +811,7 @@ class VerifyBugReproductionsTest extends TestCase
     {
         static $n = 0;
         $student = Student::create([
-            'name' => 'inv' . ++$n, 'CampusID' => Campus::factory()->create()->id, 'ClassID' => 1,
+            'name' => 'inv' . ++$n, 'CampusID' => Campus::factory()->create()->getKey(), 'ClassID' => 1,
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
 
@@ -899,6 +1222,7 @@ class VerifyBugReproductionsTest extends TestCase
                 'StudentID' => 1, 'StudentClassID' => $this->course(['Paid' => 1]), 'IssueDate' => '2026-10-01', 'TotalAmount' => 1000,
                 'PaidAmount' => 0, 'Status' => 'unpaid', 'created_at' => now(), 'updated_at' => now(),
             ]),
+            default => $this->fail('Missing violation fixture for '.$key),
         };
     }
 
@@ -1093,6 +1417,90 @@ class VerifyBugReproductionsTest extends TestCase
 
         $insert($b, '11:00');
         $this->assertSame(2, $this->condition($key)['count'], 'a different start inside the plan overlaps both lessons that start at 10:00');
+    }
+
+    public function test_fixed_slot_check_detects_a_materialised_series_after_contract_time_change(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->next(\Carbon\Carbon::SUNDAY);
+        $day = $date->toDateString();
+        $slot = ['ClassType' => 'one_on_one', 'week' => 7, 'time' => '08:30'];
+        $id = $this->course($slot);
+        app(\App\Services\ClassSessionMaterializationService::class)->upsertSlot([
+            'StudentClassID' => $id, 'SessionDate' => $day, 'StartTime' => '08:30',
+            'EndTime' => '10:30', 'Status' => 'scheduled',
+        ]);
+        $this->assertDatabaseHas('ClassSession', [
+            'StudentClassID' => $id, 'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => '08:30',
+        ]);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        DB::table('StudentClass')->where('ID', $id)->update(['time' => '11:30']);
+        $observed = $this->condition($key);
+        $this->assertSame([1, false], [$observed['count'], $observed['enforced']]);
+        DB::table('StudentClass')->where('ID', $id)->update(['week6' => 7, 'time6' => '08:30']);
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    public function test_fixed_slot_check_skips_moved_occurrences_and_incomplete_origin_pairs(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->next(\Carbon\Carbon::SUNDAY);
+        $day = $date->toDateString();
+        $slot = ['ClassType' => 'one_on_one', 'week' => 7, 'time' => '08:30'];
+        // A manual time change on the same day, a move across days and an explicit exception are not stale.
+        foreach ([
+            ['OriginalStartTimeHM' => '09:30'],
+            ['OriginalSessionDate' => $date->copy()->subWeek()->toDateString()],
+            ['IsContractException' => 1],
+            ['OriginalStartTimeHM' => null],
+            ['OriginalSessionDate' => null],
+        ] as $extra) {
+            DB::table('ClassSession')->insert($extra + [
+                'StudentClassID' => $this->course($slot), 'SessionDate' => $day, 'StartTime' => '14:30', 'EndTime' => '16:30',
+                'Status' => 'scheduled', 'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => '14:30',
+            ]);
+        }
+        // A half-written slot identity cannot tell us whether a manual change took place.
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    /** #6590 item 10: scheduled lessons left on the old weekday or time after a fixed slot changed (observe-only). */
+    public function test_scheduled_lesson_off_fixed_slot_counts_only_unmoved_lessons_off_every_slot(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->addDays(10);
+        $week = $date->dayOfWeekIso; // 1..7, 7 = Sunday, same as the course slot field
+        $onSlot = ['ClassType' => 'one_on_one', 'week' => $week, 'time' => '19:00'];
+        // Series lessons freeze their original slot on creation (extras and old rows leave it NULL).
+        $session = static fn (int $sc, string $start, string $day, string $status = 'scheduled', array $extra = []) => DB::table('ClassSession')->insert($extra + [
+            'StudentClassID' => $sc, 'SessionDate' => $day, 'StartTime' => $start, 'EndTime' => '20:30', 'Status' => $status,
+            'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => $start,
+        ]);
+        $day = $date->toDateString();
+
+        // Clean: on the slot (also a second slot, and a single-digit hour); no slot set; a half-filled slot pair; moved by hand;
+        // past; not scheduled; a stopped course; a shared plan member.
+        $session($this->course($onSlot), '19:00', $day);
+        $session($this->course($onSlot + ['week1' => $week % 7 + 1, 'time1' => '8:30']), '08:30', $date->copy()->addDay()->toDateString());
+        $session($this->course(['ClassType' => 'one_on_one']), '19:00', $day);
+        $session($this->course(['ClassType' => 'one_on_one', 'week' => $week, 'time' => null]), '18:00', $day);
+        $session($this->course($onSlot), '18:00', $day, 'scheduled', ['IsContractException' => 1]);
+        $session($this->course($onSlot), '18:00', $day, 'scheduled', ['OriginalSessionDate' => $date->copy()->subDay()->toDateString()]);
+        $session($this->course($onSlot), '18:00', '2020-01-01');
+        $session($this->course($onSlot), '18:00', $day, 'cancelled');
+        $session($this->course($onSlot + ['Stop' => 1]), '18:00', $day);
+        $session($this->course($onSlot + ['PackageID' => $this->package()]), '18:00', $day);
+        // A legal extra booking (no frozen original) and a manual-policy course are not stale.
+        $session($this->course($onSlot), '14:30', $day, 'scheduled', ['OriginalSessionDate' => null, 'OriginalStartTimeHM' => null]);
+        $session($this->course($onSlot + ['scheduling_policy' => 'manual_occurrence']), '18:00', $day);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        // Counted: old time on the right day, and the right time on another day.
+        $session($this->course($onSlot), '18:00', $day);
+        $session($this->course($onSlot), '19:00', $date->copy()->addDay()->toDateString());
+        $row = $this->condition($key);
+        $this->assertSame([2, false], [$row['count'], $row['enforced']]);
     }
 
     /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */

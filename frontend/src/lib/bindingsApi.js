@@ -68,7 +68,11 @@ export async function fetchBindingStats({ campusId } = {}) {
 /** 解除綁定（限 director / super_admin）。 */
 export async function unbindBinding(id) {
   const res = await fetch(`${API}/bindings/${id}`, { method: 'DELETE', headers: headers() });
-  return parse(res);
+  const receipt = await parse(res);
+  if (receipt?.status !== 'deleted' || String(receipt.binding_id) !== String(id)) {
+    throw new Error('無法核對解除綁定的回覆');
+  }
+  return receipt;
 }
 
 /* ── P2-2：衝突審查 ───────────────────────────────────────────── */

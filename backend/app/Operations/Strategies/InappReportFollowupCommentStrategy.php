@@ -2,9 +2,8 @@
 
 namespace App\Operations\Strategies;
 
-use App\Operations\Inapp\InappSafetyHold;
 use App\Models\{BugReport, BugReportComment};
-use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappStandingPolicy};
+use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, FirstAnswerReview, InappSafetyHold, InappStandingPolicy, InappSupportCommentOrigin};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -13,7 +12,8 @@ use RuntimeException;
 final class InappReportFollowupCommentStrategy
 {
     public const OPERATION = 'inapp-report-followup-comment';
-    private const OPEN = ['triaged', 'in_progress'];
+    // Only triaged / in_progress qualify for standing approval. The first new-case answer is human-only.
+    private const OPEN = ['new', 'triaged', 'in_progress'];
 
     public function __construct(private readonly InappReportResolveEvidence $evidence) {}
 
@@ -29,6 +29,8 @@ final class InappReportFollowupCommentStrategy
         if ($issue === null) $errors[] = 'github_issue_url_invalid';
         if (!is_string($p['public_reply'] ?? null)) $errors[] = 'public_reply_invalid';
         elseif ($issue !== null) array_push($errors, ...InappReportReplyGuard::violations($p['public_reply'], $url, false));
+        if (($p['expected_status'] ?? null) === 'new' && $issue !== null && is_string($p['public_reply'] ?? null)
+            && !FirstAnswerReview::hasExplanation($p['public_reply'], $url)) $errors[] = 'substantive_reply_required';
         $proof = $p['writeback_proof'] ?? null;
         if (!is_array($proof) || count($proof) !== 2 || !is_string($proof['captured_at'] ?? null) || !is_string($proof['proof'] ?? null)) $errors[] = 'writeback_proof_invalid';
         $author = InappStandingPolicy::plannedAttributionUserId($context);
@@ -55,9 +57,11 @@ final class InappReportFollowupCommentStrategy
             return ['ok' => false, 'errors' => ['inapp_followup_plan_changed']];
         $actor = InappStandingPolicy::attributionUserId($request);
         try {
-            $id = DB::transaction(function () use ($p, $actor, $context): int {
-                InappStandingPolicy::assertKillSwitchesOpen((string) $context['operation_id']);
+            $id = DB::transaction(function () use ($p, $actor, $context, $request): int {
+                $requestId = (string) $context['operation_id'];
+                InappStandingPolicy::assertKillSwitchesOpen($requestId);
                 $bug = BugReport::whereKey($p['bug_id'])->lockForUpdate()->first();
+                if ($p['expected_status'] === 'new') FirstAnswerReview::requireLiveApproval($request, $actor, $p['campus_id']);
                 if (!$bug || $this->localErrors($bug, $p, $actor) !== []) throw new RuntimeException('inapp_followup_source_changed');
                 if (!BugReportWritebackEvidence::verify($bug, $p['writeback_proof']['captured_at'], $p['writeback_proof']['proof']))
                     throw new RuntimeException('inapp_followup_writeback_proof_stale');
@@ -92,6 +96,15 @@ final class InappReportFollowupCommentStrategy
         if ($status !== $p['expected_status']) $errors[] = 'status_mismatch';
         if (BugReportComment::where('bug_report_id', $bug->id)->where('is_internal_note', false)->where('body', $p['public_reply'])->exists())
             $errors[] = 'reply_already_posted';
+        if ($status === 'new') {
+            if (BugReportService::latestDispositionWithKind((int) $bug->id) !== null) $errors[] = 'first_reply_disposition_changed';
+            // The former automatic intake line did not answer a question. A genuine staff reply does,
+            // including one made through the documented self-filed support path.
+            $public = BugReportComment::where('bug_report_id', $bug->id)->where('is_internal_note', false)
+                ->whereNotIn('body', FirstAnswerReview::INTAKE_MESSAGES)->get();
+            if ($public->contains(fn ($c) => (int) $c->author_user_id !== (int) $bug->reporter_user_id)
+                || InappSupportCommentOrigin::ids($bug, $public) !== []) $errors[] = 'first_reply_already_answered';
+        }
         if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
         return $errors;
     }
@@ -99,7 +112,8 @@ final class InappReportFollowupCommentStrategy
     private function result(array $errors, array $p, ?int $author): array
     {
         $hash = is_string($p['public_reply'] ?? null) ? hash('sha256', $p['public_reply']) : null;
-        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'policy_blockers' => [],
+        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'policy_blockers' => ($p['expected_status'] ?? null) === 'new'
+                ? ['first_reply_requires_human_review'] : [],
             'bug_id' => $p['bug_id'] ?? null, 'expected_status' => $p['expected_status'] ?? null, 'author_id' => $author,
             'reply_sha256' => $hash, 'reply_text' => $p['public_reply'] ?? null,
             'digest' => hash('sha256', json_encode([self::OPERATION, $p['bug_id'] ?? null, $p['campus_id'] ?? null,

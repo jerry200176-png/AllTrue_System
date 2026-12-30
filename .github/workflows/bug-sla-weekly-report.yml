@@ -135,9 +135,12 @@ jobs:
               "open_by_age" => $openByAge,
               "logged_not_done" => array_map(fn ($id) => [(int) $id, (int) (preg_match("~^https://github[.]com/jerry200176-png/AllTrue_System/issues/([1-9][0-9]*)$~i", (string) (\App\Services\BugReportService::loggedCloseDisposition((int) $id)["github_issue_url"] ?? ""), $m) ? $m[1] : 0)], \App\Services\BugReportService::loggedNotDoneIds()),
           ];
+          if (method_exists(\App\Support\NightlyBugCounts::class, "closedCourseWeek")) {
+              $weekly["closed_course_in_reminders"] = \App\Support\NightlyBugCounts::closedCourseWeek($now->toImmutable());
+          }
           echo json_encode([
               "schema_version" => "bug-sla-weekly-v1",
-              "generated_at" => \Carbon\Carbon::now()->toIso8601String(),
+              "generated_at" => $now->toIso8601String(),
               "timezone" => config("app.timezone"),
               "read_only" => true,
               "pii_redacted" => true,

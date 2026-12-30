@@ -163,6 +163,23 @@ class ReceiptReassignApplyTest extends TestCase
         $this->assertSame('monthly_billable_sessions', $saved->billing_snapshot['source'] ?? null);
     }
 
+    public function test_receipt_move_updates_only_the_repriced_target_line_once_after_preview(): void
+    {
+        $f = $this->fixture();
+        $target = $this->bill($f['right'], 9000, 'unpaid', 0, $this->monthly(), ['billing_period' => '2026-11']);
+        $this->sessions($target['course'], ['2026-11-03', '2026-11-05', '2026-11-07', '2026-11-09']);
+        $line = $target['invoice']->items()->create(['StudentClassID' => $target['course']->ID, 'Description' => '十一月', 'Amount' => 9000]);
+        $token = $this->token('S', 1);
+        $hash = $this->previewTo($token, $f['report'], $target['invoice'])->assertOk()->json('state_hash');
+        $this->assertSame(9000, (int) $line->fresh()->Amount);
+        $this->apply($token, $f['report'], $target['invoice'], $hash)->assertStatus(201);
+        $this->assertSame(self::AMOUNT, (int) $line->fresh()->Amount);
+        $this->apply($token, $f['report'], $target['invoice'], $hash)->assertOk()->assertJsonPath('replayed', true);
+        $this->assertSame(self::AMOUNT, (int) $target['invoice']->fresh()->TotalAmount);
+        $this->assertSame(self::AMOUNT, (int) $target['invoice']->items()->sum('Amount'));
+        $this->assertSame(1, $target['invoice']->payments()->count());
+    }
+
     public function test_monthly_target_without_a_period_is_frozen_at_the_month_the_preview_priced(): void
     {
         $f = $this->fixture();

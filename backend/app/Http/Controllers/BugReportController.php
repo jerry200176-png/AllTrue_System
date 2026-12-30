@@ -400,7 +400,7 @@ class BugReportController extends Controller
         }
 
         try {
-            $comment = BugReportService::updateCommentVisibility($bugId, $commentIdInt, $request->boolean('is_internal_note'));
+            $comment = BugReportService::updateCommentVisibility($bugId, $commentIdInt, $request->boolean('is_internal_note'), $this->resolveUserId($request));
         } catch (\DomainException $e) {
             $message = match ($e->getMessage()) {
                 'cannot_hide_reply_while_resolved' => '回報是「已解決」狀態時，不能把最新一則公開回覆改成內部備註。',

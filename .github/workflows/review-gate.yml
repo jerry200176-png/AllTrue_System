@@ -37,6 +37,7 @@ jobs:
       contents: write       # disable auto-merge on unreviewed heads (until the ruleset requires the check)
       pull-requests: write
       checks: write         # create the review/final-head check run
+      actions: read         # read the claude-review.yml run a claude[bot] verdict cites (review-gate.mjs bindRuns)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

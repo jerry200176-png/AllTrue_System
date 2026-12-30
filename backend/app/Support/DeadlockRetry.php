@@ -22,4 +22,22 @@ final class DeadlockRetry
     {
         return (new self())->causedByConcurrencyError($e);
     }
+
+    /** InnoDB error 1213 rolls back the whole transaction, including the caller's savepoints. */
+    public static function transactionLost(Throwable $error): bool
+    {
+        // A nested Laravel transaction wraps the driver exception. PDO can still report an open
+        // transaction until the next statement even though InnoDB has discarded its savepoints.
+        for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof \PDOException && (int) ($cause->errorInfo[1] ?? 0) === 1213) return true;
+        }
+
+        return false;
+    }
+
+    /** Only the outermost Laravel transaction can retry an ordinary lock timeout. */
+    public static function mustPropagate(Throwable $error, int $level): bool
+    {
+        return self::transactionLost($error) || ($level === 1 && self::causedBy($error));
+    }
 }

@@ -123,6 +123,21 @@ describe('billRows 已收 regressions (#4114)', () => {
 });
 
 describe('finished package month with no bill (#5866)', () => {
+  it('points to the package-month button without enabling a slip or hiding an earlier refusal', () => {
+    const month = r({ id: null, package_id: 7, package_month_period: '2026-10', schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, monthly_sessions: 3, estimated_amount: 4950 });
+    const slip = (extra = {}, canDocs = true) => {
+      const [b] = billRows([{ ...month, ...extra }], T);
+      return billMenuGroups(b, { canDocs }).flatMap((g) => g.items).find((i) => i.id === 'slip');
+    };
+    expect(slip()).toMatchObject({ disabled: true, reason: '請先按「開整包帳單」' });
+    expect(slip({}, false)).toMatchObject({ disabled: true, reason: '沒有權限' });
+    expect(slip({ amount_pending_confirmation: true })).toMatchObject({ disabled: true, reason: '金額需核對，不能產生繳費單' });
+    expect(slip({ payable_status: 'review_required' })).toMatchObject({ disabled: true, reason: '請在原共用帳單查看繳費單' });
+    expect(slip({ package_month_period: null })).toMatchObject({ disabled: true, reason: '共用方案繳費單請至成員課程開立' });
+    expect(slip({ latest_payment_report_id: 12 }).reason).not.toContain('開整包帳單');
+    expect(slip({ id: 41, invoice_id: 9, payable_invoice_id: 9, payable_status: 'invoiced', payable_outstanding: 4950 })).toMatchObject({ disabled: false, reason: '' });
+  });
+
   it('is its own 要開帳單 row per month, saying what will be billed', () => {
     const month = (ym) => r({ id: null, package_id: 7, package_month_period: ym, schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, monthly_sessions: 3, estimated_amount: 4950 });
     const out = billRows([month('2026-10'), month('2026-09')], T);

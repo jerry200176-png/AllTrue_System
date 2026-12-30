@@ -276,7 +276,7 @@ class GradePromotionService
             ];
             $batch->save();
             return [
-                'batch' => $batch->fresh(),
+                'batch' => $batch->refresh(),
                 'results' => $this->serializeResultsForBatch((int) $batch->id),
                 'replayed' => false,
             ];

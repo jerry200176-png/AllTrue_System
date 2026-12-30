@@ -1,7 +1,7 @@
 <template>
   <div class="modal-overlay">
     <div class="modal universal-scheduler-modal">
-      <header class="scheduler-header">
+      <header v-if="!reviewResult" class="scheduler-header">
         <h3>{{ title }}</h3>
         <div v-if="allowPackageMode" class="usw-mode" role="group" aria-label="課程類型">
           <button type="button" :class="{ active: !packageMode }" :aria-pressed="!packageMode" :disabled="submitting" @click="packageMode = false">一般課程</button>
@@ -10,6 +10,16 @@
         <p v-if="packageMode" class="scheduler-subtitle">多個科目共用同一份堂數，每上一堂扣 1 堂。</p>
       </header>
 
+      <RecentHeldLessonReview
+        v-if="canReviewHeld && mode === 'create'"
+        ref="heldReview"
+        :query="recentQuery"
+        :subjects="subjectOptions"
+        :reviewing="!!reviewResult"
+        @done="finishReview"
+        @dismiss="$emit('cancel')"
+      />
+      <template v-if="!reviewResult">
       <div v-if="packageMode" class="scheduler-layout package-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
@@ -149,21 +159,18 @@
                 >✕</button>
               </div>
               <div class="pkg-card-schedule" @click.stop>
-                <label v-if="pkgForm.payment_type === 'session'" class="pkg-fixed-toggle">
-                  <input
-                    type="checkbox"
-                    :checked="subj.fixed_schedule === true"
-                    @change="togglePkgSubjectFixed(idx, $event.target.checked)"
-                  />
-                  <span>固定星期／時間預排</span>
-                </label>
+                <div v-if="pkgForm.payment_type === 'session'" role="group" :aria-label="'第 ' + (idx + 1) + ' 科排課方式'" class="tw:flex tw:flex-wrap tw:gap-1">
+                  <Button v-for="fixed in [false, true]" :key="String(fixed)" type="button"
+                    class="tw:min-h-11 tw:px-3" :aria-pressed="(subj.fixed_schedule === true) === fixed"
+                    :variant="(subj.fixed_schedule === true) === fixed ? 'default' : 'outline'"
+                    @click="(subj.fixed_schedule === true) !== fixed && togglePkgSubjectFixed(idx, fixed)">
+                    {{ fixed ? '每週固定' : '逐堂選日期' }}
+                  </Button>
+                </div>
                 <div v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule !== true" class="pkg-manual-schedule-row">
                   <select v-model="subj.start_time" class="pkg-inline-time" title="逐堂預設上課時間" aria-label="逐堂預設上課時間" @click.stop>
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-mt-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
-                  <span class="pkg-flexible-hint">
-                    在月曆點日期排課，或先留空之後再排
-                  </span>
                 </div>
                 <div v-if="pkgForm.payment_type === 'monthly' || subj.fixed_schedule === true" class="pkg-fixed-schedule-fields">
                   <div class="pkg-weekday-row">
@@ -185,6 +192,11 @@
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-t-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
                 </div>
+                <p v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule" class="field-note" aria-live="polite">
+                  <template v-if="subj.days_of_week?.length">每週 {{ subj.days_of_week.length }} 堂</template>
+                  <span v-else class="warning-text">請勾選固定上課的星期。</span>
+                  <span v-if="offPatternStart(subj)" class="warning-text">開始日期也會排入第一堂，與固定星期不同，請確認日期。</span>
+                </p>
               </div>
               <div v-if="subj.confirmed_dates.length > 0 || (subj.planned_dates && subj.planned_dates.length > 0)" class="pkg-card-dates">
                 <template v-if="subj.confirmed_dates.length > 0">
@@ -846,6 +858,7 @@
           {{ submitting ? '送出中...' : (packageMode ? '建立方案' : submitLabel) }}
         </button>
       </div>
+      </template>
     </div>
     <ConfirmDialog
       :open="Boolean(pendingPkgPaymentType)"
@@ -871,12 +884,17 @@
 </template>
 
 <script setup>
+import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
+import RecentHeldLessonReview from './RecentHeldLessonReview.vue';
+import { readStoredSession } from '../lib/authSessionIdentity.js';
+import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { heldQuery } from '../lib/recentHeldLessons.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../lib/coursePackagesApi';
 import { usePackageDatePainting } from '../composables/usePackageDatePainting';
@@ -942,6 +960,10 @@ const props = defineProps({
   initialDaysOfWeek: { type: Array, default: () => [] },
   /** 打開時月曆預設顯示此日所在月份 YYYY-MM-DD */
   initialCalendarYmd: { type: String, default: '' },
+  /** 開課日 YYYY-MM-DD，第一堂從這天起排；沒給就是今天（#6468） */
+  initialCourseStartDate: { type: String, default: '' },
+  /** 主任在助理打的科目（form.subject 的值）；沒給就是數學（#6468） */
+  initialSubject: { type: String, default: '' },
   /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
@@ -987,7 +1009,7 @@ const seededStart = normalizeHalfHourTime(props.initialStartTime || '16:00');
 const form = reactive({
   student_id: props.initialStudentId ? Number(props.initialStudentId) : '',
   teacher_id: props.initialTeacherId ? Number(props.initialTeacherId) : '',
-  subject: 'Math',
+  subject: props.initialSubject || 'Math',
   class_type: 'one_on_one',
   trial_target_class_type: null,
   confirmed_dates: [],
@@ -1014,7 +1036,7 @@ const form = reactive({
   room_id: '',
   memo: '',
   paid_at: '',
-  course_start_date: toYmd(new Date()),
+  course_start_date: props.initialCourseStartDate || toYmd(new Date()),
   end_date: '',
 });
 
@@ -1081,6 +1103,12 @@ const pkgForm = reactive({
     { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' },
   ],
 });
+
+function offPatternStart(subj) {
+  if (!subj.start_date || !subj.days_of_week?.length) return false;
+  const start = new Date(`${subj.start_date}T12:00:00`);
+  return !subj.days_of_week.includes(weekdayOneToSeven(start));
+}
 
 function togglePkgSubjectDay(subjectIdx, dayValue) {
   const subj = pkgForm.subjects[subjectIdx];
@@ -1220,6 +1248,28 @@ function addPkgSubject() {
 
 function pkgSubjectColor(idx) {
   return PKG_SUBJECT_COLORS[idx % PKG_SUBJECT_COLORS.length];
+}
+
+const canReviewHeld = isDirectorRole(readStoredSession()?.user?.role);
+const heldReview = ref(null);
+const reviewResult = ref(null);
+const recentQuery = computed(() => {
+  const names = packageMode.value
+    ? pkgForm.subjects.map(s => s.subject)
+    : [form.subject, ...form.day_time_slots.map(s => s.subject || form.subject)];
+  return heldQuery(props.branchId, packageMode.value ? pkgForm.student_id : form.student_id, names, subjectOptions.value);
+});
+
+function completeCreation(result, offer) {
+  if (offer?.(result)) reviewResult.value = result;
+  else emit('success', result);
+}
+
+function finishReview() {
+  if (!reviewResult.value) return;
+  const result = reviewResult.value;
+  reviewResult.value = null;
+  emit('success', result);
 }
 
 function pkgSubjectLabel(subjectKey) {
@@ -2253,6 +2303,10 @@ async function submitPackage() {
     const s = pkgForm.subjects[i];
     if (!s.subject) { alert(`第 ${i + 1} 科目未選擇科目`); return; }
     if (!s.teacher_id) { alert(`第 ${i + 1} 科目未選擇老師`); return; }
+    if (!isMonthly && s.fixed_schedule && !s.days_of_week?.length) {
+      showPkgToast(`第 ${i + 1} 科請勾選固定上課的星期，或改為逐堂排課。`, 'error');
+      return;
+    }
     if (!s.start_date && !s.planned_dates?.length) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
@@ -2305,6 +2359,7 @@ async function submitPackage() {
       payload.rate = Number(pkgForm.rate) || 0;
       payload.rate_unit = 'session';
     }
+    const offer = heldReview.value?.captureOffer();
     const result = await createMultiSubjectPackage(payload);
     if (otherAccount()) return;
     if (revision !== pkgRevision) {
@@ -2325,7 +2380,7 @@ async function submitPackage() {
         : '';
       showPkgToast(`方案「${pkgForm.name}」已建立，包含 ${memberCount} 個科目，共 ${pkgForm.total_sessions} 堂。${planningMessage}`);
     }
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (otherAccount()) return;
     const stale = revision !== pkgRevision;
@@ -2429,10 +2484,11 @@ async function submit() {
         ...(form.end_date ? { end_date: form.end_date } : {}),
         mode: props.mode,
       };
+      const offer = heldReview.value?.captureOffer();
       const result = await createUniversalClassSchedule(payload);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
-      emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
+      completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);
     } catch (err) {
       if (err?.isDuplicateCourse) {
         emit('duplicate-course', {
@@ -2642,6 +2698,7 @@ async function submit() {
       }
     }
 
+    const offer = heldReview.value?.captureOffer();
     const result = await createUniversalClassSchedule(payload);
     const createdConfirmed = Number(result?.created_confirmed_sessions ?? sessionPlan.filter((r) => r.kind === 'confirmed').length);
     const createdFuture = Number(result?.created_future_sessions ?? sessionPlan.filter((r) => r.kind === 'future').length);
@@ -2665,7 +2722,7 @@ async function submit() {
     }
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
     if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
@@ -3797,17 +3854,8 @@ async function submit() {
   padding: 6px 0;
   flex-wrap: wrap;
 }
-.pkg-fixed-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--ds-ink);
-  white-space: nowrap;
-}
-.pkg-flexible-hint {
-  color: var(--ds-ink-mute);
-  font-size: 12px;
+.pkg-card-schedule > .field-note {
+  flex-basis: 100%;
 }
 .pkg-fixed-schedule-fields {
   display: inline-flex;

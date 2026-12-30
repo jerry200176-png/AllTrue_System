@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-sibling-transfer-one-button
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 轉給手足改成一顆按鈕
+    summary: 把剩餘堂數轉給手足時，先按「下一步：看金額」，看完再按「確認轉給手足」。
+    items:
+      - category: fixed
+        text: 原本要先按「試算」才能按確認，畫面沒提示；現在同一顆按鈕分兩步，照著按即可。
+    source_refs:
+      - "changelog:2026-12-27:sibling-transfer-one-button"

@@ -15,6 +15,7 @@ use App\Services\Billing\RecordGate;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
 use App\Services\BillingPayableResolver;
+use App\Services\SharedPackagePlanningService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1030,15 +1031,20 @@ class AlertController extends Controller
         $billing = app(BillingController::class);
         $sc = StudentClass::with('student')->findOrFail($studentClassId);
         $status = $this->payableResolver->courseStatusesByStudentClassIds([$studentClassId], [$sc])[$studentClassId]['status'] ?? null;
-        $fee = (int) ($sc->getAttribute('Charge') ?? 0);
-        if ($status !== 'unbilled' || ($sc->ScheduleMode ?? 'count') !== 'count' || $sc->isPartOfPackage() || $fee <= 0 || $amount !== $fee) {
-            return response()->json(['message' => '這張繳費單的金額還是預估，系統不能代為向家長請款，所以沒有傳送。請先用「複製文字」或「下載圖片」。', 'code' => 'slip_not_confirmed'], 422);
+        if (!self::isConfirmedContractFee($sc, $status, $amount)) {
+            return response()->json(['message' => '這張繳費單的金額還是預估，沒有傳送。請先到帳務中心核對正式帳單。', 'code' => 'slip_not_confirmed'], 422);
         }
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", "．{$slip['subject']}　NT$ " . number_format($amount), '待繳金額：NT$ ' . number_format($amount)];
         array_push($lines, ...BillingController::slipClosingLines($slip));
 
         return $billing->pushSlipToParents($request, (int) $sc->student->id, (int) $sc->student->CampusID, implode("\n", $lines), 'student_class', $studentClassId,
             [BillingController::courseDebtKey($studentClassId, $amount)]);
+    }
+
+    /** #6814: the preview and the final recheck must agree on which unbilled fees are confirmed. */
+    private static function isConfirmedContractFee(StudentClass $course, ?string $status, int $shown): bool
+    {
+        return $status === 'unbilled' && $shown > 0 && $course->currentContractCharge() === $shown;
     }
 
     /** The amount the slip picture shows (billingDocumentView.js paymentSlipView). */
@@ -1100,7 +1106,8 @@ class AlertController extends Controller
 
         $campus = Campus::find((int) $student->CampusID);
         $subject = $this->subjectLabel($sc);
-        $remaining = max(0, (int) ($sc->RemainingSessions ?? 0));
+        // The course's own count, from the row authorized above; null = not known, and the slip then prints no count.
+        $remaining = $sc->RemainingSessions === null ? null : max(0, (int) $sc->RemainingSessions);
         $mode = $sc->ScheduleMode ?? 'count';
         // The heading and the dates of a shared count slip must use the same eligible courses.
         // Do not expand a stale package link or turn a historical course into a current package slip.
@@ -1117,6 +1124,9 @@ class AlertController extends Controller
             // With only the selected course, its own subject and dates are unchanged.
             if ($members->contains($sc)) {
                 $slipCourseIds = $members->modelKeys();
+                // #6612: the plan's slip says what the plan has left, from the package checked above. Never look the
+                // balance up by course id again: a course moved meanwhile would bring another student's count.
+                $remaining = app(SharedPackagePlanningService::class)->summarize($package)['remaining_sessions'];
                 $subject = $members->map(fn (StudentClass $m) => $this->subjectLabel($m))->unique()->implode('、');
             }
         }
@@ -1237,7 +1247,7 @@ class AlertController extends Controller
         $payload = [
             'student_class_id' => $sc->ID,
             'student_name'     => $student->name ?? '—',
-            'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $student->id, (int) $student->CampusID)->count(), // #6573
+            ...app(\App\Services\Line\ParentLinePush::class)->slipRecipients((int) $student->id, (int) $student->CampusID),
             'campus_name'      => $campus->name ?? '',
             'subject'          => $subject,
             'schedule_mode'    => $mode,
@@ -1272,6 +1282,10 @@ class AlertController extends Controller
                 default => ClassSession::sessionsForPaymentSlip($slipCourseIds, $billing['period_start'], $billing['period_end']),
             },
         ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod); // #439: beside tuition, never in it
+
+        if (empty($payload['payable_invoice_id']) && self::isConfirmedContractFee($sc, $settlement, self::slipShownAmount($payload))) {
+            $payload['charge_semantics'] = 'contract_fee';
+        }
 
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
         return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload)]);

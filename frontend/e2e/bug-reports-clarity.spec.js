@@ -1,7 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { isFontCdn } from './fixtures/fontCdn.js';
+import { installVisualFonts } from './visual-fonts/install.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,6 +78,98 @@ async function expectNoOverflowAndReachableControls(page) {
   expect(controls.filter((control) => control.height < 44)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
+
+test.describe('resolve reply preview', () => {
+  for (const width of [360, 1280]) {
+    test(`requires explicit completion and sends once @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page, { ...detail, resolve_reply_outcomes: { confirm: '結果正確', reopen: '仍需處理' } });
+      const posted = [];
+      let release;
+      const held = new Promise((resolve) => { release = () => resolve(null); });
+      await page.route('**/api/v1/bugs/101/comments', async (route) => {
+        posted.push(route.request().postDataJSON());
+        await held;
+        await route.fulfill({ json: { ok: true } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const reply = page.getByRole('textbox', { name: '留言內容' });
+      const send = page.getByRole('button', { name: '送出', exact: true });
+      const complete = page.getByRole('button', { name: '補上驗收說明' });
+      await reply.fill('修正顯示。正常按「結果正確」。');
+      await page.getByLabel('更新狀態', { exact: true }).selectOption('resolved');
+      await expect(send).toBeDisabled();
+      await expect(complete).toHaveCount(0);
+      await expect(reply).toHaveAccessibleDescription(/現在可以重試/);
+      await expect(reply).toHaveValue('修正顯示。正常按「結果正確」。');
+      await reply.fill('修正顯示。請再試一次。正常按「結果正確」。');
+      await expect(reply).toHaveAccessibleDescription(/仍需處理/);
+      await expect(complete).toBeVisible();
+      await expectNoOverflowAndReachableControls(page);
+      await complete.click();
+      const body = '修正顯示。請再試一次。正常按「結果正確」。\n仍有問題請按「仍需處理」。';
+      await expect(reply).toHaveValue(body);
+      await expect(complete).toHaveCount(0);
+      await expect(send).toBeEnabled();
+      const choices = '正常請按「結果正確」，仍有問題請按「仍需處理」。';
+      for (const invitation of ['請老師再試一次。', '請主任有空時再試一次。', '您可以再試一次了。']) {
+        const text = '修正已上線。' + invitation + choices;
+        await reply.fill(text);
+        await expect(send).toBeEnabled();
+        await expect(complete).toHaveCount(0);
+        await expect(reply).toHaveValue(text);
+      }
+      const nextUse = '麻煩您下次用到時再試一次：';
+      const outcomes = '沒問題請按「結果正確」，還是不對請按「仍需處理」。';
+      const detailLink = '\n\n詳情：https://github.com/example/team/issues/123';
+      await reply.fill(nextUse + outcomes + detailLink);
+      await expect(send).toBeEnabled();
+
+      for (const text of [
+        outcomes + detailLink,
+        nextUse + '沒問題請按「仍需處理」，還是不對請按「結果正確」。' + detailLink,
+        '功能已關閉，請重新整理頁面。' + choices,
+        '請再試一次。抱歉，問題還在，我們繼續查。' + choices,
+        '請再試一次。更正：剛剛發錯單，請忽略。' + choices,
+        '請暫停測試，等我通知。',
+        '今天的聯絡窗口是教務處。',
+        '等我們處理好再試。',
+        body + '請先別重試。',
+        body + '原先的重試先取消。',
+        '請先等我們通知再重試。',
+        '暫時請不要測試這個功能。',
+      ]) {
+        await reply.fill(text);
+        await expect(send).toBeDisabled();
+        await expect(complete).toHaveCount(0);
+        await expect(reply).toHaveAccessibleDescription(/現在可以重試/);
+        await expect(reply).toHaveValue(text);
+      }
+      const resumed = '已重新開放，請再試一次。正常請按「結果正確」，仍有問題請按「仍需處理」。';
+      await reply.fill(resumed);
+      await expect(send).toBeEnabled();
+      await expect(complete).toHaveCount(0);
+      await expect(reply).not.toHaveAccessibleDescription(/現在可以重試/);
+      await expect(reply).toHaveValue(resumed);
+      await reply.fill(body);
+      await expect(send).toBeEnabled();
+      expect(posted).toEqual([]);
+      try {
+        await send.evaluate((button) => { button.click(); button.click(); });
+        await expect.poll(() => posted.length).toBe(1);
+        await expect(page.locator('.comment-form button[aria-busy="true"]')).toBeDisabled();
+        await reply.fill('下一則草稿');
+      } finally {
+        release();
+      }
+      await expect(page.locator('.comment-form button[aria-busy="true"]')).toHaveCount(0);
+      await expect(reply).toHaveValue('下一則草稿');
+      expect(posted).toEqual([{ body, is_internal_note: false }]);
+    });
+  }
+});
 
 test.describe('feedback composer in portrait', () => {
   const screenshot = Buffer.from(
@@ -1418,11 +1510,12 @@ test.describe('Bug reports clarity browser verification', () => {
   });
 
   test('keeps one clear reporter workflow across responsive widths', async ({ page }) => {
+    await installVisualFonts({ page });
     await installMock(page);
     const consoleErrors = [];
     const failedRequests = [];
     page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
-    page.on('requestfailed', (request) => isFontCdn(request) || failedRequests.push(`${request.method()} ${request.url()}`));
+    page.on('requestfailed', (request) => failedRequests.push(`${request.method()} ${request.url()}`));
 
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });

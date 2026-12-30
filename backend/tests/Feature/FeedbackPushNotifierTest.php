@@ -12,6 +12,7 @@ use App\Services\FeedbackPushNotifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\BuildsApprovedFeedback;
 use Tests\TestCase;
 
 /**
@@ -20,9 +21,8 @@ use Tests\TestCase;
  */
 class FeedbackPushNotifierTest extends TestCase
 {
+    use BuildsApprovedFeedback;
     use RefreshDatabase;
-
-    private int $lrSeq = 1;
 
     private function notifier(): FeedbackPushNotifier
     {
@@ -45,15 +45,7 @@ class FeedbackPushNotifierTest extends TestCase
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
 
-        return LearningRecordFeedback::create([
-            'learning_record_id' => $this->lrSeq++,
-            'student_id' => (int) $student->id,
-            'student_class_id' => 1,
-            'class_session_id' => null,
-            'teacher_id' => 1,
-            'campus_id' => $campusId,
-            'content' => '家長回饋內容',
-        ]);
+        return $this->approvedFeedback($student);
     }
 
     public function test_flag_off_is_complete_noop(): void
@@ -133,6 +125,21 @@ class FeedbackPushNotifierTest extends TestCase
         $this->assertDatabaseHas('feedback_push_log', [
             'feedback_id' => $fb->id, 'direction' => 'to_parent',
         ]);
+    }
+
+    public function test_orphan_feedback_is_not_pushed_even_to_a_verified_binding(): void
+    {
+        config(['perfflags.feedback_push_enabled' => true]);
+        Http::fake();
+        $fb = $this->makeFeedback((int) $this->campusWithToken()->id);
+        StudentLineBinding::create(['student_id' => $fb->student_id, 'campus_id' => $fb->campus_id,
+            'line_user_id' => 'U-bound', 'bound_at' => now(), 'verified_at' => now()]);
+        $fb->update(['learning_record_id' => $fb->learning_record_id + 100]);
+
+        $this->notifier()->notifyStaffReplied($fb);
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('feedback_push_log', 0);
     }
 
     public function test_optout_parent_is_not_pushed(): void

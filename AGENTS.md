@@ -48,6 +48,7 @@
 | Codex 長任務接續／交接／重複失敗 | 按需使用 [alltrue-task-continuity](.agents/skills/alltrue-task-continuity/SKILL.md)，沿用 `RUNBOOK_HANDOFF` 並核對現況；不載入整段歷史、不自動重播動作 |
 | 改 critical domain（排課／帳務／出缺勤等） | 先讀 [`docs/architecture/README.md`](docs/architecture/README.md) 中與任務相關的圖（跨 domain 才讀 `alltrue-runtime.architecture.json`）。圖是導覽，不高於程式：與現行實作不一致時，查是文件過期還是 regression |
 | 每次任務開工前先判斷任務類型（含多 agent／多 PR、PRD／ARCH 規劃、引用外部 agent playbook） | [`docs/agents/orchestration.md`](docs/agents/orchestration.md) |
+| **開工速查 AI 知識地圖、學習守則與高頻防再犯清單（雲端／本機皆可讀）** | [`docs/agents/knowledge-map.json`](docs/agents/knowledge-map.json)（單檔 JSON，免私有庫權限）；本機具權限時另可跑 `alltrue-offsite-heartbeat/tools/knowledge.py <關鍵字>` 查跨庫知識地圖 `knowledge/map.json` |
 
 ## Code Review Rules
 

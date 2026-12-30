@@ -8,7 +8,7 @@ Each entry is a relative symlink. Edit the canonical file, not the link.
 
 | Skill | Canonical location |
 |---|---|
-| `alltrue-inapp-product-loop`, `alltrue-code-review`, `alltrue-debugging`, `alltrue-release`, `alltrue-security`, `alltrue-testing`, `security-audit`, `design-taste-frontend`, `redesign-existing-projects` | `.agents/skills/<name>/` |
+| `alltrue-inapp-product-loop`, `alltrue-code-review`, `alltrue-debugging`, `alltrue-release`, `alltrue-security`, `alltrue-testing`, `security-audit`, `design-taste-frontend`, `redesign-existing-projects`, `verify` | `.agents/skills/<name>/` |
 
 `grill-me`, `grilling`, `impeccable`, `ui-ux-pro-max`, `make-interfaces-feel-better` and `web-design-guidelines` are vendored here directly (see `VENDORED.md`).
 `agent-preflight` and `knowledge-graph-link` (retiring local WSL flow) were removed with `.cursor/skills/`; nothing referenced them.

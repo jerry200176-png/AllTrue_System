@@ -201,10 +201,7 @@ class BranchHealthService
             return ['available' => false, 'unread_backlog' => 0];
         }
 
-        $unread = DB::table('learning_record_feedbacks')
-            ->where('campus_id', $branchId)
-            ->where(fn ($q) => $q->whereNull('last_read_by_director_at')->orWhereColumn('last_read_by_director_at', '<', 'updated_at'))
-            ->count();
+        $unread = LearningRecordFeedbackScope::unreadForDirector($branchId);
 
         return ['available' => true, 'unread_backlog' => (int) $unread];
     }

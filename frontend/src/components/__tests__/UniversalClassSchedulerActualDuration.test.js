@@ -27,13 +27,14 @@ import UniversalClassScheduler from '../UniversalClassScheduler.vue';
  *
  * 這組測試最重要的一條：旗標關閉時，表單必須跟改動前一模一樣。
  */
-async function mountScheduler() {
+async function mountScheduler(props = {}) {
   const wrapper = mount(UniversalClassScheduler, {
     props: {
       branchId: 1,
       students: [{ id: 1, name: '測試學生' }],
       teachers: [{ id: 2, name: '測試老師', branch_ids: [1] }],
       rooms: [],
+      ...props,
     },
     attachTo: document.body,
   });
@@ -72,6 +73,26 @@ describe('UniversalClassScheduler — 依實際時長扣堂', () => {
     expect(vm.durationCoverage).toBe(null);
     expect(vm.overageBlocksSubmit).toBe(false);
 
+    wrapper.unmount();
+  });
+
+  // #6468: 12/24, a free slot on Wednesday 1/6. Before, the first lesson was 12/30, a day nobody checked.
+  it.each([['2027-01-06', '2027-01-06'], ['', '2026-12-30']])('第一堂從帶進來的開課日起排：%s', async (initialCourseStartDate, first) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T10:00:00+08:00') });
+    try {
+      const wrapper = await mountScheduler({ initialDaysOfWeek: [3], initialStartTime: '18:00', initialCalendarYmd: '2027-01-06', initialCourseStartDate });
+      expect(wrapper.vm.form.course_start_date).toBe(initialCourseStartDate || '2026-12-24');
+      expect(wrapper.vm.futureSessionOccurrences[0]).toMatchObject({ ymd: first, start_time: '18:00', duration_minutes: 120 });
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // #6468: the subject typed to the assistant; the first slot follows it. Before, it was always 數學.
+  it.each([['English', 'English'], ['', 'Math']])('打開時就是帶進來的科目：%s', async (initialSubject, subject) => {
+    const wrapper = await mountScheduler({ initialDaysOfWeek: [3], initialStartTime: '18:00', initialSubject });
+    expect([wrapper.vm.form.subject, wrapper.vm.form.day_time_slots.map((slot) => slot.subject)]).toEqual([subject, [subject]]);
     wrapper.unmount();
   });
 
@@ -122,7 +143,14 @@ describe('UniversalClassScheduler — 依實際時長扣堂', () => {
     const vm = wrapper.vm;
     vm.packageMode = true;
     await flushPromises();
-    expect(wrapper.text()).toContain('固定星期／時間預排');
+    const controls = wrapper.findAll('[aria-label="第 1 科排課方式"] [data-slot=button]');
+    expect(controls.map(c => c.text())).toEqual(['逐堂選日期', '每週固定']);
+    await controls[1].trigger('click');
+    expect(controls[1].attributes('aria-pressed')).toBe('true');
+    expect(wrapper.text()).toContain('每週 1 堂');
+    await controls[0].trigger('click');
+    expect(controls[0].attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.pkg-fixed-schedule-fields').exists()).toBe(false);
     vm.pkgForm.student_id = 1;
     vm.pkgForm.name = '多科共用方案 #320';
     vm.pkgForm.payment_type = 'session';

@@ -24,6 +24,7 @@ Route::middleware(['role:super_admin'])->group(function () {
     Route::get('admin/business-digest', [BusinessDigestController::class, 'index']);
     Route::get('accounting/bill-corrections', [\App\Http\Controllers\BillCorrectionLogController::class, 'index']); // 更正帳單 history for HQ
     Route::get('admin/branch-health', [BranchHealthController::class, 'index']);
+    Route::get('admin/parent-message-weeks', \App\Http\Controllers\ParentMessageWeeksController::class); // #6440
     Route::get('admin/campuses', [AdminCampusController::class, 'index']);
     Route::post('admin/campuses', [AdminCampusController::class, 'store']);
     Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');

@@ -12,7 +12,7 @@ const rows = [
 const respond = (body, ok = true, status = 200) => vi.fn(async () => ({ ok, status, json: async () => body }));
 const mountBoard = async (fetchMock) => {
   vi.stubGlobal('fetch', fetchMock);
-  const w = mount(BranchHealthBoard, { props: { token: 'tok' } });
+  const w = mount(BranchHealthBoard, { props: { token: 'tok' }, global: { stubs: { ParentMessageWeeksCard: true } } }); // it reads by itself and has its own test
   await flushPromises();
   return w;
 };
@@ -60,6 +60,15 @@ describe('BranchHealthBoard', () => {
     expect(card.findAll('dd').map((x) => x.text())).toEqual(['12 句，聽懂 83%', '1 句']);
     await w.findAll('tbody tr')[1].trigger('click');
     expect(w.find('[data-testid="assistant-weeks"]').exists()).toBe(false);
+  });
+
+  it('#6440: hands the account and 重新整理 to 家長訊息, which reads by itself the first time', async () => {
+    const w = await mountBoard(respond({ data: rows, meta: {} }));
+    const card = () => w.getComponent({ name: 'ParentMessageWeeksCard' }).props();
+    expect(card()).toEqual({ token: 'tok', refreshing: false });
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    await w.get('header button').trigger('click');
+    expect(card().refreshing).toBe(true);
   });
 
   it('shows the empty state, and an error alert whose 重試 refetches', async () => {

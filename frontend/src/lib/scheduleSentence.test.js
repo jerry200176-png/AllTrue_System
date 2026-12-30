@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseSlotSearch } from './assistantRequests.js';
 import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange, sentenceShape } from './scheduleSentence.js';
 
 const TODAY = '2026-12-24'; // Thursday; this week is 12/21–12/27
@@ -216,5 +217,43 @@ describe('parseScheduleSentence (#6468)', () => {
     expect(mentionsLesson('王小明 下週三 改 18:00')).toEqual({ leave: false, move: true, day: true });
     expect(mentionsLesson('請假')).toEqual({ leave: true, move: false, day: false });
     expect(mentionsLesson('點名')).toEqual({ leave: false, move: false, day: false });
+  });
+});
+
+describe('hours said in Chinese (#6468, a phone keyboard\'s microphone)', () => {
+  it.each([
+    ['王小明下週三改到週五晚上六點', 11, '2027-01-01', '18:00'],
+    ['王小明 下週三 改 週五 下午三點半', 11, '2027-01-01', '15:30'],
+    ['王小明 下週三 改 週五 晚上七點三十分', 11, '2027-01-01', '19:30'],
+    ['王小明 下週三 改 週三晚上八點', 11, '2026-12-30', '20:00'],
+    ['王小明 下週三下午四點 改 週一下午兩點', 11, '2026-12-28', '14:00'], // 週一 keeps its 一
+    ['王小明 下週三 改 週五 上午十一點', 11, '2027-01-01', '11:00'],
+    ['王小明 下週三 改 週五 中午十二點', 11, '2027-01-01', '12:00'],
+  ])('moves a lesson: %s', (text, id, newDate, newStart) => {
+    expect(parse(text)).toMatchObject({ ok: true, intent: 'reschedule', lesson: { id }, newDate, newStart });
+  });
+
+  it('keeps the day when the hour follows it at once', () => {
+    expect(parse('李華 週四四點 請假')).toMatchObject({ ok: false, message: expect.stringContaining('「4點」請寫清楚是上午還是下午') });
+    expect(parse('李華 週四下午四點 請假')).toMatchObject({ ok: true, lesson: { id: 4 } });
+  });
+
+  it.each([
+    ['王小明 下週三 改 週五 晚上六點十五分', '「晚上6點15分」不能排課'],
+    ['王小明 下週三 改 週五 晚一點', '看不懂「晚一點」'],
+    ['王小明 下週三 改 週五 早一點', '看不懂「早一點」'],
+    ['王小明 下週三 改 週五 二二點', '看不懂「二二點」'],
+  ])('does not guess: %s', (text, message) => {
+    expect(parse(text)).toMatchObject({ ok: false, message: expect.stringContaining(message) });
+  });
+
+  it('does not take 點名 for a time', () => {
+    expect(sentenceShape('週一點名').has_time).toBe(false);
+    expect(sentenceShape('下週三晚上六點').has_time).toBe(true);
+  });
+
+  it('is read the same way when looking for a free time', () => {
+    const ctx = { sessions: LESSONS, teachers: [{ id: 1, name: '陳大文' }], today: TODAY };
+    expect(parseSlotSearch('下週一晚上六點有沒有空', ctx)).toMatchObject({ ok: true, days: [{ date: '2026-12-28', from: '18:00' }] });
   });
 });

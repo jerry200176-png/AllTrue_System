@@ -15,6 +15,7 @@ use App\Services\ManualSessionBookingService;
 use App\Services\PackageDeductionService;
 use App\Services\PackagePlannedDates;
 use App\Services\PackageSessionBatchService;
+use App\Services\PackageTotalSessionsService;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Models\UserCampus;
@@ -503,9 +504,9 @@ class CoursePackageController extends Controller
                                 $rejectCrossCampus($first->toDateString(), $prior['campus']);
                             }
                         }
+                        // Only count contracts add an off-pattern first lesson below.
                         foreach ($packageOpenings as $openDate => $priors) {
-                            if ($openDate < $startDate || Carbon::parse($openDate)->dayOfWeekIso !== $slot['day_of_week']
-                                || ($isMonthly && $pkgEndDate && $openDate > $pkgEndDate)) {
+                            if ($openDate < $startDate || Carbon::parse($openDate)->dayOfWeekIso !== $slot['day_of_week']) {
                                 continue;
                             }
                             foreach ($priors as $prior) {
@@ -858,7 +859,7 @@ class CoursePackageController extends Controller
         }
         if ($role !== 'super_admin') {
             $campusIds = $request->attributes->get('auth_campus_ids', []);
-            if (!empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
+            if (!in_array((int) $pkg->campus_id, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }
@@ -867,58 +868,27 @@ class CoursePackageController extends Controller
             return response()->json(['message' => '只有多科共用的堂數方案可以平均排課。', 'code' => 'not_shared_count_pool'], 422);
         }
         $dryRun = $request->boolean('dry_run');
-        $members = StudentClass::where('PackageID', $pkg->id)->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))
-            ->where(static fn ($q) => $q->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))->orderBy('ID')->get();
-        $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
-        $today = Carbon::today()->toDateString();
-        $planned = static fn (): array => ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->whereDate('SessionDate', '>=', $today)
-            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->selectRaw('StudentClassID, COUNT(*) as n')
-            ->groupBy('StudentClassID')->pluck('n', 'StudentClassID')->map(fn ($n) => (int) $n)->all();
-        $before = $planned();
-
-        DB::beginTransaction();
-        try {
-            $pkg = CoursePackage::whereKey($pkg->id)->lockForUpdate()->first();
-            // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
-            $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== \App\Services\ManualSessionBookingService::POLICY
-                && \App\Services\Scheduling\ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
-            [$free] = $planning->plannedSlots($pkg, true);
-            $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
-                ->flatten(1)->pluck('id')->all();
-            ClassSession::query()->whereIn('id', $ids)->get()->each->delete(); // ClassSessionObserver::deleted audits each row
-            // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
-            // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
-            $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) <= $today
-                && !ClassSession::where('StudentClassID', $m->ID)->exists());
-            if ($bare !== null) {
-                DB::rollBack();
-
-                return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
-            }
-            app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
-            $after = $planned();
-            $outcome = \App\Services\Scheduling\SharedPoolFill::outcome($pkg->fresh(), $refillable->count() === $members->count());
-            $dryRun ? DB::rollBack() : DB::commit();
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            throw $e;
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $request->validate(['dry_run' => 'sometimes|boolean']);
+        $token = $request->input('preview_token');
+        $expected = is_string($token) && strlen($token) <= 2048 ? $token : '';
+        $result = app(\App\Services\Scheduling\SharedPoolFill::class)->rebalance($pkg, $actorId, $dryRun, $expected);
+        if (($result['code'] ?? null) === 'member_without_lessons') {
+            return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
+        }
+        if (isset($result['code'])) {
+            return response()->json(['message' => '課表或堂數已變動，請重新預覽。', 'code' => 'pool_changed'], 409);
         }
         if (!$dryRun) {
-            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $request->attributes->get('auth_user')->id ?? 0,
-                'moved' => count($ids), 'before' => $before, 'after' => $after]);
+            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $actorId] + $result['log']);
         }
+        unset($result['log']);
 
         return response()->json([
-            'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
+            'message' => $dryRun ? '預覽，尚未變更。' : '已依預覽排課。',
             'dry_run' => $dryRun,
-            ...$outcome,
-            'subjects' => $members->map(fn (StudentClass $m) => [
-                'student_class_id' => (int) $m->ID,
-                'subject' => (string) ($names[$m->SubjectID] ?? '科目'),
-                'before' => $before[$m->ID] ?? 0,
-                'after' => $after[$m->ID] ?? 0,
-            ])->values(),
-        ]);
+            ...$result,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -1157,7 +1127,7 @@ class CoursePackageController extends Controller
                     'used_sessions_seeded' => $used,
                     'by_user' => $operatorId,
                 ]);
-                return ['package' => $package->fresh(), 'member' => $member, 'idempotent' => false];
+                return ['package' => $package->refresh(), 'member' => $member, 'idempotent' => false];
             }, DeadlockRetry::ATTEMPTS);
         } catch (\Throwable $e) {
             if ($e instanceof \InvalidArgumentException) {
@@ -1540,19 +1510,10 @@ class CoursePackageController extends Controller
             && $data['total_sessions'] !== null
             && (int) $data['total_sessions'] !== (int) $pkg->total_sessions;
         $planning = null;
+        $totalSessions = app(PackageTotalSessionsService::class);
 
-        if ($wantTotalChange && (string) ($pkg->billing_mode ?? 'count') !== 'count') {
-            return response()->json(['message' => '月結方案不支援修改總堂數'], 422);
-        }
-
-        if ($wantTotalChange) {
-            $newTotal = (int) $data['total_sessions'];
-            $usedSessions = (int) ($pkg->used_sessions ?? 0);
-            if ($newTotal < $usedSessions) {
-                return response()->json([
-                    'message' => "新總堂數不可小於已使用堂數（{$usedSessions} 堂）",
-                ], 422);
-            }
+        if ($wantTotalChange && ($refusal = $totalSessions->refusal($pkg, (int) $data['total_sessions'])) !== null) {
+            return response()->json(['message' => $refusal], 422);
         }
 
         if (array_key_exists('name', $data) && $data['name'] !== null) {
@@ -1591,102 +1552,14 @@ class CoursePackageController extends Controller
         $cancelledSessions = [];
         $extendedCount = 0;
         if ($wantTotalChange) {
-            $newTotal = (int) $data['total_sessions'];
-            $oldTotal = (int) $pkg->total_sessions;
-
-            DB::transaction(function () use ($pkg, $newTotal, $oldTotal, &$cancelledSessions, &$extendedCount) {
-                // RISK-002 守護：bulk update 僅更新 SessionCount 與 PackageTotalSessions，
-                // 絕不碰 Charge / Rate / RemainingSessions（這些由 preserved_delta 與 ledger 保護）
-                StudentClass::where('PackageID', $pkg->id)
-                    ->update([
-                        'SessionCount'         => $newTotal,
-                        'PackageTotalSessions' => $newTotal,
-                    ]);
-
-                $members = StudentClass::where('PackageID', $pkg->id)->get();
-                $countMembers = [];
-                $beforeActive = [];
-                $shared = app(SharedPackagePlanningService::class)->isSharedPackage($pkg);
-
-                foreach ($members as $member) {
-                    if ((string) ($member->ScheduleMode ?? 'count') !== 'count') {
-                        continue;
-                    }
-
-                    // 先快照「被取消的 scheduled 排課 id list」：在呼叫 cancelExcessScheduledSessions
-                    // 之前找出所有 non-terminal sessions 超過 newTotal 的 scheduled 列。
-                    $beforeAll = ClassSession::where('StudentClassID', $member->ID)
-                        ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])
-                        ->orderBy('SessionDate')
-                        ->orderBy('StartTime')
-                        ->orderBy('id')
-                        ->get();
-                    $candidateCancelIds = [];
-                    // #6673: a raise cancels nothing; a cut trims a shared pool as a whole below (sharedPoolExcess), not per subject.
-                    if ($newTotal < $oldTotal && !($shared && empty($member->Stop)) && $beforeAll->count() > $newTotal) {
-                        foreach ($beforeAll->slice($newTotal) as $excess) {
-                            if ($excess->Status === 'scheduled') {
-                                $candidateCancelIds[] = (int) $excess->id;
-                            }
-                        }
-                        app(\App\Services\Scheduling\ContractSessionSchedule::class)->cancelExcessScheduledSessions((int) $member->ID, $newTotal);
-                    }
-
-                    $beforeActive[(int) $member->ID] = $beforeAll->count();
-                    if (empty($member->Stop)) {
-                        $countMembers[] = $member;
-                    }
-
-                    foreach ($candidateCancelIds as $sid) {
-                        $cancelledSessions[] = [
-                            'student_class_id' => (int) $member->ID,
-                            'session_id'       => $sid,
-                        ];
-                    }
-                }
-
-                // remaining_sessions 冪等公式（NFR-003）：任何時候重算結果都一致
-                $pkg->total_sessions     = $newTotal;
-                $pkg->remaining_sessions = max(0, $newTotal - (int) $pkg->used_sessions);
-                $pkg->save();
-
+            ['cancelled_sessions' => $cancelledSessions, 'extended_count' => $extendedCount] = $totalSessions->apply(
+                $pkg,
+                (int) $data['total_sessions'],
+                (int) ($request->attributes->get('auth_user')?->id ?? 0),
                 // Pool-wide, after the new total is saved, so the added lessons alternate subjects by date.
-                app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg, $countMembers, $newTotal);
-                // A cut trims the pool, not each subject: cancel the latest planned lessons past what is left (#4734).
-                // Only a cut: a raise never cancels (old over-planned pools are cleaned by a POP operation, #4734).
-                foreach ($newTotal < $oldTotal ? app(SharedPackagePlanningService::class)->sharedPoolExcess($pkg, true)['rows'] : [] as $excess) {
-                    $excess->Status = 'cancelled';
-                    $excess->save();
-                    $cancelledSessions[] = ['student_class_id' => (int) $excess->StudentClassID, 'session_id' => (int) $excess->id];
-                }
-                foreach ($countMembers as $member) {
-                    $afterActive = ClassSession::where('StudentClassID', $member->ID)
-                        ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])
-                        ->count();
-                    $extendedCount += max(0, $afterActive - $beforeActive[(int) $member->ID]);
-                }
-            });
-
-            // in-app #208: the bulk update above only cascades SessionCount /
-            // PackageTotalSessions to members (RISK-002 guard — never blind-write
-            // RemainingSessions there). Without this, each member's RemainingSessions
-            // silently keeps its pre-edit value until someone separately calls
-            // /recompute. Reuse the existing ledger-based reconciliation instead of
-            // writing new remaining-session logic.
-            PackageDeductionService::fullRecompute($pkg->id);
-            $pkg->refresh();
+                static fn (CoursePackage $package, array $countMembers, int $newTotal) => app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($package, $countMembers, $newTotal),
+            );
             $planning = app(SharedPackagePlanningService::class)->summarize($pkg);
-
-            Log::info('CoursePackage totalSessions changed', [
-                'package_id'       => $pkg->id,
-                'campus_id'        => $pkg->campus_id,
-                'before'           => $oldTotal,
-                'after'            => $newTotal,
-                'member_count'     => StudentClass::where('PackageID', $pkg->id)->count(),
-                'extended_count'   => $extendedCount,
-                'cancelled_count'  => count($cancelledSessions),
-                'by_user'          => $request->attributes->get('auth_user')?->id ?? 0,
-            ]);
         }
 
         return response()->json([

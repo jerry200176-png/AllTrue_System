@@ -81,6 +81,24 @@ class PrivacyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.artifact.read_text()), data)
 
+    def test_weekly_reminders_allow_only_seven_bounded_count_observations(self):
+        data = fixture()
+        key = "closed_course_in_reminders"
+        zero = {"count": 0, "complete": True}
+        days = [zero] * 3 + [None, {"count": 3, "complete": False}, {"count": None, "complete": False}, zero]
+        data["weekly"][key] = days
+        result = self.query(json.dumps(data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.artifact.read_text()), data)
+        self.artifact.unlink()
+        malformed = [None, days[:-1], days + [zero], [PII] * 7, [{"count": 0}] * 7]
+        for change in [{"detail": PII}, {"count": True}, {"count": 2**63}, {"count": -1},
+                       {"count": None}, {"complete": False}, {"complete": 1}, {"count": PII}]:
+            malformed.append([{**zero, **change}] * 7)
+        for bad in malformed:
+            data["weekly"][key] = bad
+            self.reject(json.dumps(data))
+
     def test_never_write_unexpected_fields(self):
         data = fixture()
         data["weekly"]["extra"] = PII
