@@ -1,4 +1,4 @@
-// ABOUTME: Runs the test files an R3/T3 PR changed, on its exact head, inside a container without network or secrets,
+// ABOUTME: Runs the test files an R3/T3 PR changed (control-plane node tests, backend PHPUnit), on its exact head, inside a container without network or secrets,
 // ABOUTME: and reports pass / fail / unverified for claude-review.yml. Runs from the default branch only (#6872).
 // Trust model: this script, its test command and its list of files come from the default branch. The PR head is data:
 // it is read with git (never executed on the runner) and executed only inside the sandbox, on a throwaway copy. The
@@ -13,18 +13,27 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const MAX_TEST_FILES = 40;
-// node:22-bookworm (git and python3 included: control-plane tests call both), pinned by digest.
-export const SANDBOX_IMAGE = 'node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63';
+// Built on the runner from SANDBOX_DOCKERFILE (default branch; every base pinned by digest): PHP 8.2 with the extensions
+// CI installs, Node 22, and the tools the tests call (git, jq, python3, composer). The plain node image lacked jq and
+// php, which four control-plane test files need.
+export const SANDBOX_IMAGE = 'review-evidence-sandbox:local';
+export const SANDBOX_DOCKERFILE = '.github/docker/review-evidence.Dockerfile';
+// The same MySQL 8.0 as ci.yml's service, pinned by digest. It gets no network at all; PHPUnit joins its loopback.
+export const MYSQL_IMAGE = 'mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b';
 const SHA40 = /^[0-9a-f]{40}$/;
 const NODE_TEST = /^(scripts|\.github\/scripts)\/[A-Za-z0-9_./-]+\.test\.mjs$/;
-// Files that decide how `node --test` behaves in the repository root: a PR that changes one could change what a run means.
-const HARNESS = ['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc'];
+// The two suites backend/phpunit.xml runs. Other files under backend/tests (base classes, helpers) are not run here.
+const PHP_TEST = /^backend\/tests\/(Unit|Feature)\/[A-Za-z0-9_/]+Test\.php$/;
+// Files that decide how a suite behaves: a PR that changes one could change what a run means.
+const HARNESS = ['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc',
+  'backend/phpunit.xml', 'backend/composer.json', 'backend/composer.lock', 'backend/tests/bootstrap.php', 'backend/.env.example'];
 
-// By path alone. `test:node` is what this script can run; `test:other` is a test it cannot run yet; `fix` is every
+// By path alone. `test:node` and `test:phpunit` are what this script can run; `test:other` is a test it cannot run yet; `fix` is every
 // other file that is not a document (the files a reverse acceptance run would take back out).
 export function classify(p) {
   if (HARNESS.includes(p)) return 'harness';
   if (NODE_TEST.test(p)) return 'test:node';
+  if (PHP_TEST.test(p)) return 'test:phpunit';
   if (/^(backend\/tests|scripts\/tests|tests)\//.test(p) || /^frontend\/e2e[^/]*\//.test(p) || /\.(test|spec)\.[a-z]+$/.test(p)) return 'test:other';
   if (/^docs\//.test(p) || /\.md$/.test(p)) return 'doc';
   return 'fix';
@@ -54,24 +63,97 @@ export function planEvidence(changes) {
   if (kinds.every((c) => c.kind === 'doc')) return unverified('docs-only');
   const tests = kinds.filter((c) => c.kind.startsWith('test:') && c.status !== 'D');
   if (!tests.length) return unverified('no-test-changed');
-  if (tests.some((c) => c.kind !== 'test:node')) return unverified('unsupported-tests');
+  if (tests.some((c) => c.kind === 'test:other')) return unverified('unsupported-tests');
   const files = [...new Set(tests.map((c) => c.path))].sort();
   if (files.length > MAX_TEST_FILES) return unverified('too-many-test-files');
   return { result: 'run', files };
 }
 
+const NAME = /^[a-z0-9-]+$/;
+function checked({ dir, name, uid, gid }) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir) || /[:,\s]/.test(dir)) throw new Error('sandbox dir must be an absolute path without separators');
+  if (!NAME.test(name || '')) throw new Error('sandbox name');
+  if (!Number.isInteger(uid) || !Number.isInteger(gid)) throw new Error('sandbox user');
+}
+// What every container that touches the PR copy shares: no capabilities, the runner's unprivileged user, only the copy mounted.
+const confined = ({ dir, name, uid, gid }) => ['run', '--rm', '--name', name, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+  '--tmpfs', '/tmp:rw,exec,nosuid,size=1g', '--pids-limit', '512', '--memory', '4g', '--user', `${uid}:${gid}`, '--volume', `${dir}:/w`];
+
 // The docker arguments for one run. dir: absolute path of the throwaway copy of the PR head.
 export function sandboxArgs({ dir, name, files, uid, gid }) {
-  if (typeof dir !== 'string' || !path.isAbsolute(dir) || /[:,\s]/.test(dir)) throw new Error('sandbox dir must be an absolute path without separators');
-  if (!/^[a-z0-9-]+$/.test(name || '')) throw new Error('sandbox name');
-  if (!Number.isInteger(uid) || !Number.isInteger(gid)) throw new Error('sandbox user');
+  checked({ dir, name, uid, gid });
   if (!Array.isArray(files) || !files.length || files.some((f) => !NODE_TEST.test(f))) throw new Error('sandbox files');
-  return ['run', '--rm', '--name', name,
-    '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
-    '--tmpfs', '/tmp:rw,exec,nosuid,size=1g', '--pids-limit', '512', '--memory', '4g',
-    '--user', `${uid}:${gid}`, '--env', 'HOME=/tmp', '--env', 'CI=true',
-    '--volume', `${dir}:/w`, '--workdir', '/w',
+  return [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--env', 'CI=true', '--workdir', '/w',
     SANDBOX_IMAGE, 'node', '--test', '--test-reporter=tap', ...files];
+}
+
+// `docker build` of the sandbox image. The context is the Dockerfile's own directory on the default branch.
+export function buildArgs(dockerfile) {
+  if (typeof dockerfile !== 'string' || !path.isAbsolute(dockerfile) || /\s/.test(dockerfile)) throw new Error('sandbox Dockerfile path');
+  return ['build', '--quiet', '--tag', SANDBOX_IMAGE, '--file', dockerfile, path.dirname(dockerfile)];
+}
+
+// The throwaway database: no network, data in memory, the fixed non-secret credentials of backend/phpunit.xml.
+export function mysqlArgs({ name }) {
+  if (!NAME.test(name || '')) throw new Error('database name');
+  return ['run', '--detach', '--name', name, '--network', 'none', '--tmpfs', '/var/lib/mysql:rw,size=2g',
+    '--env', 'MYSQL_ROOT_PASSWORD=root', '--env', 'MYSQL_DATABASE=AllTrue_test', '--env', 'MYSQL_USER=admin', '--env', 'MYSQL_PASSWORD=ci-ephemeral', MYSQL_IMAGE];
+}
+
+// Lets the test user create the per-worker databases, as ci.yml does. Run in the database container as its root user:
+// no PR code is involved, and the grant covers only schemas named AllTrue_test*.
+export function grantArgs({ db }) {
+  if (!NAME.test(db || '')) throw new Error('database name');
+  return ['exec', db, 'mysql', '-uroot', '-proot', '-e', "GRANT ALL PRIVILEGES ON `AllTrue\\_test%`.* TO 'admin'@'%'; FLUSH PRIVILEGES;"];
+}
+
+// Downloads the packages the lock file names. The one step with network, kept apart from the PR: `dir` is a directory
+// holding composer.json and composer.lock only (unchanged files, or planEvidence said harness-changed); the PR copy
+// is not mounted. No script, no plugin and no autoloader: nothing but composer's own download and unpack runs.
+export function composerArgs({ dir, name, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  return [...confined({ dir, name, uid, gid }), '--env', 'HOME=/tmp', '--workdir', '/w',
+    SANDBOX_IMAGE, 'composer', 'install', '--no-scripts', '--no-plugins', '--no-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
+}
+
+// Builds the class map over the PR copy once the downloaded packages are copied in. No network, no script, no plugin.
+export function autoloadArgs({ dir, name, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  return [...confined({ dir, name, uid, gid }), '--network', 'none', '--read-only', '--env', 'HOME=/tmp', '--workdir', '/w/backend',
+    SANDBOX_IMAGE, 'composer', 'dump-autoload', '--no-scripts', '--no-plugins', '--optimize', '--no-interaction'];
+}
+
+// PHPUnit on the listed files (phpunit.evidence.xml, see phpunitConfig), started the way ci.yml starts a shard:
+// paratest with Laravel's ParallelRunner, one database per worker (AllTrue_test_test_N). Some tests only hold under
+// that runner (they assert the worker database name), so a plain `phpunit` run would fail them falsely.
+// It joins the database container's network namespace, which holds a loopback and nothing else: 127.0.0.1:3306 is
+// the throwaway MySQL, and no other host exists.
+// No migrate command is run: the tests build their own schema (RefreshDatabase) in those databases.
+// GITHUB_ACTIONS=true is the literal ci.yml runs under: tests/bootstrap.php otherwise takes a local-developer file lock
+// that deadlocks tests run in a separate process. It is a fixed word, not a value taken from the runner.
+export function phpunitArgs({ dir, name, db, uid, gid }) {
+  checked({ dir, name, uid, gid });
+  if (!NAME.test(db || '')) throw new Error('database name');
+  return [...confined({ dir, name, uid, gid }), '--network', `container:${db}`, '--read-only',
+    '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'GITHUB_ACTIONS=true', '--env', 'APP_ENV=testing', '--env', 'LARAVEL_PARALLEL_TESTING=1', '--workdir', '/w/backend',
+    SANDBOX_IMAGE, 'php', 'vendor/bin/paratest', '--configuration=phpunit.evidence.xml', '--runner=\\Illuminate\\Testing\\ParallelRunner', '--processes=4', '--no-coverage', '--colors=never'];
+}
+
+// backend/phpunit.xml with its <testsuites> replaced by the listed files (the way ci.yml builds a shard config).
+export function phpunitConfig(xml, files) {
+  if (typeof xml !== 'string' || xml.split('<testsuites>').length !== 2 || xml.split('</testsuites>').length !== 2) throw new Error('phpunit.xml: expected one <testsuites> block');
+  if (!Array.isArray(files) || !files.length || files.some((f) => !PHP_TEST.test(f))) throw new Error('phpunit files');
+  const suite = `<testsuites><testsuite name="Evidence">${files.map((f) => `<file>./${f.slice('backend/'.length)}</file>`).join('')}</testsuite></testsuites>`;
+  return xml.replace(/<testsuites>[\s\S]*?<\/testsuites>/, () => suite);
+}
+
+// Writes a file this script owns into the PR copy. The PR may have put a link under that name: the name is removed
+// first (no PR code is running yet, so nothing can put it back), so the write never follows a link out of the copy;
+// the directory must be a real one.
+export function placeFile(target, text) {
+  if (!fs.lstatSync(path.dirname(target)).isDirectory()) throw new Error(`${path.dirname(target)} is not a plain directory`);
+  fs.rmSync(target, { force: true });
+  fs.writeFileSync(target, text);
 }
 
 // The runner's final TAP summary, or null unless every count is there. A test file's own output comes before it.
@@ -88,7 +170,8 @@ export function readTap(out) {
 
 // run: {status, stdout, error} of the sandbox process; files: the planned test files. The exit code decides; the
 // summary must agree with a pass. A file that defines no test is reported by the runner as one passing test named
-// after the file: that proves nothing, so it is not a pass.
+// after the file: that proves nothing, so it is not a pass. That includes a script of top-level assertions without
+// any test(): the runner cannot show that one of its assertions ran, and the file's source is not evidence.
 export function judge(run, files = []) {
   if (!run || typeof run !== 'object') return unverified('sandbox-error');
   if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
@@ -104,17 +187,52 @@ export function judge(run, files = []) {
   return { result: 'pass', detail };
 }
 
+// PHPUnit's final summary: `OK (N tests, M assertions)` or `Tests: N, Assertions: M, Failures: F, ...`, whichever
+// comes last. -> {tests, assertions, failed, skipped, risky} or null.
+export function readPhpunit(out) {
+  if (typeof out !== 'string') return null;
+  const all = [...out.matchAll(/^(?:OK \((\d+) tests?, (\d+) assertions?\)|Tests: (\d+), Assertions: (\d+)((?:, [A-Za-z ]+: \d+)*)\.)$/gm)];
+  if (!all.length) return null;
+  const [, okTests, okAssertions, tests, assertions, rest = ''] = all.at(-1);
+  const count = (...names) => names.reduce((n, name) => n + Number(rest.match(new RegExp(`, ${name}: (\\d+)`))?.[1] ?? 0), 0);
+  return { tests: Number(okTests ?? tests), assertions: Number(okAssertions ?? assertions), failed: count('Failures', 'Errors'), skipped: count('Skipped', 'Incomplete'), risky: count('Risky') };
+}
+
+// run: {status, stdout, error} of the PHPUnit container. Exit 1 (failures) or 2 (errors) with a summary is a failure;
+// without one (a fatal error, an empty suite: paratest then exits 1 with `No tests executed!`) nothing is known. Exit 0
+// must agree with a summary in which a test ran and at least one assertion executed.
+export function judgePhpunit(run) {
+  if (!run || typeof run !== 'object') return unverified('sandbox-error');
+  if (run.error?.code === 'ETIMEDOUT') return unverified('sandbox-timeout');
+  if (run.error?.code === 'ENOBUFS') return unverified('sandbox-output-too-large');
+  if (run.error || ![0, 1, 2].includes(run.status)) return unverified('sandbox-error');
+  const sum = readPhpunit(run.stdout);
+  if (!sum) return unverified('no-test-summary');
+  const detail = `${sum.tests} tests, ${Math.max(0, sum.tests - sum.failed - sum.skipped)} passed, ${sum.failed} failed, ${sum.skipped} skipped`;
+  if (run.status !== 0) return { result: 'fail', detail };
+  if (sum.failed !== 0) return unverified('inconsistent-summary');
+  if (sum.tests - sum.skipped <= 0) return unverified('no-tests-ran');
+  if (sum.assertions <= 0) return unverified('no-assertions-ran'); // PHPUnit counts the assertions that executed
+  // `Risky` is a test that asserted nothing. PHPUnit exits 0 for it here (no failOnRisky in backend/phpunit.xml), and
+  // the total above is the other tests' assertions: such a test must not pass on their strength.
+  if (sum.risky !== 0) return unverified('risky-tests');
+  return { result: 'pass', detail };
+}
+
+const RUNNERS = { node: 'node --test', phpunit: 'phpunit' };
 // The one line the reviewer must copy into its comment and claude-review.mjs verify looks for. Built from numbers and
 // fixed words only, never from text the PR controls.
-export function evidenceLine({ runId, head, result, files, detail, reason }) {
+// parts: [{kind, files, detail}] per suite that produced counts; `files` + `detail` alone mean one node run.
+export function evidenceLine({ runId, head, result, files, detail, reason, parts = [{ kind: 'node', files, detail }] }) {
   if (!Number.isInteger(runId) || runId <= 0 || !SHA40.test(head || '')) throw new Error('evidence line: run or head');
   let what;
   if (result === 'unverified') {
     if (!/^[a-z-]+$/.test(reason || '')) throw new Error('evidence line: reason');
     what = `reason=${reason}`;
   } else if (result === 'pass' || result === 'fail') {
-    if (!Number.isInteger(files) || files <= 0 || !/^\d+ tests, \d+ passed, \d+ failed, \d+ skipped$/.test(detail || '')) throw new Error('evidence line: detail');
-    what = `node --test on ${files} changed test file(s): ${detail}`;
+    if (!Array.isArray(parts) || !parts.length || parts.some((x) => !Object.hasOwn(RUNNERS, x?.kind) || !Number.isInteger(x.files) || x.files <= 0
+      || !/^\d+ tests, \d+ passed, \d+ failed, \d+ skipped$/.test(x.detail || ''))) throw new Error('evidence line: detail');
+    what = parts.map((x) => `${RUNNERS[x.kind]} on ${x.files} changed test file(s): ${x.detail}`).join('; ');
   } else throw new Error('evidence line: result');
   return `Evidence (isolated run ${runId}, head ${head}): tests=${result}; ${what}; revert-to-red=not-run`;
 }
@@ -127,8 +245,10 @@ export function safeLog(text, max = 60) {
     .map((l) => `  | ${l.replace(/[^\x20-\x7e]/g, '?').replaceAll('::', ': :').replaceAll('##[', '# #[').slice(0, 300)}`).join('\n');
 }
 
-// git(...args) -> stdout, in the untouched checkout of the PR head; sandbox(files) -> {status, stdout, error}.
-// -> {result, line, reason?, detail?, stdout?}. Anything that throws or does not add up is `unverified`.
+// git(...args) -> stdout, in the untouched checkout of the PR head; sandbox(files, kind) -> {status, stdout, error},
+// called once per suite (`node`, `phpunit`) with that suite's files. Every suite runs: one failure fails the evidence,
+// otherwise one suite that proves nothing leaves it unverified, and only all passing is a pass.
+// -> {result, line, reason?, stdout}. Anything that throws or does not add up is `unverified`.
 export function gatherEvidence({ head, runId, base, git, sandbox }) {
   let got;
   let stdout = '';
@@ -138,9 +258,16 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
       const from = git('merge-base', 'HEAD', `refs/remotes/origin/${base}`).trim();
       const plan = planEvidence(parseChanges(git('diff', '--name-status', '--no-renames', '-z', from, 'HEAD')));
       if (plan.result === 'run') {
-        const ran = sandbox(plan.files);
-        stdout = typeof ran?.stdout === 'string' ? ran.stdout : '';
-        got = { ...judge(ran, plan.files), files: plan.files.length };
+        const runs = Object.keys(RUNNERS).map((kind) => ({ kind, files: plan.files.filter((f) => classify(f) === `test:${kind}`) })).filter((x) => x.files.length)
+          .map(({ kind, files }) => {
+            const ran = sandbox(files, kind);
+            if (typeof ran?.stdout === 'string') stdout += ran.stdout;
+            return { kind, files: files.length, ...(kind === 'node' ? judge(ran, files) : judgePhpunit(ran)) };
+          });
+        const parts = runs.filter((x) => x.detail);
+        const failed = runs.some((x) => x.result === 'fail');
+        const unknown = runs.find((x) => x.result !== 'pass' && x.result !== 'fail');
+        got = failed ? { result: 'fail', parts } : unknown || !runs.length ? unverified(unknown?.reason ?? 'evidence-error') : { result: 'pass', parts };
       } else got = plan;
     }
   } catch { got = unverified('evidence-error'); }
@@ -149,25 +276,63 @@ export function gatherEvidence({ head, runId, base, git, sandbox }) {
   return { ...got, line, stdout };
 }
 
+const minutes = (n) => n * 60 * 1000;
+const BROKEN = { status: 125, stdout: '', error: null }; // judged as sandbox-error: nothing is known about the tests
+
+// One suite, start to finish. docker(args, timeoutMs) -> {status, stdout, error}; readHead(path) -> the file's text
+// in the reviewed commit; image() -> true once the sandbox image is built. -> the test run's {status, stdout, error},
+// or BROKEN when a step before the tests failed.
+// Whatever happens (a failed step, a timeout, a throw), both container names are force-removed and the temporary
+// directory is deleted: a container outliving its docker client is the timeout case.
+export function runSuite({ kind, files, prDir, tmpRoot, user, tag, image, docker, readHead, sleep }) {
+  const tmp = fs.mkdtempSync(path.join(tmpRoot, 'evidence-'));
+  const name = `${tag}-${kind}`;
+  const db = `${name}-db`;
+  try {
+    if (!image()) return BROKEN;
+    // The suite works on its own copy (with its .git: some tests read history), so nothing PR code writes reaches
+    // the checkout that git is run against, or the other suite.
+    const dir = path.join(tmp, 'w');
+    fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
+    if (kind === 'node') return docker(sandboxArgs({ dir, name, files, ...user }), minutes(10));
+    // phpunit. Settings come from the untouched checkout (unchanged files, or the plan said harness-changed).
+    const plain = (rel) => { const f = path.join(prDir, rel); if (!fs.lstatSync(f).isFile()) throw new Error(`${rel} is not a plain file`); return fs.readFileSync(f, 'utf8'); };
+    placeFile(path.join(dir, 'backend', 'phpunit.evidence.xml'), phpunitConfig(plain('backend/phpunit.xml'), files));
+    placeFile(path.join(dir, 'backend', '.env'), plain('backend/.env.example')); // as ci.yml does before PHPUnit
+    // Download apart from the PR copy, then bring the packages in and build the class map without network.
+    const deps = path.join(tmp, 'deps');
+    fs.mkdirSync(deps);
+    for (const f of ['composer.json', 'composer.lock']) fs.writeFileSync(path.join(deps, f), readHead(`backend/${f}`));
+    if (docker(composerArgs({ dir: deps, name, ...user }), minutes(10)).status !== 0) return BROKEN;
+    const vendor = path.join(dir, 'backend', 'vendor');
+    fs.rmSync(vendor, { recursive: true, force: true }); // whatever the PR shipped under that name, a link included
+    fs.cpSync(path.join(deps, 'vendor'), vendor, { recursive: true, verbatimSymlinks: true });
+    if (docker(autoloadArgs({ dir, name, ...user }), minutes(5)).status !== 0) return BROKEN;
+    if (docker(mysqlArgs({ name: db }), minutes(5)).status !== 0) return BROKEN;
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      up = docker(['exec', db, 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-proot', '--silent'], minutes(1)).status === 0;
+      if (!up) sleep(2000);
+    }
+    if (!up || docker(grantArgs({ db }), minutes(1)).status !== 0) return BROKEN;
+    return docker(phpunitArgs({ dir, name, db, ...user }), minutes(20));
+  } finally {
+    for (const c of [name, db]) { try { docker(['rm', '-f', c], minutes(1)); } catch { /* keep removing */ } }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 function main() {
   const prDir = path.resolve(process.env.PR_DIR || 'pr');
   const git = (...a) => execFileSync('git', ['-C', prDir, ...a], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
-  // The sandbox works on a copy (with its .git: some tests read history), so nothing PR code writes reaches the
-  // checkout that git is run against here.
-  const sandbox = (files) => {
-    const tmp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'evidence-'));
-    const name = `review-evidence-${process.pid}`;
-    try {
-      const dir = path.join(tmp, 'w');
-      fs.cpSync(prDir, dir, { recursive: true, verbatimSymlinks: true });
-      const args = sandboxArgs({ dir, name, files, uid: process.getuid(), gid: process.getgid() });
-      try { return { status: 0, stdout: execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 32 << 20, timeout: 10 * 60 * 1000, stdio: ['ignore', 'pipe', 'pipe'] }), error: null }; }
-      catch (e) { return { status: e.status ?? null, stdout: typeof e.stdout === 'string' ? e.stdout : '', error: Number.isInteger(e.status) ? null : e }; }
-    } finally {
-      try { execFileSync('docker', ['rm', '-f', name], { stdio: 'ignore' }); } catch { /* already gone */ }
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+  const docker = (args, timeout) => {
+    try { return { status: 0, stdout: execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 32 << 20, timeout, stdio: ['ignore', 'pipe', 'pipe'] }), error: null }; }
+    catch (e) { return { status: e.status ?? null, stdout: typeof e.stdout === 'string' ? e.stdout : '', error: Number.isInteger(e.status) ? null : e }; }
   };
+  let built;
+  const image = () => (built ??= docker(buildArgs(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url).pathname), minutes(10)).status === 0);
+  const sandbox = (files, kind) => runSuite({ kind, files, prDir, tmpRoot: process.env.RUNNER_TEMP || os.tmpdir(), user: { uid: process.getuid(), gid: process.getgid() },
+    tag: `review-evidence-${process.pid}`, image, docker, readHead: (f) => git('show', `HEAD:${f}`), sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) });
   const got = gatherEvidence({ head: process.env.HEAD_SHA || '', runId: Number(process.env.GITHUB_RUN_ID), base: process.env.DEFAULT_BRANCH || 'main', git, sandbox });
   console.log(safeLog(got.stdout));
   console.log(`review-evidence: ${got.result}${got.reason ? ` (${got.reason})` : ''}`);
