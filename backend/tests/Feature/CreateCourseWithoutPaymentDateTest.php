@@ -73,14 +73,16 @@ class CreateCourseWithoutPaymentDateTest extends TestCase
 
     public function test_monthly_course_with_empty_payment_date_is_unpaid_and_keeps_its_price(): void
     {
+        // The API refuses a schedule that starts before today, so the dates follow the real clock.
+        $start = Carbon::now()->addDays(7);
         $this->create([
             'payment_type' => 'monthly',
             'settlement_day' => 5,
-            'days_of_week' => [4],
+            'days_of_week' => [$start->dayOfWeekIso],
             'start_time' => '18:00',
             'duration_minutes' => 120,
-            'course_start_date' => '2026-05-07',
-            'end_date' => '2026-07-31',
+            'course_start_date' => $start->toDateString(),
+            'end_date' => $start->copy()->addWeeks(8)->toDateString(),
         ])->assertCreated();
 
         $course = StudentClass::where('StudentID', $this->studentId)->firstOrFail();
