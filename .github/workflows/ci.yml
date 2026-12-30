@@ -107,6 +107,7 @@ jobs:
           node --test scripts/tests/land-queue.test.mjs scripts/tests/pr-overlap.test.mjs scripts/tests/land-queue-dispatch-contract.test.mjs
           node --test scripts/tests/repo-hygiene.test.mjs
           node --test scripts/tests/review-evidence.test.mjs
+          node --test scripts/tests/review-input.test.mjs
           node --test scripts/tests/actions-cost-report.test.mjs
           node --test scripts/tests/autoland.test.mjs scripts/tests/docs-section.test.mjs scripts/tests/mutation-comment.test.mjs scripts/tests/phpunit-random-nightly.test.mjs
           python3 -m venv "$RUNNER_TEMP/credential-expiry-test-venv"
