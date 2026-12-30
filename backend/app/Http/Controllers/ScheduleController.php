@@ -1721,7 +1721,7 @@ class ScheduleController extends Controller
             $schedule->update(['status' => 'cancelled']);
             if (!$lesson) return;
             $course = StudentClass::query()->whereKey($lesson->StudentClassID)->lockForUpdate()->firstOrFail();
-            CancelledLessonCapacity::lockPlan($course);
+            CancelledLessonCapacity::lockPlan($course, forRelease: true); // mark() releases nothing in a plan that is not this student's.
             $lesson->update(['Status' => 'cancelled']);
             ReleasedClassSession::mark($course, $lesson, (int) $schedule->getKey());
         }, DeadlockRetry::ATTEMPTS);

@@ -2046,3 +2046,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
 - `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
 - 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。
+
+### R170. 復原不分「取消前是預排或已點名」，都要先核對名額（#6911，2026-12-30，F1）
+- 取消會釋出名額。之後另一科點名或補排到別天，名額就用掉了；復原已點名的課會再扣一次。只在 `previousStatus === 'scheduled'` 核對，就會讓買 1 堂的方案扣 2 堂。
+- 任何把取消的堂次變回有效的入口，都先過 `CancelledLessonCapacity::guard`（先學生鎖，再課程、方案），不可依先前狀態跳過。
+- 測試要含「名額被別人用掉」：同方案另一科、同科補排，並驗證拒絕後堂次、點名與餘額都沒變。`CancelledLessonCapacityTest` 鎖住。
