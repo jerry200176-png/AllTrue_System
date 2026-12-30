@@ -172,23 +172,49 @@ final class CoursePackageSessionHistory
             }
             $plan = $this->planning->summarize($pkg);
             abort_if($change && (int) $change['expected_used'] !== (int) $plan['actual_consumed'], 409, '已用堂數已異動，請重新核對');
-            abort_if($after < (int) $plan['actual_consumed'], 422, '新總堂數不可小於已使用堂數');
+            if ($after < (int) $plan['actual_consumed']) {
+                $reason = app(PackageTotalSessionsService::class)->refusal($pkg, $after);
+                return response()->json(['message' => $reason ?? '新總堂數不可小於已使用堂數'], 422);
+            }
             $response = $apply($pkg, $data);
             if (!$response->isSuccessful()) {
                 return $response;
             }
             $body = $response->getData(true);
-            $entry = [
-                'package_id' => $id, 'student_id' => $pkg->student_id, 'campus_id' => $pkg->campus_id,
+            $entry = $this->record($pkg, [
                 'actor_id' => $actor, 'member_id' => $member, 'request_id' => $key,
                 'kind' => $change['action'] ?? 'adjust', 'previous_revision' => $revision,
                 'total_before' => $before, 'total_after' => $after, 'used_before' => $plan['actual_consumed'],
                 'remaining_before' => $plan['remaining_sessions'], 'remaining_after' => $body['planning']['remaining_sessions'],
-                'recorded_at' => now('Asia/Taipei')->toDateTimeString(),
-            ];
-            $entry['id'] = DB::table('course_package_session_changes')->insertGetId($entry);
-            return $response->setData($body + ['replayed' => false, 'change' => $this->receipt((object) $entry)]);
+            ]);
+            return $response->setData($body + ['replayed' => false, 'change' => $this->receipt($entry)]);
         }, DeadlockRetry::ATTEMPTS);
+    }
+
+    /** The managed cut holds the package lock, recounts the balance and verifies the ledger did not change. */
+    public function recordManagedCut(CoursePackage $pkg, int $before, string $correlationId): void
+    {
+        $after = (int) $pkg->total_sessions;
+        $plan = $this->planning->summarize($pkg);
+        // The executor is a machine. Link the approval audit without attributing the edit to a staff member.
+        $this->record($pkg, [
+            'actor_id' => 0, 'member_id' => null, 'request_id' => $correlationId, 'kind' => 'adjust',
+            'previous_revision' => (int) $this->scoped($pkg)->latest('id')->lockForUpdate()->value('id'),
+            'total_before' => $before, 'total_after' => $after, 'used_before' => $plan['actual_consumed'],
+            'remaining_before' => $plan['remaining_sessions'] + ($before - $after),
+            'remaining_after' => $plan['remaining_sessions'],
+        ]);
+    }
+
+    /** @param array<string,mixed> $entry */
+    private function record(CoursePackage $pkg, array $entry): object
+    {
+        $entry += [
+            'package_id' => $pkg->id, 'student_id' => $pkg->student_id, 'campus_id' => $pkg->campus_id,
+            'recorded_at' => now('Asia/Taipei')->toDateTimeString(),
+        ];
+        $entry['id'] = DB::table('course_package_session_changes')->insertGetId($entry);
+        return (object) $entry;
     }
 
     /** @return array<string, int|string> */
