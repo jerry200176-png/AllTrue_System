@@ -74,7 +74,9 @@ class BusinessDigestService
      * Scoring rules (Measure Phase):
      * - Campus-scoped only — not cross-campus comparable.
      * - Critical risks use HARD CAPS (cannot be diluted by other greens).
-     * - Dormant is a retention_hold (valid business state), soft penalty only.
+     * - The score counts faults in the records only: duplicate lessons, balances that disagree, a week with no lessons.
+     * - Routine to-dos never lower it (#6894): lessons left with nothing planned ahead (schedule_followup)
+     *   and paused prepaid students (retention_hold). One of them once read as a red 45/100.
      *
      * @param array<string,mixed> $m
      * @return array<string,mixed>
@@ -108,11 +110,10 @@ class BusinessDigestService
 
         if ($stranded > 0) {
             $people = $this->strandedPeople($campusId, 20);
-            $hardCaps[] = ['key' => 'stranded_paid', 'max_score' => 45, 'reason' => 'critical_not_dilutable'];
             $decisions[] = [
                 'key' => 'stranded_paid',
-                'severity' => 'critical',
-                'risk_kind' => 'system_fault',
+                'severity' => 'warning',
+                'risk_kind' => 'schedule_followup',
                 'title' => "{$stranded} 堂還有剩餘，但沒有排未來的課",
                 'why' => '還有堂數卻看不到下一堂課，家長可能會來問。',
                 'next_step' => '從下方名單選人：補固定時段；暫時不上課就聯繫休眠（勿自動排課）。',
@@ -196,7 +197,7 @@ class BusinessDigestService
                 'severity' => 'warning',
                 'risk_kind' => 'retention_hold',
                 'title' => "{$dormant} 位已付休眠要聯繫",
-                'why' => '這是保留資格（合法），不是系統故障；追蹤 owner／聯繫／下一步即可，不要求清零。',
+                'why' => '學生暫停上課但還有堂數，這是正常狀態，不是資料出錯；聯繫家長確認下一步即可。',
                 'next_step' => '從下方名單逐一連絡：恢復上課、繼續暫停、或討論結案方向（勿自動排課）。',
                 'action_label' => '打開聯繫名單',
                 'target' => 'course-mgmt',
@@ -223,14 +224,14 @@ class BusinessDigestService
         }
         $criticalCount = count(array_filter($decisions, fn ($d) => $d['severity'] === 'critical'));
         $warningCount = count($decisions) - $criticalCount;
-        $onlyDormant = count($decisions) === 1 && ($decisions[0]['key'] === 'dormant_hold');
+        $onlyRoutine = count(array_filter($decisions, fn ($d) => !in_array($d['risk_kind'], ['schedule_followup', 'retention_hold'], true))) === 0;
         $headline = count($decisions) === 0
             ? '今天課表與剩課看起來可信，先處理下方每日待辦即可。'
             : ($hasCritical
-                ? ('今天有 ' . $criticalCount . ' 件 Critical 必須先處理（分數已被硬門檻封頂）。')
-                : ($onlyDormant
-                    ? '無 Critical。休眠保留是合法狀態：請指定聯繫與下一步（不要求清零，也不因此無法變綠）。'
-                    : ('今天有 ' . count($decisions) . ' 件信任事項要注意。')));
+                ? ('今天有 ' . $criticalCount . ' 件要先處理。')
+                : ($onlyRoutine
+                    ? ('有 ' . count($decisions) . ' 件例行待辦：補排課或聯繫家長。不是資料出錯。')
+                    : ('今天有 ' . count($decisions) . ' 件待處理，請核對課表與堂數。')));
 
         return [
             'score' => $score,
@@ -246,6 +247,7 @@ class BusinessDigestService
                 'critical_uses_hard_cap' => true,
                 'hard_caps' => $hardCaps,
                 'soft_penalty' => $softPenalty,
+                'routine_todos_do_not_lower_score' => true,
                 'dormant_is_retention_hold' => true,
                 'dormant_does_not_block_green' => true,
                 'dormant_count_not_success_metric' => true,
@@ -254,7 +256,7 @@ class BusinessDigestService
             'policy_notes' => [
                 '歷史帳單數字不改；只保證往後續期正確（完整稽核保留）。',
                 '催繳仍由主任人工處理，系統不自動傳訊息給家長。',
-                '休眠保留是合法狀態：Score 不因合法 dormant 永久無法變綠；逾期未處置才應扣分（處置追蹤尚未上線前暫不自動扣）。',
+                '還有堂數沒排課、休眠保留都是例行待辦，不算資料錯誤，不影響課表正確度。',
                 '本分校分數不可與其他分校直接比較（規模不同）。',
             ],
         ];
@@ -270,7 +272,7 @@ class BusinessDigestService
         $rows = $this->strandedRows($campusId);
         usort($rows, static fn (array $a, array $b): int => $b['remaining'] <=> $a['remaining']);
 
-        return array_map(static fn (array $row): array => [
+        return $this->withSubjectNames(array_map(static fn (array $row): array => [
             'student_class_id' => $row['student_class_id'],
             'student_id' => $row['student_id'],
             'student_name' => $row['student_name'],
@@ -279,7 +281,23 @@ class BusinessDigestService
             'approx_amount' => (int) round($row['remaining'] * $row['rate']),
             'why' => '還有剩餘堂數，但沒有排未來的課',
             'next_step' => '補固定上課時段，或改做休眠聯繫',
-        ], array_slice($rows, 0, max(1, min(50, $limit))));
+        ], array_slice($rows, 0, max(1, min(50, $limit)))));
+    }
+
+    /**
+     * #6894 The card names the course. Rows are already scoped to the campus; the subject list is shared.
+     *
+     * @param list<array<string,mixed>> $people
+     * @return list<array<string,mixed>>
+     */
+    private function withSubjectNames(array $people): array
+    {
+        $ids = array_values(array_unique(array_filter(array_column($people, 'subject_id'))));
+        $names = $ids === [] ? [] : DB::table('Subject')->whereIn('id', $ids)->pluck('Subject_Name', 'id')->all();
+
+        return array_map(static fn (array $person): array => $person + [
+            'subject_name' => trim((string) ($names[$person['subject_id'] ?? 0] ?? '')),
+        ], $people);
     }
 
     /** @return list<array<string,mixed>> StrandedBalances' problem rows with a known balance above 0: one per shared plan (#6627) */
@@ -423,7 +441,7 @@ class BusinessDigestService
                 'subject_id' => (int) $course->subject_id,
                 'remaining_sessions' => $remaining,
                 'approx_amount' => $value === null ? null : (int) round($value),
-                'why' => '已付但近 14 天沒排課（休眠保留，非系統故障）',
+                'why' => '已付但近 14 天沒排課（休眠保留，不是資料出錯）',
                 'next_step' => '連絡家長：恢復／續暫停／結案方向',
             ];
         }
@@ -436,7 +454,7 @@ class BusinessDigestService
             'dormant_prepaid_students' => count($dormant),
             'dormant_prepaid_recoverable_ntd' => $amount === null ? null : (int) round($amount),
             'reenroll_candidates' => count(array_diff_key($students, $dormant, $excludeRenewal)),
-        ], array_slice($rows, 0, max(1, min(50, $limit)))];
+        ], $this->withSubjectNames(array_slice($rows, 0, max(1, min(50, $limit))))];
     }
 
     private function attendedWithoutLr(?int $campusId): int

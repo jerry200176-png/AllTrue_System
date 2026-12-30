@@ -5,6 +5,29 @@ export function trustPeopleSlice(item, limit = 8) {
   return list.slice(0, limit);
 }
 
+/** Routine to-dos: a lesson to book or a family to call. Nothing in the records is wrong. */
+const ROUTINE_TODO_KEYS = new Set(['stranded_paid', 'dormant_hold']);
+
+/**
+ * What the card shows in place of a score (#6894): how many items wait, and a colour that is
+ * red only when the coming week has no lessons at all. Routine to-dos alone stay in plain ink.
+ */
+export function trustCardSummary(center) {
+  if (!Array.isArray(center?.decisions)) return null;
+  const keys = center.decisions.map(item => item?.key);
+  if (!keys.length) return { label: '沒有待處理', tone: 'ok' };
+  const tone = keys.includes('calendar_empty_week') ? 'danger'
+    : keys.every(key => ROUTINE_TODO_KEYS.has(key)) ? 'neutral' : 'warn';
+  return { label: `${keys.length} 件待處理`, tone };
+}
+
+/** 「數學 · 剩 3 堂」 for a list row. Without a subject there is no course to name. */
+export function trustCourseLine(person) {
+  const subject = String(person?.subject_name || '').trim();
+  const left = Number(person?.remaining_sessions);
+  return subject ? [subject, left > 0 ? `剩 ${left} 堂` : ''].filter(Boolean).join(' · ') : '';
+}
+
 /** Unique student names for card headline. */
 export function trustPeopleSummary(item) {
   const names = trustPeopleSlice(item)
@@ -22,7 +45,10 @@ export function trustDecisionTitle(item) {
   if (studentIds.size > 1) return item?.title || '';
   const uniqueNames = summary.split('、').filter(Boolean);
   if (uniqueNames.length !== 1) return item?.title || '';
-  const name = uniqueNames[0];
+  // Name the course only when every row is the same one; otherwise the rows name them.
+  const subjects = new Set(people.map(person => String(person?.subject_name || '').trim()));
+  const subject = subjects.size === 1 ? [...subjects][0] : '';
+  const name = subject && ROUTINE_TODO_KEYS.has(item?.key) ? `${uniqueNames[0]}（${subject}）` : uniqueNames[0];
   const title = String(item?.title || '');
   if (title.includes(name)) return title;
   if (item?.key === 'calendar_duplicate') {

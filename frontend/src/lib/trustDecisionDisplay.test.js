@@ -131,7 +131,7 @@ assert.equal(trustCardSummary(null), null);
 // #6894: the card names the course.
 const oneCourse = { student_id: 5, student_name: '測試生', subject_name: '數學', remaining_sessions: 3 };
 assert.equal(trustCourseLine(oneCourse), '數學 · 剩 3 堂');
-assert.equal(trustCourseLine({ remaining_sessions: 2 }), '剩 2 堂');
+assert.equal(trustCourseLine({ remaining_sessions: 2 }), '', 'no subject, no course line');
 assert.equal(trustCourseLine({ subject_name: ' 英文 ' }), '英文');
 assert.equal(trustCourseLine({}), '');
 assert.equal(
