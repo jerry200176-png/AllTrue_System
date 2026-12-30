@@ -701,6 +701,7 @@
 | POST | `api/v1/payment-reports/{id}/reassign` | `ReceiptReassignController@reassign` | role+campus |
 | GET | `api/v1/payment-reports/{id}/reassign-targets` | `ReceiptReassignController@targets` | role+campus |
 | GET | `api/v1/payment-reports/{id}/receipt` | `PaymentReportController@receipt` | role+campus |
+| POST | `api/v1/payment-reports/{id}/receipt/send-to-parents` | `PaymentReportController@sendReceiptToParents` | role+campus |
 | PUT | `api/v1/payment-reports/{id}/reject` | `PaymentReportController@reject` | role+campus |
 | PUT | `api/v1/payment-reports/{id}/void` | `PaymentReportController@void` | role+campus |
 

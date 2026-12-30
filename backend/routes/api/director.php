@@ -201,6 +201,8 @@ Route::middleware(['role:director', 'require_campus', 'require_password_change']
     Route::put('payment-reports/{id}/reject', [PaymentReportController::class, 'reject']);
     Route::put('payment-reports/{id}/void', [PaymentReportController::class, 'void']);
     Route::get('payment-reports/{id}/receipt', [PaymentReportController::class, 'receipt']);
+    Route::post('payment-reports/{id}/receipt/send-to-parents', [PaymentReportController::class, 'sendReceiptToParents'])
+        ->whereNumber('id')->middleware('throttle:30,1');
     // #5113 (in-app #522): move a confirmed receipt to the correct bill (preview: true = read-only plan; otherwise apply).
     Route::get('payment-reports/{id}/reassign-targets', [\App\Http\Controllers\ReceiptReassignController::class, 'targets'])->whereNumber('id');
     Route::post('payment-reports/{id}/reassign', [\App\Http\Controllers\ReceiptReassignController::class, 'reassign'])->whereNumber('id');

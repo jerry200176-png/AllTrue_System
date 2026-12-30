@@ -80,7 +80,7 @@
         <li v-for="(s, i) in shownSessions" :key="s.class_session_id || i">
           <span class="slip-session-no">{{ i + 1 }}</span>
           <span class="slip-session-date">{{ formatSessionDate(s.date) }}</span>
-          <span class="slip-session-time">{{ formatTime(s) }}</span>
+          <span class="slip-session-time">{{ formatTime(s, doc.tone) }}</span>
           <span v-if="hasSubject" class="slip-session-subject">{{ s.subject }}</span>
           <span class="slip-status" :class="`is-${statusTone(s.status)}`">{{ STATUS_ZH[s.status] || s.status || '排定' }}</span>
         </li>
@@ -130,10 +130,9 @@ const attendedCount = computed(() => props.doc.sessions.filter(s => isDone(s.sta
 const hasSubject = computed(() => showSessionSubjects(props.doc));
 const hasPeriod = computed(() => props.doc.items.some(i => i.period));
 const hasUnitPrice = computed(() => props.doc.items.some(i => i.unit_price));
-// Bounded so a long course still exports as one PNG within canvas limits.
-const MAX_SESSION_ROWS = 40;
-const shownSessions = computed(() => props.doc.sessions.slice(0, MAX_SESSION_ROWS));
-const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_SESSION_ROWS));
+// Receipts account for every lesson. Payment slips keep their preview limit.
+const shownSessions = computed(() => props.doc.tone === 'receipt' ? props.doc.sessions : props.doc.sessions.slice(0, 40));
+const hiddenCount = computed(() => props.doc.sessions.slice(shownSessions.value.length).length);
 </script>
 
 <style scoped>
@@ -175,6 +174,9 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
   position: relative;
 }
 .slip--receipt {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
   --slip-accent: var(--ds-print-done);
   --slip-accent-wash: var(--ds-print-done-wash);
 }
@@ -306,6 +308,7 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
 .slip-session-no { width: 18px; color: var(--slip-mute); font-size: 11px; text-align: right; }
 .slip-session-date { width: 128px; font-weight: 600; }
 .slip-session-time { width: 96px; color: var(--slip-ink-2); }
+.slip--receipt .slip-session-time { flex-shrink: 0; white-space: nowrap; }
 .slip-session-subject { flex: 1; color: var(--slip-mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slip-status {
   margin-left: auto;
@@ -383,4 +386,26 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
 /* in-app #444: the watermark sits behind the text, so footer glyphs are not smudged by it. */
 .slip-watermark { z-index: 0; }
 .slip > :not(.slip-watermark) { position: relative; z-index: 1; }
+.slip--receipt .slip-session-list li { break-inside: avoid; }
+.slip--receipt .slip-session-subject { white-space: normal; }
+@media screen and (max-width: 700px) {
+  .slip--receipt { padding: 16px 12px; }
+}
+@container (max-width: 485px) {
+  .slip--receipt .slip-top { flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 10px; }
+  .slip--receipt .slip-logo { width: 32px; height: 32px; }
+  .slip--receipt .slip-doc, .slip--receipt .slip-meta > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
+  .slip--receipt .slip-hero { flex-wrap: wrap; padding: 12px; gap: 8px; margin: 12px 0; }
+  .slip--receipt .slip-amount { font-size: var(--ds-font-size-2xl); }
+  .slip--receipt .slip-hero-due { display: flex; align-items: baseline; gap: 8px; }
+  .slip--receipt .slip-due { font-size: var(--ds-font-size-base); }
+  .slip--receipt .slip-meta { grid-template-columns: 1fr; gap: 4px; }
+  .slip--receipt .slip-meta dd { white-space: normal; }
+  .slip--receipt .slip-section-title, .slip--receipt .slip-sign { flex-wrap: wrap; }
+  .slip--receipt .slip-session-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 6px; padding: 8px 6px; }
+  .slip--receipt .slip-session-date { grid-area: 1 / 2 / 2 / -1; width: auto; }
+  .slip--receipt .slip-session-time { grid-area: 2 / 2; width: auto; font-weight: 700; font-size: var(--ds-font-size-lg); }
+  .slip--receipt .slip-session-subject { grid-column: 2 / -1; }
+  .slip--receipt .slip-status { grid-area: 2 / 3; }
+}
 </style>

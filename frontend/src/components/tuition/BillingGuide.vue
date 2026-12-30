@@ -63,8 +63,9 @@
         <template v-if="confirmedId">
           <p class="tw:m-0 tw:font-bold">已確認入帳。<template v-if="receipt">本次實收 {{ money(receipt.content_snapshot.total_amount) }}。</template></p>
           <p v-if="facts.outstanding > 0" class="tw:m-0 tw:text-tpl-secondary" data-testid="bg-remaining">這張帳單還有未繳 {{ money(facts.outstanding) }}，會留在帳單清單。</p>
-          <div v-if="receipt" class="tw:flex tw:flex-wrap tw:gap-2">
-            <Button class="tw:min-h-11" data-testid="bg-doc-copy" @click="copyDocText">{{ copyLabel('複製收據文字') }}</Button>
+          <div v-if="receipt" class="tw:flex tw:min-w-0 tw:flex-wrap tw:gap-2">
+            <ReceiptParentDelivery v-if="parentDelivery" :key="receipt.report_id" :receipt="receipt" :delivery="parentDelivery" @refresh="openReceipt(confirmedId)" />
+            <Button :variant="parentDelivery ? 'outline' : 'default'" class="tw:min-h-11" data-testid="bg-doc-copy" @click="copyDocText">{{ copyLabel('複製收據文字') }}</Button>
             <Button variant="outline" class="tw:min-h-11" data-testid="bg-doc-preview" @click="previewOpen = !previewOpen">{{ previewOpen ? '收起預覽' : '預覽' }}</Button>
             <Button variant="outline" class="tw:min-h-11" :disabled="exporting" data-testid="bg-doc-download" @click="downloadDoc">下載收據</Button>
           </div>
@@ -150,6 +151,8 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { SectionCard } from '@/components/ui/page';
 import BillingDocument from '../BillingDocument.vue';
+import ReceiptParentDelivery from '../ReceiptParentDelivery.vue';
+import { usePageLifetime } from '../../composables/usePageLifetime.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { authedFetch } from '../../lib/authedFetch.js';
@@ -201,6 +204,10 @@ const actionError = ref('');
 const recordedId = ref(null);
 const confirmedId = ref(null);
 const receipt = ref(null);
+const parentDelivery = ref(null);
+const visit = usePageLifetime();
+const guideBranch = props.branchId;
+watch(() => props.branchId, () => { parentDelivery.value = null; });
 const entryOpen = ref(false);
 const lessons = ref([]);
 const lessonsState = ref('idle');
@@ -291,6 +298,7 @@ async function loadSlip() {
 }
 
 async function showBill() {
+  parentDelivery.value = null;
   ledger.value = null; lessons.value = []; lessonsState.value = 'idle';
   notice.value = ''; actionError.value = ''; recordedId.value = null; confirmedId.value = null; receipt.value = null;
   frozen.value = false; paidInvoiceId.value = null; reloadFailed.value = false;
@@ -385,13 +393,19 @@ async function confirmNow() {
 
 /** Read-only: the receipt of that one confirmed report. Reading it again never creates a payment or a receipt. */
 async function openReceipt(id) {
+  const current = () => visit.active && props.branchId === guideBranch && confirmedId.value === id;
+  if (!current()) return;
+  receipt.value = null; parentDelivery.value = null;
   busy.value = true; actionError.value = '';
   try {
-    const resp = await authedFetch(paymentReportReceiptUrl(id), { headers: { Accept: 'application/json' } });
+    const resp = await authedFetch(paymentReportReceiptUrl(id), { headers: { Accept: 'application/json' } }, undefined, current);
     const body = await resp.json().catch(() => ({}));
+    if (!current()) return;
     if (!resp.ok) throw new Error(body.message || `載入收據失敗（${resp.status}）`);
     receipt.value = adaptPaymentReportReceipt(body, id);
+    parentDelivery.value = body?.parent_delivery ?? null;
   } catch (e) {
+    if (!current()) return;
     actionError.value = `已確認入帳，但收據還沒載入：${humanizeApiErrorMessage(e.message || '載入收據失敗')}`;
   } finally {
     busy.value = false;
