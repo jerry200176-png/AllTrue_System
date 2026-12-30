@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ClassSession;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\OccurrenceAssignmentService;
 use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
@@ -403,6 +404,7 @@ class LearningRecordController extends Controller
                     $query->whereExists(function ($sub) use ($lrTbl, $fbMode, $role) {
                         $sub->select(DB::raw(1))
                             ->from('learning_record_feedbacks as lrf')
+                            ->whereIn('lrf.id', LearningRecordFeedbackScope::feedbackIds())
                             ->whereColumn('lrf.learning_record_id', "{$lrTbl}.id");
                         if ($fbMode === 'unread') {
                             $col = $role === 'teacher'
@@ -973,8 +975,8 @@ class LearningRecordController extends Controller
         $streakDays = 0;
         for ($i = count($byDay) - 1; $i >= 0; $i--) {
             $d = $byDay[$i];
-            $expected = (int) ($d['expected_sessions'] ?? 0);
-            $completed = (int) ($d['completed_sessions'] ?? 0);
+            $expected = (int) $d['expected_sessions'];
+            $completed = (int) $d['completed_sessions'];
             if ($expected <= 0 || $completed < $expected) {
                 break;
             }
@@ -1136,6 +1138,7 @@ class LearningRecordController extends Controller
 
         $sessionNumbers = static::batchSessionNumbers($collection);
         $feedbacks = LearningRecordFeedback::whereIn('learning_record_id', $collection->pluck('id'))
+            ->whereIn('id', LearningRecordFeedbackScope::feedbackIds())
             ->get()
             ->keyBy('learning_record_id');
         // 批次載入回覆串（避免 N+1），依 feedback_id 分組。

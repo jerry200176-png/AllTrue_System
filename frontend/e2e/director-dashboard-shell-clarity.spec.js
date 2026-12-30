@@ -577,7 +577,8 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[4]]) {
       await expect(paymentRow).toBeVisible();
       await paymentRow.getByRole('button', { name: '前往帳務中心', exact: true }).click();
 
-      await expect(page.getByRole('heading', { name: '帳務中心', exact: true })).toBeVisible();
+      // The ledger is a modal Sheet, so the page behind it is aria-hidden: look the heading up with includeHidden.
+      await expect(page.getByRole('heading', { name: '帳務中心', exact: true, includeHidden: true })).toBeVisible();
       await expect(page.locator('.bl__chip.is-on')).toContainText(navigationCase.chip);
       await expect(page.locator('.tc-focus-context')).toContainText(navigationCase.student);
       await expect(page.locator('.ledger-modal')).toBeVisible();

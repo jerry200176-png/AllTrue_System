@@ -3,6 +3,11 @@
 namespace App\Services;
 
 use App\Models\ClassSession;
+use App\Models\SessionDeductionLedger;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\StudentSignIn;
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\LearningRecordBackfillService;
 use App\Support\AttendanceStatus;
@@ -108,5 +113,65 @@ class AttendanceEffectsService
                 '此堂目前是請假或已取消，請先用「取消請假／復原堂次」恢復為未上，再登記出席。'
             );
         }
+    }
+
+    /** A status edit cannot follow its old self-study record into a lesson another request just posted. */
+    public static function lockForStatusUpdate(StudentSignIn $observed, string $newStatus): StudentSignIn
+    {
+        $signin = StudentSignIn::whereNull('VoidedAt')->lockForUpdate()->find($observed->id);
+        if (!$signin) abort(response()->json(['message' => '記錄不存在或已刪除'], 404));
+        $fields = ['StudentID', 'CampusID', 'StudentClassID', 'ClassSessionID', 'Memo', 'Status', 'SessionDeducted'];
+        if ($signin->only($fields) !== $observed->only($fields)) {
+            abort(response()->json(['message' => '出缺勤記錄已變更，請重新整理後再操作。'], 409));
+        }
+
+        // A stale page can also submit after the conversion has committed. Corrections then belong to the lesson.
+        if ($signin->SessionDeducted && $newStatus !== $signin->Status && $newStatus !== 'leave'
+            && SessionDeductionLedger::where('student_class_id', $signin->StudentClassID)
+                ->where('class_session_id', $signin->ClassSessionID)->where('source', 'convert_self_study')
+                ->where('event_type', 'deduct')->exists()) {
+            abort(response()->json(['message' => '這筆自修已轉為到班，請重新整理後從堂次更正出缺勤。'], 409));
+        }
+
+        return $signin;
+    }
+
+    /**
+     * @param list<int> $campusIds
+     * @return array{StudentSignIn, StudentClass, ClassSession|null, string, string}
+     */
+    public static function lockStudyConversion(StudentSignIn $signin, StudentClass $course, ?string $role, array $campusIds): array
+    {
+        $owner = (int) $course->StudentID;
+        // A conversion may materialize a lesson. Enter the calendar's student mutex first.
+        StudentScheduleLock::acquire($owner);
+        $campus = Student::whereKey($owner)->sharedLock()->value('CampusID');
+        if (!$campus || ($role !== 'super_admin' && !in_array((int) $campus, $campusIds, true))) {
+            abort(response()->json(['message' => 'Forbidden'], 403));
+        }
+        $signin = StudentSignIn::whereKey($signin->id)->where('StudentID', $owner)->whereNull('VoidedAt')
+            ->where('Memo', 'self_study')->lockForUpdate()->first();
+        if (!$signin || ($signin->CampusID !== null && (int) $signin->CampusID !== (int) $campus)) {
+            abort(response()->json(['message' => '此記錄不存在或非自修記錄'], 422));
+        }
+
+        if (!in_array($signin->Status, ['present', 'late'], true) || $signin->SessionDeducted
+            || (int) $signin->StudentClassID > 0 || (int) $signin->ClassSessionID > 0) {
+            abort(response()->json(['message' => '只能轉換到班或遲到、尚未綁定課程及扣堂的自修記錄。'], 422));
+        }
+
+        $at = Carbon::parse($signin->SignInDT);
+        $planned = ClassSession::where('StudentClassID', $course->getKey())
+            ->whereDate('SessionDate', $at->toDateString())->where('Status', 'scheduled')
+            ->orderBy('id')->limit(2)->lockForUpdate()->get();
+        if ($planned->count() > 1) {
+            abort(response()->json(['message' => '當天有多堂課，請到點名頁選擇實際上課的時段。'], 409));
+        }
+        $locked = StudentClass::whereKey($course->getKey())->where('StudentID', $owner)->lockForUpdate()->first();
+        if (!$locked || (int) $locked->RemainingSessions <= 0) {
+            abort(response()->json(['message' => '此課程剩餘堂數不足或歸屬已變更'], 422));
+        }
+
+        return [$signin, $locked, $planned->first(), $at->toDateString(), $at->format('H:i:s')];
     }
 }

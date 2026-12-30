@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-assistant-two-times
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 主任助理找時段
+    summary: 找時段時寫兩個時間用「或」連接，助理會先問要哪一個。
+    items:
+      - category: fixed
+        text: 寫「下午四點或六點」這類二選一時，不再當成一整段時間。兩天各有一個時間時，請分兩次找。
+    source_refs:
+      - "changelog:2026-12-27:assistant-two-times"

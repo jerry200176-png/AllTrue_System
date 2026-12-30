@@ -10,7 +10,7 @@ async function mountWith(extra) {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't' }));
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200,
     json: async () => ({ summary: {}, scope: { student_class_id: 1 }, invoices: [], receipts: [], anomalies: [], ...extra }) })));
-  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
+  const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { renderStubDefaultSlot: true, stubs: { Transition: false, teleport: true } } });
   await flushPromises();
   await openAll(w);
   return w;

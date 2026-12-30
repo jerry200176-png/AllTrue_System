@@ -58,6 +58,13 @@ class SubjectCreditTransfer extends Model
         }
     }
 
+    /** #6778: lessons of this course went to another subject and that move was not undone. Current read; caller holds the course row. */
+    public static function hasLiveTransferFrom(int $sourceId): bool
+    {
+        return Schema::hasTable('contract_subject_credit_transfers')
+            && self::where('source_student_class_id', $sourceId)->whereNull('reversed_at')->lockForUpdate()->first(['id']) !== null;
+    }
+
     /**
      * FSD-2026-12-19-BATCH item 1: money that live cross-price transfers left paid on this source with no lesson
      * (source price × lessons given up − money moved). Never refunded, never charged again. Same-price rows give 0.

@@ -94,10 +94,12 @@ function valueOf(row, ...keys) {
   return null;
 }
 
-function pageHeading(page, label) {
+// behindSheet: the billing panel is a modal sheet, which marks the page behind it aria-hidden. A heading checked while
+// that panel is open is matched by role with hidden nodes included; toBeVisible still requires it to be drawn.
+function pageHeading(page, label, { behindSheet = false } = {}) {
   const name = label.includes('行事曆') ? CALENDAR_PAGE_TITLE
     : label === LEARNING_NAV_LABEL ? LEARNING_PAGE_TITLE : COURSE_PAGE_TITLE;
-  return page.getByRole('heading', { name, exact: true }).first();
+  return page.getByRole('heading', { name, exact: true, includeHidden: behindSheet }).first();
 }
 
 async function getJson(request, path, token) {
@@ -638,7 +640,7 @@ test.describe('production acceptance — calendar/course parity', () => {
 
     // The row's state is unknown here: any action is accepted to find a row, then the
     // helper checks the clicked label against the clicked course's payment state.
-    await expectCoursePaymentEntryOpensLedgerInPlace(page, { pageHeading: pageHeading(page, COURSE_NAV_LABEL), courses });
+    await expectCoursePaymentEntryOpensLedgerInPlace(page, { pageHeading: pageHeading(page, COURSE_NAV_LABEL, { behindSheet: true }), courses });
   });
   }
 
@@ -813,7 +815,7 @@ test.describe('production acceptance — calendar/course parity', () => {
         ? BILLING_ACTION : undefined;
       if (!actionLabel) notePreconditionAbsent('course_row_billing_action');
       const { ledger, studentClassId, sheet } = await expectCoursePaymentEntryOpensLedgerInPlace(page, {
-        pageHeading: heading, courses, actionLabel,
+        pageHeading: pageHeading(page, COURSE_NAV_LABEL, { behindSheet: true }), courses, actionLabel,
       });
       if (sheet) { // 登記收款 / 補登收款 open the side sheet, not the ledger (#4659 step 3)
         await page.keyboard.press('Escape');

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ChecksCampusAccess;
 use App\Models\ScheduleDiscrepancy;
 use App\Services\ScheduleDiscrepancyNotifier;
 use Illuminate\Http\Request;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Schema;
 
 class ScheduleDiscrepancyController extends Controller
 {
+    use ChecksCampusAccess;
+
     /**
      * POST /api/v1/schedule-discrepancies
      * Teachers, directors, or super_admin may file a report.
@@ -44,7 +47,7 @@ class ScheduleDiscrepancyController extends Controller
         }
 
         $branchId = (int) $request->input('branch_id');
-        if (!$this->canAccessBranch($request, $branchId)) {
+        if (!$this->campusAllowed($request, $branchId)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -240,6 +243,10 @@ class ScheduleDiscrepancyController extends Controller
 
         if (!$row) {
             return response()->json(['discrepancy' => null]);
+        }
+
+        if (!$this->campusAllowed($request, (int) $row->branch_id)) {
+            return $this->forbidden();
         }
 
         return response()->json([
@@ -482,14 +489,6 @@ class ScheduleDiscrepancyController extends Controller
         } catch (\Throwable $e) {
             return false;
         }
-    }
-
-    private function canAccessBranch(Request $request, int $branchId): bool
-    {
-        $role = (string) $request->attributes->get('auth_role');
-        if ($role === 'super_admin') return true;
-        $campusIds = array_map('intval', $request->attributes->get('auth_campus_ids', []));
-        return in_array($branchId, $campusIds, true);
     }
 
     private function fireNotification(ScheduleDiscrepancy $discrepancy): void

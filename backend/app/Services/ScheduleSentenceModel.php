@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\AssistantModelUsage;
+use App\Support\AssistantPilot;
 use App\Support\SentenceMask;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
@@ -51,9 +52,9 @@ class ScheduleSentenceModel
      * @param array<string, list<string>> $candidates
      * @return array{available: bool, reason?: string, result?: array<string, mixed>}
      */
-    public function read(string $sentence, array $candidates): array
+    public function read(int $userId, int $campusId, string $sentence, array $candidates): array
     {
-        if (!self::configured()) {
+        if (!self::configured() || !AssistantPilot::allows($userId, $campusId)) {
             return ['available' => false, 'reason' => 'off'];
         }
         try {

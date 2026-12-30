@@ -8,9 +8,11 @@ use App\Models\CoursePackage;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentSignIn;
 use App\Services\HeldClassSessionOverlap;
 use App\Services\LessonBalance;
 use App\Services\SessionDeductionMismatches;
+use App\Services\SessionDeductionService;
 use App\Support\DeadlockRetry;
 use Illuminate\Support\Facades\DB;
 
@@ -47,6 +49,12 @@ final class ClassSessionWaivedMove
                 ->whereRaw('SUBSTRING(cs.StartTime, 1, 5) < ? AND SUBSTRING(cs.EndTime, 1, 5) > ?', [substr($lesson->EndTime, 0, 5), substr($lesson->StartTime, 0, 5)])->pluck('cs.id')->all();
             if ($refusal === null && ($open = array_keys(ClassSessionDeleteGuard::ledgerBearingSessionIds($others))) !== []) {
                 $refusal = ['slot_debit_unsettled', '同一時段有另一堂課的扣堂還沒退回，請先核對，避免重複扣堂', ['conflict_session_id' => $open[0]]];
+            }
+
+            // A corrected time can differ from the cancelled booking. Only the destination
+            // contract is relevant outside the overlapping slot. Do not infer a refund.
+            if ($refusal === null && $to !== null && ($pending = self::cancelledDebit($to, (string) $lesson->SessionDate)) !== null) {
+                $refusal = ['cancelled_target_debit_unsettled', '要搬入的合約當天有已取消卻仍有扣堂紀錄的課。請先核對該堂的扣退，再重新預覽。', ['conflict_session_id' => $pending]];
             }
 
             return $this->write('move', $targetId, $lesson, $from, $to, $refusal, $dryRun, $token, $actorId, (string) $basis['basis_note'], $basis);
@@ -88,6 +96,42 @@ final class ClassSessionWaivedMove
 
             return $result;
         }, DeadlockRetry::ATTEMPTS);
+    }
+
+    /**
+     * The destination contract and its plan are locked by lock(). Use current reads
+     * on preview and confirmation, even inside a pre-existing repeatable-read view.
+     * A reversal on a different contract or plan cannot cancel this one's charge.
+     * Without a day: the contract's first such lesson on any date.
+     */
+    public static function cancelledDebit(StudentClass $target, ?string $day): ?int
+    {
+        $ids = DB::table('ClassSession')->where('StudentClassID', $target->getKey())
+            ->when($day !== null, static fn ($q) => $q->where('SessionDate', $day))
+            ->whereIn(DB::raw('LOWER(Status)'), ['cancelled', 'voided'])
+            ->orderBy('id')->sharedLock()->pluck('id');
+        if ($ids->isEmpty()) return null;
+
+        $unit = SessionDeductionService::billingStandardMinutes($target);
+        $course = DB::table('session_deduction_ledger')->whereIn('class_session_id', $ids)
+            ->groupBy('class_session_id', 'student_class_id')
+            ->havingRaw("SUM(CASE event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END) <> 0
+                OR SUM(CASE event_type WHEN 'deduct' THEN COALESCE(minutes, ?) WHEN 'reverse' THEN -COALESCE(minutes, ?) ELSE 0 END) <> 0",
+                [$unit, $unit])
+            ->orderBy('class_session_id')->sharedLock()->value('class_session_id');
+        if ($course !== null) return (int) $course;
+
+        $plan = DB::table('package_session_ledger')->whereIn('class_session_id', $ids)
+            ->groupBy('class_session_id', 'package_id')->havingRaw('SUM(delta) <> 0')
+            ->orderBy('class_session_id')->sharedLock()->value('class_session_id');
+        if ($plan !== null) return (int) $plan;
+
+        // Active deducted sign-ins can still count toward usage even with no outstanding ledger debit.
+        $signIn = StudentSignIn::query()->active()->whereIn('ClassSessionID', $ids)
+            ->where('StudentClassID', $target->getKey())->where('SessionDeducted', true)
+            ->orderBy('ClassSessionID')->sharedLock()->value('ClassSessionID');
+
+        return $signIn === null ? null : (int) $signIn;
     }
 
     /**

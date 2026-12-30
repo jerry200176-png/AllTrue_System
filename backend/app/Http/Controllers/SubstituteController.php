@@ -302,9 +302,17 @@ class SubstituteController extends Controller
             return response()->json(['message' => '此代課已被撤銷'], 409);
         }
 
+        // A notification id is reused across substitutions. Bind the new client to its exact revision.
+        $expected = $request->validate(['substitution_revision' => 'sometimes|required|uuid'])['substitution_revision'] ?? null;
+        $revision = $lastNotification->Payload['substitution_revision'] ?? null;
+        if ($expected !== null && $expected !== $revision) {
+            return $this->substitutionChanged();
+        }
         $createdAt = $lastNotification->created_at ? Carbon::parse($lastNotification->created_at) : null;
+        $windowStart = $expected !== null && isset($lastNotification->Payload['substituted_at'])
+            ? Carbon::parse($lastNotification->Payload['substituted_at']) : $createdAt;
         $serverWindow = self::resolveServerUndoWindow();
-        if ($createdAt && (int) $createdAt->diffInSeconds(now(), true) > $serverWindow) {
+        if ($windowStart && (int) $windowStart->diffInSeconds(now(), true) > $serverWindow) {
             return response()->json([
                 'message' => '已超過可撤銷時間窗',
                 'server_window_seconds' => $serverWindow,
@@ -352,44 +360,61 @@ class SubstituteController extends Controller
         try {
             $result = DB::transaction(function () use (
                 $session, $courseId, $sessionDate, $startTime, $oldTeacherId, $newTeacherId,
-                $lastNotification, $currentOperatorId, $payload,
-                $shouldRestoreTime, $origDate, $origStart, $origEnd, $campusId
+                $lastNotification, $currentOperatorId, $payload, $revision,
+                $shouldRestoreTime, $origDate, $origStart, $origEnd, $campusId, $studentClass, $expected
             ) {
+                $guard = app(\App\Services\SubstituteUndoGuard::class);
+                $course = $guard->lockCourse($studentClass, $oldTeacherId);
+                $restore = $shouldRestoreTime ? ['date' => $origDate, 'start' => $origStart, 'end' => $origEnd] : null;
+                $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
+                $latest = Notification::query()->where('Type', 'substitute')->where('SourceType', 'ClassSession')
+                    ->where('SourceID', $session->id)->latest('id')->lockForUpdate()->first();
+                if (!$locked || $locked->getRawOriginal() !== $session->getRawOriginal()
+                    || !$latest || !$latest->is($lastNotification) || $latest->ResolvedAt
+                    || ($latest->Payload['substitution_revision'] ?? null) !== $revision
+                    || $latest->Payload !== $payload || !$course
+                    || !$guard->matches($course, $locked, $payload, $campusId, $expected !== null)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                }
+                if (!$guard->available($course, $locked, $restore, $payload['original_slot_context'] ?? null)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                        'code' => 'schedule_conflict', 'message' => '原時段已有其他安排，未復原。請重新整理課表再選擇可用時段。',
+                    ], 409));
+                }
                 \App\Support\LearningRecordMutableOwnership::assertTeacherChangeAllowed((int) $session->id, $oldTeacherId); // #3824
-                // TD-076 B1: one writer restores the live row (and slot); none at the slot = legacy delete path below.
+                // TD-076 B1: one writer restores the live row (and slot); fall back to the legacy pair.
                 $rescheduled = null;
                 $scheduledRow = OccurrenceAssignmentService::handles($session, $campusId)
                     ? app(OccurrenceAssignmentService::class)->restoreContractTeacher(
                         $session,
                         $currentOperatorId ?: null,
-                        $shouldRestoreTime ? ['date' => $origDate, 'start' => $origStart, 'end' => $origEnd] : null
+                        $restore
                     )
                     : null;
-                if (!$scheduledRow):
-                // 找當前代課 scheduled row：以 rescheduled anchor + 新老師為特徵
-                // 注意：合併代課+換時情境下，這些列已位於「新日期」（= 目前 session->SessionDate）。
-                $rescheduled = Schedule::where('student_course_id', $courseId)
-                    ->whereDate('schedule_date', $sessionDate)
-                    ->where('status', 'rescheduled')
-                    ->first();
-
-                $scheduledRow = null;
-                if ($rescheduled) {
-                    $scheduledRow = Schedule::where('student_course_id', $courseId)
-                        ->whereDate('schedule_date', $sessionDate)
-                        ->where('status', 'scheduled')
-                        ->where('original_schedule_id', $rescheduled->id)
-                        ->first();
+                if (!$scheduledRow) {
+                    $assigned = OccurrenceAssignmentService::lockSingleAssignment($locked);
+                    if ($assigned && $assigned->original_schedule_id && (int) $assigned->teacher_id === $newTeacherId) {
+                        $anchor = Schedule::whereKey($assigned->original_schedule_id)
+                            ->where('student_course_id', $courseId)->where('schedule_date', $sessionDate)
+                            ->where('branch_id', $assigned->branch_id)
+                            ->where('status', 'rescheduled')->lockForUpdate()->first();
+                        if (!$anchor || Schedule::where('original_schedule_id', $anchor->id)
+                            ->where('id', '<>', $assigned->id)->lockForUpdate()->exists()) {
+                            throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                        }
+                        $scheduledRow = $assigned;
+                        if ($this->hhmm($anchor->start_time) === $startTime) {
+                            $scheduledRow->delete();
+                            $anchor->delete();
+                            $rescheduled = $anchor;
+                        } elseif (!$shouldRestoreTime) {
+                            // A pure substitution reused the earlier move's target. Keep the move and restore its teacher.
+                            $scheduledRow->update(['teacher_id' => $oldTeacherId ?: null]);
+                        } else {
+                            throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                        }
+                    }
                 }
-
-                // 回復 schedules：刪除代課 scheduled row + 刪除 rescheduled row（回到正班顯示）
-                if ($scheduledRow) {
-                    $scheduledRow->delete();
-                }
-                if ($rescheduled) {
-                    $rescheduled->delete();
-                }
-                endif;
 
                 // 回復 LearningRecord.TeacherID（若有）
                 $lrTable = (new LearningRecord())->getTable();
@@ -397,8 +422,12 @@ class SubstituteController extends Controller
                 if (Schema::hasColumn($lrTable, 'VoidedAt')) {
                     $lrRowQuery->whereNull('VoidedAt');
                 }
-                $lrRow = $lrRowQuery->first();
-                if ($lrRow && $oldTeacherId > 0) {
+                $lrRow = $lrRowQuery->lockForUpdate()->first();
+                $lrTeacher = (int) ($lrRow->TeacherID ?? 0);
+                if ($lrRow && $oldTeacherId === 0 && $lrTeacher > 0 && $lrTeacher !== $newTeacherId) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                }
+                if ($lrRow && ($oldTeacherId > 0 || $lrTeacher === $newTeacherId)) {
                     $lrUpdate = [
                         'TeacherID' => $oldTeacherId,
                         'updated_at' => now(),
@@ -415,7 +444,7 @@ class SubstituteController extends Controller
                             LearningRecordTeacherChange::create([
                                 'learning_record_id' => (int) $lrRow->id,
                                 'old_teacher_id' => $newTeacherId > 0 ? $newTeacherId : null,
-                                'new_teacher_id' => $oldTeacherId > 0 ? $oldTeacherId : null,
+                                'new_teacher_id' => $oldTeacherId,
                                 'changed_by' => $currentOperatorId,
                                 'reason' => $shouldRestoreTime ? '代課+換時撤銷（Undo）' : '代課撤銷（Undo）',
                             ]);
@@ -424,7 +453,7 @@ class SubstituteController extends Controller
                         }
                     }
                 } elseif ($lrRow && $shouldRestoreTime) {
-                    // 沒有換老師的還原需求但仍需還原時間（理論上不會到此分支，但 defensive）
+                    // 未指派的評量仍需同步還原時間。
                     DB::table($lrTable)->where('id', (int) $lrRow->id)->update([
                         'SessionDate' => $origDate,
                         'StartTime' => $origStart,
@@ -495,8 +524,14 @@ class SubstituteController extends Controller
 
         return response()->json([
             'message' => '已復原代課',
+            'substitution_revision' => $revision,
             'class_session_id' => $classSessionId,
         ] + $result);
+    }
+
+    private function substitutionChanged(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json(['code' => 'substitution_changed', 'message' => '這堂課已有更新，請重新載入課表再確認。'], 409);
     }
 
     /**

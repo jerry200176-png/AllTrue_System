@@ -18,6 +18,7 @@ use App\Services\LeaveAttendanceService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractSlotParser;
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Support\DeadlockRetry;
@@ -141,12 +142,6 @@ class ScheduleController extends Controller
 
     /** @var (callable():mixed)|null test seam: runs between update()'s pre-check and its student lock */
     public static $beforeStudentLockForTests = null;
-
-    /** #3738: the per-student write lock shared with the forced renewal, so slot checks and bookings serialize. */
-    private static function lockStudentForWrite(int $studentId): void
-    {
-        DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
-    }
 
     private static function scheduleCourse(int $courseId, bool $lock = false): ?object
     {
@@ -304,7 +299,7 @@ class ScheduleController extends Controller
         // schedule_date (new date) differs from the original schedule's date. In that case,
         // the ClassSession is still on the original date and will be moved to the new date
         // by the subsequent reschedule-session API call. Firing here would block valid 調課.
-        if (($data['status'] ?? 'scheduled') === 'scheduled'
+        if ($data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && !empty($data['schedule_date'])
@@ -350,7 +345,7 @@ class ScheduleController extends Controller
         // Prevents the contract teacher's other classes from blocking a valid 調課 reschedule
         // operation when the frontend sends a stale (contract) teacher_id.
         if (
-            ($data['status'] ?? 'scheduled') === 'scheduled'
+            $data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && $effectiveTeacherId > 0
@@ -371,7 +366,7 @@ class ScheduleController extends Controller
         // FR-002: When replacing an existing substitute row, look up its id so we can
         // pass it as exclude_schedule_id to the guard — preventing self-referential conflicts.
         $excludeScheduledId = null;
-        if (($data['status'] ?? 'scheduled') === 'scheduled'
+        if ($data['status'] === 'scheduled'
             && (int) ($origId ?? 0) > 0
             && $courseId > 0
             && !empty($data['schedule_date'])
@@ -592,7 +587,7 @@ class ScheduleController extends Controller
 
         // Student mutex -> current covering metadata -> occupancy -> row write/projection, under one retry boundary.
         return DB::transaction(function () use ($status, $courseId, $origId, $data, $ownerStudentId, $courseMeta, $capacityPayload, $standaloneMakeup) {
-            self::lockStudentForWrite($ownerStudentId);
+            StudentScheduleLock::acquire($ownerStudentId);
             if (strtolower((string) $data['status']) === 'scheduled') {
                 // Repeat the native capacity decision inside the write transaction. Student locks alone do not
                 // serialize different students taking the same teacher slot; metadata precedes occupancy/course X.
@@ -1395,7 +1390,7 @@ class ScheduleController extends Controller
         $hook && $hook();
 
         return DB::transaction(function () use ($schedule, $data, $conflict, $ownerId, $courseMeta) {
-            self::lockStudentForWrite($ownerId);
+            StudentScheduleLock::acquire($ownerId);
             $schedule = self::lockUnchangedSchedule($schedule);
             if ($protected = self::protectedScheduleEdit($schedule, $data, true)) {
                 return $protected;

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-27-assistant-voice
+    published_at: "2026-12-27"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理可以用講的
+    summary: 按「用講的」說一句話，字會進輸入框，看過再送出。
+    items:
+      - category: added
+        text: 瀏覽器能在裝置上自己辨識中文時，主任助理的輸入框旁會多一顆「用講的」，再按一次就停。
+      - category: added
+        text: 說完不會自動送出，可以先改字，再按「送出」。
+    source_refs:
+      - "changelog:2026-12-27:assistant-voice"

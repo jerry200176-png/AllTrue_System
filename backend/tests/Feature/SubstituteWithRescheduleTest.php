@@ -190,6 +190,362 @@ class SubstituteWithRescheduleTest extends TestCase
     // ───────────────────────────────────────────────────────────
     // 4. Undo：還原 ClassSession 時間 + 老師 + 通知作廢
     // ───────────────────────────────────────────────────────────
+    public function test_another_client_can_move_the_same_lesson_without_the_first_undo_erasing_it(): void
+    {
+        [$token, , $sub, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, [
+            'substitute_teacher_id' => $sub, 'new_date' => '2026-04-20',
+            'new_start_time' => '14:00', 'new_end_time' => '16:00',
+        ])->assertOk()->json();
+        $this->travel(3)->seconds();
+        $this->withAuth($token)->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $session->StudentClassID, 'old_date' => '2026-04-20', 'old_start_time' => '14:00',
+            'new_date' => '2026-04-21', 'start_time' => '15:00', 'end_time' => '17:00',
+            'ensure_schedule_exception' => true,
+        ])->assertOk();
+        $snapshot = fn () => [
+            $session->fresh()->getRawOriginal(),
+            LearningRecord::where('ClassSessionID', $session->id)->orderBy('id')->get()->toArray(),
+            Schedule::where('student_course_id', $session->StudentClassID)->orderBy('id')->get()->toArray(),
+            Notification::findOrFail($receipt['notification_id'])->getRawOriginal(),
+        ];
+        $now = $snapshot();
+        $this->assertSame('2026-04-21', substr($now[0]['SessionDate'], 0, 10));
+        $this->assertNotEmpty($now[1]);
+        $this->assertNotEmpty($now[2]);
+        foreach ([['substitution_revision' => $receipt['substitution_revision']], []] as $payload) {
+            $this->withAuth($token)->postJson("$path/undo", $payload)
+                ->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+            $this->assertSame($now, $snapshot());
+        }
+    }
+
+    public function test_an_end_only_or_teacher_only_change_invalidates_a_receipt(): void
+    {
+        [$token, , $sub, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $undo = fn () => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']]);
+        DB::table('ClassSession')->where('id', $session->id)->update(['EndTime' => '15:30']);
+        $undo()->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+        DB::table('ClassSession')->where('id', $session->id)->update(['EndTime' => '15:00']);
+        $live = Schedule::where('student_course_id', $session->StudentClassID)->where('status', 'scheduled')->sole();
+        $live->update(['teacher_id' => $sub + 100]);
+        $undo()->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+        $this->assertSame($sub + 100, (int) $live->fresh()->teacher_id);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['SessionDate', 'schedule_date', '2026-04-21'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['StartTime', 'start_time', '13:30'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['EndTime', 'end_time', '15:30'])]
+    public function test_receipt_rejects_an_in_place_slot_change_even_when_the_assignment_agrees(string $lessonField, string $scheduleField, string $value): void
+    {
+        [$token, , $sub, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        // Keep both ids and the assigned teacher. Only the receipt still has the previous slot.
+        DB::table('ClassSession')->where('id', $session->id)->update([$lessonField => $value]);
+        DB::table('schedules')->where('student_course_id', $session->StudentClassID)->update([$scheduleField => $value]);
+
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertConflict()->assertJsonPath('code', 'substitution_changed');
+        $this->assertDatabaseHas('schedules', ['id' => $receipt['scheduled_schedule_id'], 'teacher_id' => $sub, $scheduleField => $value]);
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $sub]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
+    public function test_teacher_only_undo_keeps_an_existing_trial_but_rechecks_other_occupants(bool $v2, bool $versioned): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$campus}" => $v2]);
+        $room = DB::table('rooms')->insertGetId(['name' => 'Trial room', 'campus_id' => $campus, 'capacity' => 4]);
+        DB::table('StudentClass')->where('ID', $session->StudentClassID)->update(['room_id' => $room]);
+        $trial = $this->addOverlap($session, $campus, 'trial');
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $this->assertSame($v2, \App\Services\OccurrenceAssignmentService::handles($session->fresh(), $campus));
+        $undo = fn () => $this->withAuth($token)->postJson("$path/undo", $versioned ? ['substitution_revision' => $receipt['substitution_revision']] : []);
+
+        $other = $this->addOverlap($session, $campus, 'one_on_one');
+        $undo()->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+        $other->update(['Status' => 'cancelled']);
+        $trial->update(['EndTime' => '15:30']);
+        $undo()->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+        $this->assertDatabaseHas('schedules', ['id' => $receipt['scheduled_schedule_id'], 'teacher_id' => $sub]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+
+        $trial->update(['EndTime' => '15:00']);
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 2]);
+        $undo()->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 4]);
+        $undo()->assertOk()->assertJsonPath('restored_teacher_id', $regular);
+        $this->assertDatabaseHas('ClassSession', ['id' => $trial->id, 'Status' => 'scheduled']);
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $regular]);
+        $this->assertNotNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    public function test_teacher_only_undo_rejects_a_replacement_trial_at_identical_times(): void
+    {
+        [$token, , $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        $trial = $this->addOverlap($session, $campus, 'trial');
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $replacement = $trial->replicate();
+        DB::table('ClassSession')->where('id', $trial->id)->update(['SessionDate' => '2026-04-21']);
+        $replacement->save();
+
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+        $this->assertDatabaseHas('ClassSession', ['id' => $replacement->id, 'Status' => 'scheduled']);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['trial'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['one_on_one'])]
+    public function test_teacher_only_undo_cannot_take_a_slot_filled_after_substitution(string $classType): void
+    {
+        [$token, , $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $this->addOverlap($session, $campus, $classType);
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $sub]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_a_second_substitution_does_not_adopt_a_trial_added_after_the_first(bool $existingTrial): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        $next = User::create(['LoginName' => 'next-sub@example.com', 'Name' => '再次代課', 'PSW' => 'x',
+            'type' => 'T', 'phone' => '0900000204', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => $campus, 'UserID' => $next->id, 'Admin' => 0, 'Approved' => 1]);
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $apply = fn ($id) => $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $id])->assertOk()->json();
+        $undo = fn ($receipt) => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']]);
+
+        if ($existingTrial) $this->addOverlap($session, $campus, 'trial');
+        $first = $apply($sub);
+        if (!$existingTrial) $this->addOverlap($session, $campus, 'trial');
+        $second = $apply($next->id);
+
+        $undo($first)->assertConflict()->assertJsonPath('code', 'substitution_changed');
+        if ($existingTrial) {
+            $undo($second)->assertOk()->assertJsonPath('restored_teacher_id', $regular);
+        } else {
+            $undo($second)->assertConflict()->assertJsonPath('code', 'schedule_conflict');
+            $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $next->id]);
+        }
+    }
+
+    private function addOverlap(ClassSession $session, int $campus, string $classType): ClassSession
+    {
+        $student = Student::create(['name' => '同時段測試生', 'CampusID' => $campus, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $course = StudentClass::findOrFail($session->StudentClassID)->replicate();
+        $course->StudentID = $student->id;
+        $course->ClassType = $classType;
+        $course->save();
+
+        return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-19',
+            'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+    }
+
+    public function test_restoring_an_occupied_teacher_slot_cannot_overwrite_a_new_lesson(): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, [
+            'substitute_teacher_id' => $sub, 'new_date' => '2026-04-20',
+            'new_start_time' => '14:00', 'new_end_time' => '16:00',
+        ])->assertOk()->json();
+        $other = Schedule::create([
+            'student_id' => 999, 'teacher_id' => $regular, 'subject' => 'Math',
+            'day_of_week' => 7, 'start_time' => '14:30', 'end_time' => '16:00',
+            'duration_hours' => 1.5, 'class_type' => 'one_on_one', 'status' => 'scheduled',
+            'type' => 'normal', 'deduction' => 0, 'branch_id' => $campus,
+            'schedule_date' => '2026-04-19', 'student_course_id' => 8888,
+        ]);
+        $undo = fn () => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']]);
+        $undo()->assertStatus(409)->assertJsonPath('code', 'schedule_conflict');
+        $this->assertSame('2026-04-20', Carbon::parse($session->fresh()->SessionDate)->toDateString());
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+        $other->update(['start_time' => '15:00']);
+        $undo()->assertOk();
+        $this->assertSame('2026-04-19', Carbon::parse($session->fresh()->SessionDate)->toDateString());
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_v2_undo_rechecks_the_room_and_the_student_on_the_proposed_date(bool $unassigned): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$campus}" => true]);
+        $room = DB::table('rooms')->insertGetId(['name' => 'Room A', 'campus_id' => $campus, 'capacity' => 2]);
+        $course = StudentClass::findOrFail($session->StudentClassID);
+        $course->room_id = $room;
+        $course->save();
+        if ($unassigned) {
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['TeacherID' => 0]);
+            DB::table('LearningRecord')->where('ClassSessionID', $session->id)->update(['TeacherID' => 0]);
+        }
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, [
+            'substitute_teacher_id' => $sub, 'new_date' => '2026-04-20',
+            'new_start_time' => '14:00', 'new_end_time' => '16:00',
+        ])->assertOk()->json();
+        $this->assertTrue(\App\Services\OccurrenceAssignmentService::handles($session->fresh(), $campus));
+        $undo = fn () => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']]);
+        $otherStudent = Student::create(['name' => '測試生', 'CampusID' => $campus, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $other = $course->replicate();
+        $other->StudentID = $otherStudent->id;
+        $other->TeacherID = $sub;
+        $other->save();
+        $lesson = ClassSession::create([
+            'StudentClassID' => $other->ID, 'SessionDate' => '2026-04-19',
+            'StartTime' => '14:45', 'EndTime' => '16:45', 'Status' => 'scheduled',
+        ]);
+        $undo()->assertStatus(409)->assertJsonPath('code', 'schedule_conflict');
+        $other->room_id = null;
+        $other->StudentID = $course->StudentID;
+        $other->save();
+        $undo()->assertStatus(409)->assertJsonPath('code', 'schedule_conflict');
+        $this->assertSame('2026-04-20', Carbon::parse($session->fresh()->SessionDate)->toDateString());
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+        $lesson->update(['Status' => 'cancelled']);
+        $undo()->assertOk()->assertJsonPath('restored_teacher_id', $unassigned ? 0 : $regular);
+        $this->assertSame('2026-04-19', Carbon::parse($session->fresh()->SessionDate)->toDateString());
+    }
+
+    public function test_later_contract_scope_changes_are_not_reverted_by_the_same_receipt(): void
+    {
+        [$token, , $sub, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        DB::table('StudentClass')->where('ID', $session->StudentClassID)->update(['SubjectID' => 99]);
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+        $this->assertDatabaseHas('StudentClass', ['ID' => $session->StudentClassID, 'SubjectID' => 99]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    public function test_undo_preserves_a_second_substitution_on_the_same_day_and_same_course(): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$campus}" => false]);
+        $early = ClassSession::create([
+            'StudentClassID' => $session->StudentClassID, 'SessionDate' => '2026-04-19',
+            'StartTime' => '09:00', 'EndTime' => '11:00', 'Status' => 'scheduled',
+        ]);
+        $apply = fn ($id) => $this->withAuth($token)->postJson("/api/v1/class-sessions/{$id}/substitute",
+            ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $a = $apply($early->id);
+        $b = $apply($session->id);
+        $this->assertNotSame($a['scheduled_schedule_id'], $b['scheduled_schedule_id']);
+        $this->withAuth($token)->postJson("/api/v1/class-sessions/{$session->id}/substitute/undo", [
+            'substitution_revision' => $b['substitution_revision'],
+        ])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $a['scheduled_schedule_id'], 'teacher_id' => $sub]);
+        $this->assertDatabaseHas('schedules', ['id' => $a['rescheduled_schedule_id'], 'teacher_id' => $regular]);
+        $this->assertDatabaseMissing('schedules', ['id' => $b['scheduled_schedule_id']]);
+        $this->assertDatabaseMissing('schedules', ['id' => $b['rescheduled_schedule_id']]);
+        $this->assertNull(Notification::findOrFail($a['notification_id'])->ResolvedAt);
+    }
+
+    /** #6716: undoing a pure substitution must keep the earlier same-day move. */
+    public function test_legacy_undo_preserves_the_same_day_reschedule_anchor_and_target(): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$campus}" => false]);
+        $moved = $this->withAuth($token)->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $session->StudentClassID, 'old_date' => '2026-04-19', 'old_start_time' => '13:00',
+            'new_date' => '2026-04-19', 'start_time' => '17:00', 'end_time' => '19:00',
+            'ensure_schedule_exception' => true,
+        ])->assertOk()->assertJsonPath('committed', true)->json();
+
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $this->assertSame($moved['rescheduled_schedule_id'], $receipt['rescheduled_schedule_id']);
+        $this->assertSame($moved['scheduled_schedule_id'], $receipt['scheduled_schedule_id']);
+
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertOk()->assertJsonPath('restored_time', false)->assertJsonPath('restored_teacher_id', $regular);
+
+        $anchor = Schedule::findOrFail($receipt['rescheduled_schedule_id']);
+        $target = Schedule::findOrFail($receipt['scheduled_schedule_id']);
+        $this->assertSame('rescheduled', $anchor->status);
+        $this->assertSame('13:00', substr((string) $anchor->start_time, 0, 5));
+        $this->assertSame('scheduled', $target->status);
+        $this->assertSame((int) $anchor->id, (int) $target->original_schedule_id);
+        $this->assertSame($regular, (int) $target->teacher_id);
+        $this->assertSame('17:00', substr((string) $target->start_time, 0, 5));
+        $this->assertSame('17:00', substr((string) $session->fresh()->StartTime, 0, 5));
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $regular]);
+        $this->assertNotNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_6716_undo_restores_an_unassigned_teacher_and_preserves_later_assignments(bool $v2): void
+    {
+        [$token, $regular, $sub, $session, $campus] = $this->seedScenarioSingleCampus();
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$campus}" => $v2]);
+        $course = DB::table('StudentClass')->where('ID', $session->StudentClassID);
+        $record = DB::table('LearningRecord')->where('ClassSessionID', $session->id);
+        $course->update(['TeacherID' => 0]);
+        $record->update(['TeacherID' => 0]);
+
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $undo = fn () => $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']]);
+
+        $course->update(['TeacherID' => $regular]);
+        $undo()->assertConflict()->assertJsonPath('code', 'substitution_changed');
+        $this->assertSame($regular, (int) $course->value('TeacherID'));
+        $course->update(['TeacherID' => 0]);
+
+        $record->update(['TeacherID' => $regular]);
+        $undo()->assertConflict()->assertJsonPath('code', 'substitution_changed');
+        $this->assertSame($regular, (int) $record->value('TeacherID'));
+        $this->assertDatabaseHas('schedules', ['id' => $receipt['scheduled_schedule_id'], 'teacher_id' => $sub]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+        $record->update(['TeacherID' => $sub]);
+
+        $undo()->assertOk()->assertJsonPath('restored_teacher_id', 0);
+        $this->assertSame(0, (int) $course->value('TeacherID'));
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => 0]);
+        $this->assertDatabaseHas('learning_record_teacher_changes', [
+            'learning_record_id' => $record->value('id'), 'old_teacher_id' => $sub, 'new_teacher_id' => 0,
+        ]);
+        $this->assertDatabaseMissing('schedules', ['id' => $receipt['scheduled_schedule_id']]);
+        $this->assertDatabaseMissing('schedules', ['id' => $receipt['rescheduled_schedule_id']]);
+        $this->assertNotNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
+    public function test_a_receipt_does_not_own_a_new_schedule_at_identical_times(): void
+    {
+        [$token, , $sub, $session] = $this->seedScenarioSingleCampus();
+        $path = "/api/v1/class-sessions/{$session->id}/substitute";
+        $receipt = $this->withAuth($token)->postJson($path, ['substitute_teacher_id' => $sub])->assertOk()->json();
+        $prior = Schedule::findOrFail($receipt['scheduled_schedule_id']);
+        $replacement = $prior->replicate();
+        $prior->delete();
+        $replacement->save();
+        $this->withAuth($token)->postJson("$path/undo", ['substitution_revision' => $receipt['substitution_revision']])
+            ->assertStatus(409)->assertJsonPath('code', 'substitution_changed');
+        $this->assertDatabaseHas('schedules', ['id' => $replacement->id, 'teacher_id' => $sub]);
+        $this->assertNull(Notification::findOrFail($receipt['notification_id'])->ResolvedAt);
+    }
+
     public function test_undo_restores_class_session_time_after_combined_op(): void
     {
         [$dirToken, $oldId, $subId, $session] = $this->seedScenarioSingleCampus();

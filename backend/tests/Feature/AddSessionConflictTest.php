@@ -225,7 +225,7 @@ class AddSessionConflictTest extends TestCase
     public static function originalSessionStates(): array
     {
         return [
-            ['leave', false, false], ['leave_adjusted', false, false],
+            ['leave', false, false], ['leave_adjusted', false, false], ['excused', false, false], ['leave_requested', false, false],
             ['leave', true, false], ['leave_adjusted', true, false],
             ['scheduled', true, true], ['scheduled', true, false],
         ];
@@ -678,6 +678,167 @@ class AddSessionConflictTest extends TestCase
         $res->assertOk()->assertJsonPath('can_add', true);
     }
 
+    public static function projectedGaps(): array
+    {
+        return [
+            'first gap' => ['2027-02-26'],
+            'after moving the last lesson' => ['2027-02-19'],
+            'after two moves' => ['2027-02-12'],
+            'legacy exception then one move' => ['2027-02-19', null],
+            'legacy exception then two moves' => ['2027-02-12', null],
+            'two exceptions and three shifted Fridays' => ['2027-02-05', '17:00', true],
+            'two exceptions with missing origin times' => ['2027-02-05', null, true],
+        ];
+    }
+
+    #[DataProvider('projectedGaps')]
+    public function test_confirming_the_sixth_projected_lesson_preserves_the_other_five(
+        string $gap, ?string $originTime = '17:00', bool $twoExceptions = false
+    ): void
+    {
+        Carbon::setTestNow(Carbon::parse($twoExceptions ? '2027-01-27 10:15:00' : '2027-01-25 20:15:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $start = $twoExceptions ? '2027-01-29' : '2027-01-25';
+        $sc = $this->createStudentClass($this->createStudent(1)->id, [
+            'SessionCount' => 6, 'RemainingSessions' => 5, 'UsedSessions' => 1, 'ClassType' => 'one_on_three',
+            'StartDate' => $start, 'week' => 5, 'time' => '17:00',
+        ] + ($twoExceptions ? ['EndDate' => '2027-02-26', 'week1' => 5, 'time1' => '17:00', 'duration1' => 120] : []));
+        $id = (int) $sc->ID;
+        $lesson = fn (string $date, int $hour = 17, string $status = 'scheduled', string $note = '') => ClassSession::create([
+            'StudentClassID' => $id, 'SessionDate' => $date, 'StartTime' => $hour . ':00:00',
+            'EndTime' => ($hour + 2) . ':00:00', 'Status' => $status, 'Note' => $note,
+            'IsContractException' => $hour !== 17,
+        ]);
+        $attended = $lesson('2027-01-25', 13, 'attended');
+        $saturday = $lesson('2027-01-30', 11);
+        if ($twoExceptions) {
+            // #6838: both ends of the contract moved off Friday. The remaining three Fridays moved a week later.
+            $attended->update(['OriginalSessionDate' => $start, 'OriginalStartTimeHM' => $originTime]);
+            $saturday->update(['OriginalSessionDate' => '2027-02-26', 'OriginalStartTimeHM' => $originTime]);
+            foreach (['2027-02-05', '2027-02-12', '2027-02-19'] as $origin) {
+                $lesson(Carbon::parse($origin)->addWeek()->toDateString())
+                    ->update(['OriginalSessionDate' => $origin, 'OriginalStartTimeHM' => $originTime]);
+            }
+        } else {
+            $saturday->update(['OriginalSessionDate' => '2027-01-29', 'OriginalStartTimeHM' => $originTime]);
+            $lesson('2027-02-05');
+            foreach (['2027-02-12', '2027-02-19'] as $origin) {
+                $moved = $origin >= $gap;
+                $target = $moved ? Carbon::parse($origin)->addWeek()->toDateString() : $origin;
+                $lesson($target, 17, 'scheduled', $moved ? "系統調整堂次（原 {$origin}）" : '')
+                    ->update(['OriginalSessionDate' => $origin, 'OriginalStartTimeHM' => '17:00']);
+            }
+        }
+        $dates = fn () => $this->withHeaders($headers)->postJson('/api/v1/student-classes/session-dates', [
+            'branch_id' => 1, 'range_start' => '2027-01-25', 'range_end' => '2027-02-28',
+            'courses' => [['id' => $id, 'first_class_date' => $start, 'sessions_purchased' => 6, 'days_of_week' => [5]]],
+        ])->assertOk()->json((string) $id);
+        $actual = fn () => ClassSession::where('StudentClassID', $id)->where('Status', '!=', 'cancelled')
+            ->orderBy('SessionDate')->get()->mapWithKeys(fn ($row) => [substr((string) $row->SessionDate, 0, 10) => $row->id])->all();
+        $existing = fn () => ClassSession::where('StudentClassID', $id)->where('SessionDate', '!=', $gap)
+            ->orderBy('id')->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'OriginalSessionDate', 'OriginalStartTimeHM'])->toArray();
+        $before = $actual();
+        $unchanged = $existing();
+        $this->assertCount(5, $before);
+        $this->assertSame([$gap], array_column($dates()['projected'], 'session_date'));
+
+        $url = "/api/v1/student-classes/{$id}/add-session";
+        $input = ['session_date' => $gap, 'start_time' => '17:00', 'duration_minutes' => 120];
+        $this->withHeaders($headers)->postJson($url . '/check', $input)->assertOk()->assertJsonPath('can_add', true);
+        $response = $this->withHeaders($headers)->postJson($url, $input)->assertCreated();
+        $this->assertSame([], array_column($dates()['projected'], 'session_date'));
+        $response->assertJsonPath('moved_from_date', null);
+        $expected = $before + [$gap => $response->json('class_session_id')];
+        ksort($expected);
+        $this->assertSame($expected, $actual());
+        $this->withHeaders($headers)->postJson($url, $input)->assertCreated()
+            ->assertJsonPath('class_session_id', $expected[$gap])->assertJsonPath('moved_from_date', null);
+        $this->assertSame($expected, $actual());
+        $this->assertSame($unchanged, $existing());
+        $this->assertSame(1, ClassSession::where('StudentClassID', $id)->where('SessionDate', $gap)->count());
+        $sc->refresh();
+        $this->assertSame(6, (int) $sc->SessionCount);
+        $this->assertSame(5, (int) $sc->RemainingSessions);
+        $this->assertSame(1, (int) $sc->UsedSessions);
+    }
+
+    public static function leaveAndLastLesson(): iterable
+    {
+        yield 'pending leave still holds its slot' => ['leave_requested', '系統加課'];
+        foreach (['leave', 'leave_adjusted', 'excused'] as $status) {
+            yield $status . ' with a movable lesson' => [$status, ''];
+            yield $status . ' with a placed lesson' => [$status, '系統加課'];
+        }
+    }
+
+    #[DataProvider('leaveAndLastLesson')]
+    public function test_only_approved_leave_on_another_date_frees_a_slot(string $status, string $note): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-25 20:15:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $sc = $this->createStudentClass($this->createStudent(1)->id, [
+            'SessionCount' => 2, 'RemainingSessions' => 2, 'week' => 5, 'time' => '17:00',
+        ]);
+        $slot = ['StudentClassID' => $sc->ID, 'StartTime' => '17:00:00', 'EndTime' => '19:00:00'];
+        $leave = ClassSession::create($slot + ['SessionDate' => '2027-02-05', 'Status' => $status]);
+        $last = ClassSession::create($slot + ['SessionDate' => '2027-02-12', 'Status' => 'scheduled', 'Note' => $note]);
+
+        $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $input = ['session_date' => '2027-02-19', 'start_time' => '17:00'];
+        $check = $this->withHeaders($headers)->postJson($url . '/check', $input);
+        $response = $this->withHeaders($headers)->postJson($url, $input);
+        if ($status === 'leave_requested') {
+            $check->assertOk()->assertJsonPath('can_add', false);
+            $response->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
+            $this->assertDatabaseMissing('ClassSession', $slot + ['SessionDate' => '2027-02-19']);
+        } else {
+            $check->assertOk()->assertJsonPath('can_add', true);
+            $response->assertCreated()->assertJsonPath('moved_from_date', null);
+            $this->assertDatabaseHas('ClassSession', $slot + ['SessionDate' => '2027-02-19', 'Status' => 'scheduled']);
+        }
+        $this->assertDatabaseHas('ClassSession', $slot + ['id' => $leave->id, 'SessionDate' => '2027-02-05', 'Status' => $status]);
+        $this->assertDatabaseHas('ClassSession', $slot + ['id' => $last->id, 'SessionDate' => '2027-02-12', 'Status' => 'scheduled']);
+    }
+
+    public static function lastLessonTypes(): array
+    {
+        return ['movable' => [true], 'already placed' => [false]];
+    }
+
+    #[DataProvider('lastLessonTypes')]
+    public function test_a_deducted_sign_in_without_a_lesson_does_not_leave_a_vacancy(bool $movable): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-25 20:15:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $sc = $this->createStudentClass($student->id, [
+            'SessionCount' => 2, 'RemainingSessions' => 1, 'UsedSessions' => 1, 'week' => 5, 'time' => '17:00',
+        ]);
+        DB::table('StudentSingIn')->insert([
+            'StudentID' => $student->id, 'StudentClassID' => $sc->ID, 'ClassSessionID' => null, 'TeacherID' => $sc->TeacherID,
+            'SignInDT' => '2027-01-25 13:00:00', 'Status' => 'present', 'SessionDeducted' => 1, 'Memo' => '', 'MDT' => now(),
+        ]);
+        $last = ClassSession::create([
+            'StudentClassID' => $sc->ID, 'SessionDate' => '2027-02-12',
+            'StartTime' => '17:00:00', 'EndTime' => '19:00:00', 'Status' => 'scheduled',
+            'Note' => $movable ? '' : '系統加課',
+        ]);
+        $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $input = ['session_date' => '2027-02-19', 'start_time' => '17:00'];
+        $this->withHeaders($headers)->postJson($url . '/check', $input)->assertOk()->assertJsonPath('can_add', $movable);
+        $response = $this->withHeaders($headers)->postJson($url, $input);
+        if ($movable) {
+            $response->assertCreated()->assertJsonPath('moved_from_date', '2027-02-12')->assertJsonPath('class_session_id', $last->id);
+        } else {
+            $response->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
+            $this->assertSame('2027-02-12', substr((string) $last->fresh()->SessionDate, 0, 10));
+        }
+        $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
+    }
+
     // --- add-session: movable session exists → success with moved_from_date ---
     public function test_add_session_moves_last_future_session_and_returns_moved_from(): void
     {
@@ -726,7 +887,8 @@ class AddSessionConflictTest extends TestCase
     {
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
-        $sc = $this->createStudentClass($student->id, ['SessionCount' => 2]);
+        // The course must be full to exercise the move (and note truncation) branch.
+        $sc = $this->createStudentClass($student->id, ['SessionCount' => 1, 'RemainingSessions' => 1]);
 
         $cs = ClassSession::create([
             'StudentClassID' => $sc->ID,
@@ -1141,6 +1303,32 @@ class AddSessionConflictTest extends TestCase
             $record = LearningRecord::where('ClassSessionID', $res->json('class_session_id'))->firstOrFail();
             $this->assertSame('pending', (string) $record->Status);
             $this->assertNull($record->ApprovedAt);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_expired_session_check_requires_confirmation_before_auto_approval(): void
+    {
+        Carbon::setTestNow('2026-09-20 09:55:00');
+        try {
+            $token = $this->createDirectorToken([1]);
+            $student = $this->createStudent(1);
+            $sc = $this->createStudentClass($student->id, ['SessionCount' => 4]);
+            $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+            $form = ['session_date' => '2026-09-20', 'start_time' => '09:00', 'duration_minutes' => 60];
+            $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('can_add', true)->assertJsonPath('is_ended', false);
+            Carbon::setTestNow('2026-09-20 10:01:00');
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => false])
+                ->assertConflict()->assertJsonPath('error_code', 'SESSION_TIME_CHANGED');
+            $this->assertSame(0, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(0, (int) $sc->refresh()->UsedSessions);
+            $this->postJson("$url/check", $form)->assertOk()->assertJsonPath('is_ended', true);
+            $this->postJson($url, $form + ['auto_approve' => true, 'expected_is_ended' => true])
+                ->assertCreated()->assertJsonPath('auto_approved', true)->assertJsonPath('deducted', true);
+            $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
+            $this->assertSame(1, (int) $sc->refresh()->UsedSessions);
         } finally {
             Carbon::setTestNow();
         }

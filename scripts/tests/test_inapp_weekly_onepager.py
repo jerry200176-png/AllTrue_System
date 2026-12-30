@@ -2,7 +2,7 @@ import importlib.util
 import unittest
 import json
 from unittest.mock import patch
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCRIPTS = Path(__file__).parents[1]
@@ -26,6 +26,22 @@ MONDAY = datetime(2026, 10, 12, 1, 0, tzinfo=timezone.utc)  # 09:00 Taipei
 
 
 class OnePagerTest(unittest.TestCase):
+    def test_closed_course_reminders_measure_each_taipei_day_without_summing_repeat_nights(self):
+        zero = {"count": 0, "complete": True}
+        full = {"count": 2, "complete": True}
+        days = [zero, None, {"count": None, "complete": False}, {"count": 3, "complete": False}, full, full, zero]
+        snapshot = {**SNAP, "weekly": {**WEEKLY, "closed_course_in_reminders": days}}
+        _, body = op.render(snapshot, ISSUES, MONDAY + timedelta(days=1), OWNER)
+        self.assertIn("完整量測 4/7 晚", body)
+        self.assertIn("10/06 0 筆、10/07 無有效紀錄、10/08 未量完、10/09 至少 3 筆（未量完）", body)
+        self.assertIn("10/10 2 筆、10/11 2 筆、10/12 0 筆", body)
+        self.assertIn("尚無夜間資料", op.render(SNAP, ISSUES, MONDAY, OWNER)[1])
+        for bad in [None, [zero] * 6, [{"count": -1, "complete": True}] * 7, [True] * 7,
+                    [{"count": 0, "complete": False}] * 7, [{"count": False, "complete": True}] * 7,
+                    [{"count": 1, "complete": True, "text": "private"}] * 7]:
+            with self.assertRaises(SystemExit):
+                op.render({**SNAP, "weekly": {**WEEKLY, "closed_course_in_reminders": bad}}, ISSUES, MONDAY, OWNER)
+
     def test_logged_reports_whose_issue_is_closed_are_listed(self):
         snap = {**SNAP, "weekly": {**WEEKLY, "logged_not_done": [[405, 7], [416, 8], [421, 0], [430, 9]]}}
         issues = ISSUES + [{"number": 7, "state": "CLOSED"}, {"number": 8, "state": "OPEN"}]  # 9 is not in the list: unknown, not stale

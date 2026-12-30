@@ -14,6 +14,7 @@ use App\Services\Billing\BillingPeriodInvoiceExists;
 use App\Services\Billing\CollectionTarget;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\Billing\InvoiceIssuer;
+use App\Services\Billing\MonthlyBillFreeze;
 use App\Services\BillingPayableResolver;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
@@ -314,6 +315,9 @@ class BillingController extends Controller
                     'charge' => (int) $before['total_amount'],
                     'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
                 ];
+                if ($repriced) {
+                    MonthlyBillFreeze::syncRepricedLine($invoice, $course, $before);
+                }
             }
             $payment = Payment::create([
                 'InvoiceID' => $invoice->id,
@@ -773,7 +777,7 @@ class BillingController extends Controller
         $payload = [
             'invoice_id'   => $invoice->id,
             // #6573: the send button is always there; the screen says up front when no parent can receive it.
-            'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $invoice->student->getKey(), (int) $invoice->student->CampusID)->count(),
+            ...app(\App\Services\Line\ParentLinePush::class)->slipRecipients((int) $invoice->student->getKey(), (int) $invoice->student->CampusID),
             'student_name' => $invoice->student->name ?? '—',
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
@@ -807,11 +811,11 @@ class BillingController extends Controller
     /**
      * The version of a slip: everything the picture is drawn from (identity, period, totals, paid, items, lessons, due
      * date, 代收款). A send must come back with it, so a picture never goes out beside newer figures (#6573).
-     * Only the bound-parent count is left out: it is not on the picture and the send checks bindings itself.
+     * Recipients are checked separately at delivery. They are not printed on the document.
      */
     public static function slipSnapshot(array $payload): string
     {
-        unset($payload['parent_line_bound'], $payload['send_snapshot'], $payload['line_pairing_student']);
+        unset($payload['delivery_channels'], $payload['recipient_count'], $payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot'], $payload['line_pairing_student']);
 
         return md5(json_encode(json_decode(json_encode($payload), true))); // as the client receives it: models and dates flattened
     }
@@ -906,10 +910,21 @@ class BillingController extends Controller
     public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId, array $replayKeys)
     {
         $parents = app(\App\Services\Line\ParentLinePush::class);
-        $bindings = $parents->bindings($studentId, $campusId);
-        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        if ($bindings->isEmpty() || $token === '') {
-            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
+        [$route, $bindings, $token, $block] = $parents->paymentPlan($studentId, $campusId);
+        $total = $route->total ?? $bindings->count();
+        if ($block !== null) {
+            return response()->json($block, 422);
+        }
+
+        // Older clients lack these fields. They can never choose a recipient.
+        $expected = $request->validate([
+            'expected_parent_count' => 'sometimes|integer|min:1',
+            'recipient_snapshot' => 'sometimes|string|size:64',
+        ]);
+        if (($route && !isset($expected['expected_parent_count'], $expected['recipient_snapshot']))
+            || (isset($expected['expected_parent_count']) && (int) $expected['expected_parent_count'] !== $total)
+            || (isset($expected['recipient_snapshot']) && !hash_equals($route->digest ?? $parents->recipientSnapshot($bindings), $expected['recipient_snapshot']))) {
+            return response()->json(['code' => 'slip_recipients_changed', 'message' => '收件人有變動，請重新查詢後再確認。'], 409);
         }
 
         // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
@@ -926,7 +941,7 @@ class BillingController extends Controller
         $release = fn () => array_map(fn ($k) => \Illuminate\Support\Facades\Cache::forget($k), $taken);
 
         $messages = [['type' => 'text', 'text' => $text]];
-        if ($request->hasFile('image')) {
+        if ($request->hasFile('image') && (!$route || $route->channels['line'])) {
             // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it).
             // Pruned here too: a campus with no card reader never uploads a swipe photo.
             $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
@@ -940,36 +955,36 @@ class BillingController extends Controller
             if ($stored === false) {
                 $release(); // nothing went out: a retry must be possible
 
-                return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
+                return response()->json(['code' => 'slip_store_failed', 'message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
             }
             $url = rtrim((string) config('app.url'), '/') . \Illuminate\Support\Facades\URL::temporarySignedRoute(
                 'swipe-photo.show', now()->addDays(7), ['campus' => $campusId, 'file' => $file], false);
             array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
         }
 
-        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
-            try {
-                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
-            } catch (\Throwable $e) {
-                Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
-                return false;
-            }
-        });
+        ['sent' => $sent, 'uncertain' => $uncertain] = $route
+            ? $route->deliver('tuition_bill_manual', $messages, $request->file('image'))
+            : $parents->deliverPayment($bindings, $studentId, $campusId, 'tuition_bill_manual', $token, $messages);
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $total, 'sent' => $sent]);
         // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
-        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
+        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $uncertain ? 'unknown' : ($sent > 0 ? 'success' : 'failure'), [
             'campus_id' => $campusId, 'subject_type' => $subjectType, 'subject_id' => $subjectId,
             'actor_type' => 'user', 'actor_id' => $actorId,
-        ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
+        ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text',
+            'delivery_status' => $uncertain ? 'unknown' : ($sent === $total ? 'delivered' : ($sent ? 'partial' : 'failed'))]);
 
+        if ($uncertain) {
+            return response()->json(['code' => 'delivery_unknown', 'message' => '部分傳送結果未確認。請先核對，勿重複傳送。',
+                'sent' => $sent, 'total' => $total], 502);
+        }
         if ($sent === 0) {
             $release();
 
-            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
+            return response()->json(['code' => 'delivery_rejected', 'message' => '未傳送。請核對通知設定後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $total], 502);
         }
 
-        return response()->json(['sent' => $sent, 'total' => $bindings->count()]);
+        return response()->json(['sent' => $sent, 'total' => $total]);
     }
 
     /**

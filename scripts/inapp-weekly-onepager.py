@@ -271,6 +271,46 @@ def iso_week(now):
     return f"{year}-W{week:02d}"
 
 
+def reminder_summary(snapshot):
+    """Seven Taipei dates, never a total of possibly repeated reminders."""
+    label = "- 已結案卻仍出現在提醒裡"
+    key = "closed_course_in_reminders"
+    if key not in snapshot["weekly"]:
+        return label + "（尚無夜間資料）"
+    days = snapshot["weekly"][key]
+    if type(days) is not list or len(days) != 7:
+        raise SystemExit("invalid reminder coverage")
+    try:
+        stamp = datetime.fromisoformat(snapshot["generated_at"])
+        if stamp.tzinfo is None:
+            raise ValueError
+        first = stamp.astimezone(TAIPEI).date() - timedelta(days=6)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise SystemExit("invalid reminder date") from None
+
+    rows, complete = [], 0
+    for offset, day in enumerate(days):
+        date = (first + timedelta(days=offset)).strftime("%m/%d")
+        if day is None:
+            rows.append(f"{date} 無有效紀錄")
+            continue
+        if type(day) is not dict or set(day) != {"count", "complete"} or type(day["complete"]) is not bool:
+            raise SystemExit("invalid reminder fields")
+        count = day["count"]
+        if count is not None and not (type(count) is int and 0 <= count <= 2**63 - 1):
+            raise SystemExit("invalid reminder count")
+        if day["complete"] and count is not None:
+            complete += 1
+            rows.append(f"{date} {count} 筆")
+        elif not day["complete"] and count is None:
+            rows.append(f"{date} 未量完")
+        elif not day["complete"] and count:
+            rows.append(f"{date} 至少 {count} 筆（未量完）")
+        else:
+            raise SystemExit("inconsistent reminder count")
+    return f"{label}（完整量測 {complete}/7 晚）\n  " + "、".join(rows)
+
+
 def render(snapshot, issues, now, owner, cap=None):
     data = parse_snapshot(snapshot)
     title = f"in-app 週報 {iso_week(now)}"
@@ -295,6 +335,7 @@ def render(snapshot, issues, now, owner, cap=None):
         "- 本週最常出現的三類問題：" + ("；".join(f"{FAMILY_ZH.get(k, k)} {n} 筆" for k, n in top) if top else "無"),
         f"- 之前修過、又被回報的（重開）：{len(data['reopened'])} 筆（{fmt(data['reopened'])}）",
         *logged_summary(snapshot, data["logged_not_done"], issues, now, owner, truncated),
+        reminder_summary(snapshot),
         "",
         *render_family_table(family_table(issues, now, owner)),
         *([f"注意：issue 清單已達上限 {cap} 筆（truncated at {cap}），上表的過去月份可能不完整。"] if truncated else []),

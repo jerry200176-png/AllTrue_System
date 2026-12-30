@@ -7,7 +7,7 @@
     <p v-if="loading" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="status">載入中…</p>
     <p v-else-if="error" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="alert" data-testid="aia-error">{{ error }}</p>
     <template v-else-if="report">
-      <p class="tw:mt-3 tw:mb-0 tw:text-tpl-body" data-testid="aia-reads">共記錄 {{ report.reads.total }} 次讀取，其中 {{ report.reads.refused }} 次未成功。</p>
+      <p class="tw:mt-3 tw:mb-0 tw:text-tpl-body" data-testid="aia-reads">{{ readsLine }}</p>
       <details v-if="failureReasons.length" class="tw:mt-2 tw:text-tpl-body">
         <summary class="tw:cursor-pointer">查看原因</summary>
         <ul class="tw:mt-2 tw:mb-0 tw:ps-5" aria-label="未成功的原因">
@@ -65,8 +65,28 @@ const reasons = [
   ['service_error', '服務讀取失敗', '若持續發生，請回報發生時間。'],
   ['unknown', '其他或原因未記錄', '現有紀錄無法判定原因。'],
 ];
+// Only service_error (5xx) represents a system failure. A 404 can cover multiple causes.
+const PARTS = ['系統失敗', '查太頻繁被擋', '原因不明', '查詢條件有誤', '查無可讀資料', '權限或憑證擋下'];
+const PART_OF = new Map([['service_error', 0], ['rate_limited', 1], ['invalid_request', 3], ['not_found', 4], ['access_denied', 5], ['credential', 5]]);
+const isReadCount = count => Number.isSafeInteger(count) && count >= 0;
+const hasValidFailureTotal = (total, refused) => isReadCount(total) && isReadCount(refused) && refused <= total;
+const counts = computed(() => {
+  const { total, refused, failure_counts: byReason } = report.value?.reads ?? {};
+  if (!hasValidFailureTotal(total, refused) || !byReason || typeof byReason !== 'object' || Array.isArray(byReason)) return {};
+  const values = Object.values(byReason);
+  return values.every(isReadCount) && values.reduce((a, b) => a + b, 0) === refused ? byReason : {};
+});
+const readsLine = computed(() => {
+  const { total, refused } = report.value.reads;
+  if (!isReadCount(total)) return '讀取次數無法確認。';
+  if (!hasValidFailureTotal(total, refused)) return `共記錄 ${total} 次讀取。`;
+  const sums = PARTS.map(() => 0);
+  for (const [key, count] of Object.entries(counts.value)) sums[PART_OF.get(key) ?? 2] += count;
+  const parts = PARTS.map((label, i) => `${label} ${sums[i]} 次`).filter((_, i) => sums[i] > 0);
+  return `共記錄 ${total} 次讀取，其中 ${refused} 次未成功${parts.length ? `：${parts.join('、')}` : ''}。`;
+});
 const failureReasons = computed(() => reasons
-  .map(([key, label, action]) => ({ key, label, action, count: report.value?.reads?.failure_counts?.[key] || 0 }))
+  .map(([key, label, action]) => ({ key, label, action, count: counts.value[key] || 0 }))
   .filter(({ count }) => count > 0));
 
 onMounted(async () => {

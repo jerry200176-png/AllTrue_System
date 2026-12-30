@@ -4,6 +4,7 @@ namespace App\Services\Billing;
 
 use App\Models\{Campus, ClassSession, Invoice, InvoiceItem, Payment, PaymentReport, Student, StudentClass, SubjectCreditTransfer};
 use App\Models\Scopes\OperationalTenantScope;
+use App\Services\LessonBalance;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -88,8 +89,16 @@ final class SubjectCreditPreview
         // #6188: the direct transfer may cross prices and lesson lengths (whole lessons on both sides only);
         // the existing-course allocation path keeps the same-unit rule.
         $this->assertUnits($source, $target, !$sourceEvidenceOnly);
-        if ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '') {
-            $this->refuse('subject_credit_source_closed', '來源合約已停課或結案，請先核對原合約。');
+        // #6778: a plain pause has already released the future lessons, so the direct transfer accepts it (what a pause left on the
+        // calendar is still reserved below). Every close stays refused, and the allocation path keeps refusing any stopped source.
+        $paused = !$sourceEvidenceOnly && (int) $source->Stop === 1 && (string) ($source->closed_reason ?? '') === '' && !$source->isUsageSettlementLocked();
+        if (!$paused && ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '')) {
+            $left = max(0, LessonBalance::lockedContractCounts((int) $source->ID)['remaining'] ?? 0);
+            $this->refuse('subject_credit_source_closed', match (true) {
+                $sourceEvidenceOnly => '來源合約已停課或結案，請先核對原合約。',
+                $source->isUsageSettlementLocked() => "這門課已經結清，還有 {$left} 堂沒上，不能恢復，也不能跨科轉用。有疑問請用「回報問題」通知系統管理員。",
+                default => "這門課已經結案，還有 {$left} 堂沒上，不能跨科轉用。如果是按錯結束：當天由按結束的本人按「恢復課程」；隔天之後請用「回報問題」通知系統管理員。",
+            });
         }
 
         // Lock financial and lesson evidence before the first repeatable-read projection.
@@ -97,22 +106,21 @@ final class SubjectCreditPreview
         $invoices = Invoice::query()->where(function ($q) use ($source) {
             $q->where('StudentClassID', $source->ID)->orWhereHas('items', fn ($items) => $items->where('StudentClassID', $source->ID));
         })->orderBy('id')->lockForUpdate()->get();
-        $invoice = $invoices->first();
-        // in-app #563: say which condition failed and what to do; every condition is kept, and the one-line rule applies only when the bill has lines.
-        if ($invoices->count() !== 1 || !$invoice) {
-            $this->refusePaid($invoices->isEmpty() ? '這份合約還沒有帳單，請先登記收款並確認入帳。'
-                : "這份合約有 {$invoices->count()} 張帳單（作廢的也算）；跨科轉用只支援「只有一張已付清帳單」的合約。");
+        // #6779 item #4: clean 0-net voided bills, verified BillCorrection chains, and 1-to-1 offset receipt voids
+        // no longer permanently block cross-subject credit transfers.
+        $verified = $this->funding->verifyCleanInvoices($student, $source, $invoices, $sourceEvidenceOnly);
+        if (isset($verified['error'])) {
+            $this->refusePaid($verified['error']);
         }
-        if ((int) $invoice->StudentID !== (int) $student->id || (int) $invoice->StudentClassID !== (int) $source->ID) {
-            $this->refusePaid('這張帳單不是開在這份合約上（多科合收或別的合約的帳單），不能直接跨科轉用。');
-        }
-        if ($invoice->Status !== 'paid') {
-            $this->refusePaid('這張帳單還沒付清，請先收齊並確認入帳。');
-        }
-        $items = InvoiceItem::query()->where('InvoiceID', $invoice->getKey())->orderBy('id')->lockForUpdate()->get();
-        $payments = Payment::query()->where('InvoiceID', $invoice->getKey())->orderBy('id')->lockForUpdate()->get();
-        $reports = PaymentReport::query()->where(function ($q) use ($source, $invoice) {
-            $q->where('StudentClassID', $source->ID)->orWhere('InvoiceID', $invoice->getKey());
+        $invoice = $verified['active'];
+        $voided = $verified['voided'];
+        $items = $verified['items'];
+        $payments = $verified['payments'];
+        $correctionTransfers = $verified['correction_transfer_ids'];
+        $offsetVoidIds = $verified['offset_void_ids'];
+        $invoiceIds = $invoices->pluck('id')->all();
+        $reports = PaymentReport::query()->where(function ($q) use ($source, $invoiceIds) {
+            $q->where('StudentClassID', $source->ID)->orWhereIn('InvoiceID', $invoiceIds);
         })->orderBy('id')->lockForUpdate()->get();
         $sessions = ClassSession::query()->where('StudentClassID', $source->ID)->orderBy('id')->lockForUpdate()->get();
         $bookings = SubjectCreditState::lockBookings((int) $source->ID);
@@ -126,14 +134,17 @@ final class SubjectCreditPreview
         }
 
         $known = $this->funding->knownPayments($source, $invoice, $payments, (int) $student->CampusID);
-        $paid = (int) $payments->sum('Amount');
+        $paid = $verified['paid'];
         $money = $this->verdict->forCourse($source);
         // A bill with no item lines (issued by 登記收款／確認入帳) is one bill for this contract just the same: the header
         // already names the source and its total is checked against the payments below (in-app #563).
         $reason = match (true) {
             $payments->isEmpty() => '這張帳單沒有收款紀錄，請先登記收款並確認入帳。',
-            $payments->contains(fn ($p) => !isset($known[(int) $p->id]) && ((int) $p->Amount <= 0
-                || in_array(strtolower((string) $p->Method), ['void', 'refund', 'transfer_in', 'transfer_out', 'transfer_reversal_in', 'transfer_reversal_out'], true)))
+            $payments->contains(fn ($p) => strtolower((string) $p->Method) === 'refund')
+                => '這張帳單有退費紀錄，不能再跨科轉用。',
+            $payments->contains(fn ($p) => !isset($known[(int) $p->id]) && !isset($correctionTransfers[(int) $p->id]) && !isset($offsetVoidIds[(int) $p->id])
+                && ((int) $p->Amount <= 0
+                    || in_array(strtolower((string) $p->Method), ['void', 'refund', 'transfer_in', 'transfer_out', 'transfer_reversal_in', 'transfer_reversal_out'], true)))
                 => '這張帳單有退費、撤銷或轉入轉出的收款紀錄，不能再跨科轉用。',
             $reports->contains(fn ($r) => $r->status === 'pending') => '這份合約有一筆繳費回報還沒確認入帳，請先確認或撤銷。',
             $items->isNotEmpty() && ($items->count() !== 1 || (int) $items->first()->StudentClassID !== (int) $source->ID)
@@ -167,6 +178,8 @@ final class SubjectCreditPreview
         $used = (int) $usage['expected_used'];
         $remaining = $purchased - $used;
         $reserved = 0;
+        $pausable = 0; // reserved lessons that a pause would cancel (ContractRenewal::cancelFutureScheduledSessions)
+        $unmarkedDates = [];
         foreach ($sessions as $session) {
             $status = strtolower((string) $session->Status);
             if (in_array($status, ClassSession::HELD_STATUSES, true)) {
@@ -186,15 +199,32 @@ final class SubjectCreditPreview
             $date = Carbon::parse($session->SessionDate)->toDateString();
             $end = (string) $session->EndTime;
             if (ContractSessionSchedule::sessionEndedByEndTime($date, $end)) {
-                $this->refuse('subject_credit_unmarked', '來源合約有已結束但尚未點名的堂次，請先完成點名或取消。');
+                $unmarkedDates[] = $date;
+                continue;
             }
             $reserved++;
+            $pausable += $status === SessionStatus::SCHEDULED ? 1 : 0;
+        }
+        if ($unmarkedDates !== []) {
+            $count = count($unmarkedDates);
+            $dates = collect($unmarkedDates)->unique()->sort()->implode('、');
+            $this->refuse('subject_credit_unmarked', "來源合約有 {$count} 堂（{$dates}）已結束但尚未點名，請先完成點名或取消。");
+        }
+        // #6778: a pause also cancels a lesson that started earlier that day and has no attendance. Unknown is not unused.
+        $unsettled = $paused ? $sessions->filter(fn (ClassSession $s) => $s->pausedAfterItStarted()) : collect();
+        if ($unsettled->isNotEmpty()) {
+            $dates = $unsettled->map(fn (ClassSession $s) => substr((string) $s->SessionDate, 0, 10))->unique()->sort()->implode('、');
+            $this->refuse('subject_credit_unmarked', "這門課暫停時，有 {$unsettled->count()} 堂（{$dates}）已經開始或下課，但還沒點名，不能確定有沒有上。"
+                . '請先按「恢復課程」，把這些堂次點名或取消，再按「暫停課程」，然後轉用。');
         }
         // Conservatively reserve scheduled rows even if attendance and status have not yet converged.
         $available = max(0, $remaining - $reserved);
         $moving = (int) $input['sessions'];
         if (!$sourceEvidenceOnly && ($moving < 1 || $moving > $available)) {
-            $this->refuse('subject_credit_unavailable', '可轉用堂數不足；已上課與已排課堂數都會保留。');
+            $this->refuse('subject_credit_unavailable', $moving > $remaining
+                ? "這門課只剩 {$remaining} 堂沒上，不能轉 {$moving} 堂。請把轉用堂數改成 {$remaining} 堂以內。"
+                : "這門課還有 {$remaining} 堂沒上，其中 {$reserved} 堂已排在課表上，現在可以轉 {$available} 堂。"
+                    . (!$paused && $moving <= $available + $pausable ? '請先按「暫停課程」取消未來的排課，再回來轉用。' : '請先處理或取消課表上的堂次，再回來轉用。'));
         }
         try {
             $amount = $rate->multipliedBy($moving)->toInt();
@@ -228,7 +258,8 @@ final class SubjectCreditPreview
         $state = [
             'source' => $source->getAttributes(), 'target' => $target->getAttributes(),
             'request' => ['target_course_id' => (int) $input['target_course_id'], 'sessions' => (int) $input['sessions']],
-            'invoice' => $invoice->getAttributes(), 'items' => $items->toArray(), 'payments' => $payments->toArray(),
+            'invoice' => $invoice->getAttributes(), 'voided_invoices' => $voided->map(fn (Invoice $i) => $i->getAttributes())->all(),
+            'items' => $items->toArray(), 'payments' => $payments->toArray(),
             'reports' => $reports->toArray(), 'sessions' => $sessions->toArray(), 'bookings' => $bookings->toArray(), 'usage' => $usage,
         ];
 

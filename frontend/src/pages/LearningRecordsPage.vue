@@ -779,10 +779,11 @@
                 >另有 {{ sg.hiddenCount }} 筆未顯示 →</Button>
               </div>
               <div class="lr-table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" style="width:36px">
+                <Table :class="[tbl.table, tbl.stackTable]">
+                  <TableCaption class="tw:sr-only">{{ group.student_name }}　{{ sg.subject }}評量</TableCaption>
+                  <TableHeader :class="tbl.stackHead">
+                    <TableRow class="tw:hover:bg-transparent">
+                      <TableHead v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" scope="col" :class="[tbl.head, 'tw:w-12 tw:pl-4']">
                         <Checkbox
                           :model-value="selectAllState"
                           :disabled="selection.empty"
@@ -790,36 +791,46 @@
                           aria-label="全選本頁評量"
                           @update:model-value="(value) => selection.toggleAll(value === true)"
                         />
-                      </th>
-                      <th>日期</th>
-                      <th>學生 / 班級</th>
-                      <th>科目</th>
-                      <th v-if="!isTeacher">授課老師</th>
-                      <th>填寫</th>
-                      <th>狀態</th>
-                      <th style="text-align:right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                      </TableHead>
+                      <TableHead scope="col" :class="tbl.head">日期</TableHead>
+                      <TableHead scope="col" :class="tbl.head">學生 / 班級</TableHead>
+                      <TableHead v-if="!isTeacher" scope="col" :class="tbl.head">授課老師</TableHead>
+                      <TableHead scope="col" :class="tbl.head">填寫</TableHead>
+                      <TableHead scope="col" :class="tbl.head">狀態</TableHead>
+                      <TableHead scope="col" :class="[tbl.numHead, 'tw:pr-4']">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody :class="tbl.stackBody">
                     <template v-for="record in sg.records" :key="record.id">
-                    <tr class="lr-table-row" :class="{ 'lr-row-unfilled': fillLabelClass(record) === 'fill-missing', 'lr-row-has-feedback': record.parent_feedback && !parentFeedbackUnread(record), 'lr-row-unread': parentFeedbackUnread(record), 'lr-row-urgent': isUrgentTeacherRecord(record), 'is-selected': selectionMode && selection.has(record.id) }" @click="handleRecordCardClick(record)">
-                      <td v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" @click.stop>
-                        <input
-                          v-if="record.Status === 'pending' || record.Status === 'changes_requested'"
-                          type="checkbox"
-                          :checked="selection.has(record.id)"
-                          @change="selection.toggle(record.id)"
-                          :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
-                        >
-                      </td>
-                      <td>
-                        <span class="lr-date">{{ record.SessionDate }}</span>
-                        <span class="lr-time">{{ record.StartTime }}</span>
-                        <span v-if="record.session_number" class="lr-session-num">第{{ record.session_number }}堂</span>
-                      </td>
-                      <td>
-                        <div class="lr-student-name">{{ record.student_name }}</div>
-                        <div class="lr-class-label">
+                    <TableRow
+                      class="lr-table-row tw:cursor-pointer"
+                      :class="[tbl.stackRow, {
+                        'lr-row-unfilled': fillLabelClass(record) === 'fill-missing',
+                        'lr-row-has-feedback': record.parent_feedback && !parentFeedbackUnread(record),
+                        'lr-row-unread tw:bg-[var(--ds-warning-wash)]': parentFeedbackUnread(record),
+                        'lr-row-urgent tw:bg-[var(--ds-warning-wash)]': isUrgentTeacherRecord(record),
+                        'is-selected tw:bg-[var(--ds-primary-wash)]': selectionMode && selection.has(record.id),
+                      }]"
+                      @click="handleRecordCardClick(record)"
+                    >
+                      <TableCell v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" :class="[tbl.cell, tbl.stackCell, 'tw:pl-4']" @click.stop>
+                        <label v-if="record.Status === 'pending' || record.Status === 'changes_requested'" class="tw:grid tw:size-11 tw:cursor-pointer tw:place-items-center">
+                          <input
+                            type="checkbox"
+                            class="tw:size-5"
+                            :checked="selection.has(record.id)"
+                            @change="selection.toggle(record.id)"
+                            :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
+                          >
+                        </label>
+                      </TableCell>
+                      <TableCell :class="[tbl.cell, tbl.stackCell, 'tw:tabular-nums']">
+                        <span class="lr-date tw:block tw:font-semibold">{{ record.SessionDate }}</span>
+                        <span class="lr-time" :class="tbl.sub">{{ record.StartTime }}<span v-if="record.session_number" class="lr-session-num"> · 第{{ record.session_number }}堂</span></span>
+                      </TableCell>
+                      <TableCell :class="[tbl.cell, tbl.stackCell, tbl.stackWide, 'tw:whitespace-normal']">
+                        <div class="lr-student-name tw:font-semibold tw:whitespace-nowrap">{{ record.student_name }}</div>
+                        <div class="lr-class-label" :class="tbl.sub">
                           {{ record.student_class_label || record.Subject }}
                           <span v-if="record.StudentClassID" class="lr-contract-id">#{{ record.StudentClassID }}</span>
                         </div>
@@ -843,46 +854,44 @@
                           :open="feedbackPreviewOpen.has(record.id)"
                           @reply="openRecordAction"
                         />
-                      </td>
-                      <td>
-                        <span class="tag">{{ record.student_class_label || record.Subject }}</span>
-                      </td>
-                      <td v-if="!isTeacher">{{ record.teacher_name }}</td>
-                      <td>
-                        <span v-if="cardFillLabel(record)" :class="['fill-badge', fillLabelClass(record)]">{{ cardFillLabel(record) }}</span>
-                        <span v-else class="fill-badge-na">—</span>
-                      </td>
-                      <td>
-                        <span :class="statusTagClass(record.Status)" class="status-tag">
-                          {{ cardReviewStatusLabel(record.Status) }}
-                        </span>
-                      </td>
-                      <td class="lr-actions" @click.stop>
-                        <div class="lr-actions-inner">
-                          <button type="button" class="ghost xs" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</button>
-                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
-                          <button
-                            v-if="canChangeTeacher(record)" type="button" class="ghost xs tw:aria-disabled:opacity-50"
+                      </TableCell>
+                      <TableCell v-if="!isTeacher" :class="[tbl.cell, tbl.stackCell]"><span :class="tbl.stackLabel">授課老師</span>{{ record.teacher_name }}</TableCell>
+                      <TableCell :class="[tbl.cell, tbl.stackCell]">
+                        <span :class="tbl.stackLabel">填寫</span>
+                        <StatusBadge v-if="cardFillLabel(record)" :tone="fillLabelClass(record) === 'fill-done' ? 'success' : 'warning'" :class="['fill-badge', fillLabelClass(record)]">{{ cardFillLabel(record) }}</StatusBadge>
+                        <span v-else class="fill-badge-na tw:text-tpl-secondary">—</span>
+                      </TableCell>
+                      <TableCell :class="[tbl.cell, tbl.stackCell]">
+                        <span :class="tbl.stackLabel">狀態</span>
+                        <StatusBadge :tone="recordStatusTone(record.Status)" class="status-tag">{{ cardReviewStatusLabel(record.Status) }}</StatusBadge>
+                      </TableCell>
+                      <TableCell :class="[tbl.cell, tbl.stackCell, tbl.stackWide, 'lr-actions tw:whitespace-normal tw:pr-4']" @click.stop>
+                        <div class="lr-actions-inner tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:lg:justify-end">
+                          <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</Button>
+                          <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
+                          <Button
+                            v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row"
+                            class="tw:aria-disabled:opacity-50"
                             :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
                             @click="openChangeTeacherModal(record, $event)"
-                          >換老師</button>
-                          <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
-                          <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</button>
-                          <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
-                          <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
-                          <button v-if="canDelete(record)" type="button" class="danger xs" @click="deleteRecord(record)">刪除</button>
+                          >換老師</Button>
+                          <StatusBadge v-if="showTimeLockHint(record)" tone="warning" class="lr-lock-hint">未開放</StatusBadge>
+                          <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
+                          <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</Button>
+                          <Button v-if="canRollbackApproval(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
+                          <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <Button type="button" variant="outline" :class="control.row" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</Button></span>
+                          <Button v-if="canDelete(record)" type="button" variant="outline" :class="[control.row, 'tw:text-[var(--ds-danger-text)]']" @click="deleteRecord(record)">刪除</Button>
                         </div>
-                      </td>
-                    </tr>
-                    <tr v-if="showContentPreview" :key="`${record.id}-preview`" class="lr-preview-row">
-                      <td :colspan="previewColspan">
+                      </TableCell>
+                    </TableRow>
+                    <TableRow v-if="showContentPreview" :key="`${record.id}-preview`" class="lr-preview-row tw:hover:bg-transparent">
+                      <TableCell :colspan="previewColspan" :class="[tbl.cell, 'tw:whitespace-normal tw:max-lg:block tw:max-lg:px-4']">
                         <LearningRecordPreview :record="record" />
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                     </template>
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             </div>
           </div>
@@ -1138,6 +1147,7 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <EvaluationDictation v-if="!isReadOnly" :key="dictationKey" :form="form" @fill="fields => applyDictation(form, fields)" />
             <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
               <div id="lr-editor-prev-check" class="lr-prev-summary-head">
                 <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
@@ -1649,14 +1659,17 @@ import LearningRecordExportModal from '../components/learning-records/LearningRe
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
-import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, StatusBadge, control, pageTabs } from '../components/ui/page';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, StatusBadge, control, dataTable as tbl, pageTabs } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
+import EvaluationDictation from '../components/learning-records/EvaluationDictation.vue';
+import { applyDictation } from '../lib/evaluationDictation';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FormDialog from '../components/app-overlay/FormDialog.vue';
 import { useToast } from '../composables/useToast';
@@ -2011,7 +2024,7 @@ watch(onlyFilled, (v) => { if (v) onlyUnfilled.value = false; });
 // explicitly enters selection mode, so single-record review (the common case)
 // isn't cluttered with a selection affordance nobody asked for.
 const selectionMode = ref(false);
-const previewColspan = computed(() => (isTeacher.value ? 6 : 7) + (selectionMode.value ? 1 : 0));
+const previewColspan = computed(() => (isTeacher.value ? 5 : 6) + (selectionMode.value ? 1 : 0));
 function toggleSelectionMode() {
   selectionMode.value = !selectionMode.value;
 }
@@ -4684,6 +4697,8 @@ const cardReviewStatusLabel = (status) => reviewStatusLabel(status, {
   director: isDirectorRole.value,
 });
 
+const recordStatusTone = (status) => ({ approved: 'success', rejected: 'danger', pending: 'warning', changes_requested: 'warning' }[status] || 'neutral');
+
 const statusTagClass = (status) => {
   const map = {
     pending: 'pending',
@@ -4899,8 +4914,18 @@ watch(showModal, (visible) => {
   if (!visible) return;
   editorTrigger = document.activeElement;
   contextEpoch.value += 1;
-  draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID };
+  draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID, studentId: form.StudentID };
   submitError.value = '';
+}, { flush: 'sync' });
+
+// Issue 6726: one dictation box per opened form, student and lesson. ClassSessionID is left out: it can arrive late for the same lesson.
+const dictationKey = computed(() => [contextEpoch.value, form.StudentID, form.SessionDate, form.Subject, form.TeacherID].join('|'));
+// Another student was picked: drop the waiting draft save, and saveDraft() no longer writes to the first student's draft.
+watch(() => String(form.StudentID || ''), () => {
+  if (!showModal.value) return;
+  clearTimeout(_draftThrottleTimer.value);
+  _draftThrottleTimer.value = null;
+  draftStatusText.value = '';
 }, { flush: 'sync' });
 
 const _draftMeta = () => ({
@@ -4914,6 +4939,7 @@ const _draftMeta = () => ({
 const saveDraft = () => {
   if (!showModal.value || forceReadOnly.value) return;
   if (Number(draftScope.value?.classSessionId || 0) !== Number(form.ClassSessionID || 0)) return;
+  if (Number(draftScope.value?.classSessionId || 0) && String(draftScope.value.studentId || '') !== String(form.StudentID || '')) return;
   if (isEditing.value && form.Status === 'approved') return;
   const result = _saveDraftToStorage({
     ..._draftKeyParams(),
@@ -5621,7 +5647,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 /* ── Review / Filter Tabs ── */
 
-
 .lr-tab-count {
   font-size: 11px;
   padding: 1px 6px;
@@ -6025,7 +6050,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   height: 18px;
 }
 
-
 .lr-record-card__student {
   font-size: var(--tpl-text-body);
   font-weight: 800;
@@ -6075,9 +6099,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 }
 
 .lr-page:not(.lr-page--teacher) .lr-record-card .status-tag,
-.lr-page:not(.lr-page--teacher) .lr-record-card .fill-badge,
-.lr-page:not(.lr-page--teacher) .lr-table-scroll .status-tag,
-.lr-page:not(.lr-page--teacher) .lr-table-scroll .fill-badge {
+.lr-page:not(.lr-page--teacher) .lr-record-card .fill-badge {
   font-size: 13px;
   font-weight: 700;
 }
@@ -6111,7 +6133,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 /* ── Status distribution chips inside subject sub-header ── */
 /* 狀態不在目前 tab 範圍內 → 淡化，但仍可見（Gmail 模式） */
-
 
 /* ── Top-level "hidden by tab" info banner (GitHub Issues / Notion pattern) ── */
 .lr-tab-filter-banner {
@@ -6422,37 +6443,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   100% { background-position: -200% 0; }
 }
 
-.lr-table-scroll {
-  overflow-x: auto;
-}
-
-.lr-preview-row td {
-  padding: 0 12px 12px;
-  border-top: 0;
-}
-
-.lr-preview-row .learning-record-preview {
-  margin-top: 0;
-}
-
-.lr-table-row {
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.lr-table-row.is-selected {
-  background: var(--ds-primary-wash);
-}
-.lr-table-row.lr-row-unfilled {
-  background: var(--ds-warning-wash);
-}
-.lr-table-row.lr-row-urgent {
-  background: rgba(251, 146, 60, 0.08);
-}
-.lr-table-row:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.fill-badge {
+.lr-record-card .fill-badge {
   display: inline-block;
   font-size: 12px;
   font-weight: 600;
@@ -6460,11 +6451,11 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   border-radius: 10px;
   line-height: 1.4;
 }
-.fill-badge.fill-missing {
+.lr-record-card .fill-badge.fill-missing {
   background: var(--ds-warning-wash);
   color: var(--ds-primary-text);
 }
-.fill-badge.fill-done {
+.lr-record-card .fill-badge.fill-done {
   background: var(--ds-success-wash);
   color: var(--ds-success);
 }
@@ -6480,8 +6471,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 .lr-teacher-comment-chip.unread { background:var(--ds-canvas-soft); color:var(--ds-ink-mute); font-weight:700; border:1px solid var(--ds-canvas-soft); }
 .lr-teacher-comment-chip.read { background:var(--ds-canvas-soft); color:var(--ds-ink-mute); border:1px solid var(--ds-canvas-soft); }
 
-/* 列表視圖 row 高亮 */
-tr.lr-row-unread { background: var(--ds-warning-wash); }
+/* 家長留言區 */
 .lr-parent-feedback-box { margin-top:12px; padding:12px; border:1px solid var(--ds-canvas-soft); border-radius:12px; background:rgba(92,107,192,.06); }
 .lr-parent-feedback-title { font-weight:700; color:var(--ds-ink-mute); margin-bottom:6px; }
 .lr-parent-feedback-content { white-space:pre-wrap; line-height:1.6; }
@@ -6505,29 +6495,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-teacher-comment-time { color:var(--ds-ink-mute); font-size:12px; }
 .lr-teacher-comment-content { white-space:pre-wrap; line-height:1.6; color:var(--ds-ink); }
 
-.lr-date {
-  font-weight: 600;
-  display: block;
-}
-
-.lr-time {
-  font-size: 12px;
-  color: var(--text-light);
-}
-
-.lr-session-num {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-  background: var(--ds-canvas-soft);
-  padding: 1px 6px;
-  border-radius: 8px;
-  margin-left: 4px;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
 .lr-modal-session-num {
   font-size: 14px;
   font-weight: 600;
@@ -6539,66 +6506,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   vertical-align: middle;
   white-space: nowrap;
 }
-
-.lr-student-name {
-  font-weight: 600;
-  font-size: 13.5px;
-}
-
-.lr-class-label {
-  font-size: 12px;
-  color: var(--text-light);
-  margin-top: 1px;
-}
-
-.lr-actions {
-  text-align: right;
-}
-
-.lr-actions-inner {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-/* Unified xs button sizing inside action cell */
-.lr-actions-inner button {
-  margin: 0;
-  padding: 4px 10px;
-  font-size: 12px;
-  border-radius: 6px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-/* Muted danger variant for destructive actions (退回, 刪除) */
-.lr-actions-inner button.danger {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  border: 1px solid var(--ds-danger-wash);
-  font-weight: 500;
-  box-shadow: none;
-}
-.lr-actions-inner button.danger:hover {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  border-color: var(--ds-danger);
-}
-
-.lr-lock-hint {
-  display: inline-block;
-  margin-left: 6px;
-  font-size: 11px;
-  color: var(--ds-warning);
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-warning-wash);
-  border-radius: 999px;
-  padding: 2px 8px;
-  vertical-align: middle;
-}
-
 .lr-time-lock-note {
   margin-top: 10px;
   font-size: 12px;
@@ -7652,7 +7559,7 @@ textarea.lr-editor-entry {
   gap: 8px;
 }
 /* Status tags */
-.lr-page--teacher .status-tag {
+.lr-page--teacher .lr-record-card .status-tag {
   font-family: var(--ios-font);
   font-size: 12px;
   font-weight: 600;
@@ -7686,9 +7593,6 @@ textarea.lr-editor-entry {
 }
 .lr-page:not(.lr-page--teacher) .lr-view-toolbar {
   margin: 12px 0 8px;
-}
-.lr-page:not(.lr-page--teacher) .lr-table-row:hover {
-  background: var(--ds-canvas-soft);
 }
 @media (prefers-reduced-motion: reduce) {
   .lr-page:not(.lr-page--teacher) * { transition-duration: 0.01ms !important; }

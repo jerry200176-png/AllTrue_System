@@ -16,7 +16,9 @@ final class MonthlyClassSessionPlan
     /** @param Collection<int, StudentClass> $classes */
     public function forDate(Collection $classes, string $targetDate): \Generator
     {
-        $isoWeekday = (int) Carbon::parse($targetDate)->dayOfWeekIso;
+        if ($targetDate < Carbon::today('Asia/Taipei')->toDateString()) {
+            FixedWeekdayHistory::load($classes);
+        }
 
         // #546/TD-018：批次預載「抑制例外（請假/調課等）」與「既有堂次」，
         // 取代原本逐 slot 兩次 exists()（N+1，會隨老師當日課數線性增長）。
@@ -35,7 +37,7 @@ final class MonthlyClassSessionPlan
                 continue;
             }
 
-            $slots = $this->slotsForWeekday($studentClass, $isoWeekday);
+            $slots = $this->slotsForDate($studentClass, $targetDate);
             if (empty($slots)) {
                 continue;
             }
@@ -205,6 +207,17 @@ final class MonthlyClassSessionPlan
         // Legacy off-contract rows without independent identity are ambiguous: retain exact-time coverage.
 
         return $covered;
+    }
+
+    /** @return array<int, array{start_time:string,end_time:string}> */
+    public function slotsForDate(StudentClass $course, string $date): array
+    {
+        $weekday = (int) Carbon::parse($date)->dayOfWeekIso;
+        $prior = FixedWeekdayHistory::beforeCutoff($course->fixedWeekdayHistory ?? [], $date);
+        if ($prior === null) {
+            return $this->slotsForWeekday($course, $weekday);
+        }
+        return array_map(fn ($slot) => ['start_time' => $slot['start'] . ':00', 'end_time' => $slot['end'] . ':00'], $prior[$weekday] ?? []);
     }
 
     /**

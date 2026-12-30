@@ -1,8 +1,8 @@
 <script>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { trapTab } from '../../lib/focusTrap.js';
 import { RENEW_LESSONS_LABEL } from '../../lib/courseIntent.js';
-import { monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
+import { isPackageMember, monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
 import CourseSessionCalendar from './CourseSessionCalendar.vue';
 import ActionMenu from '../ActionMenu.vue';
 import { projectedSessionLabel } from '../../lib/sessionPlanningStatus.js';
@@ -28,6 +28,7 @@ export default {
     actionModel: { type: Object, default: null },
     canReport: { type: Boolean, default: false },
     canMoveLesson: { type: Function, default: () => false },
+    unifiedLessonChange: { type: Boolean, default: false },
     // in-app #486: 預覽分期更正 is a headquarters (POP-only) tool; a director can open it but never finish it.
     canPreviewCorrection: { type: Boolean, default: false },
     tab: { type: String, default: 'overview' },
@@ -163,6 +164,9 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
+    // #6779: used in the settings slot. Null for a shared plan or monthly course: there the same action opens 搬移上課紀錄,
+    // which does not change a lesson count.
+    provide('adjustLessons', computed(() => (props.isSessionMode && !isPackageMember(props.course) ? () => act('contract-adjust') : null)));
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';
@@ -372,6 +376,7 @@ export default {
                 data-testid="course-manager-quick-add"
                 @click="act('quick-add')"
               >補課／補登</Button>
+              <slot name="rebalance" />
               <Button variant="secondary" :class="cls.second" @click="$emit('toggle-notes')">{{ showSessionNotes ? '備註 ▲' : '備註 ▼' }}</Button>
               <Button v-if="focusedSessionId" variant="secondary" :class="cls.second" @click="clearSessionFocus">查看全部堂次</Button>
               <Button v-else-if="cancelledUnits.length" variant="secondary" :class="cls.second" @click="$emit('toggle-cancelled')">{{ showCancelled ? '已調走／取消 ▲' : `含 ${cancelledUnits.length} 堂已調走／取消 ▼` }}</Button>
@@ -420,8 +425,8 @@ export default {
                   <ChevronRight :size="22" class="tw:text-tpl-secondary" aria-hidden="true" />
                 </button>
                 <span v-if="canMoveLesson(u)" class="cmw__session-moves">
-                  <Button variant="secondary" :class="cls.second" data-testid="lesson-reschedule" :aria-label="`調課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'reschedule', unit: u })">調課</Button>
-                  <Button variant="secondary" :class="cls.second" data-testid="lesson-substitute" :aria-label="`代課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'substitute', unit: u })">代課</Button>
+                  <Button variant="secondary" :class="cls.second" data-testid="lesson-reschedule" :aria-label="`${unifiedLessonChange ? '調課或換老師' : '調課'} ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'reschedule', unit: u })">{{ unifiedLessonChange ? '調課或換老師' : '調課' }}</Button>
+                  <Button v-if="!unifiedLessonChange" variant="secondary" :class="cls.second" data-testid="lesson-substitute" :aria-label="`代課 ${formatSessionChipDate(u)}`" @click="$emit('move-lesson', { mode: 'substitute', unit: u })">代課</Button>
                 </span>
               </div>
             </div>

@@ -2,28 +2,34 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ChecksCampusAccess;
 use App\Models\AccountingPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AccountingPeriodController extends Controller
 {
+    use ChecksCampusAccess;
+
     public function index(Request $request): JsonResponse
     {
         $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin'
-            ? []
-            : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        $campusIds = array_filter(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])),
+            static fn (int $id): bool => $id > 0);
+        if ($role !== 'super_admin' && !$campusIds) {
+            return $this->forbidden();
+        }
 
         $query = AccountingPeriod::query()->orderByDesc('period_year')->orderByDesc('period_month');
 
         if ($request->filled('branch_id')) {
+            $request->validate(['branch_id' => 'integer']);
             $branchId = (int) $request->input('branch_id');
-            if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden'], 403);
+            if (!$this->campusAllowed($request, $branchId)) {
+                return $this->forbidden();
             }
             $query->where('branch_id', $branchId);
-        } elseif (!empty($campusIds)) {
+        } elseif ($role !== 'super_admin') {
             $query->whereIn('branch_id', $campusIds);
         }
 
@@ -51,6 +57,9 @@ class AccountingPeriodController extends Controller
         ]);
 
         $branchId = (int) $request->input('branch_id');
+        if (!$this->campusAllowed($request, $branchId)) {
+            return $this->forbidden();
+        }
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
         $user = $request->attributes->get('auth_user');
@@ -102,6 +111,9 @@ class AccountingPeriodController extends Controller
         ]);
 
         $branchId = (int) $request->input('branch_id');
+        if (!$this->campusAllowed($request, $branchId)) {
+            return $this->forbidden();
+        }
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
         $user = $request->attributes->get('auth_user');

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-28-lesson-count-exit
+    published_at: "2026-12-28"
+    audiences:
+      - director
+    importance: digest
+    title: 上過課也能找到改堂數的地方
+    summary: 不用結束課程重開，剩下的堂數不會不見。
+    items:
+      - category: fixed
+        text: 上過課的課要加減堂數，課程設定裡按「加減堂數」就會打開合約／堂次調整。
+      - category: improved
+        text: 在學生管理改堂數被擋時，錯誤訊息旁可以直接開到那門課。
+    source_refs:
+      - "changelog:2026-12-28:locked-lesson-count-exit"
