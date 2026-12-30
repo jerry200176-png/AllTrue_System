@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-30-create-course-main-card
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新增課程不再填繳費日期
+    summary: 建課時不問有沒有收錢。收到錢請到帳務中心，在那位學生那門課按「登記收款」。
+    items:
+      - category: improved
+        text: 新增課程的預估費用移到費用欄正下方，填單價和堂數時就看得到金額。
+      - category: improved
+        text: 「更多設定」改叫「進階設定」，裡面不再有繳費日期。
+    source_refs:
+      - "changelog:2026-12-30:create-course-main-card"

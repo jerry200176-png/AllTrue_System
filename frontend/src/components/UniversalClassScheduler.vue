@@ -429,14 +429,6 @@
                 輔導課免費，不需填金額，也不會產生應收帳款。
               </p>
 
-              <div class="form-group">
-                <label>{{ isTutoring ? '課程期間計算方式' : '繳費方式 *' }}</label>
-                <select v-model="form.payment_type">
-                  <option value="session">按堂數</option>
-                  <option value="monthly">月結制</option>
-                </select>
-              </div>
-
               <div v-if="form.payment_type === 'session'" class="form-group">
                 <label>購買總堂數 *</label>
                 <input v-model.number="form.total_classes" type="number" min="1" />
@@ -463,15 +455,43 @@
                 </div>
               </template>
 
+              <div v-if="!isTutoring && previewPricePerSession > 0" class="fee-estimate">
+              <div class="fee-estimate-head">
+                <span class="fee-estimate-label">計價方式</span>
+                <strong :class="['fee-estimate-unit', previewRateUnit === 'hour' ? 'is-hour' : 'is-session']">
+                  {{ previewRateUnit === 'hour' ? '每小時計費' : '每堂計費' }}
+                </strong>
+              </div>
+              <div class="fee-estimate-amount">
+                預估費用 <strong>NT$ {{ feeEstimate.charge.toLocaleString() }}</strong>
+              </div>
+              <div class="fee-estimate-formula">
+                <template v-if="previewRateUnit === 'hour'">
+                  每小時 NT$ {{ previewPricePerSession.toLocaleString() }} × 約 {{ feeEstimate.totalHours }} 小時（{{ previewSessions }} 堂）
+                </template>
+                <template v-else>
+                  每堂 NT$ {{ previewPricePerSession.toLocaleString() }} × {{ previewSessions }} 堂
+                </template>
+              </div>
+            </div>
+
               <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
                 <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
+
+              <div class="form-group">
+                <label>{{ isTutoring ? '課程期間計算方式' : '繳費方式 *' }}</label>
+                <select v-model="form.payment_type">
+                  <option value="session">按堂數</option>
+                  <option value="monthly">月結制</option>
+                </select>
+              </div>
             </div>
             <details class="usw-more" data-testid="scheduler-more">
-              <summary>更多設定</summary>
+              <summary>進階設定</summary>
               <div class="scheduler-grid">
                 <div v-if="form.payment_type === 'session'" class="form-group">
                   <label>排課方式 *</label>
@@ -539,8 +559,6 @@
                     <option v-for="r in activeRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
                   </select>
                 </div>
-
-                <CoursePaymentDateField v-if="!isTutoring" v-model="form.paid_at" />
 
                 <div class="form-group" style="grid-column: 1 / -1;">
                   <label for="ucs-memo">備註</label>
@@ -772,31 +790,6 @@
                 </span>
               </label>
 
-            </div>
-
-              <div v-if="!isTutoring && previewPricePerSession > 0" class="fee-estimate">
-              <div class="fee-estimate-head">
-                <span class="fee-estimate-label">計價方式</span>
-                <strong :class="['fee-estimate-unit', previewRateUnit === 'hour' ? 'is-hour' : 'is-session']">
-                  {{ previewRateUnit === 'hour' ? '每小時計費' : '每堂計費' }}
-                </strong>
-              </div>
-              <div class="fee-estimate-amount">
-                預估費用 <strong>NT$ {{ feeEstimate.charge.toLocaleString() }}</strong>
-              </div>
-              <div class="fee-estimate-formula">
-                <template v-if="previewRateUnit === 'hour'">
-                  每小時 NT$ {{ previewPricePerSession.toLocaleString() }} × 約 {{ feeEstimate.totalHours }} 小時（{{ previewSessions }} 堂）
-                </template>
-                <template v-else>
-                  每堂 NT$ {{ previewPricePerSession.toLocaleString() }} × {{ previewSessions }} 堂
-                </template>
-              </div>
-            </div>
-
-            <div v-if="form.course_start_date" class="course-start-info">
-              開課日：<strong>{{ form.course_start_date }}</strong>
-              <span v-if="form.course_start_date > getCurrentTodayYmd()" class="course-start-badge">尚未開課</span>
             </div>
 
             <div class="legend-row">
@@ -1035,7 +1028,6 @@ const form = reactive({
   teaching_campus_id: '',
   room_id: '',
   memo: '',
-  paid_at: '',
   course_start_date: props.initialCourseStartDate || toYmd(new Date()),
   end_date: '',
 });
@@ -2479,7 +2471,7 @@ async function submit() {
         ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
         room_id: form.room_id ? Number(form.room_id) : null,
         memo: form.memo || null,
-        ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
+        ...(!isTutoring.value ? { paid_at: null } : {}), // collected in 帳務中心, not here (#6884 Q6)
         course_start_date: form.course_start_date || null,
         ...(form.end_date ? { end_date: form.end_date } : {}),
         mode: props.mode,
@@ -2677,7 +2669,7 @@ async function submit() {
       ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
       room_id: form.room_id ? Number(form.room_id) : null,
       memo: form.memo || null,
-      ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
+      ...(!isTutoring.value ? { paid_at: null } : {}), // collected in 帳務中心, not here (#6884 Q6)
       course_start_date: form.course_start_date || null,
       mode: props.mode,
       ...(hasMultiTeacher ? { allow_multi_teacher: true } : {}),
@@ -3159,6 +3151,11 @@ async function submit() {
   cursor: pointer;
 }
 
+/* Full width under the fee and count fields, so the amount is read next to what produced it. */
+.scheduler-grid > .fee-estimate {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .fee-estimate {
   margin: 4px 0 12px;
   padding: 10px 12px;
@@ -3234,28 +3231,6 @@ async function submit() {
 
 .legend-chip.excluded {
   background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-}
-
-.course-start-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 8px 12px;
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-warning);
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--ds-warning);
-}
-.course-start-badge {
-  display: inline-block;
-  padding: 2px 8px;
-  background: var(--ds-warning-wash);
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
   color: var(--ds-warning);
 }
 
