@@ -486,7 +486,7 @@ final class ClassSessionCancelledDebitTest extends TestCase
             $before = $this->state();
             $case = $read()->json('data');
             self::assertSame(['kind' => 'debit_return', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => str_repeat('a', 40),
-                'student' => '合成學生', 'subject' => $this->member->subjectRecord?->Subject_Name, 'plan' => '合成方案',
+                'student' => '合成學生', 'subject' => '課程', 'plan' => '合成方案',
                 'lesson_date' => self::CANCELLED, 'lesson_start' => '19:00', 'lesson_end' => '21:00',
                 'before' => ['used' => 2, 'remaining' => 6], 'after' => ['used' => 1, 'remaining' => 7]], $case);
             self::assertSame($before, $this->state());

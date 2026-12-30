@@ -1,6 +1,6 @@
 <script setup>
-import { onUnmounted, ref, watch } from 'vue';
-import { approveLoggedReview, getLoggedReview } from '../lib/bugReportsApi';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { approveCaseRequest, approveLoggedReview, getLoggedReview } from '../lib/bugReportsApi';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -12,18 +12,67 @@ const confirming = ref(false);
 const phase = ref('idle');
 const invalid = ref(false);
 const answered = ref(false);
+// A request on a report that is still open: 'debit_return' or 'public_reply'. Empty for a logged report's review.
+const caseKind = ref('');
+const notice = ref('');
 let sequence = 0;
+
+const NOTICES = {
+  stale: '這份待核准的申請已過期或資料有變，要重新準備後才能核准。',
+  other_approver: '這則回覆要由另一位總部管理員核准。',
+};
+const copy = computed(() => {
+  if (caseKind.value === 'debit_return') return {
+    form: '核准退回扣堂', heading: '待核准 · 退回一堂方案扣堂', submit: '核准退回', title: '核准退回這一堂？',
+    description: '系統會再核對一次，資料沒變才會退回。', done: '已核准。系統會再核對一次，資料沒變才會退回。',
+  };
+  if (caseKind.value === 'public_reply') return {
+    form: '核准公開回覆', heading: draft.value?.reissue ? '待核准 · 請回報人再確認一次' : '待核准 · 公開回覆',
+    submit: '核准回覆', title: '核准送出這則回覆？', description: '系統核對後會公開回覆，送出後無法收回。',
+    done: '已核准，等待系統送出回覆。', destructive: true,
+  };
+  if (answered.value) return {
+    form: '核准標記為已回答', heading: '請核對先前的公開答覆', submit: '標記為已回答', title: '這則答覆已解決問題？',
+    description: '系統會移出待辦，不會再傳送訊息。', done: '已核准，等待系統標記為已回答。',
+  };
+  return {
+    form: '核准不採用回覆', heading: '暫不採用 · 待核准的公開回覆', submit: '核准回覆', title: '核准這則不採用回覆？',
+    description: '系統核對後會公開回覆，送出後無法收回。', done: '已核准，等待系統送出回覆。', destructive: true,
+  };
+});
+
+const filled = (value) => typeof value === 'string' && !!value.trim();
+function isCompleteCase(review) {
+  if (review.state !== 'ready' || !review.request_id || !review.commit_sha) return false;
+  if (review.kind === 'public_reply') return filled(review.public_reply) && filled(review.approve_before);
+  const counts = [review.before?.used, review.before?.remaining, review.after?.used, review.after?.remaining];
+  return review.kind === 'debit_return' && counts.every(Number.isInteger)
+    && [review.student, review.subject, review.plan, review.lesson_date, review.lesson_start, review.lesson_end].every(filled);
+}
 
 async function load() {
   const current = ++sequence;
   draft.value = null;
   reference.value = '';
   answered.value = false;
+  caseKind.value = notice.value = '';
   confirming.value = invalid.value = false;
   phase.value = 'idle';
   try {
     const review = await getLoggedReview(props.bugId);
     if (sequence !== current || !review) return;
+    if ('kind' in review) {
+      notice.value = NOTICES[review.state] || '';
+      if (notice.value) return;
+      if (!isCompleteCase(review)) {
+        phase.value = 'failed';
+        return;
+      }
+      caseKind.value = review.kind;
+      draft.value = review;
+      phase.value = 'review';
+      return;
+    }
     const hasAnswer = typeof review.existing_answer === 'string' && !!review.existing_answer.trim();
     const hasReply = typeof review.public_reply === 'string' && !!review.public_reply.trim();
     const hasProof = typeof review.answer_review_proof === 'string' && !!review.answer_review_proof.trim();
@@ -53,10 +102,12 @@ async function approve() {
   phase.value = 'saving';
   confirming.value = false;
   try {
-    const result = await approveLoggedReview(props.bugId, {
-      request_id, commit_sha, approval_reference: reference.value,
-      ...(answered.value ? { answer_review_proof: draft.value.answer_review_proof } : {}),
-    });
+    const result = caseKind.value
+      ? await approveCaseRequest(request_id, { commit_sha, approval_reference: reference.value })
+      : await approveLoggedReview(props.bugId, {
+        request_id, commit_sha, approval_reference: reference.value,
+        ...(answered.value ? { answer_review_proof: draft.value.answer_review_proof } : {}),
+      });
     if (sequence !== current) return;
     phase.value = result?.status === 'approved' && result.request_id === request_id ? 'approved' : 'failed';
   } catch {
@@ -74,25 +125,33 @@ onUnmounted(() => { sequence += 1; });
 </script>
 
 <template>
-  <p v-if="phase === 'approved'" role="status">{{ answered ? '已核准，等待系統標記為已回答。' : '已核准，等待系統送出回覆。' }}</p>
+  <p v-if="phase === 'approved'" role="status">{{ copy.done }}</p>
+  <p v-else-if="notice" role="status" class="tw:my-4 tw:rounded-lg tw:border tw:p-3 tw:text-tpl-body">{{ notice }}</p>
   <div v-else-if="phase === 'failed'" role="alert" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
     無法確認草稿狀態
     <Button type="button" variant="outline" class="tw:min-h-11 tw:text-tpl-body" @click="load">重新核對</Button>
   </div>
-  <form v-else-if="draft" :aria-label="answered ? '核准標記為已回答' : '核准不採用回覆'" class="tw:my-4 tw:grid tw:min-w-0 tw:gap-3 tw:rounded-lg tw:border tw:p-3 tw:text-tpl-body" @submit.prevent="review">
-    <strong>{{ answered ? '請核對先前的公開答覆' : '暫不採用 · 待核准的公開回覆' }}</strong>
-    <p class="tw:m-0 tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ answered ? draft.existing_answer : draft.public_reply }}</p>
+  <form v-else-if="draft" :aria-label="copy.form" class="tw:my-4 tw:grid tw:min-w-0 tw:gap-3 tw:rounded-lg tw:border tw:p-3 tw:text-tpl-body" @submit.prevent="review">
+    <strong>{{ copy.heading }}</strong>
+    <dl v-if="caseKind === 'debit_return'" class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-4 tw:gap-y-1 tw:tabular-nums tw:[&_dd]:m-0 tw:[&_dd]:[overflow-wrap:anywhere]">
+      <dt>學生</dt><dd>{{ draft.student }} · {{ draft.subject }}</dd>
+      <dt>已取消的課</dt><dd>{{ draft.lesson_date.replaceAll('-', '/') }} {{ draft.lesson_start }}–{{ draft.lesson_end }}</dd>
+      <dt>方案</dt><dd>{{ draft.plan }}</dd>
+      <dt>已用堂數</dt><dd>{{ draft.before.used }} → {{ draft.after.used }}</dd>
+      <dt>剩餘堂數</dt><dd>{{ draft.before.remaining }} → {{ draft.after.remaining }}（課程堂數不變）</dd>
+    </dl>
+    <p v-else class="tw:m-0 tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ answered ? draft.existing_answer : draft.public_reply }}</p>
     <p v-if="answered" class="tw:m-0 tw:text-tpl-body">{{ selfFiled ? '這是您提出的問題。' : '' }}確認後會保留原答覆，從「已記錄未做」移到「已回答」。不會重發訊息，也不會更動收款或課程。</p>
+    <p v-if="caseKind === 'public_reply'" class="tw:m-0 tw:tabular-nums">請在 {{ draft.approve_before.slice(11, 16) }} 前核准</p>
     <label>核准依據
       <Input v-model.trim="reference" autocomplete="off" maxlength="128" placeholder="founder-go-…" :disabled="phase === 'saving'"
         :aria-invalid="invalid" class="tw:min-h-11 tw:text-tpl-body" @input="invalid = false" />
     </label>
     <p v-if="invalid" role="alert" class="tw:m-0">請填寫以 founder-go- 開頭的核准依據。</p>
     <Button type="submit" :disabled="phase === 'saving'" class="tw:min-h-11 tw:text-tpl-body tw:sm:justify-self-end">
-      {{ phase === 'saving' ? '核准中…' : answered ? '標記為已回答' : '核准回覆' }}
+      {{ phase === 'saving' ? '核准中…' : copy.submit }}
     </Button>
-    <ConfirmDialog v-model:open="confirming" :title="answered ? '這則答覆已解決問題？' : '核准這則不採用回覆？'"
-      :description="answered ? '系統會移出待辦，不會再傳送訊息。' : '系統核對後會公開回覆，送出後無法收回。'"
-      confirm-label="確認核准" :destructive="!answered" @confirm="approve" />
+    <ConfirmDialog v-model:open="confirming" :title="copy.title" :description="copy.description"
+      confirm-label="確認核准" :destructive="!!copy.destructive" @confirm="approve" />
   </form>
 </template>
