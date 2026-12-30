@@ -86,6 +86,37 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(12375, (int) $course->refresh()->Charge);
     }
 
+    public function test_saving_an_unchanged_rate_after_settlement_and_billing_preserves_the_exact_fee(): void
+    {
+        [$token, $course] = $this->contract();
+        $this->fifteenHours($course);
+        app(HourlyContractHours::class)->settle((int) $course->ID);
+        $this->assertSame([12375, -825], [(int) $course->refresh()->Charge, (int) $course->actual_hours_adjustment]);
+        $invoice = Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'IssueDate' => '2026-12-01', 'TotalAmount' => 12375, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        $before = $invoice->fresh()->getRawOriginal();
+
+        $this->resave($token, $course);
+        $this->assertSame(12375, (int) $course->refresh()->Charge);
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", [
+            'rate_unit' => 'hour', 'rate_per_30min' => 825, 'sessions_purchased' => 8,
+        ])->assertOk()->assertJsonPath('Charge', 12375);
+        $this->assertSame(-825, (int) $course->refresh()->actual_hours_adjustment);
+        $this->assertSame($before, $invoice->fresh()->getRawOriginal());
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertSame([true, false], [$state['locked'], $state['differs']]);
+    }
+
+    public function test_saving_unchanged_terms_after_an_exact_fractional_enrollment_and_payment_keeps_the_fee(): void
+    {
+        [$token, $course] = $this->contract(['SessionCount' => 3, 'RemainingSessions' => 3, 'UsedSessions' => 0,
+            'TotalHours' => 8, 'SessionDuration' => 150, 'Charge' => 6188, 'Paid' => 1]);
+        $this->lessons($course, array_fill(0, 3, ['18:00', '20:30']));
+        $this->resave($token, $course);
+        $this->assertSame(6188, (int) $course->refresh()->Charge);
+        $this->assertNull($course->actual_hours_adjustment);
+    }
+
     public function test_shortening_a_lesson_in_the_lesson_editor_ends_on_the_same_amount(): void
     {
         [$token, $course] = $this->contract();
