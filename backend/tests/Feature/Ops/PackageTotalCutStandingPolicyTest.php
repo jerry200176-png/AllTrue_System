@@ -37,6 +37,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
     private int $admin;
     private int $client;
     private int $n = 0;
+    private string $issueState = 'open';
 
     protected function setUp(): void
     {
@@ -62,7 +63,7 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
         Http::fake(fn (Request $r) => match (true) {
             str_contains($r->url(), '/issues/' . self::ISSUE . '/comments') => Http::response([]),
             $r->url() === 'https://api.github.com/repos/acme/school/issues/' . self::ISSUE => Http::response(['number' => self::ISSUE,
-                'repository_url' => 'https://api.github.com/repos/acme/school', 'state' => 'open', 'state_reason' => null,
+                'repository_url' => 'https://api.github.com/repos/acme/school', 'state' => $this->issueState, 'state_reason' => null,
                 'user' => ['login' => 'github-actions[bot]'], 'body' => 'SourceRef: alltrue:bug_report:' . (int) BugReport::query()->max('id')]),
             default => Http::response('', 599),
         });
@@ -341,7 +342,10 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
     public static function killSwitches(): array
     {
         return ['clause 9: flag off' => ['flag'], 'clause 9: policy frozen' => ['frozen'], 'policy re-versioned' => ['version'],
-            'clause 11: a sampled run was found wrong' => ['trip'], 'requester client switched off' => ['client']];
+            'clause 11: a sampled run was found wrong' => ['trip'], 'requester client switched off' => ['client'],
+            // Clauses 1-6 and 8 must still hold at the moment of the run, not only when the rule approved.
+            'clause 6: the report was closed after approval' => ['report_closed'], 'clause 6: the tracking issue was closed after approval' => ['issue_closed'],
+            'clause 4: a listed lesson was taught after approval' => ['lesson_taught']];
     }
 
     /** @dataProvider killSwitches */
@@ -356,6 +360,9 @@ final class PackageTotalCutStandingPolicyTest extends TestCase
             'version' => $this->editPolicy('version: 1', 'version: 2'),
             'trip' => $this->policy->recordSpotCheck($earlier, false),
             'client' => ApiClient::query()->whereKey($this->client)->update(['Active' => 0]),
+            'report_closed' => BugReport::query()->orderByDesc('id')->limit(1)->update(['status' => 'closed']),
+            'issue_closed' => $this->issueState = 'closed',
+            'lesson_taught' => ClassSession::query()->orderByDesc('id')->limit(1)->update(['Status' => 'attended']),
         };
 
         try {

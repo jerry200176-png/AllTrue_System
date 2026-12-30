@@ -174,7 +174,11 @@ final class PackageTotalCutStandingPolicy
         return is_int($set) ? max(0, min($set, $ceiling)) : 0;
     }
 
-    /** Kill switches for a request this rule approved: the rule still active, same version, requester client still usable. */
+    /**
+     * Checked right before a request this rule approved runs: the rule still active, same version, requester client
+     * still usable, and (while the request has not run yet) every condition of the approval still true. Minutes pass
+     * between approval and run; a report closed or a lesson taught in that time means no person ever agreed to this cut.
+     */
     public function assertKillSwitchesOpen(string $requestId): void
     {
         $approvers = DB::table('pop_approval_events')->where('operation_id', $requestId)->where('event_type', 'approved')
@@ -184,6 +188,17 @@ final class PackageTotalCutStandingPolicy
         if (!$request || !$this->active() || !$this->requesterAllowed($request)
             || $approvers->contains(fn ($a): bool => (string) $a !== $this->approverRef())) {
             throw new RuntimeException('package_total_cut_standing_policy_kill_switch');
+        }
+        // Only before the write: afterwards the plan no longer matches by design (the total has changed), and
+        // verifying a finished run must not be refused for it.
+        if ((string) $request->status !== 'approved') return;
+        try {
+            $plan = app(PackageTotalSessionsAdjustStrategy::class)->plan(json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR), ['operation_id' => $requestId]);
+        } catch (Throwable) {
+            $plan = [];
+        }
+        if (($plan['ok'] ?? false) !== true || (array) ($plan['policy_blockers'] ?? ['plan_unreadable']) !== []) {
+            throw new RuntimeException('package_total_cut_standing_policy_conditions_changed');
         }
     }
 
