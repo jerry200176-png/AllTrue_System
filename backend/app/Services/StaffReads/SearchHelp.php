@@ -123,14 +123,35 @@ final class SearchHelp implements ReadOperation
 
     private static function sameSubjectScheduling(string $question, string $balance, string $blocked): bool
     {
-        if (preg_match('/跨科|轉科|換科|(?:另一|其他|不同|別的)科/u', $question)) {
+        if (preg_match('/跨科|轉科|換科|(?:另一|其他|不同|別的)科|[轉換移](?:給|到|成|去|作|為|用)|給\p{sc=Han}{1,4}(?:科|課)?(?:用|上)|(?:想|要|能|可以?|改)(?:轉|換)(?!分校|班|老師|師|時段|時間|日期)\p{sc=Han}/u', $question)) {
             return false;
         }
-        // A balance can be unattributed, refer to the same subject, or precede the verb directly.
-        return preg_match('/(?:^|月結|學生|課程|合約)'.$balance.'/u', $question)
-            || preg_match('/[這同原本該]一?(?:個|門)?(?:科|課)/u', $question)
-            || preg_match('/(\p{sc=Han}{2})課?'.$balance.'.{0,10}\1/u', $question)
-            || preg_match('/'.$balance.'[\h，,]*(?:卻|但|可是|還是|系統|一直|怎麼|為什麼|為何)*'.$blocked.'/u', $question);
+        if (!preg_match('/^(.*?)'.$balance.'(.*?)'.$blocked.'/u', $question, $m)) {
+            return false;
+        }
+
+        $before = self::extractClauseSubject($m[1]);
+        $between = self::extractClauseSubject($m[2]);
+
+        if ($between === '') {
+            return true;
+        }
+
+        return $before !== '' && ($before === $between || str_ends_with($before, $between));
+    }
+
+    private static function extractClauseSubject(string $fragment): string
+    {
+        $clean = (string) preg_replace(
+            '/[\s，,。？！?!；;、]|可是|但是?|卻|然而|不過|而且|結果|明明|系統|一直|怎麼|為什麼|為何|還是|依然|仍然|現在|目前|就是|總是|竟然|居然|根本|完全|都|就|也/u',
+            '',
+            $fragment
+        );
+        $clean = (string) preg_replace('/^[a-z0-9_]+/iu', '', $clean);
+        $clean = (string) preg_replace('/^(?:月結學生|月結|共用方案|學生|合約|課程|方案)+/u', '', $clean);
+        $clean = (string) preg_replace('/(?:(?:這|同|原|原本|該)一?(?:個|門)?(?:科|課程?)|課程|合約|方案|(?<=..)[課科])$/u', '', $clean);
+
+        return $clean;
     }
 
     /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */
