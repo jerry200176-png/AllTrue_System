@@ -1,12 +1,12 @@
 <template>
-  <div class="score-cell tw:text-tpl-body tw:md:text-[length:var(--ds-font-size-lg)]">
-    <p v-if="!editable" class="score-cell__ro">
+  <div class="score-cell tw:flex tw:min-w-36 tw:flex-wrap tw:items-center tw:gap-1.5 tw:text-tpl-body tw:max-md:min-w-0 tw:md:text-[length:var(--ds-font-size-lg)]">
+    <p v-if="!editable" class="score-cell__ro tw:m-0 tw:grid">
       <strong>{{ isAbsent ? '缺考' : (score ?? '—') }}</strong>
-      <small class="tw:text-tpl-caption tw:md:text-[length:var(--ds-font-size-lg)]">已截止，請找主任更正</small>
+      <small class="tw:text-tpl-caption tw:text-tpl-secondary tw:md:text-[length:var(--ds-font-size-lg)]">已截止，請找主任更正</small>
     </p>
     <template v-else>
       <input
-        class="score-cell__input exam-score-input tw:text-[length:inherit]"
+        class="score-cell__input exam-score-input tw:h-11 tw:w-20 tw:rounded-lg tw:border tw:border-input tw:bg-card tw:px-2 tw:text-[length:inherit] tw:tabular-nums tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:disabled:opacity-40"
         type="number"
         inputmode="decimal"
         min="0"
@@ -17,18 +17,18 @@
         :aria-label="`${label} 分數`"
         @change="emit('change', { score: $event.target.value === '' ? null : Number($event.target.value), is_absent: false })"
       />
-      <label class="score-cell__absent">
-        <input type="checkbox" :checked="isAbsent" :disabled="cleared" @change="emit('change', { score: null, is_absent: $event.target.checked })" />
+      <label class="score-cell__absent tw:m-0 tw:inline-flex tw:min-h-11 tw:items-center tw:gap-1 tw:text-[length:inherit]">
+        <input type="checkbox" class="tw:size-5 tw:shrink-0 tw:accent-[var(--ds-ink)]" :checked="isAbsent" :disabled="cleared" @change="emit('change', { score: null, is_absent: $event.target.checked })" />
         缺考
       </label>
-      <button type="button" class="score-cell__btn" :disabled="cleared || (score == null && !isAbsent)" @click="emit('clear')">清除</button>
+      <button type="button" :class="['score-cell__btn', actionClass]" :disabled="cleared || (score == null && !isAbsent)" @click="emit('clear')">清除</button>
     </template>
-    <button v-if="edited || check || reported" type="button" class="score-cell__edited" @click="emit('history')">{{ reported ? `${WHO[source]}填的` : edited ? '改過' : '紀錄' }}</button>
+    <button v-if="edited || check || reported" type="button" class="score-cell__edited" :class="rowAction.warning" @click="emit('history')">{{ reported ? `${WHO[source]}填的` : edited ? '改過' : '紀錄' }}</button>
     <!-- #6225: two people gave different numbers. Picking one is a normal edit; the row's 儲存 settles it. -->
-    <div v-if="check" role="group" :aria-label="`${label} 兩個分數不同`" class="score-cell__check" data-testid="exam-score-check">
-      <span class="score-cell__diff">分數不同</span>
+    <div v-if="check" role="group" :aria-label="`${label} 兩個分數不同`" class="score-cell__check tw:flex tw:basis-full tw:flex-wrap tw:items-center tw:gap-1.5" data-testid="exam-score-check">
+      <span class="score-cell__diff tw:basis-full tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">分數不同</span>
       <template v-if="editable">
-        <button v-for="(o, i) in options" :key="i" type="button" class="score-cell__btn" :aria-pressed="picked(o)" @click="emit('change', { score: o.score, is_absent: o.is_absent })">{{ o.text }}</button>
+        <button v-for="(o, i) in options" :key="i" type="button" :class="['score-cell__btn', actionClass, pressedClass]" :aria-pressed="picked(o)" @click="emit('change', { score: o.score, is_absent: o.is_absent })">{{ o.text }}</button>
       </template>
       <span v-else>{{ options.map((o) => o.text).join('、') }}</span>
     </div>
@@ -37,6 +37,11 @@
 
 <script setup>
 import { computed } from 'vue';
+import { rowAction } from '@/components/ui/page';
+
+// Hairline pill actions (44px); a picked choice turns into the ink pill. Native buttons stay: tests and the row save hook on them.
+const actionClass = [rowAction.secondary, 'tw:disabled:cursor-not-allowed tw:disabled:opacity-40'];
+const pressedClass = 'tw:aria-pressed:bg-primary tw:aria-pressed:text-primary-foreground';
 
 const props = defineProps({
   score: { type: Number, default: null },
@@ -56,25 +61,3 @@ const options = computed(() => (props.check?.options || []).map((o) => ({ ...o, 
 const picked = (o) => props.check.picked && o.is_absent === props.isAbsent && (o.is_absent || o.score === props.score);
 const emit = defineEmits(['change', 'clear', 'history']);
 </script>
-
-<style scoped>
-.score-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 9rem; }
-.score-cell__input { width: 5rem; min-height: 44px; padding: 6px 8px; }
-.score-cell__absent { display: inline-flex; align-items: center; gap: 4px; margin: 0; min-height: 44px; }
-.score-cell__absent input { width: 20px; height: 20px; margin: 0; display: inline; }
-.score-cell__btn, .score-cell__edited {
-  min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: var(--ds-radius-pill); cursor: pointer;
-  border: 1px solid var(--ds-ink); background: transparent; color: var(--ds-ink);
-}
-.score-cell__absent, .score-cell__btn, .score-cell__edited, .score-cell__ro { font-size: inherit; }
-.score-cell__edited { border-color: var(--ds-brand-amber); color: var(--ds-ink); }
-.score-cell__btn[aria-pressed='true'] { background: var(--ds-ink); color: var(--ds-canvas); }
-.score-cell__check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
-.score-cell__diff { flex-basis: 100%; color: var(--ds-warning-text); }
-.score-cell__btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.score-cell__ro { margin: 0; display: grid; }
-.score-cell__ro small { color: var(--text-light); }
-@media (width < 48rem) {
-  .score-cell { min-width: 0; }
-}
-</style>
