@@ -192,3 +192,28 @@ and leaves classification, status and business data untouched.
 After a lost response, read the public comment and receipt before any action.
 On rollback, withdraw unexecuted first-answer drafts and leave existing answers
 in place. Never reclassify an inquiry to send it.
+
+### Reissuing a retest invitation on a resolved report (#6886, proposed, requires protected review)
+
+A report resolved before the wording rule was enforced can carry a last support
+reply that invites nobody. The reporter timeout then never starts. The requester
+may prepare an `inapp-report-followup-comment` draft with
+`expected_status=resolved` to post one valid invitation.
+
+- The reply passes the same checks as a resolve: the unchanged invitation
+  predicate, both outcome labels, no placeholder. The legacy template is refused.
+- The report is `resolved`, has a resolve record with production evidence, has
+  no reporter reply since the resolve, and its latest support reply is not
+  already a live invitation. A `closed` report is always refused.
+- The tracking issue still carries the trusted SourceRef and is not closed as
+  duplicate or not planned. It may be closed as completed. Open statuses keep
+  requiring an open issue.
+- The plan always returns `retest_reissue_requires_human_review`. A super admin
+  approves each request; the executor rechecks that approval at the write.
+- Status, disposition and evidence do not change. Verification also confirms
+  that the existing timeout list picks the report up after the minimum wait.
+
+A report filed by the same headquarters account that resolved it is refused
+with `reporter_reply_pending`; whether the unattended timeout may read that
+resolve reply as support is a separate Founder decision. On rollback, withdraw
+unexecuted drafts and leave posted invitations in place.

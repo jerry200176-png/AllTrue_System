@@ -215,6 +215,12 @@ class PopInappRetestReissueTest extends TestCase
         self::assertFalse($result['ok']);
         self::assertSame(['inapp_followup_human_review_required'], $result['errors']);
         self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+
+        // Even a policy approval recorded past the evaluator is stopped at the write.
+        $this->service->recordPolicyDecision($id, $this->policy, []);
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame('resolved', $this->bug->fresh()->status);
     }
 
     public function test_open_statuses_keep_requiring_an_open_issue_and_standing_approval_still_works(): void
