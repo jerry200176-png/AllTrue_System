@@ -44,14 +44,28 @@ const copy = computed(() => {
 const filled = (value) => typeof value === 'string' && !!value.trim();
 function isCompleteCase(review) {
   if (review.state !== 'ready' || !review.request_id || !review.commit_sha) return false;
-  if (review.kind === 'public_reply') return filled(review.public_reply) && filled(review.approve_before);
+  if (review.kind === 'public_reply') return filled(review.public_reply) && Number.isFinite(Date.parse(review.approve_before));
   const counts = [review.before?.used, review.before?.remaining, review.after?.used, review.after?.remaining];
   return review.kind === 'debit_return' && counts.every(Number.isInteger)
     && [review.student, review.subject, review.plan, review.lesson_date, review.lesson_start, review.lesson_end].every(filled);
 }
 
+// A reply approved after its deadline would never be sent, so the form closes itself. The clock is read again on every
+// step because a sleeping computer does not run the timer.
+let deadlineTimer;
+function expired() {
+  if (caseKind.value !== 'public_reply' || phase.value !== 'review' || Date.now() < Date.parse(draft.value.approve_before)) return false;
+  confirming.value = false;
+  draft.value = null;
+  reference.value = '';
+  phase.value = 'idle';
+  notice.value = NOTICES.stale;
+  return true;
+}
+
 async function load() {
   const current = ++sequence;
+  clearTimeout(deadlineTimer);
   draft.value = null;
   reference.value = '';
   answered.value = false;
@@ -71,6 +85,7 @@ async function load() {
       caseKind.value = review.kind;
       draft.value = review;
       phase.value = 'review';
+      if (review.kind === 'public_reply' && !expired()) deadlineTimer = setTimeout(expired, Date.parse(review.approve_before) - Date.now());
       return;
     }
     const hasAnswer = typeof review.existing_answer === 'string' && !!review.existing_answer.trim();
@@ -91,11 +106,13 @@ async function load() {
 }
 
 function review() {
+  if (expired()) return;
   invalid.value = !/^founder-go-[A-Za-z0-9_.:#/-]+$/.test(reference.value);
   confirming.value = !invalid.value && phase.value === 'review';
 }
 
 async function approve() {
+  if (expired()) return;
   if (phase.value !== 'review' || !draft.value || invalid.value || !reference.value) return;
   const current = sequence;
   const { request_id, commit_sha } = draft.value;
@@ -121,7 +138,7 @@ async function approve() {
 }
 
 watch([() => props.bugId, () => props.selfFiled], load, { immediate: true });
-onUnmounted(() => { sequence += 1; });
+onUnmounted(() => { sequence += 1; clearTimeout(deadlineTimer); });
 </script>
 
 <template>

@@ -1,6 +1,6 @@
 // ABOUTME: Checks that head office can read and approve a waiting case request inside its report (#6913).
 // ABOUTME: Expired, changed or someone else's requests must never show an approve button.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import Review from '../BugReportLoggedReview.vue';
 import { approveCaseRequest, approveLoggedReview, getLoggedReview } from '../../lib/bugReportsApi';
@@ -25,7 +25,8 @@ async function submit(reference = 'founder-go-case-6913') {
   await wrapper.get('form').trigger('submit');
   await flushPromises();
 }
-afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; vi.resetAllMocks(); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-30T21:00:00+08:00') }); });
+afterEach(() => { vi.useRealTimers(); wrapper?.unmount(); document.body.innerHTML = ''; vi.resetAllMocks(); });
 
 describe('waiting case request on a report', () => {
   it('shows which lesson and both counts, then approves that request once', async () => {
@@ -54,6 +55,44 @@ describe('waiting case request on a report', () => {
     expect(approveCaseRequest).not.toHaveBeenCalled();
   });
 
+  it('withdraws an open reply form and its confirmation when the deadline passes', async () => {
+    const w = await open(reply);
+    await submit();
+    expect(dialog('confirm')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+    expect(w.find('form').exists()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(w.find('form').exists()).toBe(false);
+    expect(dialog('confirm')).toBeNull();
+    expect(w.text()).toContain('要重新準備後才能核准');
+    expect(approveCaseRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['before asking', 'while confirming'])('sends nothing when the computer slept past the deadline %s', async (when) => {
+    const w = await open(reply);
+    if (when === 'while confirming') await submit();
+    vi.setSystemTime(new Date('2026-12-30T21:05:00+08:00')); // the clock moved, the timer did not run
+    if (when === 'while confirming') dialog('confirm').click(); else await submit();
+    await flushPromises();
+    expect(dialog('confirm')).toBeNull();
+    expect(approveCaseRequest).not.toHaveBeenCalled();
+    expect(w.text()).toContain('要重新準備後才能核准');
+  });
+
+  it('keeps an approval that was sent in time, and a debit return has no deadline', async () => {
+    const w = await open(reply);
+    let finish;
+    approveCaseRequest.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await submit(); dialog('confirm').click(); await flushPromises();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    finish({ request_id: 'request-9', status: 'approved' }); await flushPromises();
+    expect(w.get('[role="status"]').text()).toBe('已核准，等待系統送出回覆。');
+    w.unmount();
+    const other = await open(debit);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(other.find('form').exists()).toBe(true);
+  });
+
   it.each([
     [{ kind: 'public_reply', state: 'stale' }, '要重新準備後才能核准'],
     [{ kind: 'debit_return', state: 'stale' }, '要重新準備後才能核准'],
@@ -66,7 +105,7 @@ describe('waiting case request on a report', () => {
   });
 
   it.each([
-    { ...debit, before: undefined }, { ...debit, student: null }, { ...reply, public_reply: ' ' }, { ...reply, request_id: '' },
+    { ...debit, before: undefined }, { ...debit, student: null }, { ...reply, public_reply: ' ' }, { ...reply, approve_before: 'soon' }, { ...reply, request_id: '' },
     { ...ids, kind: 'something_else' }, { ...debit, state: 'unknown' },
   ])('refuses to offer an incomplete request %#', async (data) => {
     const w = await open(data);
