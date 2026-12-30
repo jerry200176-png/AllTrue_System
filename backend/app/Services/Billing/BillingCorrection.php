@@ -49,13 +49,13 @@ final class BillingCorrection
     }
 
     /** A single course amount cannot replace a bundle total or multiple receivables. */
-    public static function requireSingleBill(int $classId, $invoices): void
+    public static function requireSingleBill(int $classId, $invoices, bool $requireMatchingItem = true): void
     {
         $invalid = $invoices->count() > 1;
         if ($invoices->count() === 1) {
             $owners = InvoiceItem::query()->where('InvoiceID', $invoices->first()->id)
                 ->lockForUpdate()->pluck('StudentClassID');
-            $invalid = $owners->count() > 1 || ($owners->isNotEmpty() && (int) $owners->first() !== $classId);
+            $invalid = $owners->count() > 1 || ($requireMatchingItem && $owners->isNotEmpty() && (int) $owners->first() !== $classId);
         }
         if ($invalid) {
             abort(response()->json(['message' => '有多張帳單或合併明細，請先由總部核對帳單。', 'code' => 'billing_correction_shared_bill'], 409));
@@ -311,7 +311,10 @@ final class BillingCorrection
                 ], 409));
             }
 
-            self::requireSingleBill($classId, $openInvoices);
+            // A legacy invoice can have a header owner and one different line owner.
+            // Preserve ordinary header count corrections, but never allow a negotiated amount on that shape.
+            $regularReduction = $newCount < $oldCount && $newCharge === (int) round((float) $locked->Rate * $newCount);
+            self::requireSingleBill($classId, $openInvoices, requireMatchingItem: !$regularReduction);
             $locked->SessionCount = $newCount;
             $locked->Charge = $newCharge;
             $locked->save();
