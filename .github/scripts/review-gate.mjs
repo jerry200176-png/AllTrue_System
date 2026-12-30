@@ -13,7 +13,8 @@
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
 //   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
 //      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
-//      For R3/T3 that one valid pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
+//      For R3/T3 that run must also hold passing isolated test evidence (#6872), or the pass is not counted at all;
+//      when valid, that single pass also meets the second-reviewer requirement (Founder 2026-12-30), so Claude can be
 //      an R3 PR's only reviewer; the vetoes above (any fail marker, Codex findings or an active review on the head) stay.
 // Runs from the default branch only; never checks out or executes PR code.
 import { execFileSync } from 'node:child_process';
@@ -55,6 +56,12 @@ export const CLAUDE_REVIEW_WORKFLOW = '.github/workflows/claude-review.yml';
 export const CLAUDE_REVIEW_JOB = 'Claude independent review';
 export const claudeRunTitle = (n, sha) => `claude-review pr=${n} sha=${sha}`;
 export const claudeRunMarker = (id) => `<!-- claude-review-run:v1 run=${id} -->`;
+// Isolated test evidence (#6872): for R3/T3 the cited run must also hold a successful CLAUDE_EVIDENCE_JOB. That job runs
+// only when review-evidence.mjs (default branch, outside the sandbox) reported `pass` for the tests the PR changed, run
+// on this exact head in a container without network or secrets. The gate reads the job conclusion GitHub recorded,
+// never a file or text the PR's code produced.
+export const CLAUDE_EVIDENCE_JOB = 'Tests re-run on exact head';
+export const evidenceRunOk = (jobs) => Array.isArray(jobs) && jobs.some((j) => j?.name === CLAUDE_EVIDENCE_JOB && j.status === 'completed' && j.conclusion === 'success');
 export const byClaude = (c) => c?.user?.login === CLAUDE_LOGIN && c.user.type === 'Bot' && c.performed_via_github_app?.slug === CLAUDE_APP;
 // run: actions/runs/<id>; jobs: its jobs over ALL attempts. Pure; anything missing or unexpected is false.
 // The verdict job must have succeeded in some attempt: a "Re-run all jobs" of a reviewed head skips it (the verdict
@@ -68,15 +75,17 @@ export function reviewRunOk(run, jobs, id, n, head, repo, base = 'main') {
 }
 // Sets `reviewRun` on every comment: true only for a claude[bot] pass marker on head citing exactly one run that
 // reviewRunOk accepts. readRun(id) -> {run, jobs}; a throw, a missing run or a second citation means false.
+// `evidenceRun`: true only when that same verified run also passes evidenceRunOk.
 export function bindRuns(comments, n, head, repo, readRun) {
   return comments.map((c) => {
     let reviewRun = false;
+    let evidenceRun = false;
     const body = c?.body || '';
     const cited = [...body.matchAll(/<!-- claude-review-run:v1 run=([^ ]*) -->/g)];
     if (byClaude(c) && body.includes(reviewMarker(head)) && cited.length === 1 && /^[1-9]\d{0,15}$/.test(cited[0][1])) {
-      try { const id = Number(cited[0][1]); const r = readRun(id); reviewRun = reviewRunOk(r?.run, r?.jobs, id, n, head, repo); } catch { /* fail closed */ }
+      try { const id = Number(cited[0][1]); const r = readRun(id); reviewRun = reviewRunOk(r?.run, r?.jobs, id, n, head, repo); evidenceRun = reviewRun && evidenceRunOk(r?.jobs); } catch { /* fail closed */ }
     }
-    return { ...c, reviewRun };
+    return { ...c, reviewRun, evidenceRun };
   });
 }
 // [CLAUDE_APP] when the app's Bot identity (claude[bot]) took part in implementing the PR, [] when it did not, or null when that cannot be read (the Claude lane then stays shut).
@@ -135,6 +144,11 @@ export const gateMarker = (role, sha, verdict = 'pass') => `<!-- gate:${role}:v1
 // A carried verdict also names the reviewed SHA in full: {ok: true, via: '<kind>-carried:<sha7>', from: <sha40>}.
 // implementers: implementersOf() for the PR; anything but an array keeps the Claude App lane shut.
 export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null, implementers = null) {
+  // R3/T3 (#6872): a Claude App pass whose run holds no passing isolated test evidence is treated as bound to no run,
+  // in every use of claudePass below. Fail markers are untouched (they veto by login alone).
+  const posted = comments;
+  if (scope !== 'lower' && Array.isArray(comments)) comments = comments.map((c) => (c && c.evidenceRun !== true ? { ...c, reviewRun: false } : c));
+  const unproven = comments !== posted && !claudePass(comments, head, implementers) && claudePass(posted, head, implementers);
   const g = codexGate(comments, head, owner, samePatch, authorApp, implementers);
   if (!Array.isArray(comments) || !owner || !SHA40.test(head || '')) return g;
   const lower = owner.toLowerCase();
@@ -144,6 +158,7 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
   // A Claude App fail blocks every lane too (by login alone: blocking is always safe).
   if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && failOf(head).test(c.body || ''))) return { ok: false, why: `Claude review verdict=fail on ${head.slice(0, 7)}` };
+  if (!g.ok && unproven) return { ok: false, why: `${g.why}; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` };
   if (!g.ok || scope === 'lower') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
   // Founder 2026-12-30 (#6858): a valid Claude App pass on the exact head is enough for R3/T3, with no connector marker
@@ -151,6 +166,7 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   if (claudePass(comments, head, implementers)) return g;
   const old = carried(mine, head, r3Pass, samePatch);
   if (old) return { ok: true, via: `r3-carried:${old.slice(0, 7)}`, from: old };
+  if (unproven) return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` };
   return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
 }
 
@@ -253,7 +269,7 @@ export function classifyScope(head, before, files, after) {
     return execFileSync('python3', [new URL('../../scripts/governance/pr_requires_security.py', import.meta.url).pathname], { input: JSON.stringify({ body: before.body ?? '', files }), encoding: 'utf8', timeout: 10000 }).trim();
   } catch { return 'r3'; } // incl. spawn timeout
 }
-function prScope(n, head) {
+export function prScope(n, head) {
   try {
     const before = api(`pulls/${n}`);
     const files = JSON.parse(gh('api', `/repos/${REPO}/pulls/${n}/files?per_page=100`, '--paginate', '--slurp')).flat();
