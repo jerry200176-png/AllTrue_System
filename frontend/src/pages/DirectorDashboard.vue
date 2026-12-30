@@ -188,20 +188,24 @@
 
           <aside class="director-workbench-v2__aside tw:lg:col-span-2" aria-label="課表正確度">
             <details v-if="decisionCenter" class="director-trust-note tpl-card tw:rounded-3xl tw:px-5 tw:py-0 tw:text-tpl-body tw:shadow-tpl-card">
-              <summary class="tw:min-h-18 tw:gap-4 tw:px-0 tw:text-tpl-body tw:font-semibold tw:text-foreground" title="依課表衝突、缺漏與待確認事項計算的分數，滿分 100。">
+              <summary class="tw:min-h-18 tw:gap-4 tw:px-0 tw:text-tpl-body tw:font-semibold tw:text-foreground">
                 <span class="tpl-tile tpl-g-green tw:rounded-[0.6875rem] tw:shadow-tpl-tile"><ShieldCheck :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                 <span class="tw:flex-1">課表正確度</span>
-                <strong class="director-num tw:text-tpl-body" :class="`director-trust-note__score--${decisionCenter.status}`">{{ decisionCenter.score }}/{{ decisionCenter.max }}</strong>
+                <strong class="director-num tw:text-tpl-body" :class="`director-trust-note__count--${trustSummary.tone}`">{{ trustSummary.label }}</strong>
               </summary>
               <p class="tw:m-0 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">
                 {{ decisionCenter.critical_count > 0 ? `今天有 ${decisionCenter.critical_count} 件需要優先處理。` : decisionCenter.headline }}
               </p>
               <div v-if="trustDecisionRows.length" ref="trustDecisionsEl" class="tw:grid tw:gap-3 tw:pb-3">
-                <article v-for="{ item, students } in trustDecisionRows" :key="item.key" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:pt-3 tw:[overflow-wrap:anywhere]">
+                <article v-for="{ item, students, direct } in trustDecisionRows" :key="item.key" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:pt-3 tw:[overflow-wrap:anywhere]">
                   <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ trustDecisionTitle(item) }}</h3>
                   <p v-if="item.why" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">{{ item.why }}</p>
                   <p v-if="item.next_step" class="tw:m-0 tw:text-tpl-body">{{ item.next_step }}</p>
-                  <details v-if="students.length" class="tw:group/trust-list">
+                  <Button v-if="direct" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:max-w-xl tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-body tw:whitespace-normal" @click="handleTrustDecision(item, direct.person)">
+                    <span class="tw:font-semibold">到課程查找：{{ direct.label }}</span>
+                    <span v-for="(line, index) in direct.details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                  </Button>
+                  <details v-else-if="students.length" class="tw:group/trust-list">
                     <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-2 tw:rounded-lg tw:text-tpl-caption tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:[&::-webkit-details-marker]:hidden">
                       <ChevronRight class="tw:size-5 tw:shrink-0 tw:group-open/trust-list:rotate-90" aria-hidden="true" />
                       {{ item.target === 'duplicate-review' ? '查看學生名單' : item.action_label }}
@@ -210,7 +214,7 @@
                       <li v-for="{ person, label, details } in students" :key="person.student_id" class="tw:min-w-0">
                         <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
                           <span class="tw:font-semibold">{{ label }}</span>
-                          <span v-for="line in details" :key="line" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                          <span v-for="(line, index) in details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
                         </Button>
                       </li>
                     </ul>
@@ -469,6 +473,8 @@ import {
   trustPeopleSlice as trustPeople,
   trustStudentRows,
   trustDecisionTitle,
+  trustCardSummary,
+  trustCourseLines,
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
@@ -870,15 +876,17 @@ const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
     ? trustStudentRows(item, 20)
     : [];
   const students = rows.map(row => row.person);
-  return {
-    item,
-    students: rows.map(({ person, details }) => {
-      const name = formatDirectorPersonName(person);
-      const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
-      return { person, details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
-    }),
-  };
+  const labelled = rows.map(({ person, details }) => {
+    const name = formatDirectorPersonName(person);
+    const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
+    // #6894: a course line (subject and lessons left) says which course; the generic reason repeats the title.
+    const courses = item.target === 'course-mgmt' ? trustCourseLines(item, person.student_id) : [];
+    return { person, details: courses.length ? courses : details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+  });
+  // One student on a course-search item: the button sits on the card, with no list to open first.
+  return { item, students: labelled, direct: labelled.length === 1 && item.target === 'course-mgmt' ? labelled[0] : null };
 }));
+const trustSummary = computed(() => trustCardSummary(decisionCenter.value) ?? { label: '', tone: 'neutral' });
 
 const trustDecisionsEl = ref(null);
 let trustImpressionObserver = null;
@@ -3322,9 +3330,9 @@ onBeforeUnmount(endDashboardScope);
 .director-trust-note > summary::-webkit-details-marker { display: none; }
 .director-trust-note > summary::after { content: '＋'; color: var(--ds-ink-mute); }
 .director-trust-note[open] > summary::after { content: '−'; }
-.director-trust-note__score--green { color: var(--ds-success); }
-.director-trust-note__score--yellow { color: var(--ds-warning); }
-.director-trust-note__score--red { color: var(--ds-danger); }
+.director-trust-note__count--ok { color: var(--ds-success-text); }
+.director-trust-note__count--warn { color: var(--ds-warning-text); }
+.director-trust-note__count--danger { color: var(--ds-danger-text); }
 .director-workbench-v2__full { padding-top: 24px; }
 .director-workbench-v2__subheader { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
 .director-workbench-v2__subheader h2 { font-size: 22px; font-weight: 800; }

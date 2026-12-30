@@ -5,6 +5,8 @@ asks:
   - "跨校補課不能排"
   - "可以到另一間分校上課嗎"
   - "調課選不到別校老師"
+  - "還有剩堂不能轉分校"
+  - "轉分校不能轉"
 audiences: [director]
 screen: course-mgmt
 evidence:

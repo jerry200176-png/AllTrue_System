@@ -15,15 +15,15 @@ final class FirstAnswerReview
     public static function required(object $request, array $parameters): bool
     {
         return $request->operation_id === InappReportFollowupCommentStrategy::OPERATION
-            && ($parameters['expected_status'] ?? null) === 'new';
+            && in_array($parameters['expected_status'] ?? null, ['new', 'resolved'], true);
     }
 
     public static function check(object $request, string $role, ?int $approver, bool $byPolicy, Closure $preview): void
     {
         if ($byPolicy || $role !== 'super_admin' || !$approver
             || app(InappRequesterGuard::class)->attributionUserId($request) !== $approver)
-            throw new RuntimeException('POP first reply requires review by the issuing super admin.');
-        if (!($preview()['ok'] ?? false)) throw new RuntimeException('POP first reply requires a current preview.');
+            throw new RuntimeException('POP first reply or retest reissue requires review by the issuing super admin.');
+        if (!($preview()['ok'] ?? false)) throw new RuntimeException('POP first reply or retest reissue requires a current preview.');
     }
 
     public static function hasExplanation(string $reply, string $url): bool

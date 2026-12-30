@@ -11,6 +11,41 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const hourCourse = { Charge: 18000, TotalHours: 12, Rate: 1500, rate_unit: 'hour' };
 
 describe('edit-course dialog feedback', () => {
+  it('limits a teacher change to Taipei today, including typed dates, without blocking a reverted change (#6882)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-30T16:10:00Z'));
+    try {
+      const w = mount(CourseEditForm, {
+        props: {
+          modelValue: { subject: 'Math', teacher_id: 3, original_teacher_id: 3, payment_type: 'session' },
+          teachers: [{ id: 3, username: '原老師' }, { id: 5, username: '新老師' }],
+        },
+        global: { stubs: { TeacherAvailabilityPlanner: true, CoursePaymentDateField: true } },
+      });
+      await flushPromises();
+      const select = w.get('select[aria-label="老師"]');
+      await select.setValue('5');
+      const date = w.get('[data-testid="teacher-effective-date"]');
+      expect(date.attributes('max')).toBe('2026-10-01');
+      expect(w.text()).not.toMatch(/調課或換老師|代課/);
+      for (const valid of ['2026-09-30', '2026-10-01', '']) {
+        await date.setValue(valid);
+        expect(w.vm.hasErrors).toBe(false);
+      }
+      await date.setValue('2026-10-02');
+      expect(w.vm.hasErrors).toBe(true);
+      expect(date.attributes('aria-invalid')).toBe('true');
+      expect(w.get('.field-error').text()).toContain('今天或更早');
+      expect(w.get('.field-error').text()).toContain(import.meta.env.VITE_FEATURE_SUBSTITUTE_V2 === '0' ? '代課' : '調課或換老師');
+      await select.setValue('3');
+      expect(w.find('[data-testid="teacher-effective-date"]').exists()).toBe(false);
+      expect(w.vm.hasErrors).toBe(false);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('(a) shows the stored breakdown for an hour-priced course, and only the total otherwise', () => {
     expect(mount(CourseEditStatus, { props: { course: hourCourse } }).get('[data-testid="course-edit-breakdown"]').text())
       .toBe('目前金額 NT$18,000（12 小時 × NT$1,500）');

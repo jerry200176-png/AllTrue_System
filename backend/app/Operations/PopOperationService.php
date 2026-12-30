@@ -7,6 +7,7 @@ use App\Models\BugReportComment;
 use App\Models\SecurityAuditEvent;
 use App\Operations\Deployment\DeploymentManifest;
 use App\Operations\Inapp\InappStandingPolicy;
+use App\Operations\Strategies\CancelledLessonDebitReturnStrategy;
 use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportMarkAnsweredStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
@@ -51,8 +52,8 @@ final class PopOperationService
         if ($userId <= 0 || !in_array($role, ['director', 'super_admin'], true)) throw new RuntimeException('Paid alignment preview requires an authenticated human director.');
         $entry = $this->catalog->operation('reviewed-paid-invoice-charge-alignment');
         if (!$this->isReviewedFinancialCase($entry) || $entry['strategy_class'] !== Strategies\PaidInvoiceChargeAlignmentStrategy::class) throw new RuntimeException('Paid alignment catalog contract is unavailable.');
-        $this->assertParameterContract($entry, $parameters);
-        $this->assertCampusScope($parameters, $role, $campusIds);
+        PopRequestScope::assertParameterContract($entry, $parameters);
+        PopRequestScope::assertCampusScope($parameters, $role, $campusIds);
         return DB::transaction(fn () => app(Strategies\PaidInvoiceChargeAlignmentStrategy::class)->preview($parameters));
     }
 
@@ -62,8 +63,8 @@ final class PopOperationService
         if ($userId <= 0 || !in_array($role, ['director', 'super_admin'], true)) throw new RuntimeException('Settled receipt preview requires an authenticated human director.');
         $entry = $this->catalog->operation(Strategies\SettledReceiptCorrectionStrategy::OPERATION);
         if (!$this->isReviewedFinancialCase($entry)) throw new RuntimeException('Settled receipt catalog contract is unavailable.');
-        $this->assertParameterContract($entry, $parameters);
-        $this->assertCampusScope($parameters, $role, $campusIds);
+        PopRequestScope::assertParameterContract($entry, $parameters);
+        PopRequestScope::assertCampusScope($parameters, $role, $campusIds);
         // The first preview has no hash yet, and the HTTP layer turns an empty string into null.
         if (array_key_exists('expected_state_hash', $parameters)) $parameters['expected_state_hash'] ??= '';
         return app(Strategies\SettledReceiptCorrectionStrategy::class)->preview($parameters);
@@ -98,12 +99,15 @@ final class PopOperationService
             $parameters['disposition'] = InappReportTriageStrategy::DISPOSITION;
         }
         $normalized = self::canonicalParameters($parameters);
-        $this->assertParameterContract($entry, $normalized);
+        PopRequestScope::assertParameterContract($entry, $normalized);
         if ($this->isExactPastScheduledCancel($entry) && ($normalized['decision_reference'] ?? null) !== $entry['id']) {
             // One operation record and approval per case: a 2942 draft can never carry the 3380 case, or the reverse.
             throw new RuntimeException('Past scheduled cancel decision_reference must equal its operation id.');
         }
-        $this->assertCampusScope($normalized, $actorRole, $actorCampusIds);
+        PopRequestScope::assertCampusScope($normalized, $actorRole, $actorCampusIds);
+        if ($operationId === CancelledLessonDebitReturnStrategy::OPERATION) {
+            CancelledLessonDebitReturnStrategy::requester($actor, $actorRole, $normalized);
+        }
         if ($operationId === InappReportMarkAnsweredStrategy::OPERATION) {
             InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $normalized);
             if (!InappReportMarkAnsweredStrategy::isOriginalCase($normalized)) {
@@ -231,7 +235,7 @@ final class PopOperationService
             throw new RuntimeException('POP approver role is not authorized for this operation.');
         }
         $parameters = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
-        if (!$byStandingPolicy) $this->assertCampusScope($parameters, $approverRole, $approverCampusIds); // the requester's scope was checked at draft
+        if (!$byStandingPolicy) PopRequestScope::assertCampusScope($parameters, $approverRole, $approverCampusIds); // the requester's scope was checked at draft
         $this->assertRequestIntegrity($request, $entry, $parameters, null, false);
         $reviewedCaseContinuation = false;
         if ($this->isReviewedFinancialCase($entry)) {
@@ -480,7 +484,7 @@ final class PopOperationService
         $entry = $this->catalog->operation($request->operation_id);
         if ($entry['lifecycle'] !== 'active' || $request->actor === 'user:'.$actorId) return null;
         $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
-        $this->assertCampusScope($parameters, $role, $campusIds);
+        PopRequestScope::assertCampusScope($parameters, $role, $campusIds);
         $this->assertRequestIntegrity($request, $entry, $parameters, null, false);
         $receipt = $this->latest($request, 'dry-run');
         if ($receipt?->result !== 'succeeded') return null;
@@ -524,7 +528,7 @@ final class PopOperationService
         if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION && $role !== 'super_admin') {
             throw new RuntimeException('POP answer status outside the actor scope.');
         }
-        $this->assertCampusScope($p, $role, $campusIds);
+        PopRequestScope::assertCampusScope($p, $role, $campusIds);
         $query = DB::table('pop_execution_records')->where('operation_id', $requestId)
             ->whereIn('phase', ['dry-run', 'execute', 'verify', 'rollback'])->select(['phase', 'result', 'execution_id', 'commit_sha']);
         // created_at has second precision: select the phase consistent with the authoritative request status.
@@ -557,7 +561,7 @@ final class PopOperationService
                 throw new RuntimeException('POP request not found; fail closed.');
             }
             $parameters = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
-            $this->assertCampusScope($parameters, $actorRole, $actorCampusIds);
+            PopRequestScope::assertCampusScope($parameters, $actorRole, $actorCampusIds);
 
             return $this->runDryRunLocked($request, $actor, $actorId, $actorRole, $context, $parameters, microtime(true));
         });
@@ -799,7 +803,7 @@ final class PopOperationService
             Strategies\SharedPoolTrimStrategy::class, Strategies\DuplicateHistoryPinRepairStrategy::class,
             Strategies\TaughtLessonSignInRepairStrategy::class, Strategies\ForwardExtraCancelStrategy::class,
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
-            Strategies\BackfilledPastLessonsRemovalStrategy::class,
+            Strategies\BackfilledPastLessonsRemovalStrategy::class, CancelledLessonDebitReturnStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
             Strategies\ExactPackageSubjectCorrectionStrategy::class,
             Strategies\ExactPackageReassign2219Strategy::class, Strategies\PackageTotalSessionsAdjustStrategy::class,
@@ -907,7 +911,10 @@ final class PopOperationService
             $request = $this->request((string) $candidate->id);
             $retry = $requestId !== null && $this->retryableFinancialExecute($request);
             $records = DB::table('pop_execution_records')->where('operation_id', $request->id);
-            $recover = $requestId !== null && $this->nativeSnapshotRecovery($request)
+            // #6663: explicit verify/undo with the same live approval, never the financial reapproval or retry path.
+            $debit = $request->operation_id === CancelledLessonDebitReturnStrategy::OPERATION
+                && $request->strategy_id === CancelledLessonDebitReturnStrategy::class;
+            $recover = $requestId !== null && ($debit || $this->nativeSnapshotRecovery($request))
                 && ((clone $records)->where('phase', 'execute')->where('result', 'succeeded')->exists() || ($phase === 'rollback' && $this->hasRekeyJournal($request)))
                 && !(clone $records)->where('phase', 'rollback')->when($phase === 'rollback', fn ($q) => $q->where('result', 'rolled_back'))->exists();
             if ($phase === 'execute' ? ((string) $request->status !== 'approved' && !$retry) : !$recover) {
@@ -970,31 +977,6 @@ final class PopOperationService
         }
 
         return $request;
-    }
-
-    /** @param array<string,mixed> $entry @param array<string,mixed> $parameters */
-    private function assertParameterContract(array $entry, array $parameters): void
-    {
-        $keys = array_values(array_map('strval', (array) $entry['parameter_keys']));
-        $actual = array_map('strval', array_keys($parameters));
-        if (array_diff($actual, $keys) !== [] || array_diff($keys, $actual) !== []) {
-            throw new RuntimeException('POP parameters do not exactly match the catalog contract.');
-        }
-    }
-
-    /** @param array<string,mixed> $parameters @param array<int,int> $campusIds */
-    private function assertCampusScope(array $parameters, ?string $role, array $campusIds): void
-    {
-        if ($role === null) {
-            throw new RuntimeException('POP actor role is required; fail closed.');
-        }
-        if ($role === 'super_admin') {
-            return;
-        }
-        $campusId = (int) ($parameters['campus_id'] ?? 0);
-        if ($campusId <= 0 || !in_array($campusId, array_map('intval', $campusIds), true)) {
-            throw new RuntimeException('POP campus is outside the actor scope.');
-        }
     }
 
     private function assertActor(string $actor): void
@@ -1122,6 +1104,10 @@ final class PopOperationService
     {
         $policy = $this->catalog->approvalPolicy($entry);
         $roles = $this->catalog->requiredApprovalRoles($entry);
+        if (($entry['id'] ?? null) === CancelledLessonDebitReturnStrategy::OPERATION
+            || ($entry['strategy_class'] ?? null) === CancelledLessonDebitReturnStrategy::class) {
+            return CancelledLessonDebitReturnStrategy::requiredRoles($entry);
+        }
         if ($policy === 'critical-dual-approval'
             && in_array('director', $roles, true)
             && in_array('super_admin', $roles, true)
@@ -2155,6 +2141,9 @@ final class PopOperationService
         float $startedAt
     ): array {
         $this->assertActor($actor);
+        if ($request->operation_id === CancelledLessonDebitReturnStrategy::OPERATION) {
+            CancelledLessonDebitReturnStrategy::requester($actor, $actorRole, $parameters, (string) $request->actor);
+        }
         if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION) {
             InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $parameters, (string) $request->actor);
         }

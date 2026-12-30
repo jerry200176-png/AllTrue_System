@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{BugReport, BugReportComment, BugReportStatusLog, Campus, User};
-use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin};
+use App\Operations\Inapp\{InappAgentClients, InappStandingPolicy, InappSupportCommentOrigin, RetestReissue};
 use App\Operations\{PopOperationCatalog, PopOperationService};
 use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Carbon\Carbon;
@@ -71,6 +71,158 @@ class PopInappFollowupCommentTest extends TestCase
         $again = $this->service->createDraft(self::OP, $params, 'followup-once', $this->actor, 'pop_machine', [$this->campus]);
         self::assertSame($id, $again['id']);
         self::assertSame(2, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    private function reissueParams(): array
+    {
+        Carbon::setTestNow(now()->addMinute());
+        BugReportService::addComment((int) $this->bug->id, $this->admin, '修正已上線，感謝回報。', false);
+        self::assertTrue(BugReportService::changeStatus((int) $this->bug->id, $this->admin, 'resolved', 'synthetic verified release',
+            ['production_revision' => str_repeat('d', 40), 'deploy_run_id' => '123'])['ok']);
+        Carbon::setTestNow(now()->addDays(4));
+        $this->remoteIssue['state'] = 'closed';
+        $this->remoteIssue['state_reason'] = 'completed';
+        return $this->params(['expected_status' => 'resolved', 'public_reply' =>
+            '已修好並上線。請再試一次。沒問題請按「確認已修好」，還有問題請按「問題仍存在」。追蹤：'.$this->params()['github_issue_url']]);
+    }
+
+    public function test_reissue_starts_only_at_publication_and_requires_separate_human_approval(): void
+    {
+        $input = $this->reissueParams();
+        $before = $this->bug->fresh()->getAttributes();
+        $id = $this->draft($input);
+        $plan = $this->dryPlan($id);
+        self::assertTrue($plan['ok'], json_encode($plan['errors']));
+        self::assertSame(['retest_reissue_requires_human_review'], $plan['policy_blockers']);
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        $result = app(\App\Operations\Strategies\InappReportFollowupCommentStrategy::class)->execute($plan, ['operation_id' => $id]);
+        self::assertFalse($result['ok']);
+        self::assertSame(2, $this->bug->comments()->count());
+        $this->humanApproval($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($before, $this->bug->fresh()->getAttributes());
+        self::assertSame(3, $this->bug->comments()->count());
+        $public = $this->bug->comments()->where('is_internal_note', false)->get();
+        self::assertArrayHasKey($public->max('id'), InappSupportCommentOrigin::ids($this->bug, $public));
+        $eligible = fn (Carbon $at) => array_column(BugReportService::listEligibleForReporterTimeout(3, $at), 'bug_id');
+        self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)->subSecond()));
+        self::assertContains($this->bug->id, $eligible(now()->addDays(3)));
+        $retry = $this->params(['request_id' => 'reissue-again', 'expected_status' => 'resolved', 'public_reply' => '課程已更新。'.$input['public_reply']]);
+        self::assertContains('retest_already_invited', $this->dryPlan($this->draft($retry, 'retry-reissue'))['errors']);
+        Carbon::setTestNow(now()->addMinute());
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
+            'body' => '問題還在', 'is_internal_note' => false, 'created_at' => now()]);
+        self::assertNotContains($this->bug->id, $eligible(now()->addDays(3)));
+    }
+
+    public function test_reissue_verifies_when_publication_crosses_the_second_after_comment_creation(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $this->humanApproval($id);
+        $created = now();
+        // Advance the real publication path between the INSERT and RetestDelivery::record().
+        BugReportComment::created(static function (BugReportComment $comment) use ($created, $input): void {
+            if ($comment->body === $input['public_reply']) Carbon::setTestNow($created->copy()->addSecond());
+        });
+        $result = $this->service->runApprovedLocally($id);
+        $reply = $this->bug->comments()->where('body', $input['public_reply'])->sole();
+        $receipt = $this->bug->evidence()->where('evidence_type', 'comment_publication')->sole();
+        self::assertSame($reply->id, $receipt->metadata['comment_id']);
+        self::assertTrue($reply->created_at->equalTo($created));
+        self::assertTrue($receipt->verified_at->equalTo($created->copy()->addSecond()));
+        $eligible = fn (Carbon $at) => BugReportService::listEligibleForReporterTimeout(3, $at, onlyBugId: $this->bug->id);
+        $deadline = $receipt->verified_at->copy()->addDays(3);
+        self::assertSame([], $eligible($deadline->copy()->subSecond()));
+        self::assertSame($receipt->verified_at->toIso8601String(), $eligible($deadline)[0]['retest_requested_at']);
+        self::assertSame('succeeded', $result['status']);
+    }
+
+    public function test_reissue_verification_cannot_borrow_a_newer_receipt_from_the_same_second(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $first = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        $second = BugReportService::addComment($this->bug->id, $this->admin, '再次確認。'.$body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $second));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $first));
+    }
+
+    public function test_reissue_verification_requires_a_publication_receipt_matching_the_reply(): void
+    {
+        $body = $this->reissueParams()['public_reply'];
+        $missing = $this->bug->comments()->create(['author_user_id' => $this->admin, 'is_internal_note' => false,
+            'body' => $body, 'created_at' => now()]);
+        self::assertFalse(RetestReissue::verified($this->bug->id, $missing));
+        $reply = BugReportService::addComment($this->bug->id, $this->admin, $body);
+        self::assertTrue(RetestReissue::verified($this->bug->id, $reply));
+        self::assertFalse(Carbon::withTestNow(now()->subSecond(), fn () => RetestReissue::verified($this->bug->id, $reply)));
+        $reply->update(['body' => '內容已更動。'.$body]);
+        self::assertTrue(BugReportService::asksForRetest($reply->body));
+        self::assertFalse(RetestReissue::verified($this->bug->id, $reply));
+    }
+
+    public function test_reissue_blocks_closed_or_incomplete_sources_and_unsafe_replies(): void
+    {
+        $input = $this->reissueParams();
+        foreach (['closed' => ['expected_status' => 'closed'],
+            'missing-invitation' => ['public_reply' => $this->params()['public_reply']],
+            'legacy' => ['public_reply' => '若已正常，'.$input['public_reply']]] as $name => $change) {
+            $bad = array_replace($input, $change, ['request_id' => $name]);
+            $id = $this->draft($bad, $name);
+            self::assertFalse($this->dryPlan($id)['ok'], $name);
+        }
+        $this->bug->forceFill(['CampusID' => $this->campus + 1])->save();
+        self::assertContains('report_outside_campus', $this->dryPlan($this->draft($input, 'wrong-campus'))['errors']);
+        $this->bug->forceFill(['CampusID' => $this->campus])->save();
+        $this->remoteIssue['state_reason'] = 'duplicate';
+        self::assertContains('issue_source_ref_untrusted', $this->dryPlan($this->draft($input, 'untrusted'))['errors']);
+        $this->remoteIssue['state_reason'] = 'completed';
+        BugReportStatusLog::where('bug_report_id', $this->bug->id)->where('to_status', 'resolved')->delete();
+        self::assertContains('resolve_evidence_missing', $this->dryPlan($this->draft($input, 'no-log'))['errors']);
+    }
+
+    public function test_reissue_cannot_consume_a_policy_approval_or_another_reviewers_identity(): void
+    {
+        $id = $this->draft($this->reissueParams());
+        foreach ([
+            fn () => $this->service->recordPolicyDecision($id, $this->policy, []),
+            fn () => $this->service->approve($id, 'wrong-reviewer', 'user:'.$this->bug->reporter_user_id,
+                'super_admin', str_repeat('d', 40), $this->bug->reporter_user_id),
+        ] as $attempt) {
+            try { $attempt(); self::fail('unexpected reissue approval'); }
+            catch (\RuntimeException $error) { self::assertStringContainsString('retest reissue', $error->getMessage()); }
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->where('event_type', 'approved')->count());
+    }
+
+    public function test_reissue_never_treats_a_self_filed_reporters_same_second_reply_as_support(): void
+    {
+        $this->bug->forceFill(['reporter_user_id' => $this->admin])->save();
+        $plan = $this->dryPlan($this->draft($this->reissueParams()));
+        self::assertFalse($plan['ok']);
+        self::assertContains('reporter_reply_pending', $plan['errors']);
+    }
+
+    public function test_reissue_manual_approval_counts_against_the_followup_daily_budget(): void
+    {
+        config(['pop_inapp.daily_cap' => 1]);
+        $id = $this->draft($this->reissueParams());
+        $this->humanApproval($id);
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertFalse($this->policy->capAvailable($request));
+    }
+
+    public function test_reissue_does_not_post_after_reporter_activity(): void
+    {
+        $input = $this->reissueParams();
+        $id = $this->draft($input);
+        $this->humanApproval($id);
+        BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $this->bug->reporter_user_id,
+            'body' => '還是不能用', 'is_internal_note' => false, 'created_at' => now()]);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(0, $this->bug->comments()->where('body', $input['public_reply'])->count());
+        $retry = $this->params(['request_id' => 'after-reporter', 'expected_status' => 'resolved', 'public_reply' => $input['public_reply']]);
+        self::assertContains('reporter_reply_pending', $this->dryPlan($this->draft($retry, 'after-reporter'))['errors']);
     }
 
     private function firstReply(): array

@@ -2,6 +2,7 @@
 
 namespace App\Services\StaffReads;
 
+use App\Services\TeacherScopeService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -81,6 +82,18 @@ final class SearchHelp implements ReadOperation
      */
     private static function questionHits(array $cards, string $question): array
     {
+        // Counts describe the case. Keep every other number or identifier as a literal constraint.
+        $count = '(?:[0-9]{1,3}|[零〇一二兩三四五六七八九十百]{1,5})';
+        $balance = '(?:還有|尚有|還?剩[下餘]?)\h*(?:(?:最後)?'.$count.'|剩|餘|的|幾)?\h*堂(?:數)?';
+        $withoutBalance = (string) preg_replace('/'.$balance.'/u', ' ', $question, -1, $balances);
+        preg_match_all('/[a-z0-9_]+/', $withoutBalance, $literal);
+        $blocked = '(?:排不|(?:不能|無法|不讓我?)(?:再|繼續)?排)';
+        $sameSubject = false;
+        if ($balances && preg_match('/'.$blocked.'/u', $question)) {
+            // Use the reviewed scheduling and transfer vocabulary before counting Han pairs.
+            $sameSubject = self::sameSubjectScheduling($question, $balance, $blocked);
+            $question = (string) preg_replace('/'.$balance.'/u', $sameSubject ? '還有堂數' : '還有剩堂', $question);
+        }
         // Script extensions also match punctuation such as 。 which changes the coverage threshold.
         preg_match_all('/(?=(\p{sc=Han}{2}))/u', $question, $pairs);
         $terms = array_unique($pairs[1]);
@@ -89,12 +102,14 @@ final class SearchHelp implements ReadOperation
         }
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
-        preg_match_all('/[a-z0-9_]+/', $question, $literal);
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
         $hits = [];
         foreach ($cards as $card) {
+            if ($sameSubject && preg_match('/跨科轉用|給另一科用/u', $card['title'])) {
+                continue;
+            }
             $text = self::searchText($card, 300);
             $has = static fn (string $s): bool => str_contains($text, $s);
             $matches = count(array_filter($terms, $has));
@@ -105,6 +120,48 @@ final class SearchHelp implements ReadOperation
         }
 
         return $hits;
+    }
+
+    private static function sameSubjectScheduling(string $question, string $balance, string $blocked): bool
+    {
+        if (preg_match('/跨科|轉科|換科|(?:另一|其他|不同|別的)科|[轉換移](?:給|到|成|去|作|為|用)|給\p{sc=Han}{1,4}(?:科|課)?(?:用|上)|(?:想|要|能|可以?|改)(?:轉|換)(?!分校|班|老師|師|時段|時間|日期)\p{sc=Han}/u', $question)) {
+            return false;
+        }
+        if (!preg_match('/^(.*?)'.$balance.'(.*?)'.$blocked.'(.*)$/u', $question, $m)) {
+            return false;
+        }
+
+        $before = self::extractClauseSubject($m[1]);
+        $between = self::extractClauseSubject($m[2]);
+
+        // In「英文還有八堂，不能再排數學」the target follows the verb.
+        // Only the existing subject vocabulary counts here, not ordinary suffixes like「進去」.
+        if ($before !== '' && preg_match('/^(?:進去|進|上|到)?(\p{sc=Han}{2})/u', $m[3], $target)) {
+            $aliases = TeacherScopeService::subjectNameAliases($target[1]);
+            if ($aliases && !in_array(mb_substr($before, -2), $aliases, true)) {
+                return false;
+            }
+        }
+
+        if ($between === '') {
+            return true;
+        }
+
+        return $before !== '' && ($before === $between || str_ends_with($before, $between));
+    }
+
+    private static function extractClauseSubject(string $fragment): string
+    {
+        $clean = (string) preg_replace(
+            '/[\s，,。？！?!；;、]|可是|但是?|卻|然而|不過|而且|結果|明明|系統|一直|怎麼|為什麼|為何|還是|依然|仍然|現在|目前|就是|總是|竟然|居然|根本|完全|都|就|也/u',
+            '',
+            $fragment
+        );
+        $clean = (string) preg_replace('/^[a-z0-9_]+/iu', '', $clean);
+        $clean = (string) preg_replace('/^(?:月結學生|月結|共用方案|學生|合約|課程|方案|老師|主任|我|今天|明天|昨天)+/u', '', $clean);
+        $clean = (string) preg_replace('/(?:(?:這|同|原|原本|該)一?(?:個|門)?(?:科|課程?)|課程|合約|方案|(?<=..)[課科])$/u', '', $clean);
+
+        return $clean;
     }
 
     /** @param array{title:string, text:string, asks?:list<string>} $card asks take part in matching and are never returned */
