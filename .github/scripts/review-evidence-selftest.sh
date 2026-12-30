@@ -2,7 +2,8 @@
 # ABOUTME: Runs review-evidence.mjs for real on a GitHub runner: builds the sandbox image, then walks one made-up change
 # ABOUTME: through pass (tests fail without the fix), fail, and the unverified cases, and checks nothing is left behind.
 # Called by review-evidence-selftest.yml on pull requests that change the sandbox. No secret is used or needed.
-# The three touched backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG).
+# The three backend files are the ones that failed in a sandbox unlike CI's (ICU, per-worker database, JPEG); the
+# first frontend file needs the generated release-note modules (the sync step).
 set -euo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
@@ -33,9 +34,10 @@ expect_line() { # $1 = run id, $2 = text the evidence line of that run must cont
   echo "ok: run $1 says: $2"
 }
 
-# 1. A fix with tests that need it, in both suites, next to known-good tests that do not.
+# 1. A fix with tests that need it, in all three suites, next to known-good tests that do not.
 for f in scripts/tests/pr-overlap.test.mjs backend/tests/Unit/BugSafetyScreenTest.php \
-  backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php; do
+  backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php \
+  frontend/src/components/__tests__/KeptPageCampus.test.js frontend/src/composables/__tests__/supabaseMutationContract.test.js; do
   [ -f "$f" ] || { echo "::error::review-evidence self-test: $f is gone; pick another known-good test in $0"; exit 1; }
   printf '\n// review-evidence self-test\n' >> "$f"
 done
@@ -78,10 +80,19 @@ class ReviewEvidenceSelftestTest extends TestCase
     }
 }
 PHP
+cat > frontend/src/composables/reviewEvidenceSelftest.js <<'JS'
+export const answer = () => 42;
+JS
+cat > frontend/src/composables/__tests__/reviewEvidenceSelftest.test.js <<'JS'
+import { expect, it } from 'vitest';
+import { answer } from '../reviewEvidenceSelftest.js';
+
+it('the fix is there', () => { expect(answer()).toBe(42); });
+JS
 git add -A
 git commit -qm "self-test: a fix and tests that need it"
 expect "a fix with tests that need it" pass "$(run_evidence 1)"
-expect_line 1 "revert-to-red=red (node --test red, phpunit red)"
+expect_line 1 "revert-to-red=red (node --test red, phpunit red, vitest red)"
 
 # 2. The same, plus a test that fails on the head.
 cat > backend/tests/Unit/ReviewEvidenceSelftestRedTest.php <<'PHP'
@@ -127,13 +138,19 @@ class ReviewEvidenceSelftestTest extends TestCase
     }
 }
 PHP
+cat > frontend/src/composables/__tests__/reviewEvidenceSelftest.test.js <<'JS'
+import { expect, it } from 'vitest';
+
+it('passes with or without the fix', () => { expect(1 + 1).toBe(2); });
+JS
 git add -A
 git commit -qm "self-test: tests that do not need the fix"
 expect "tests that pass without the fix" unverified "$(run_evidence 3)"
 expect_line 3 "reason=revert-stayed-green"
 
-# 4. A test file that checks nothing.
+# 4. Test files that check nothing, one for node and one for vitest (which would otherwise count as a failure).
 printf '\n// no test here\n' > scripts/tests/review-evidence-selftest-empty.test.mjs
+printf '// no test here\n' > frontend/src/composables/__tests__/reviewEvidenceSelftestEmpty.test.js
 git add -A
 git commit -qm "self-test: add a test file that checks nothing"
 expect "a test file that checks nothing" unverified "$(run_evidence 4)"

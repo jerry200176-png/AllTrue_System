@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, grantArgs, evidenceLine, fixFiles, gatherEvidence, judge, judgePhpunit, mysqlArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs } from '../../.github/scripts/review-evidence.mjs';
+import { MAX_TEST_FILES, MYSQL_IMAGE, SANDBOX_DOCKERFILE, SANDBOX_IMAGE, autoloadArgs, buildArgs, classify, composerArgs, dockerRun, evidenceLine, fixFiles, gatherEvidence, grantArgs, judge, judgePhpunit, judgeVitest, mysqlArgs, npmArgs, parseChanges, phpunitArgs, phpunitConfig, placeFile, planEvidence, readPhpunit, readTap, readVitest, removeArgs, revertArgs, runSuite, safeLog, sandboxArgs, syncArgs, vitestArgs } from '../../.github/scripts/review-evidence.mjs';
 import { CLAUDE_APP, CLAUDE_EVIDENCE_JOB, CLAUDE_LOGIN, CLAUDE_REVIEW_JOB, CLAUDE_REVIEW_WORKFLOW, CODEX_LOGIN, bindRuns, claudeRunMarker, claudeRunTitle, evidenceRunOk, gateMarker, reviewGate, reviewMarker } from '../../.github/scripts/review-gate.mjs';
 import { decideReview, verifyOutcome } from '../../.github/scripts/claude-review.mjs';
 
@@ -23,15 +23,22 @@ test('evidence: classify sorts changed paths by what they are, by path alone', (
   const kinds = {
     'scripts/tests/land-queue.test.mjs': 'test:node', 'scripts/ci/gov.test.mjs': 'test:node', '.github/scripts/x.test.mjs': 'test:node',
     'backend/tests/Feature/BillingTest.php': 'test:phpunit', 'backend/tests/Unit/Billing/MoneyTest.php': 'test:phpunit',
-    'backend/tests/TestCase.php': 'test:other', 'backend/tests/Feature/Support/Helper.php': 'test:other', 'backend/tests/Acceptance/SeedTest.php': 'test:other',
-    'backend/tests/Feature/a b/XTest.php': 'test:other', 'backend/tests/Feature/X-Test.php': 'test:other', 'frontend/src/a.spec.js': 'test:other',
+    'backend/tests/TestCase.php': 'test:support', 'backend/tests/Feature/Support/Helper.php': 'test:support', 'backend/tests/Support/cancelled-lesson-worker.php': 'test:support',
+    'backend/tests/Acceptance/SeedTest.php': 'test:other', 'backend/tests/Feature/a b/XTest.php': 'test:other', 'backend/tests/Feature/X-Test.php': 'test:other', // named as tests, but not run here
+    'backend/tests/Support/fixture.json': 'test:other', 'backend/tests/Feature/snapshot.sql': 'test:other',
+    'frontend/src/components/__tests__/A.test.js': 'test:vitest', 'frontend/src/components/course-management/__tests__/B.test.js': 'test:vitest',
+    'frontend/src/composables/calendar/__tests__/useX.openEdit.test.js': 'test:vitest', 'frontend/src/components/__tests__/sub/C.test.js': 'test:vitest',
+    'frontend/src/lib/roleCapabilities.test.js': 'test:other', 'frontend/src/components/A.test.js': 'test:other', 'frontend/src/components/__tests__/A.spec.js': 'test:other',
+    'frontend/src/components/__tests__/a b.test.js': 'test:other', 'frontend/src/views/__tests__/A.test.js': 'test:other', 'frontend/src/components/__tests__/A.test.ts': 'test:other',
+    'frontend/src/a.spec.js': 'test:other',
     'frontend/src/a.test.ts': 'test:other', 'frontend/e2e/login.spec.js': 'test:other', 'frontend/e2e-fullstack/origins.js': 'test:other',
     'scripts/tests/test_x.py': 'test:other', 'scripts/tests/y.test.sh': 'test:other', 'scripts/tests/odd name.test.mjs': 'test:other',
     'scripts/tests/a$(id).test.mjs': 'test:other', 'tools/z.test.mjs': 'test:other',
     'package.json': 'harness', 'package-lock.json': 'harness', '.npmrc': 'harness', '.node-version': 'harness', '.nvmrc': 'harness',
     'backend/phpunit.xml': 'harness', 'backend/composer.json': 'harness', 'backend/composer.lock': 'harness', 'backend/tests/bootstrap.php': 'harness', 'backend/.env.example': 'harness',
+    'frontend/package.json': 'harness', 'frontend/package-lock.json': 'harness', 'frontend/vitest.config.js': 'harness', 'frontend/.npmrc': 'harness',
     'docs/sop/MERGE_SOP.md': 'doc', 'README.md': 'doc', 'docs/changes/x.yml': 'doc', 'backend/README.md': 'doc',
-    '.github/scripts/review-gate.mjs': 'fix', '.github/workflows/ci.yml': 'fix', 'backend/app/Models/User.php': 'fix', 'frontend/package.json': 'fix',
+    '.github/scripts/review-gate.mjs': 'fix', '.github/workflows/ci.yml': 'fix', 'backend/app/Models/User.php': 'fix', 'frontend/vite.config.js': 'fix',
     'scripts/governance/pr_requires_security.py': 'fix', 'frontend/src/App.vue': 'fix',
   };
   for (const [p, kind] of Object.entries(kinds)) assert.equal(classify(p), kind, p);
@@ -58,7 +65,18 @@ test('evidence: planEvidence runs only the changed node tests and names why anyt
   const php = ch('backend/tests/Feature/BillingTest.php');
   assert.deepEqual(planEvidence([fix, t1, php]), { result: 'run', files: [php.path, t1.path] }); // backend and control-plane tests together
   assert.deepEqual(planEvidence([ch('backend/app/Models/User.php'), php]), { result: 'run', files: [php.path] });
-  no([fix, t1, ch('backend/tests/TestCase.php')], 'unsupported-tests'); // one test file that cannot be run leaves the whole change unverified
+  no([fix, t1, ch('frontend/e2e/login.spec.js')], 'unsupported-tests'); // one test file that cannot be run (Playwright) leaves the whole change unverified
+  no([fix, t1, ch('frontend/src/lib/roleCapabilities.test.js')], 'unsupported-tests'); // frontend tests outside __tests__ are not run yet
+  const vt = ch('frontend/src/components/__tests__/A.test.js', 'A');
+  assert.deepEqual(planEvidence([ch('frontend/src/components/A.vue'), vt]), { result: 'run', files: [vt.path] });
+  assert.deepEqual(planEvidence([fix, t1, php, vt]), { result: 'run', files: [php.path, vt.path, t1.path] });
+  for (const h of ['frontend/package.json', 'frontend/package-lock.json', 'frontend/vitest.config.js', 'frontend/.npmrc']) no([fix, vt, ch(h)], 'harness-changed');
+  // backend test support files (base classes, fixtures in PHP) are test code: they travel with the PR's version, are
+  // not run by themselves and do not make the change unverifiable
+  const support = ch('backend/tests/Support/CancelledLessonFixtures.php', 'A');
+  assert.deepEqual(planEvidence([fix, php, support, ch('backend/tests/TestCase.php')]), { result: 'run', files: [php.path] });
+  no([fix, support], 'no-test-changed'); // nothing runnable changed
+  no([support], 'no-test-changed');
   for (const h of ['backend/phpunit.xml', 'backend/composer.lock', 'backend/composer.json', 'backend/tests/bootstrap.php', 'backend/.env.example']) no([fix, php, ch(h)], 'harness-changed');
   no([fix, php, ch('backend/phpunit.xml', 'T')], 'harness-changed'); // also when it only turns into a link
   no([fix, ch('frontend/src/a.spec.js', 'A')], 'unsupported-tests');
@@ -139,7 +157,7 @@ test('evidence: the evidence line is one plain line naming the run, the exact he
   assert.equal(line, `Evidence (isolated run ${RUN}, head ${H}): tests=pass; node --test on 2 changed test file(s): 3 tests, 3 passed, 0 failed, 0 skipped; revert-to-red=red (node --test red)`);
   // a pass exists only with the fix taken out and a suite gone red; a failure never ran the reverse
   for (const revert of [undefined, { state: 'not-run' }, { state: 'green', suites: RED.suites }, { state: 'unverified', suites: RED.suites }, { state: 'red', suites: [] }, { state: 'red' }, { state: 'red', suites: [{ kind: 'node', state: 'green' }] },
-    { state: 'red', suites: [{ kind: 'vitest', state: 'red' }] }, { state: 'red', suites: [{ kind: 'node', state: 'maybe' }] }, 'red']) {
+    { state: 'red', suites: [{ kind: 'playwright', state: 'red' }] }, { state: 'red', suites: [{ kind: 'node', state: 'maybe' }] }, 'red']) {
     assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'pass', files: 2, detail: '3 tests, 3 passed, 0 failed, 0 skipped', revert }), JSON.stringify(revert));
   }
   assert.throws(() => evidenceLine({ runId: RUN, head: H, result: 'fail', files: 1, detail: '3 tests, 2 passed, 1 failed, 0 skipped', revert: RED }));
@@ -532,7 +550,7 @@ test('evidence: phpunitConfig keeps the repository settings and replaces only th
   const rest = (x) => x.replace(/<testsuites>[\s\S]*?<\/testsuites>/, '');
   assert.equal(rest(out), rest(xml));
   for (const keep of ['bootstrap="tests/bootstrap.php"', 'name="DB_DATABASE" value="AllTrue_test"', 'name="DB_HOST" value="127.0.0.1"', 'name="APP_ENV" value="testing"']) assert.ok(out.includes(keep), keep);
-  for (const bad of [['scripts/tests/a.test.mjs'], ['backend/tests/TestCase.php'], ['backend/tests/Feature/a"b/XTest.php'], [], null]) assert.throws(() => phpunitConfig(xml, bad), JSON.stringify(bad));
+  for (const bad of [['scripts/tests/a.test.mjs'], ['backend/tests/TestCase.php'], ['frontend/src/components/__tests__/A.test.js'], ['backend/tests/Feature/a"b/XTest.php'], [], null]) assert.throws(() => phpunitConfig(xml, bad), JSON.stringify(bad));
   for (const bad of ['', '<phpunit/>', `${xml}<testsuites></testsuites>`, null]) assert.throws(() => phpunitConfig(bad, ['backend/tests/Feature/BillingTest.php']), String(bad).slice(0, 20));
 });
 
@@ -621,7 +639,7 @@ test('evidence: with backend and control-plane tests both must pass, and the lin
   assert.match(both.line, /^[A-Za-z0-9 ():;=,.-]+$/);
   const part = { kind: 'node', files: 1, detail: '1 tests, 1 passed, 0 failed, 0 skipped' };
   assert.match(evidenceLine({ runId: RUN, head, result: 'pass', parts: [part], revert: RED }), /tests=pass; node --test on 1 changed/); // the same call with a good part is fine
-  for (const parts of [[{ ...part, kind: 'vitest' }], [{ ...part, kind: 'toString' }], [{ ...part, kind: undefined }], [part, { ...part, files: 0 }], [part, { ...part, detail: 'x' }], [], null]) {
+  for (const parts of [[{ ...part, kind: 'playwright' }], [{ ...part, kind: 'toString' }], [{ ...part, kind: undefined }], [part, { ...part, files: 0 }], [part, { ...part, detail: 'x' }], [], null]) {
     assert.throws(() => evidenceLine({ runId: RUN, head, result: 'pass', parts, revert: RED }), JSON.stringify(parts));
     assert.throws(() => evidenceLine({ runId: RUN, head, result: 'fail', parts }), JSON.stringify(parts));
   }
@@ -742,6 +760,209 @@ test('evidence: runSuite removes every container and its temporary directory on 
   assert.match(String(linked.thrown), /not a plain file/);
   assert.deepEqual([linked.removed.length, linked.left.length], [2, 0]);
   assert.ok(!linked.calls.some((a) => a[0] === 'run'));
+});
+
+test('evidence: a docker call returns its exit code, stdout and stderr, whether it ends well or not', () => {
+  const ok = dockerRun(['run', 'x'], 5, (cmd, args, opts) => { assert.deepEqual([cmd, args, opts.timeout, opts.stdio, opts.encoding], ['docker', ['run', 'x'], 5, ['ignore', 'pipe', 'pipe'], 'utf8']); return 'out'; });
+  assert.deepEqual(ok, { status: 0, stdout: 'out', stderr: '', error: null });
+  const boom = (e) => dockerRun(['run'], 5, () => { throw Object.assign(new Error('x'), e); });
+  assert.deepEqual(boom({ status: 1, stdout: 'summary', stderr: 'Error: No test suite found in file /w/a' }), { status: 1, stdout: 'summary', stderr: 'Error: No test suite found in file /w/a', error: null });
+  const killed = boom({ status: null, code: 'ETIMEDOUT', stdout: Buffer.from('x'), stderr: undefined });
+  assert.deepEqual([killed.status, killed.stdout, killed.stderr, killed.error.code], [null, '', '', 'ETIMEDOUT']);
+});
+
+// --- frontend component tests (vitest), offline, with dependencies downloaded apart from the PR copy (#6872) ---
+test('evidence: vitest runs offline on the changed files; npm downloads apart from the PR and runs no install script', () => {
+  const flag = (args, name) => args[args.indexOf(name) + 1];
+  const deps = npmArgs({ dir: '/tmp/deps', name: 'ev-deps', uid: 1001, gid: 118 });
+  assert.equal(flag(deps, '--cap-drop'), 'ALL');
+  assert.equal(flag(deps, '--security-opt'), 'no-new-privileges');
+  assert.equal(flag(deps, '--user'), '1001:118');
+  assert.equal(flag(deps, '--workdir'), '/w');
+  assert.deepEqual(deps.filter((a, i) => deps[i - 1] === '--volume'), ['/tmp/deps:/w']); // the two manifests only, never the PR copy
+  assert.ok(!deps.includes('--network')); // the one step that downloads
+  assert.deepEqual(deps.slice(deps.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+  assert.deepEqual(deps.filter((a, i) => deps[i - 1] === '--env'), ['HOME=/tmp', 'NPM_CONFIG_UPDATE_NOTIFIER=false']);
+
+  // the generated release-note modules some components import: the same step package.json runs before the unit tests
+  const sync = syncArgs({ dir: '/tmp/copy', name: 'ev-sync', uid: 1001, gid: 118 });
+  assert.equal(flag(sync, '--network'), 'none');
+  assert.ok(sync.includes('--read-only'));
+  assert.equal(flag(sync, '--workdir'), '/w/frontend');
+  assert.deepEqual(sync.slice(sync.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'npm', 'run', 'sync-release-notes']);
+  const pkg = JSON.parse(fs.readFileSync(new URL('../../frontend/package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.scripts['pretest:unit'], 'npm run sync-release-notes'); // what `npm run test:unit` does first in ci.yml
+
+  const files = ['frontend/src/components/__tests__/A.test.js', 'frontend/src/composables/calendar/__tests__/useX.test.js'];
+  const run = vitestArgs({ dir: '/tmp/copy', name: 'ev-vitest', files, uid: 1001, gid: 118 });
+  assert.equal(flag(run, '--network'), 'none');
+  assert.equal(flag(run, '--cap-drop'), 'ALL');
+  assert.equal(flag(run, '--security-opt'), 'no-new-privileges');
+  assert.ok(run.includes('--read-only'));
+  assert.equal(flag(run, '--user'), '1001:118');
+  assert.equal(flag(run, '--workdir'), '/w/frontend');
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--volume'), ['/tmp/copy:/w']);
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--env'), ['HOME=/tmp', 'CI=true', 'NO_COLOR=1', 'NPM_CONFIG_UPDATE_NOTIFIER=false']);
+  // the fixed command (not `npm run`, not npx), ci.yml's pool, and every test must execute an assertion
+  assert.deepEqual(run.slice(run.indexOf(SANDBOX_IMAGE)), [SANDBOX_IMAGE, 'node', 'node_modules/vitest/vitest.mjs', 'run', '--pool=threads', '--expect.requireAssertions',
+    'src/components/__tests__/A.test.js', 'src/composables/calendar/__tests__/useX.test.js']);
+  assert.match(fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'), /npm run test:unit:cov -- --pool=threads/);
+  for (const args of [deps, sync, run]) {
+    for (const never of ['--privileged', '--cap-add', '--env-file', '--pid', '--device', 'npx']) assert.ok(!args.includes(never), never);
+    assert.doesNotMatch(args.join(' '), /docker\.sock|GITHUB_|ACTIONS_|TOKEN|--network host/);
+  }
+  for (const bad of [{ files: [] }, { files: ['scripts/tests/a.test.mjs'] }, { files: ['frontend/src/lib/x.test.js'] }, { files: ['frontend/src/components/__tests__/--config.test.js', '-x'] }, { files: null }, { dir: 'rel' }, { name: 'A' }, { uid: '1' }]) {
+    assert.throws(() => vitestArgs({ dir: '/tmp/copy', name: 'ev-vitest', files, uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
+  }
+  for (const make of [npmArgs, syncArgs]) for (const bad of [{ dir: 'rel' }, { name: '' }, { gid: null }]) assert.throws(() => make({ dir: '/tmp/copy', name: 'ev-x', uid: 1, gid: 1, ...bad }), JSON.stringify(bad));
+  // the image carries npm from the pinned node stage
+  const df = fs.readFileSync(new URL(`../../${SANDBOX_DOCKERFILE}`, import.meta.url), 'utf8');
+  assert.match(df, /^COPY --from=node \/usr\/local\/lib\/node_modules\/npm \/usr\/local\/lib\/node_modules\/npm$/m);
+});
+
+const vt = (tests = '  12 passed (12)', files = '  2 passed (2)') => `\n ✓ src/components/__tests__/A.test.js (7 tests) 120ms\n\n Test Files${files}\n      Tests${tests}\n   Start at  11:10:06\n   Duration  20.06s\n\n`;
+
+test('evidence: readVitest takes the final summary of files and tests', () => {
+  assert.deepEqual(readVitest(vt()), { tests: 12, passed: 12, failed: 0, skipped: 0, failedFiles: 0 });
+  assert.deepEqual(readVitest(vt('  1 failed | 10 passed | 1 skipped (12)', '  1 failed | 1 passed (2)')), { tests: 12, passed: 10, failed: 1, skipped: 1, failedFiles: 1 });
+  assert.deepEqual(readVitest(vt('  3 passed | 2 skipped | 1 todo (6)')), { tests: 6, passed: 3, failed: 0, skipped: 3, failedFiles: 0 });
+  // a file that cannot be loaded fails as a file while every collected test passes
+  assert.deepEqual(readVitest(vt('  5775 passed (5775)', '  2 failed | 489 passed (491)')), { tests: 5775, passed: 5775, failed: 0, skipped: 0, failedFiles: 2 });
+  assert.deepEqual(readVitest(vt('  no tests', '  1 failed (1)')), { tests: 0, passed: 0, failed: 0, skipped: 0, failedFiles: 1 });
+  // text a test printed earlier cannot replace the real, later summary
+  assert.deepEqual(readVitest(` Test Files  9 passed (9)\n      Tests  99 passed (99)\n${vt('  1 failed | 1 passed (2)', '  1 failed (1)')}`), { tests: 2, passed: 1, failed: 1, skipped: 0, failedFiles: 1 });
+  for (const bad of ['', 'No test files found, exiting with code 1', ' Test Files  1 passed (1)\n', '      Tests  1 passed (1)\n', vt('  x passed (1)'), vt('  1 passed'), null, undefined]) assert.equal(readVitest(bad), null, String(bad).slice(0, 30));
+});
+
+test('evidence: judgeVitest passes only an exit 0 whose summary shows passing tests and no failed file', () => {
+  const j = (o = {}) => judgeVitest({ status: 0, stdout: vt(), error: null, ...o });
+  assert.deepEqual(j(), { result: 'pass', detail: '12 tests, 12 passed, 0 failed, 0 skipped' });
+  assert.deepEqual(j({ status: 1, stdout: vt('  1 failed | 10 passed | 1 skipped (12)', '  1 failed | 1 passed (2)') }), { result: 'fail', detail: '12 tests, 10 passed, 1 failed, 1 skipped' });
+  // a file that failed to load counts as a failure in the line, so `0 failed` is never printed next to tests=fail
+  assert.deepEqual(j({ status: 1, stdout: vt('  7 passed (7)', '  1 failed | 1 passed (2)') }), { result: 'fail', detail: '8 tests, 7 passed, 1 failed, 0 skipped' });
+  assert.equal(j({ status: 1 }).result, 'fail'); // the exit code decides
+  const no = (o, reason) => assert.deepEqual(j(o), { result: 'unverified', reason }, reason);
+  no({ status: 1, stdout: 'No test files found, exiting with code 1\n' }, 'no-test-summary');
+  // a file without a test proves nothing; a file that cannot be loaded (a missing import) is a failing test file
+  no({ status: 1, stdout: `Error: No test suite found in file /w/frontend/src/components/__tests__/A.test.js\n${vt('  no tests', '  1 failed (1)')}` }, 'no-tests-ran');
+  assert.deepEqual(j({ status: 1, stdout: `Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n${vt('  no tests', '  1 failed (1)')}` }),
+    { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
+  // one empty file and one that cannot load: the load failure is a failure
+  assert.deepEqual(j({ status: 1, stdout: `Error: No test suite found in file /w/x\nError: Failed to resolve import\n${vt('  no tests', '  2 failed (2)')}` }), { result: 'fail', detail: '2 tests, 0 passed, 2 failed, 0 skipped' });
+  // vitest prints those two errors on stderr while the summary on stdout is the same for both (seen in a real run),
+  // so the run must carry stderr and the judge must read it
+  const emptyOut = vt('  no tests', '  1 failed (1)');
+  no({ status: 1, stdout: emptyOut, stderr: ' FAIL  src/components/__tests__/A.test.js\nError: No test suite found in file /w/frontend/src/components/__tests__/A.test.js\n' }, 'no-tests-ran');
+  assert.deepEqual(j({ status: 1, stdout: emptyOut, stderr: 'Error: Failed to resolve import "./gone.js" from "src/components/__tests__/A.test.js". Does the file exist?\n' }), { result: 'fail', detail: '1 tests, 0 passed, 1 failed, 0 skipped' });
+  for (const stderr of ['', undefined, null, 7]) assert.equal(j({ status: 1, stdout: emptyOut, stderr }).result, 'fail', String(stderr));
+  // an empty file next to files whose tests pass: still nothing proven for it, and not a failure
+  const mixedOut = vt('  7 passed (7)', '  1 failed | 1 passed (2)');
+  const emptyErr = (...files) => files.map((f) => ` FAIL  ${f}\nError: No test suite found in file /w/frontend/${f}\n`).join('');
+  no({ status: 1, stdout: mixedOut, stderr: emptyErr('src/components/__tests__/A.test.js') }, 'no-tests-ran');
+  no({ status: 1, stdout: vt('  7 passed (7)', '  2 failed | 1 passed (3)'), stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/B.test.js') }, 'no-tests-ran');
+  // every failed file must be named as empty: one more failed file than that is a file that did not load
+  const twoFailed = vt('  7 passed (7)', '  2 failed | 1 passed (3)');
+  assert.deepEqual(j({ status: 1, stdout: twoFailed, stderr: emptyErr('src/components/__tests__/A.test.js') }), { result: 'fail', detail: '9 tests, 7 passed, 2 failed, 0 skipped' });
+  assert.equal(j({ status: 1, stdout: twoFailed, stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/A.test.js') }).result, 'fail'); // the same file named twice counts once
+  // a failing test is a failure whatever else is empty
+  assert.equal(j({ status: 1, stdout: vt('  1 failed | 6 passed (7)', '  2 failed (2)'), stderr: emptyErr('src/components/__tests__/A.test.js', 'src/components/__tests__/B.test.js') }).result, 'fail');
+  no({ status: 0, stdout: vt('  no tests', '  1 passed (1)') }, 'no-tests-ran');
+  no({ status: 1, stdout: vt('  no tests', '  1 passed (1)') }, 'no-tests-ran'); // a red exit with nothing collected and no failed file
+  no({ stdout: vt('  3 skipped (3)') }, 'no-tests-ran');
+  no({ stdout: vt('  1 failed | 2 passed (3)') }, 'inconsistent-summary');
+  no({ stdout: vt('  3 passed (3)', '  1 failed | 1 passed (2)') }, 'inconsistent-summary');
+  no({ stdout: '' }, 'no-test-summary');
+  for (const status of [2, 125, 126, 127, 137, null, undefined, '0']) no({ status }, 'sandbox-error');
+  no({ error: { code: 'ETIMEDOUT' } }, 'sandbox-timeout');
+  no({ error: { code: 'ENOBUFS' } }, 'sandbox-output-too-large');
+  no({ error: { code: 'ENOENT' } }, 'sandbox-error');
+  assert.deepEqual(judgeVitest(null), { result: 'unverified', reason: 'sandbox-error' });
+});
+
+test('evidence: a change with frontend, backend and control-plane tests runs three suites and names each', (t) => {
+  const { git, commit } = repo(t);
+  const head = commit({ 'scripts/lib.mjs': 'export const twice = (n) => 2 * n;\n', 'scripts/tests/lib.test.mjs': passing, 'backend/tests/Feature/ATest.php': '<?php\n',
+    'frontend/src/components/A.vue': '<template/>\n', 'frontend/src/components/__tests__/A.test.js': '// x\n' });
+  const calls = [];
+  const out = { node: { status: 0, stdout: tap(), error: null }, phpunit: { status: 0, stdout: phpOk(), error: null }, vitest: { status: 0, stdout: vt(), error: null } };
+  const redVitest = { status: 1, stdout: vt('  1 failed | 11 passed (12)', '  1 failed (1)'), error: null };
+  // with the fix taken out (the reverse run) only the frontend test goes red: that is enough
+  const run = (results, back = { ...out, vitest: redVitest }) => { calls.length = 0; return gatherEvidence({ head, runId: RUN, base: 'main', git, sandbox: (files, kind, revert) => { calls.push(revert ? [kind, files, 'reverted'] : [kind, files]); return (revert ? back : results)[kind]; } }); };
+  const all = run(out);
+  assert.equal(all.result, 'pass');
+  assert.ok(all.line.endsWith('; revert-to-red=red (node --test green, phpunit green, vitest red)'));
+  const stayed = run(out, out); // every suite still green without the fix: the tests do not need it
+  assert.deepEqual([stayed.result, stayed.reason], ['unverified', 'revert-stayed-green']);
+  assert.ok(stayed.line.includes('revert-to-red=green (node --test green, phpunit green, vitest green)'));
+  run(out);
+  assert.match(all.line, /tests=pass; node --test on 1 changed test file\(s\): 3 tests, 3 passed, 0 failed, 0 skipped; phpunit on 1 changed test file\(s\): 9 tests, 9 passed, 0 failed, 0 skipped; vitest on 1 changed test file\(s\): 12 tests, 12 passed, 0 failed, 0 skipped; /);
+  const each = [['node', ['scripts/tests/lib.test.mjs']], ['phpunit', ['backend/tests/Feature/ATest.php']], ['vitest', ['frontend/src/components/__tests__/A.test.js']]];
+  assert.deepEqual(calls, [...each, ...each.map((c) => [...c, 'reverted'])]);
+  assert.match(all.line, /^[A-Za-z0-9 ():;=,.-]+$/);
+  assert.equal(run({ ...out, vitest: redVitest }).result, 'fail');
+  assert.deepEqual(calls, each); // a failure on the head is reported without a reverse run
+  const broken = run({ ...out, vitest: { status: 125, stdout: '', error: null } });
+  assert.deepEqual([broken.result, broken.reason], ['unverified', 'sandbox-error']);
+  assert.equal(run({ ...out, vitest: undefined }).result, 'unverified');
+  // each suite is judged by its own reader: a PHPUnit summary is not a vitest result
+  assert.equal(run({ ...out, vitest: out.phpunit }).reason, 'no-test-summary');
+  assert.equal(run({ ...out, phpunit: out.vitest }).reason, 'no-test-summary');
+});
+
+test('evidence: runSuite for vitest downloads apart from the copy, replaces any shipped node_modules and cleans up', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-vitest-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const prDir = path.join(root, 'pr');
+  fs.mkdirSync(path.join(prDir, 'frontend', 'src', 'components', '__tests__'), { recursive: true });
+  fs.writeFileSync(path.join(prDir, 'frontend', 'src', 'components', '__tests__', 'A.test.js'), '');
+  fs.symlinkSync('/etc', path.join(prDir, 'frontend', 'node_modules')); // a PR-shipped link is replaced, never written through
+  const tmpRoot = path.join(root, 'tmp');
+  fs.mkdirSync(tmpRoot);
+  const head = { 'frontend/package.json': '{"name":"x"}', 'frontend/package-lock.json': '{"lockfileVersion":3}' };
+  const files = ['frontend/src/components/__tests__/A.test.js'];
+  const suite = (respond = () => null) => {
+    const calls = [];
+    const seen = {};
+    const docker = (args) => {
+      calls.push(args);
+      const cmd = args[0] === 'run' ? args.slice(args.indexOf(SANDBOX_IMAGE) + 1).slice(0, 3).join(' ') : args[0];
+      const mounted = args[0] === 'run' ? args[args.indexOf('--volume') + 1].split(':')[0] : '';
+      if (cmd === 'npm ci --ignore-scripts') {
+        seen.deps = fs.readdirSync(mounted).sort();
+        fs.mkdirSync(path.join(mounted, 'node_modules', 'vitest'), { recursive: true });
+        fs.writeFileSync(path.join(mounted, 'node_modules', 'vitest', 'vitest.mjs'), 'x');
+      }
+      if (cmd.startsWith('node node_modules/vitest/vitest.mjs')) {
+        const nm = path.join(mounted, 'frontend', 'node_modules');
+        seen.modules = fs.lstatSync(nm).isDirectory() && fs.existsSync(path.join(nm, 'vitest', 'vitest.mjs'));
+      }
+      return respond(cmd) ?? { status: 0, stdout: 'ran', error: null };
+    };
+    let result, thrown;
+    try { result = runSuite({ kind: 'vitest', files, prDir, tmpRoot, user: { uid: 1, gid: 1 }, tag: 'review-evidence-8', image: () => true, docker, readHead: (f) => head[f], sleep: () => {} }); } catch (e) { thrown = e; }
+    const steps = calls.filter((a) => a[0] === 'run').map((a) => a.slice(a.indexOf(SANDBOX_IMAGE) + 1).slice(0, 3).join(' '));
+    return { result, thrown, steps, seen, removed: calls.filter((a) => a[0] === 'rm').map((a) => a[2]), left: fs.readdirSync(tmpRoot) };
+  };
+  const good = suite();
+  assert.deepEqual(good.steps, ['npm ci --ignore-scripts', 'npm run sync-release-notes', 'node node_modules/vitest/vitest.mjs run']);
+  assert.deepEqual(good.seen.deps, ['package-lock.json', 'package.json']);
+  assert.equal(good.seen.modules, true);
+  assert.equal(good.result.stdout, 'ran');
+  assert.deepEqual(good.removed, ['review-evidence-8-vitest', 'review-evidence-8-vitest-db']);
+  assert.deepEqual(good.left, []);
+  assert.ok(fs.existsSync('/etc/hostname')); // the link's target is untouched
+  for (const failing of ['npm ci --ignore-scripts', 'npm run sync-release-notes']) {
+    const r = suite((cmd) => (cmd === failing ? { status: 1, stdout: '', error: null } : null));
+    assert.ok(!r.steps.includes('node node_modules/vitest/vitest.mjs run'), failing);
+    assert.equal(judgeVitest(r.result).reason, 'sandbox-error', failing);
+    assert.deepEqual([r.removed.length, r.left.length], [2, 0], failing);
+  }
+  const threw = suite((cmd) => { if (cmd.startsWith('node node_modules')) throw new Error('docker vanished'); return null; });
+  assert.match(String(threw.thrown), /docker vanished/);
+  assert.deepEqual([threw.removed.length, threw.left.length], [2, 0]);
+  const timedOut = suite((cmd) => (cmd.startsWith('node node_modules') ? { status: null, stdout: '', error: { code: 'ETIMEDOUT' } } : null));
+  assert.equal(judgeVitest(timedOut.result).reason, 'sandbox-timeout');
+  assert.deepEqual([timedOut.removed.length, timedOut.left.length], [2, 0]);
 });
 
 // --- reverse acceptance: with the fix taken out, the changed tests must fail (#6872) ---
