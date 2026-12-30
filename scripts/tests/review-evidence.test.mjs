@@ -233,13 +233,17 @@ test('review gate: an R3/T3 Claude App pass without isolated test evidence is no
     }
     assert.deepEqual(gate([bare], 'lower'), { ok: true, via: 'claude-review' }, String(evidenceRun)); // R0-R2: no evidence needed
   }
-  // the evidence does not replace anything: the second reviewer, the run binding and the fail veto all still apply
-  assert.equal(gate([pass], 'r3').ok, false);
-  assert.doesNotMatch(gate([pass], 'r3').why, /evidence/);
+  // with #6873 merged, a valid Claude App pass with isolated test evidence satisfies R3 on its own,
+  // while missing evidence, missing run binding, and any fail veto still block
+  assert.deepEqual(gate([pass], 'r3'), { ok: true, via: 'claude-review' });
+  assert.equal(gate([bot(reviewMarker(H), { evidenceRun: false })], 'r3').ok, false);
+  assert.match(gate([bot(reviewMarker(H), { evidenceRun: false })], 'r3').why, /Claude App pass on aaaaaaa has no isolated test evidence/);
+  assert.equal(gate([bot(reviewMarker(H), { reviewRun: false })], 'r3').ok, false);
   assert.equal(gate([bot(reviewMarker(H), { reviewRun: false }), second], 'r3').ok, false);
   assert.equal(gate([pass, second, bot(`<!-- independent-review:v1 sha=${H} verdict=fail -->`, { evidenceRun: false })], 'r3').ok, false);
-  // an unevidenced Claude pass does not block the other lanes
+  // an unevidenced Claude pass does not block the other lanes, and never fills R3 even alongside a clean Codex review
   const codex = { user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, has_unresolved_findings: false, status: 'completed' } })} -->` };
+  assert.equal(gate([codex, bot(reviewMarker(H), { evidenceRun: false })], 'r3').ok, false);
   assert.deepEqual(gate([codex, bot(reviewMarker(H), { evidenceRun: false }), second], 'r3'), { ok: true, via: 'codex' });
   assert.deepEqual(gate([bot(reviewMarker(H), { evidenceRun: false }), posted(reviewMarker(H), 'chatgpt-codex-connector')], 'r3'), { ok: true, via: 'independent-review' });
   // the explanation is only for a pass that lacks evidence, not for one that is blocked for another reason

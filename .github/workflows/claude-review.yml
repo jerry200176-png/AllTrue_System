@@ -5,7 +5,8 @@ run-name: claude-review pr=${{ inputs.pr_number || github.event.workflow_run.pul
 # the same vendor may review when the context is clean and GitHub records a separate app identity).
 # The action gets no token input, so it authenticates as the Claude App and its comment is authored by claude[bot];
 # .github/scripts/review-gate.mjs accepts that comment only when it cites a run of THIS workflow whose review job
-# succeeded, and never for a PR claude[bot] itself opened or pushed to. R3/T3 still needs the existing second reviewer.
+# succeeded, and never for a PR claude[bot] itself opened or pushed to. For R3/T3 that pass also meets the second-reviewer
+# requirement (Founder 2026-12-30), so this review can be an R3 PR's only one.
 # Trust model: workflow_run / workflow_dispatch only, so the workflow text and scripts always come from the default
 # branch. The decide, review and verdict jobs check out the default branch only; the reviewer reads the diff through
 # `gh` and runs no PR code.
