@@ -187,6 +187,46 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
     expect(vm.form.confirmed_dates).toEqual([ymd(3)]);
   });
 
+  it('O6：確認框先送出「關閉」再送出「確定」時，仍然算按了確定（共用確認框的實際順序）', async () => {
+    await mountScheduler();
+    const vm = wrapper.vm;
+    vm.form.course_start_date = ymd(10);
+    await flushPromises();
+    const dialog = () => wrapper.findAllComponents(ConfirmDialog).find((d) => d.props('open'));
+
+    vm.onDateClick({ ymd: ymd(3) });
+    await flushPromises();
+    const open = dialog();
+    open.vm.$emit('update:open', false);
+    open.vm.$emit('confirm');
+    await flushPromises();
+
+    expect(dialog()).toBeUndefined();
+    expect(vm.form.confirmed_dates).toEqual([ymd(3)]);
+  });
+
+  it('C8：表單上還留著上一次的錯誤時，按鈕現在不能按的原因照樣看得到', async () => {
+    await mountScheduler({ allowPackageMode: true });
+    wrapper.vm.packageMode = true;
+    await flushPromises();
+    wrapper.vm.pkgForm.student_id = 1;
+    wrapper.vm.pkgForm.name = '測試方案';
+    wrapper.vm.pkgForm.total_sessions = 0;
+    wrapper.vm.pkgForm.subjects.push({ ...wrapper.vm.pkgForm.subjects[0] });
+    await flushPromises();
+    await wrapper.vm.submitPackage();
+    await flushPromises();
+    expect(formError().text()).toBe('總堂數至少為 1');
+
+    wrapper.vm.pkgForm.subjects.pop();
+    await flushPromises();
+
+    const reason = wrapper.find('[data-testid="scheduler-submit-blocked"]');
+    expect(reason.text()).toBe('多科共用方案至少需要 2 個科目');
+    expect(submitButton().attributes('disabled')).toBeDefined();
+    expect(submitButton().attributes('aria-describedby').split(' ')).toContain(reason.attributes('id'));
+  });
+
   it('O6：月曆點到不在固定上課星期的日子，用系統提示說明，不跳瀏覽器視窗', async () => {
     await mountScheduler();
     const vm = wrapper.vm;

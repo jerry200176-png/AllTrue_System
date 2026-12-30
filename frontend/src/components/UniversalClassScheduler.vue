@@ -842,7 +842,7 @@
         <div>{{ pkgConflict.message }}</div>
       </div>
       <div v-if="formFeedback" :id="formErrorId" class="usw-form-error" role="alert" data-testid="scheduler-form-error">{{ formFeedback }}</div>
-      <p v-else-if="submitBlockedReason" :id="submitBlockedId" class="usw-submit-blocked" role="status" data-testid="scheduler-submit-blocked">{{ submitBlockedReason }}</p>
+      <p v-if="submitBlockedReason" :id="submitBlockedId" class="usw-submit-blocked" role="status" data-testid="scheduler-submit-blocked">{{ submitBlockedReason }}</p>
       <div class="modal-actions">
         <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
         <button
@@ -850,7 +850,7 @@
           type="button"
           :disabled="submitting || Boolean(submitBlockedReason)"
           ref="submitButton"
-          :aria-describedby="(packageMode && pkgConflict ? pkgConflictId : '') || (formFeedback ? formErrorId : '') || (submitBlockedReason ? submitBlockedId : '') || undefined"
+          :aria-describedby="submitDescribedBy"
           @click="packageMode ? submitPackage() : submit()"
         >
           <span v-if="submitting" class="btn-spinner material-symbols-outlined">progress_activity</span>
@@ -876,7 +876,7 @@
       :confirm-label="pendingQuestion?.confirmLabel || '確認'"
       :cancel-label="pendingQuestion?.cancelLabel || '取消'"
       @confirm="answerQuestion(true)"
-      @update:open="(open) => { if (!open) answerQuestion(false); }"
+      @update:open="onQuestionOpenChange"
     />
     <transition name="pkg-toast">
       <div
@@ -1182,6 +1182,12 @@ const submitBlockedReason = computed(() => {
   if (overageBlocksSubmit.value) return '排課時數超出已購額度，請先勾選超額確認';
   return '';
 });
+/** Every message the button is explained by: schedule conflict, last refusal, and why it is disabled now. */
+const submitDescribedBy = computed(() => [
+  packageMode.value && pkgConflict.value ? pkgConflictId : '',
+  formFeedback.value ? formErrorId : '',
+  submitBlockedReason.value ? submitBlockedId : '',
+].filter(Boolean).join(' ') || undefined);
 function beginSubmitAttempt() {
   submitAttempted.value = true;
   formError.value = '';
@@ -1210,6 +1216,10 @@ function answerQuestion(yes) {
   const question = pendingQuestion.value;
   pendingQuestion.value = null;
   question?.resolve(yes);
+}
+function onQuestionOpenChange(open) {
+  // The shared dialog can emit its close event before emitting confirm; let confirm answer first.
+  if (!open) queueMicrotask(() => answerQuestion(false));
 }
 // Counts every change, so an answer to a request sent before A → B → A is still an old one.
 let pkgRevision = 0;
