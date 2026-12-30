@@ -5,8 +5,8 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 取消單堂時可以保留堂數或少算一堂
-    summary: 在行事曆或課程查找取消未上課的堂次，選「之後再排」就會保留合約堂數。
+    title: 取消單堂時可直接核對並少算一堂
+    summary: 在行事曆或課程查找取消未上課的堂次，可選「不上了，少算一堂」或維持一般取消。
     items:
       - category: added
         text: 選「不上了，少算一堂」，核對日期、時段、堂數與金額後再確認。已開帳單、收款與收據不變。

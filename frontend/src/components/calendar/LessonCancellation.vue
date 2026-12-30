@@ -16,8 +16,11 @@
       <Button type="button" class="tw:min-h-11" variant="outline" :disabled="busy" @click="reset">返回選擇</Button>
     </template>
     <template v-else>
+      <p v-if="future && !allowDefer && !stale" class="tw:m-0 tw:text-sm tw:text-muted-foreground" data-testid="cancel-defer-note">
+        一般取消仍會依固定排課自動補排；「之後再排（不自動補排）」待後端整合後開放。
+      </p>
       <Button type="button" class="tw:min-h-11" :disabled="busy || stale" @click="keep">
-        {{ saving ? '處理中…' : future ? '之後再排' : '確定取消本堂' }}
+        {{ saving ? '處理中…' : deferEnabled ? '之後再排' : '確定取消本堂' }}
       </Button>
       <Button v-if="canReduce && future && !stale" type="button" class="tw:min-h-11" variant="outline"
         :disabled="busy" @click="submit(false)">{{ pending ? '核對堂數與金額…' : '不上了，少算一堂' }}</Button>
@@ -33,7 +36,11 @@ import { authedFetch, getAccessToken } from '../../lib/authedFetch';
 import { captureRequestScope } from '../../lib/requestScope';
 
 const props = defineProps({
-  lesson: Object, label: String, canReduce: Boolean, saving: Boolean,
+  lesson: Object,
+  label: String,
+  canReduce: Boolean,
+  saving: Boolean,
+  allowDefer: { type: Boolean, default: false },
 });
 const emit = defineEmits(['keep', 'dismiss', 'reduced', 'refresh', 'writing']);
 const review = ref(null);
@@ -49,7 +56,8 @@ const checkFirst = '無法確認是否已減堂，請先核對課表及合約紀
 const notStarted = l => l?.status === 'scheduled' && !l.attendance_sign_in_at
   && Date.parse(l.session_date + 'T' + l.start_time + ':00+08:00') > Date.now();
 const future = computed(() => notStarted(props.lesson));
-const identity = () => JSON.stringify([props.lesson, props.canReduce]);
+const deferEnabled = computed(() => future.value && props.allowDefer);
+const identity = () => JSON.stringify([props.lesson, props.canReduce, props.allowDefer]);
 let generation = 0;
 watch(identity, () => {
   generation++;

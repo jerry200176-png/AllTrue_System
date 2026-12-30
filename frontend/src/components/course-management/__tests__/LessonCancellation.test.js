@@ -46,9 +46,11 @@ beforeEach(() => { vi.resetAllMocks(); getAccessToken.mockResolvedValue('synthet
 for (const source of ['行事曆', '課程查找']) {
   const open = () => source === '行事曆' ? openCalendar() : openCourse();
   describe(source, () => {
-    it('保留堂數只走原取消，不能同時減堂', async () => {
+    it('後端尚未整合不自動補排前，擋住「之後再排」並維持原取消文案，不能同時減堂', async () => {
       const w = await open();
-      await tap(w, '之後再排');
+      expect(button(w, '之後再排')).toBeUndefined();
+      expect(w.get('[data-testid="cancel-defer-note"]').text()).toContain('不自動補排');
+      await tap(w, '確定取消本堂');
       expect(w.emitted(source === '行事曆' ? 'confirm-cancel' : 'confirm-cancellation')).toHaveLength(1);
       expect(authedFetch).not.toHaveBeenCalled();
     });
@@ -135,7 +137,18 @@ it('執行中失聯時先核對課表，不能改走取消或再次減堂', asyn
   await tap(w, '不上了，少算一堂');
   await tap(w, '確認少算一堂');
   expect(w.text()).toContain('核對');
-  for (const label of ['確認少算一堂', '之後再排', '不上了，少算一堂']) expect(button(w, label)).toBeUndefined();
+  for (const label of ['確認少算一堂', '確定取消本堂', '之後再排', '不上了，少算一堂']) expect(button(w, label)).toBeUndefined();
   expect(w.emitted('lesson-reduced')).toBeUndefined();
   expect(authedFetch).toHaveBeenCalledTimes(2);
+});
+it('明確啟用 allowDefer 時才顯示「之後再排」並只觸發 keep', async () => {
+  const LessonCancellation = (await import('../../calendar/LessonCancellation.vue')).default;
+  const w = mount(LessonCancellation, {
+    props: { lesson: { ...lesson }, label: '08/08 13:00–15:00', canReduce: true, saving: false, allowDefer: true },
+  });
+  expect(button(w, '之後再排')).toBeDefined();
+  expect(w.find('[data-testid="cancel-defer-note"]').exists()).toBe(false);
+  await tap(w, '之後再排');
+  expect(w.emitted('keep')).toHaveLength(1);
+  expect(authedFetch).not.toHaveBeenCalled();
 });

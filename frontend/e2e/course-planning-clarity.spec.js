@@ -106,9 +106,11 @@ test.describe('6686: single-lesson cancellation on a phone', () => {
         return;
       }
       await editor.getByRole('button', { name: /取消本堂|取消堂次/ }).click();
-      const later = page.getByRole('button', { name: '之後再排', exact: true });
+      await expect(page.getByRole('button', { name: '之後再排', exact: true })).toHaveCount(0);
+      await expect(page.getByTestId('cancel-defer-note')).toBeVisible();
+      const ordinaryCancel = page.getByRole('button', { name: '確定取消本堂', exact: true });
       const reduce = page.getByRole('button', { name: '不上了，少算一堂', exact: true });
-      for (const choice of [later, reduce]) {
+      for (const choice of [ordinaryCancel, reduce]) {
         await expect(choice).toBeVisible();
         await expect(choice).toBeEnabled();
       }
@@ -116,7 +118,7 @@ test.describe('6686: single-lesson cancellation on a phone', () => {
       await page.screenshot({ path: info.outputPath(entry + '-choices.png'), animations: 'disabled' });
       expect(writes).toEqual([]);
       if (action === 'reschedule later') {
-        await later.click();
+        await ordinaryCancel.click();
         await expect(editor).toBeHidden();
         expect(writes).toEqual([['PATCH', '/api/v1/class-sessions/' + target.id, expect.objectContaining({
           status: 'cancelled', expected: { student_class_id: active.id, session_date: target.session_date,
