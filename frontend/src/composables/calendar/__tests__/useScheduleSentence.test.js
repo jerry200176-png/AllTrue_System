@@ -28,6 +28,8 @@ function setup({ action = move, cards = [card], opens = true, loading = false, m
     openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 70, new_date: '2026-12-30', new_start: '16:00' }; showRescheduleModal.value = true; }),
     onRescheduleNewStartChange: vi.fn(),
     modalForm: ref({}), showSubstituteV2Modal: ref(false), substituteV2Context: ref({}), showExtraModal: ref(false), extraForm: ref({}), openNewCourse: vi.fn(), peopleLoaded: ref(people),
+    showTeacherLeaveBatchModal: ref(false), teacherLeavePrefill: ref(null),
+    openTeacherLeaveBatch: vi.fn((prefill) => { deps.teacherLeavePrefill.value = prefill; deps.showTeacherLeaveBatchModal.value = true; }),
     openSubstituteV2Modal: vi.fn((id) => { deps.substituteV2Context.value = { id }; deps.showSubstituteV2Modal.value = true; }),
     openExtraLesson: vi.fn(() => { deps.extraForm.value = { schedule_date: deps.modalForm.value.action_date, start_time: deps.modalForm.value.start_time }; deps.showExtraModal.value = true; }),
   };
@@ -103,6 +105,25 @@ describe('useScheduleSentence (#6468)', () => {
     await nextTick();
     expect(empty.openNewCourse).toHaveBeenCalledTimes(1);
     expect(empty.tell).not.toHaveBeenCalled();
+  });
+
+  const away = { intent: 'teacher-leave', branchId: 3, teacherId: 5, date: '2026-12-28', dateEnd: '2026-12-30', isCurrent: () => true };
+  const sent = { teacher_id: 5, date_start: '2026-12-28', date_end: '2026-12-30' };
+  it.each([['as asked', sent, 'confirmed'], ['for another day', { ...sent, date_end: '2026-12-29' }, 'changed'], ['for another teacher', { ...sent, teacher_id: 6 }, 'changed'], ['never', null, 'cancelled']])('opens the teacher leave window, saved %s', async (_name, saved, outcome) => {
+    const report = vi.fn();
+    const { deps, committed } = setup({ cards: [], action: { ...away, report } });
+    await nextTick();
+    expect(deps.openTeacherLeaveBatch).toHaveBeenCalledWith({ teacherId: 5, dateStart: '2026-12-28', dateEnd: '2026-12-30' });
+    if (saved) committed(deps.teacherLeavePrefill.value, saved);
+    deps.showTeacherLeaveBatchModal.value = false;
+    expect(report.mock.calls).toEqual([[outcome]]);
+  });
+
+  it('opens no teacher leave after the account or campus changed', async () => {
+    const { deps } = setup({ cards: [], action: { ...away, isCurrent: () => false } });
+    await nextTick();
+    expect(deps.openTeacherLeaveBatch).not.toHaveBeenCalled();
+    expect(deps.tell).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the load and for the week', async () => {

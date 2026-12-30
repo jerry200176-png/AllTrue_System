@@ -247,6 +247,30 @@ describe('DirectorAssistant (#6468)', () => {
     expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute', intent: 'substitute', has_student: true });
   });
 
+  it.each(['陳老師 下週三 請假', '陳大文 下週三 請假'])('opens the teacher leave window for that day: %s', async (text) => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, teacher_id: 21 }] });
+    await open();
+    await send(text);
+    const [[payload]] = view.emitted('navigate');
+    expect(payload).toMatchObject({ target: 'calendar', date: '2026-12-30', action: { intent: 'teacher-leave', branchId: 3, teacherId: 21, date: '2026-12-30', dateEnd: '2026-12-30' } });
+    expect(payload.studentId).toBeUndefined();
+    expect(kept.map(([, , body]) => body)).toEqual([{ branch_id: 3, intent: 'teacher-leave', has_student: false, date_kind: 'week', has_time: false, has_teacher: true, has_subject: false, understood: true, action: 'teacher-leave' }]);
+    expect(asked).toEqual([]); // no model
+  });
+
+  it('opens no teacher leave for 「不請假」, or when the director left while the names were read', async () => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, teacher_id: 21 }] });
+    await open();
+    await send('陳老師 下週三 不請假');
+    expect(log()).toContain('看不懂「不」');
+    const answer = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, options) => { if (url.startsWith('/api/v1/teachers?')) invalidateRequestScope(); return answer(url, options); });
+    await send('陳大文 下週三 請假');
+    expect(log()).toContain('請再送出一次');
+    expect(view.emitted('navigate')).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
   it('asks which teacher after the student is tapped, and opens nothing before that', async () => {
     projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, student_name: '張大同' }, { ...row, id: 8, student_class_id: 80, student_id: 2, student_name: '張小美' }] });
     teacherRows = [{ id: 21, name: '林美玉' }, { id: 23, name: '林志明' }];
