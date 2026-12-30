@@ -203,7 +203,7 @@
                   <p v-if="item.next_step" class="tw:m-0 tw:text-tpl-body">{{ item.next_step }}</p>
                   <Button v-if="direct" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:max-w-xl tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-body tw:whitespace-normal" @click="handleTrustDecision(item, direct.person)">
                     <span class="tw:font-semibold">到課程查找：{{ direct.label }}</span>
-                    <span v-for="line in direct.details" :key="line" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                    <span v-for="(line, index) in direct.details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
                   </Button>
                   <details v-else-if="students.length" class="tw:group/trust-list">
                     <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-2 tw:rounded-lg tw:text-tpl-caption tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:[&::-webkit-details-marker]:hidden">
@@ -214,7 +214,7 @@
                       <li v-for="{ person, label, details } in students" :key="person.student_id" class="tw:min-w-0">
                         <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
                           <span class="tw:font-semibold">{{ label }}</span>
-                          <span v-for="line in details" :key="line" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                          <span v-for="(line, index) in details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
                         </Button>
                       </li>
                     </ul>

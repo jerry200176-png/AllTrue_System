@@ -49,6 +49,38 @@ final class DormantPlanBalanceTest extends TestCase
         $this->assertSame(0, (int) $math->fresh()->RemainingSessions);
     }
 
+    /** #6894: a shared plan is one row. It names every subject on the plan and lists the balance once. */
+    public function test_a_shared_plan_row_names_all_its_subjects_and_lists_the_balance_once(): void
+    {
+        [, $math, $english] = $this->sharedPlan(8, 5, 0);
+        $math->forceFill(['SubjectID' => $this->subject('數學', $this->campus->id)])->save();
+        $english->forceFill(['SubjectID' => $this->subject('英文', null)])->save();
+
+        foreach ([$this->digest->dormantPeople($this->campus->id), app(BusinessDigestService::class)->strandedPeople($this->campus->id)] as $rows) {
+            $this->assertCount(1, $rows);
+            $this->assertSame('數學、英文', $rows[0]['subject_name']);
+            $this->assertTrue($rows[0]['shared_plan']);
+            $this->assertSame(3, $rows[0]['remaining_sessions']);
+            $this->assertArrayNotHasKey('subject_ids', $rows[0]);
+        }
+    }
+
+    /** #6894: subject names come from the shared list or this campus's own, never from another campus. */
+    public function test_a_subject_of_another_campus_is_not_named_on_either_list(): void
+    {
+        $elsewhere = Campus::factory()->create();
+        $this->course(['SubjectID' => $this->subject('他校科目', $elsewhere->id), 'RemainingSessions' => 4]);
+        $own = $this->course(['SubjectID' => $this->subject('本校科目', $this->campus->id), 'RemainingSessions' => 2]);
+
+        foreach ([$this->digest->dormantPeople($this->campus->id), app(BusinessDigestService::class)->strandedPeople($this->campus->id)] as $rows) {
+            $names = collect($rows)->pluck('subject_name', 'student_class_id');
+            $this->assertCount(2, $names);
+            $this->assertSame('本校科目', $names[(int) $own->ID]);
+            $this->assertSame(['', '本校科目'], $names->values()->sort()->values()->all());
+            $this->assertSame([false, false], array_column($rows, 'shared_plan'));
+        }
+    }
+
     public function test_an_exhausted_plan_with_stale_positive_members_has_no_dormant_row(): void
     {
         $this->sharedPlan(4, 4, 4);
@@ -232,6 +264,11 @@ final class DormantPlanBalanceTest extends TestCase
         for ($i = 0; $i < $lessons; $i++) {
             PackageSessionLedger::create(['package_id' => $member->PackageID, 'student_class_id' => $member->ID, 'delta' => -1, 'reason' => 'attendance']);
         }
+    }
+
+    private function subject(string $name, ?int $campusId): int
+    {
+        return DB::table('Subject')->insertGetId(['School_id' => 1, 'Grade_no' => 1, 'Subject_Name' => $name, 'CampusID' => $campusId]);
     }
 
     private function newStudent(): Student

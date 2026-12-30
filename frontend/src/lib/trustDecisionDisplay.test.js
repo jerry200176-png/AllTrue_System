@@ -154,4 +154,13 @@ assert.deepEqual(
   ['數學 · 剩 3 堂', '英文 · 剩 5 堂'],
 );
 assert.deepEqual(trustCourseLines({ people: [{ student_id: 5, student_name: '測試生' }] }, 5), []);
+// Two separate contracts with the same subject and balance are two lines; the same contract twice is one.
+const twin = { ...oneCourse, student_class_id: 11 };
+assert.deepEqual(trustCourseLines({ people: [twin, { ...twin, student_class_id: 12 }, twin] }, 5), ['數學 · 剩 3 堂', '數學 · 剩 3 堂']);
+// A shared plan lists its balance once, for all its subjects.
+assert.equal(trustCourseLine({ subject_name: '數學、英文', shared_plan: true, remaining_sessions: 3 }), '數學、英文共用 · 剩 3 堂');
+// The title looks at the same 20 rows as the list: a ninth row with another subject is not one course.
+const nine = Array.from({ length: 9 }, (_, i) => ({ ...oneCourse, student_class_id: 20 + i, subject_name: i === 8 ? '英文' : '數學' }));
+assert.equal(trustDecisionTitle({ key: 'stranded_paid', title: 'x', people: nine }), '測試生：還有堂數，沒排未來的課');
+assert.equal(trustDecisionTitle({ key: 'stranded_paid', title: 'x', people: nine.slice(0, 8) }), '測試生（數學）：還有堂數，沒排未來的課');
 console.log('trustDecisionDisplay.test.js: #6894 assertions passed');

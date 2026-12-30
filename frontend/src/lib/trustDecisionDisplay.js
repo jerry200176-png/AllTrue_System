@@ -21,20 +21,29 @@ export function trustCardSummary(center) {
   return { label: `${keys.length} 件待處理`, tone };
 }
 
-/** 「數學 · 剩 3 堂」 for a list row. Without a subject there is no course to name. */
+/** 「數學 · 剩 3 堂」 for a list row; a shared plan reads 「數學、英文共用 · 剩 3 堂」. No subject, no line. */
 export function trustCourseLine(person) {
   const subject = String(person?.subject_name || '').trim();
   const left = Number(person?.remaining_sessions);
-  return subject ? [subject, left > 0 ? `剩 ${left} 堂` : ''].filter(Boolean).join(' · ') : '';
+  return subject ? [person?.shared_plan ? `${subject}共用` : subject, left > 0 ? `剩 ${left} 堂` : ''].filter(Boolean).join(' · ') : '';
 }
 
-/** Every course of one student on an item, so a second course is never hidden behind the first. */
+/**
+ * One line per contract of one student on an item. Two separate contracts with the same subject and
+ * balance are two lines; only a repeated contract id is dropped.
+ */
 export function trustCourseLines(item, studentId, limit = 20) {
-  const lines = trustPeopleSlice(item, limit)
+  const seen = new Set();
+  return trustPeopleSlice(item, limit)
     .filter(person => Number(person?.student_id) === Number(studentId))
+    .filter((person) => {
+      const id = Number(person?.student_class_id) || 0;
+      if (id && seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
     .map(trustCourseLine)
     .filter(Boolean);
-  return [...new Set(lines)];
 }
 
 /** Unique student names for card headline. */
@@ -55,7 +64,8 @@ export function trustDecisionTitle(item) {
   const uniqueNames = summary.split('、').filter(Boolean);
   if (uniqueNames.length !== 1) return item?.title || '';
   // Name the course only when every row is the same one; otherwise the rows name them.
-  const subjects = new Set(people.map(person => String(person?.subject_name || '').trim()));
+  // Same 20 rows the list shows: a ninth row with another subject must not be titled as one course.
+  const subjects = new Set(trustPeopleSlice(item, 20).map(person => String(person?.subject_name || '').trim()));
   const subject = subjects.size === 1 ? [...subjects][0] : '';
   const name = subject && ROUTINE_TODO_KEYS.has(item?.key) ? `${uniqueNames[0]}（${subject}）` : uniqueNames[0];
   const title = String(item?.title || '');

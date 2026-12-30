@@ -272,32 +272,49 @@ class BusinessDigestService
         $rows = $this->strandedRows($campusId);
         usort($rows, static fn (array $a, array $b): int => $b['remaining'] <=> $a['remaining']);
 
+        $rows = array_slice($rows, 0, max(1, min(50, $limit)));
+        // One row is one shared plan: its balance belongs to every member course, not to the first subject.
+        $memberSubjects = DB::table('StudentClass')
+            ->whereIn('ID', array_merge([], ...array_column($rows, 'student_class_ids')))
+            ->pluck('SubjectID', 'ID')->all();
+
         return $this->withSubjectNames(array_map(static fn (array $row): array => [
             'student_class_id' => $row['student_class_id'],
             'student_id' => $row['student_id'],
             'student_name' => $row['student_name'],
             'subject_id' => $row['subject_id'],
+            'subject_ids' => array_map(static fn (int $id): int => (int) ($memberSubjects[$id] ?? 0), $row['student_class_ids']),
             'remaining_sessions' => $row['remaining'],
             'approx_amount' => (int) round($row['remaining'] * $row['rate']),
             'why' => '還有剩餘堂數，但沒有排未來的課',
             'next_step' => '補固定上課時段，或改做休眠聯繫',
-        ], array_slice($rows, 0, max(1, min(50, $limit)))));
+        ], $rows), $campusId);
     }
 
     /**
-     * #6894 The card names the course. Rows are already scoped to the campus; the subject list is shared.
+     * #6894 The card names the course. `subject_ids` holds every subject that draws on the row's balance
+     * and is replaced by `subject_name` (all of them) and `shared_plan`. Names come only from the shared
+     * subject list or the campus's own, as SubjectController::buildList does.
      *
      * @param list<array<string,mixed>> $people
      * @return list<array<string,mixed>>
      */
-    private function withSubjectNames(array $people): array
+    private function withSubjectNames(array $people, ?int $campusId): array
     {
-        $ids = array_values(array_unique(array_filter(array_column($people, 'subject_id'))));
-        $names = $ids === [] ? [] : DB::table('Subject')->whereIn('id', $ids)->pluck('Subject_Name', 'id')->all();
+        $ids = array_values(array_unique(array_filter(array_merge([], ...array_column($people, 'subject_ids')))));
+        $query = DB::table('Subject')->whereIn('id', $ids);
+        if ($campusId !== null && $campusId > 0) {
+            $query->where(static fn ($q) => $q->whereNull('CampusID')->orWhere('CampusID', $campusId));
+        }
+        $names = $ids === [] ? [] : $query->pluck('Subject_Name', 'id')->all();
 
-        return array_map(static fn (array $person): array => $person + [
-            'subject_name' => trim((string) ($names[$person['subject_id'] ?? 0] ?? '')),
-        ], $people);
+        return array_map(static function (array $person) use ($names): array {
+            $subjects = array_values(array_unique($person['subject_ids']));
+            unset($person['subject_ids']);
+            $labels = array_filter(array_map(static fn (int $id): string => trim((string) ($names[$id] ?? '')), $subjects));
+
+            return $person + ['subject_name' => implode('、', $labels), 'shared_plan' => count($subjects) > 1];
+        }, $people);
     }
 
     /** @return list<array<string,mixed>> StrandedBalances' problem rows with a known balance above 0: one per shared plan (#6627) */
@@ -424,6 +441,9 @@ class BusinessDigestService
             }
             $remaining = $balance['remaining'];
             $key = $plan === null ? "course:$id" : "plan:$plan";
+            if ($remaining > 0 && isset($rows[$key])) {
+                $rows[$key]['subject_ids'][] = (int) $course->subject_id; // another subject on the same shared plan
+            }
             if ($remaining <= 0 || isset($rows[$key])) {
                 continue;
             }
@@ -439,6 +459,7 @@ class BusinessDigestService
                 'student_id' => $student,
                 'student_name' => (string) $course->student_name,
                 'subject_id' => (int) $course->subject_id,
+                'subject_ids' => [(int) $course->subject_id],
                 'remaining_sessions' => $remaining,
                 'approx_amount' => $value === null ? null : (int) round($value),
                 'why' => '已付但近 14 天沒排課（休眠保留，不是資料出錯）',
@@ -454,7 +475,7 @@ class BusinessDigestService
             'dormant_prepaid_students' => count($dormant),
             'dormant_prepaid_recoverable_ntd' => $amount === null ? null : (int) round($amount),
             'reenroll_candidates' => count(array_diff_key($students, $dormant, $excludeRenewal)),
-        ], $this->withSubjectNames(array_slice($rows, 0, max(1, min(50, $limit))))];
+        ], $this->withSubjectNames(array_slice($rows, 0, max(1, min(50, $limit))), $campusId)];
     }
 
     private function attendedWithoutLr(?int $campusId): int
