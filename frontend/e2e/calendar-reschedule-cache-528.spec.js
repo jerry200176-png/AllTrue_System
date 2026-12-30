@@ -274,7 +274,7 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     await slots.last().click();
     await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
     const chosen = `${today.slice(0, 4) * 1 + (Number(month) < Number(today.slice(5, 7)) ? 1 : 0)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    await expect(page.locator('.course-start-info')).toContainText(`開課日：${chosen}`); // the day that was tapped, not today
+    await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue(chosen); // the day that was tapped, not today
     await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('new-course.png') });
 
@@ -830,5 +830,5 @@ test('6468: a separate week and weekday only opens that date across a year bound
   await expect(slots.first()).toBeVisible();
   for (const label of await slots.allInnerTexts()) expect(label).toMatch(/^0?1\/0?1(?:\D|$)/);
   await slots.first().click();
-  await expect(page.locator('.course-start-info')).toContainText('開課日：2027-01-01');
+  await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue('2027-01-01');
 });
