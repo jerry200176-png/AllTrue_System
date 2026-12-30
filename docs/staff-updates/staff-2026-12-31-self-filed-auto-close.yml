@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-31-self-filed-auto-close
+    published_at: "2026-12-31"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 自己報的回報也會自動結案
+    summary: 自己報、自己標修好的回報，三天沒有新留言就結案。
+    items:
+      - category: improved
+        text: 要先留下含兩個按鈕名稱的確認邀請，三天從那則留言算起。
+      - category: improved
+        text: 結案後在原回報公開留言，會重開為處理中。
+    source_refs:
+      - "changelog:2026-12-31:self-filed-auto-close"

@@ -14,6 +14,7 @@ use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
 use App\Operations\Inapp\NativeInappCommentOrigin;
 use App\Operations\Inapp\RetestDelivery;
+use App\Operations\Inapp\SelfFiledInvitation;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -1159,14 +1160,16 @@ class BugReportService
             $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
             $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
             $support = InappSupportCommentOrigin::ids($bug, $public);
-            if ($public->contains(fn (BugReportComment $comment) => (int) $comment->author_user_id === $rawReporterId
+            // #6886: a provable invitation that is still the newest public comment starts the wait; nothing answered it.
+            $selfInvited = SelfFiledInvitation::isLatest($bug, $public->first(), $resolveLog);
+            if (!$selfInvited && $public->contains(fn (BugReportComment $comment) => (int) $comment->author_user_id === $rawReporterId
                 && $visibleAt($comment)->gte($resolvedAt) && !isset($support[$comment->id]) && !$ownReply($comment))) {
                 continue;
             }
 
             $retestRequestedAt = null;
             foreach ($public as $comment) {
-                if ((int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
+                if (!$selfInvited && (int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
                     continue;
                 }
                 // The latest public support message supersedes every earlier invitation.
@@ -1274,7 +1277,7 @@ class BugReportService
         });
     }
 
-    /** Public HTTP reply by a self-filing admin: recheck the logged suggestion or its later decline under the existing row lock. */
+    /** Public HTTP reply by a self-filing admin: recheck the resolved timeout, logged suggestion or its later decline under the existing row lock. */
     public static function addSelfFiledAdminPublicComment(int $bugId, int $actorId, string $body): BugReportComment
     {
         return DB::transaction(function () use ($bugId, $actorId, $body) {
@@ -1284,7 +1287,8 @@ class BugReportService
                 $note = (string) ($close->note ?? '');
                 $kind = self::parseMarkerPayload($note, self::DISPOSITION_MARKER)['kind'] ?? null;
                 $reviewed = in_array($kind, ['not_planned', 'answered'], true) && $close?->from_status === 'closed';
-                if (str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && ($reviewed || in_array($kind, ['suggestion', 'ux_friction'], true))) {
+                $timedOut = str_starts_with($note, 'closed_by_timeout — Evidence Contract');
+                if ($timedOut || str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && ($reviewed || in_array($kind, ['suggestion', 'ux_friction'], true))) {
                     return self::addReporterCommentAndReopen($bugId, $actorId, $body);
                 }
             }

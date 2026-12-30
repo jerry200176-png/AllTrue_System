@@ -15,9 +15,10 @@
 | Reporter confirms | `closed` via `reporter-verify` (`closed_by_reporter` in product UX) |
 | 7 days after verified resolve and public staff ask-to-retest, no reporter reply since resolve, no regression signal | Eligible for individually reviewed `closed_by_timeout` |
 | Reporter replied after resolve, including same-second timestamp | **Excluded** from timeout; investigate the reply |
+| Self-filed report (the reporter's account also resolved it): the newest public comment is that account's full invitation with both buttons (「確認已修好」「問題仍存在」) and exactly one publication receipt | Eligible, counted from the invitation ([Founder 2026-12-30](../governance/FOUNDER_STANDING_DECISIONS.md#inapp-reissue-standing-2026-12-30), #6886). Any later public comment by that account, even in the same second, excludes it |
 | No recent public staff ask-to-retest, or ask newer than 7 days | **Excluded** from timeout |
 | `triaged`, latest public comment is staff's and >= 14 days old, no reporter reply after it (internal notes ignored) | Eligible (same `--reviewed-ids` gate, listed as `[awaiting_reporter]`): public comment `超過 14 天沒收到回覆，先結案。直接在這裡回覆就會重開。` then `closed` with note `closed_by_timeout — awaiting reporter reply 14 days` |
-| Reporter adds a public comment on a `closed_by_timeout` bug | Reopened to `triaged` (note `reopened_by_reporter_reply`); staff/super_admin comments and reporter-verified closes never reopen |
+| Reporter adds a public comment on a `closed_by_timeout` bug | Reopened to `triaged` (note `reopened_by_reporter_reply`); staff/super_admin comments and reporter-verified closes never reopen. On a self-filed report the filing `super_admin`'s own public reply after a resolved timeout reopens it to `in_progress`; an internal note does not |
 | Reporter says still broken | `in_progress` via reporter-verify |
 | Resolved without `[resolution_evidence]` **or** valid append-only production evidence | **Excluded** from timeout (do not auto-close) |
 
