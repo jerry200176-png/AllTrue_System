@@ -2046,3 +2046,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
 - `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
 - 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。
+
+### R170. 回滾重建前端，要和正式 build 用同一份設定，並比對產物（#6912、in-app #704，2026-12-30）
+- 前端旗標只在 build 當下寫進產物，讀不到就是關。12/29 一次 build 失敗後的回滾沒重寫設定，三個前端旗標跟著掉，「管理課程」按鈕消失約 23 小時；health 和版本號都正常，所以沒人發現。
+- 正式 build 與回滾重建都只走 `write_frontend_build_env`。回滾先還原後端旗標再重建；只改旗標的那班失敗也要重建。
+- 「版本對」不等於「功能在」：`post-deploy-verify.py frontend-flags` 比對產物與後端設定。回滾不符就標未完成；smoke 只在這班有重建前端時擋下。
+- 新增前端旗標時，部署腳本、`FRONTEND_FLAGS`、`perfFlags.js` 要一起改，`test_frontend_flag_lists_stay_in_step` 鎖住。
