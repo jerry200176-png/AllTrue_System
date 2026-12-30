@@ -215,3 +215,9 @@ check for this report three days later. The operation never closes or reopens
 the report. A failed verification may follow a successful public post. Check
 the comment and receipt before taking further action. Withdraw pending drafts
 on rollback and retain every public reply, decision and execution record.
+
+This extends the individual approval checks introduced by #6846. A new
+question still requires its first substantive answer. A resolved report
+instead needs the previous resolution, production proof, and a missing
+invitation. The two states share the live reviewer check and the daily cap.
+Neither can use automatic approval.
