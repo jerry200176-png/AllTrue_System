@@ -6,6 +6,9 @@ import {
   parseTrustFocus,
   filterGroupsByTrustFocus,
   trustStudentRows,
+  trustCardSummary,
+  trustCourseLine,
+  trustCourseLines,
 } from './trustDecisionDisplay.js';
 
 const dupItem = {
@@ -107,3 +110,57 @@ assert.equal(
   '測試生：還有堂數，沒排未來的課',
   'stranded title does not claim payment',
 );
+
+// #6894: routine to-dos (book the next lessons, call a paused family) are counted, never scored in red.
+const strandedTodo = { key: 'stranded_paid', severity: 'critical' }; // an older server still calls it critical
+const dormantTodo = { key: 'dormant_hold', severity: 'warning' };
+assert.deepEqual(trustCardSummary({ decisions: [] }), { label: '沒有待處理', tone: 'ok' });
+assert.deepEqual(trustCardSummary({ score: 45, status: 'red', decisions: [strandedTodo, dormantTodo] }), { label: '2 件待處理', tone: 'neutral' });
+assert.deepEqual(
+  trustCardSummary({ decisions: [strandedTodo, { key: 'calendar_duplicate', severity: 'warning' }] }),
+  { label: '2 件待處理', tone: 'warn' },
+  'records that need checking use the caution colour',
+);
+assert.deepEqual(trustCardSummary({ decisions: [{ key: 'ledger_divergent' }] }), { label: '1 件待處理', tone: 'warn' });
+assert.deepEqual(
+  trustCardSummary({ decisions: [dormantTodo, { key: 'calendar_empty_week', severity: 'critical' }] }),
+  { label: '2 件待處理', tone: 'danger' },
+  'only a week with no lessons at all is red',
+);
+assert.equal(trustCardSummary(null), null);
+
+// #6894: the card names the course.
+const oneCourse = { student_id: 5, student_name: '測試生', subject_name: '數學', remaining_sessions: 3 };
+assert.equal(trustCourseLine(oneCourse), '數學 · 剩 3 堂');
+assert.equal(trustCourseLine({ remaining_sessions: 2 }), '', 'no subject, no course line');
+assert.equal(trustCourseLine({ subject_name: ' 英文 ' }), '英文');
+assert.equal(trustCourseLine({}), '');
+assert.equal(
+  trustDecisionTitle({ key: 'stranded_paid', title: '3 堂還有剩餘，但沒有排未來的課', people: [oneCourse] }),
+  '測試生（數學）：還有堂數，沒排未來的課',
+);
+assert.equal(
+  trustDecisionTitle({ key: 'dormant_hold', title: '1 位已付休眠要聯繫', people: [oneCourse] }),
+  '測試生（數學）：已付休眠要聯繫',
+);
+assert.equal(
+  trustDecisionTitle({ key: 'stranded_paid', title: 'x', people: [oneCourse, { ...oneCourse, subject_name: '英文' }] }),
+  '測試生：還有堂數，沒排未來的課',
+  'two courses of one student: the rows name them, the title does not pick one',
+);
+// One student, two courses waiting: both are named.
+assert.deepEqual(
+  trustCourseLines({ people: [oneCourse, { ...oneCourse, subject_name: '英文', remaining_sessions: 5 }, { student_id: 6, subject_name: '國文' }] }, 5),
+  ['數學 · 剩 3 堂', '英文 · 剩 5 堂'],
+);
+assert.deepEqual(trustCourseLines({ people: [{ student_id: 5, student_name: '測試生' }] }, 5), []);
+// Two separate contracts with the same subject and balance are two lines; the same contract twice is one.
+const twin = { ...oneCourse, student_class_id: 11 };
+assert.deepEqual(trustCourseLines({ people: [twin, { ...twin, student_class_id: 12 }, twin] }, 5), ['數學 · 剩 3 堂', '數學 · 剩 3 堂']);
+// A shared plan lists its balance once, for all its subjects.
+assert.equal(trustCourseLine({ subject_name: '數學、英文', shared_plan: true, remaining_sessions: 3 }), '數學、英文共用 · 剩 3 堂');
+// The title looks at the same 20 rows as the list: a ninth row with another subject is not one course.
+const nine = Array.from({ length: 9 }, (_, i) => ({ ...oneCourse, student_class_id: 20 + i, subject_name: i === 8 ? '英文' : '數學' }));
+assert.equal(trustDecisionTitle({ key: 'stranded_paid', title: 'x', people: nine }), '測試生：還有堂數，沒排未來的課');
+assert.equal(trustDecisionTitle({ key: 'stranded_paid', title: 'x', people: nine.slice(0, 8) }), '測試生（數學）：還有堂數，沒排未來的課');
+console.log('trustDecisionDisplay.test.js: #6894 assertions passed');
