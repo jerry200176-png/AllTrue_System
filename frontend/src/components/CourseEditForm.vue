@@ -36,7 +36,7 @@
           <span v-if="fieldErrors.subject" class="field-error">{{ fieldErrors.subject }}</span>
         </div>
 
-        <div class="form-group" :class="{ 'field-has-error': fieldErrors.teacher_id }">
+        <div class="form-group" :class="{ 'field-has-error': fieldErrors.teacher_id || fieldErrors.teacher_effective_date }">
           <label>老師 <span class="required-star">*</span></label>
           <select aria-label="老師" v-model="form.teacher_id">
             <option value="">請選擇</option>
@@ -44,9 +44,21 @@
           </select>
           <span v-if="fieldErrors.teacher_id" class="field-error">{{ fieldErrors.teacher_id }}</span>
           <label v-if="teacherChanged" class="teacher-effective-date">
-            新老師從哪天開始教（此日之前的堂次保留原老師）
-            <input v-model="form.teacher_effective_date" type="date" data-testid="teacher-effective-date" />
+            新老師從哪天開始教
+            <input
+              v-model="form.teacher_effective_date"
+              type="date"
+              data-testid="teacher-effective-date"
+              :max="ymdInTaipei()"
+              :aria-invalid="!!fieldErrors.teacher_effective_date"
+              :aria-describedby="`${fieldId}-effective-hint`"
+            />
           </label>
+          <div v-if="teacherChanged" :id="`${fieldId}-effective-hint`" class="field-hint">
+            <span v-if="fieldErrors.teacher_effective_date" class="field-error" role="alert">{{ fieldErrors.teacher_effective_date }}</span>
+            <span v-else>可選今天或更早的日期，留空從今天開始。生效日前的堂次保留原老師。</span>
+            若要更換未來某一堂的老師，請到該堂選「調課或換老師」。舊版請選「代課」。
+          </div>
           <div v-if="form.teacher_id" class="teacher-schedule-hint">
             <span v-if="teacherScheduleLoading" class="teacher-schedule-meta">載入排課中…</span>
             <template v-else-if="teacherSchedule.length">
@@ -546,6 +558,9 @@ const fieldErrors = computed(() => {
   const errors = {};
   if (!form.subject) errors.subject = '科目為必填';
   if (!form.teacher_id) errors.teacher_id = '老師為必填';
+  if (!props.scheduleOnly && teacherChanged.value && form.teacher_effective_date > ymdInTaipei()) {
+    errors.teacher_effective_date = '新老師的生效日只能選今天或更早。';
+  }
   if (form.payment_type === 'monthly' && !form.end_date) errors.end_date = '月結課程必須設定課程結束日';
   if (form.payment_type === 'monthly' && form.end_date && form.first_class_date && form.end_date < form.first_class_date) {
     errors.end_date = '結束日不可早於開課日';
