@@ -785,7 +785,8 @@ class AlertController extends Controller
             : $lessons;
 
         return $lessons > 0 && $amount > 0 && !$course->isPartOfPackage()
-            && (int) round((float) ($course->Rate ?? 0) * $units) === $amount ? $lessons : null;
+            // #6879: an hourly fee priced on the lessons' exact hours is still the fee for every lesson bought.
+            && (int) round((float) ($course->Rate ?? 0) * $units) === $amount - (int) $course->actual_hours_adjustment ? $lessons : null;
     }
 
     /**

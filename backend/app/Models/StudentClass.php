@@ -55,6 +55,7 @@ use Illuminate\Support\Facades\DB;
  * @property int|null $LearnTimeID
  * @property int|null $room_id
  * @property int|null $teaching_campus_id #5776: NULL = taught at the student's campus; never in $fillable (validated writers only)
+ * @property int|null $actual_hours_adjustment #6879: signed amount in Charge that prices an hourly count contract on its lessons' exact hours; written only by HourlyContractHours
  * @property int|null $settlement_day
  * @property int|null $monthly_sessions
  * @property string $MDate
@@ -563,7 +564,11 @@ class StudentClass extends Model
         }
         $hasAdjustments = DB::table('ClassSession')->where('StudentClassID', $classId)->whereNotNull('session_charge')->exists();
 
-        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase : 0));
+        // #6879: the exact-hours adjustment is the system's own, not stale data: it stays in Charge either way
+        // (it is already inside $oldCharge - $oldBase when that difference is kept).
+        $exactHours = (int) DB::table('StudentClass')->where('ID', $classId)->value('actual_hours_adjustment');
+
+        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase : $exactHours));
     }
 
     /**

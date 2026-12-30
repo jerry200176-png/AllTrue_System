@@ -1,0 +1,156 @@
+<?php
+
+// ABOUTME: #6879 the one place that prices an hourly count contract on the hours of its own lessons (Founder 2026-12-30).
+// ABOUTME: Reads the lessons, works out the exact-hours adjustment to Charge, and applies it only where no money is recorded.
+
+namespace App\Services\Billing;
+
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\PaymentReport;
+use App\Models\StudentClass;
+use App\Services\ManualSessionBookingService;
+use App\Services\Scheduling\ContractScheduleQuota;
+use App\Services\StudentClassPricingService;
+use App\Support\SessionStatus;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Fee = hourly rate x the summed hours of the contract's lessons, taught ones included. Cancelled and on-leave lessons
+ * are not hours (ContractScheduleQuota); the lesson appended after a leave is. A lesson not scheduled yet counts at the
+ * length it was sold at (TotalHours / SessionCount).
+ *
+ * Charge keeps everything else it already carries (G-009); a contract whose fee holds a discount or a hand-typed amount
+ * is reported for review and not changed. This class only owns
+ * StudentClass.actual_hours_adjustment: the signed amount inside Charge that turns Rate x TotalHours (whole hours) into
+ * Rate x exact hours. settle() moves Charge by the change in that amount, so running it again changes nothing.
+ */
+final class HourlyContractHours
+{
+    /** Minutes between two times of one day; 0 when unreadable or not after the start. */
+    public static function lessonMinutes(?string $start, ?string $end): int
+    {
+        $from = strtotime((string) $start);
+        $to = strtotime((string) $end);
+
+        return $from === false || $to === false ? 0 : max(0, intdiv($to - $from, 60));
+    }
+
+    /** Count mode, priced by the hour, on its own (no shared package), with automatic lessons and fixed-lesson debits. */
+    public static function governs(StudentClass $course): bool
+    {
+        return (string) ($course->ScheduleMode ?? 'count') === 'count' && (string) $course->rate_unit === 'hour'
+            && (float) $course->Rate > 0 && (int) $course->SessionCount > 0 && (int) $course->TotalHours > 0
+            && !$course->isPartOfPackage()
+            && (string) $course->scheduling_policy !== ManualSessionBookingService::POLICY
+            && (string) $course->deduction_basis !== 'actual_duration';
+    }
+
+    /**
+     * @param iterable<StudentClass> $courses
+     * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}>
+     *         by contract id, governed contracts only. adjustment = what Charge should carry; locked = money is recorded
+     *         (never changed here); review = a person must decide (never changed here either): more lessons than bought,
+     *         a lesson without a readable length, or a fee that is not rate x stored hours (discount, typed amount).
+     */
+    public function forCourses(iterable $courses): array
+    {
+        $governed = [];
+        foreach ($courses as $course) {
+            if (self::governs($course)) {
+                $governed[(int) $course->getKey()] = $course;
+            }
+        }
+        if ($governed === []) {
+            return [];
+        }
+        $ids = array_keys($governed);
+        $skip = [...ContractScheduleQuota::excludedStatuses(), SessionStatus::VOIDED];
+        $lessons = DB::table('ClassSession')->whereIn('StudentClassID', $ids)
+            ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge'])
+            ->reject(fn (object $row): bool => in_array(strtolower(trim((string) $row->Status)), $skip, true))
+            ->groupBy('StudentClassID');
+        // Money evidence as #5379 reads it: any bill naming the contract (void history included) and any payment report.
+        $billed = array_flip(array_merge(
+            Invoice::query()->whereIn('StudentClassID', $ids)->pluck('StudentClassID')->all(),
+            InvoiceItem::query()->whereIn('StudentClassID', $ids)->pluck('StudentClassID')->all(),
+            PaymentReport::query()->whereIn('StudentClassID', $ids)->pluck('StudentClassID')->all(),
+        ));
+
+        $states = [];
+        foreach ($governed as $id => $course) {
+            $states[$id] = $this->state($course, $lessons->get($id, collect())->all(), isset($billed[$id]));
+        }
+
+        return $states;
+    }
+
+    /** Apply the adjustment under the contract's lock. Null = not an hourly count contract; locked/review = left as is. */
+    public function settle(int $courseId): ?array
+    {
+        return DB::transaction(function () use ($courseId): ?array {
+            $course = StudentClass::query()->where('ID', $courseId)->lockForUpdate()->first();
+            $state = $course instanceof StudentClass ? ($this->forCourses([$course])[$courseId] ?? null) : null;
+            if ($state === null || $state['locked'] || $state['review'] || $state['adjustment'] === $state['stored_adjustment']) {
+                return $state;
+            }
+            $course->forceFill([
+                'Charge' => max(0, (int) $course->Charge + $state['adjustment'] - $state['stored_adjustment']),
+                'actual_hours_adjustment' => $state['adjustment'],
+            ])->save();
+
+            return $state;
+        });
+    }
+
+    /**
+     * @param list<object> $lessons this contract's lessons that count
+     * @return array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, locked:bool, review:bool}
+     */
+    private function state(StudentClass $course, array $lessons, bool $billed): array
+    {
+        $rate = (float) $course->Rate;
+        $bought = (int) $course->SessionCount;
+        $minutes = 0.0;  // lessons priced by the rate alone
+        $all = 0.0;      // every lesson, for the report
+        $typedStandard = 0; // standard price of lessons carrying a fee that is not rate x their length (typed by hand, or an older rate)
+        $alreadyInCharge = 0; // per-lesson differences the lesson editor has already put into Charge
+        $unreadable = false;
+        $typed = false;
+        foreach ($lessons as $lesson) {
+            $length = self::lessonMinutes($lesson->StartTime, $lesson->EndTime);
+            $unreadable = $unreadable || $length <= 0;
+            $all += $length;
+            if ($lesson->session_charge === null) {
+                $minutes += $length;
+                continue;
+            }
+            $standard = StudentClassPricingService::hourlyLessonCharge($rate,
+                $course->resolveSessionDurationForWeekday((int) Carbon::parse((string) $lesson->SessionDate)->isoWeekday()));
+            if ($length > 0 && (int) $lesson->session_charge === StudentClassPricingService::hourlyLessonCharge($rate, $length)) {
+                $minutes += $length;
+                $alreadyInCharge += (int) $lesson->session_charge - $standard;
+            } else {
+                $typedStandard += $standard;
+                $typed = true;
+            }
+        }
+        $unscheduled = max(0, $bought - count($lessons)) * ((int) $course->TotalHours * 60 / $bought);
+        $exact = (int) round($rate * ($minutes + $unscheduled) / 60);
+        $soldAt = (int) round($rate * (int) $course->TotalHours);
+        $stored = (int) $course->actual_hours_adjustment;
+        // Only a fee that is exactly rate x stored hours (plus what this class and the lesson editor put in) is moved.
+        // A discount, a hand-typed total or a hand-typed lesson fee cannot be told from old wrong data: a person decides.
+        $explained = !$typed && (int) $course->Charge - $stored === $soldAt + $alreadyInCharge;
+
+        return [
+            'stored_hours' => (int) $course->TotalHours,
+            'actual_minutes' => (int) round($all + $unscheduled),
+            'adjustment' => $exact - ($soldAt - $typedStandard) - $alreadyInCharge,
+            'stored_adjustment' => $stored,
+            'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
+            'review' => $unreadable || count($lessons) > $bought || !$explained,
+        ];
+    }
+}

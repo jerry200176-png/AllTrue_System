@@ -311,7 +311,7 @@ final class MonthlyContractCorrectionService
         $sessions = DB::table('ClassSession')->where('StudentClassID', $course->getAttribute('ID'))->whereNotIn('Status', ['cancelled', 'voided', 'leave', 'rescheduled'])->get();
         $count = $sessions->count();
         $course->forceFill(['SessionCount' => $count, 'monthly_sessions' => $count,
-            'TotalHours' => (int) round($sessions->sum(fn ($s) => max(0, (strtotime($s->EndTime) - strtotime($s->StartTime)) / 3600)))])->save();
+            'TotalHours' => (int) round($sessions->sum(fn ($s) => \App\Services\Billing\HourlyContractHours::lessonMinutes($s->StartTime, $s->EndTime)) / 60)])->save();
         SessionDeductionService::recomputeCounters((int) $course->getAttribute('ID'));
         if ($stop !== 0) $course->fresh()->forceFill(['Stop' => $stop])->save();
     }

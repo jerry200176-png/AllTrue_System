@@ -39,6 +39,18 @@ class RescheduleSessionService
     public function execute(array $data, int $authUserId = 0): array
     {
         return DB::transaction(function () use ($data, $authUserId): array {
+            $result = $this->move($data, $authUserId);
+            // #6879: a lesson moved to a shorter or longer slot changes the hours an hourly contract is priced on.
+            app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $data['student_class_id']);
+
+            return $result;
+        }, 3);
+    }
+
+    /** The move itself; execute() owns the transaction, its retries and the contract fee that follows. */
+    private function move(array $data, int $authUserId): array
+    {
+        { // body kept at the indentation it had as the transaction closure, so its line history stays readable
             $classId = (int) $data['student_class_id'];
             $oldDate = $data['old_date'] ?? null;
             $newDate = Carbon::parse((string) $data['new_date'])->toDateString();
@@ -278,7 +290,7 @@ class RescheduleSessionService
                 'reset_to_scheduled' => false,
                 'committed' => true,
             ];
-        }, 3);
+        }
     }
 
     private function assertWithinCourseDateBoundary(StudentClass $course, string $newDate): void

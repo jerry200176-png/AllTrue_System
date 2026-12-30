@@ -1586,6 +1586,8 @@ class ClassSessionController extends Controller
         // no per-controller recompute needed here anymore (#556/TD-055).
         if ($hasTimeChange) {
             $this->syncScheduleExceptionTime($session, $oldStartHm, $oldEndHm);
+            // #6879: the per-lesson difference above rounds lesson by lesson; the contract total is rate x summed hours.
+            app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $session->StudentClassID);
         }
     }
 
