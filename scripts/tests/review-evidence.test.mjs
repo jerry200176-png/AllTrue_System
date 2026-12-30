@@ -233,14 +233,19 @@ test('review gate: an R3/T3 Claude App pass without isolated test evidence is no
     }
     assert.deepEqual(gate([bare], 'lower'), { ok: true, via: 'claude-review' }, String(evidenceRun)); // R0-R2: no evidence needed
   }
-  // the evidence does not replace anything: the second reviewer, the run binding and the fail veto all still apply
-  assert.equal(gate([pass], 'r3').ok, false);
-  assert.doesNotMatch(gate([pass], 'r3').why, /evidence/);
+  // since #6873 one Claude App pass can be an R3/T3 PR's only review: exactly then the evidence is what stands behind it
+  assert.deepEqual(gate([pass], 'r3'), { ok: true, via: 'claude-review' });
+  for (const evidenceRun of [false, undefined, 'true']) assert.equal(gate([bot(reviewMarker(H), { evidenceRun })], 'r3').ok, false, String(evidenceRun));
+  // the run binding and the fail veto still apply
   assert.equal(gate([bot(reviewMarker(H), { reviewRun: false }), second], 'r3').ok, false);
   assert.equal(gate([pass, second, bot(`<!-- independent-review:v1 sha=${H} verdict=fail -->`, { evidenceRun: false })], 'r3').ok, false);
   // an unevidenced Claude pass does not block the other lanes
   const codex = { user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, has_unresolved_findings: false, status: 'completed' } })} -->` };
   assert.deepEqual(gate([codex, bot(reviewMarker(H), { evidenceRun: false }), second], 'r3'), { ok: true, via: 'codex' });
+  // Codex clean but no second reviewer: the unevidenced Claude pass does not fill that place, and the reason says so
+  assert.equal(gate([codex, bot(reviewMarker(H), { evidenceRun: false })], 'r3').why, 'R3 needs a security-data-reviewer marker on aaaaaaa; the Claude App pass on aaaaaaa has no isolated test evidence (R3/T3 needs it)');
+  assert.deepEqual(gate([codex, pass], 'r3'), { ok: true, via: 'codex' });
+  assert.equal(gate([codex], 'r3').why, 'R3 needs a security-data-reviewer marker on aaaaaaa');
   assert.deepEqual(gate([bot(reviewMarker(H), { evidenceRun: false }), posted(reviewMarker(H), 'chatgpt-codex-connector')], 'r3'), { ok: true, via: 'independent-review' });
   // the explanation is only for a pass that lacks evidence, not for one that is blocked for another reason
   const findings = { ...codex, body: codex.body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };

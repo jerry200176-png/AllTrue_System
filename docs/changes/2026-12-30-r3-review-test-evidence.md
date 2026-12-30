@@ -6,5 +6,6 @@
 - 沒有改測試、純文件、測試屬於還不支援的類別（後端 PHPUnit、前端）、動到會改變測試執行方式的檔（根目錄 `package.json` 等）、測試檔超過 40 個、容器出錯、測試檔裡一個測試都沒有：一律 `unverified`，不當通過。
 - 覆核留言必須原樣包含那一行證據文字（含執行編號與完整版本）；R3／T3 而證據不是 `pass` 時，覆核結論不得是 pass。新增第三種結論 `unverified`：沒有阻擋性的發現，但測試沒驗到；它不算通過、也不否決。
 - `review-gate.mjs`：R3／T3 的 Claude pass 只有在它引用的那次執行裡「Tests re-run on exact head」工作成功時才算；沒有就當作沒有這則覆核。R0–R2 不變。任何 fail 標記照舊否決。
+- #6873 之後 R3／T3 可以只靠一則 Claude 覆核通過；這張讓那一則覆核必須有實跑通過的證據才算。
 - 還沒做（下一張）：反向驗收（把修正拿掉、確認測試變紅）；後端 PHPUnit。證據文字目前固定寫 `revert-to-red=not-run`。
 - 驗證：`node --test scripts/tests/review-evidence.test.mjs scripts/tests/land-queue.test.mjs`（111 通過）；逐條守門條件變異檢查見 PR。容器實際執行要合併後才看得到，待實測。
