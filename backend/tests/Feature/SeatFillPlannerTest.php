@@ -347,11 +347,14 @@ class SeatFillPlannerTest extends TestCase
             $course = $this->course($this->student(), $this->teacher(), self::MATH, 'trial', ['trial_target_class_type' => 'one_on_two']);
             $trials[$date] = [(int) DB::table('StudentClass')->where('ID', $course)->value('StudentID'), $this->lesson($course, $date, '10:00', '12:00', 'attended')];
         }
+        $asked = $this->inquiry(); // a family that would like the very same evening
         $first = fn (): ?int => $this->plan()['suggestions'][0]['student_id'] ?? null;
         $this->assertSame($trials['2026-06-05'][0], $first());
         DB::table('ClassSession')->where('id', $trials['2026-06-05'][1])->update(['SessionDate' => '2026-05-24']);
         $this->assertSame($trials['2026-06-01'][0], $first());
         DB::table('ClassSession')->where('id', $trials['2026-06-01'][1])->update(['SessionDate' => '2026-05-24']);
+        $this->assertSame([null, $asked->id], [$first(), $this->plan()['suggestions'][0]['source_id']]);
+        $asked->delete();
         $this->assertSame($newcomer, $first());
         $this->assertSame(0, $this->plan()['needs']['after_trial']);
     }
@@ -415,6 +418,20 @@ class SeatFillPlannerTest extends TestCase
         foreach ($tried as $student) {
             $this->assertArrayHasKey('s'.$student, $last);
         }
+    }
+
+    public function test_student_who_may_renew_two_places_is_asked_once(): void
+    {
+        $lapsed = $this->student();
+        foreach ([3, 4] as $weekday) {
+            $teacher = $this->teacher();
+            $this->weekly($this->student(), $teacher, $weekday, '18:00', self::MATH);
+            $course = $this->weekly($lapsed, $teacher, $weekday, '18:00', self::MATH);
+            DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>=', self::TODAY)->delete();
+            DB::table('StudentClass')->where('ID', $course)->update(['Stop' => 1, 'RemainingSessions' => 0]);
+            $this->weekly($this->student(), $this->teacher(), 5, '18:00', self::ENGLISH);
+        }
+        $this->assertSame([$lapsed], array_values(array_filter(array_column($this->plan()['suggestions'], 'ask_first_student_id'))));
     }
 
     public function test_seat_waiting_for_a_renewal_is_listed_only_when_that_student_has_a_turn(): void
