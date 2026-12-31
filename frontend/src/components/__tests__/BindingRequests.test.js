@@ -72,7 +72,7 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     button('核准').click();
     await flushPromises();
     expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900, check: 'not_found' }] }]);
-    expect(wrapper.text()).toContain('1 位家長沒收到 LINE 通知');
+    expect(wrapper.text()).toContain('通知未確認，請聯絡：學生4的媽媽。');
   });
 
   it('makes the reviewer choose again for someone the campus removed before', async () => {
@@ -120,6 +120,18 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     await press('不核准');
     expect(document.body.textContent).not.toContain('0911-000-003');
     expect(document.body.textContent).toContain('0911-000-002');
+  });
+
+  it.each([[1, '學生1的媽媽', '學生2'], [2, '學生2的爸爸', '學生1']])('names whom to contact when LINE did not confirm request %i, without the phone, until the campus changes', async (id, who, other) => {
+    await open([row(1, 'phone_match'), row(2, 'phone_match', { relationship: 'father' })],
+      [1, 2].map((n) => ({ id: n, result: 'approved', notified: n !== id })));
+    for (const text of ['選取手機相符的 2 筆', '核准 2 筆', '核准']) { button(text).click(); await flushPromises(); }
+    const notice = wrapper.text().match(/通知未確認[^。]*。/)[0];
+    expect(notice).toBe(`通知未確認，請聯絡：${who}。`);
+    expect(notice).not.toContain(other);
+    await wrapper.setProps({ campusId: 9 });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('通知未確認');
   });
 
   it('shows nothing when no one is waiting, and a campus switch drops the old list', async () => {

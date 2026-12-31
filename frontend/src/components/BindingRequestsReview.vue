@@ -121,7 +121,7 @@ async function send(action) {
     const done = new Set(results.filter((r) => ['approved', 'rejected', 'gone'].includes(r.result)).map((r) => r.id));
     rows.value = rows.value.filter((r) => !done.has(r.id));
     picked.value = new Set([...picked.value].filter((id) => !done.has(id)));
-    notice.value = summarize(results);
+    notice.value = summarize(results, target.batch ?? [target.row]);
     if (results.some((r) => r.result === 'approved')) emit('approved');
   } catch (e) {
     if (campusId !== props.campusId) return;
@@ -133,17 +133,19 @@ async function send(action) {
   }
 }
 
-function summarize(results) {
+function summarize(results, asked) {
   const n = (kind) => results.filter((r) => r.result === kind).length;
   const left = results.length - n('approved') - n('rejected');
-  const silent = results.filter((r) => ['approved', 'rejected'].includes(r.result) && !r.notified).length;
+  // LINE not answering is not proof the parent got nothing. Name and relationship only: the phone is gone once decided.
+  const silent = results.filter((r) => ['approved', 'rejected'].includes(r.result) && !r.notified)
+    .map(({ id }) => asked.find((r) => r.id === id)).filter(Boolean).map((r) => `${r.claimed_name}的${RELATION[r.relationship]}`);
   const text = [
     n('approved') && `已核准 ${n('approved')} 筆。`,
     n('rejected') && '已退回這筆申請。',
     left && `${left} 筆沒有處理，資料剛有變動，請重新確認。`,
-    silent && `${silent} 位家長沒收到 LINE 通知，請另外告訴家長。`,
+    silent.length && `通知未確認，請聯絡：${silent.join('、')}。`,
   ].filter(Boolean).join('');
-  return { tone: left || silent ? 'warning' : 'success', text };
+  return { tone: left || silent.length ? 'warning' : 'success', text };
 }
 
 watch(() => props.campusId, () => {
