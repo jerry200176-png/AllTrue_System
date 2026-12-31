@@ -25,6 +25,7 @@ function atRest(branch) {
     'learning-records': { data: [], total: 0 },
     'ended-sessions': { data: [], meta: { total: 0 } },
     summary: { pending: 0 },
+    'pending-count': { pending: 0 }, // #1442 家長綁定待審核
     'schedule-chain': { enabled: false },
     'parent-messages': { enabled: false, total: 0, items: [] },
     security: { data: { mcp: { eligible: false } } }, // #6223 the 連接我的 AI button

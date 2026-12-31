@@ -1,4 +1,5 @@
 import { trackedFetch as fetch } from './loadingBar.js';
+import { GRADES } from './constants.js';
 const API = '/api/v1';
 
 function getToken() {
@@ -73,6 +74,36 @@ export async function unbindBinding(id) {
     throw new Error('無法核對解除綁定的回覆');
   }
   return receipt;
+}
+
+/* ── PB-06（#1442）：家長自己送出的綁定申請 ───────────────────── */
+
+export async function fetchBindingRequests(campusId) {
+  const body = await parse(await fetch(`${API}/binding-requests?campus_id=${campusId}`, { headers: headers() }));
+  if (!Array.isArray(body?.data)) throw new Error('Invalid binding requests');
+  return body;
+}
+
+/** 首頁待辦用的筆數。 */
+export async function fetchBindingRequestCount(campusId, signal) {
+  return parse(await fetch(`${API}/binding-requests/pending-count?campus_id=${campusId}`, { headers: headers(), signal }));
+}
+
+/** confirmed＝這一筆已由人確認過，只能一次一筆。 */
+export async function reviewBindingRequests({ campusId, action, items, confirmed = false }) {
+  const body = await parse(await fetch(`${API}/binding-requests/review`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ campus_id: campusId, action, items, confirmed }),
+  }));
+  if (!Array.isArray(body?.results)) throw new Error('Invalid review receipt');
+  return body;
+}
+
+export async function findStudentsByName(campusId, name) {
+  const params = new URLSearchParams({ campus_id: String(campusId), name__ilike: name, per_page: '20' });
+  const body = await parse(await fetch(`${API}/students?${params}`, { headers: headers() }));
+  const rows = Array.isArray(body) ? body : body?.data;
+  if (!Array.isArray(rows)) throw new Error('Invalid student list');
+  return rows.map((s) => ({ id: Number(s.id), name: s.name, school: s.school || '', grade_id: GRADES.findIndex((g) => g.value === s.grade) + 1 }));
 }
 
 /* ── P2-2：衝突審查 ───────────────────────────────────────────── */

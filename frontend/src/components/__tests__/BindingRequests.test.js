@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import BindingRequestsReview from '../BindingRequestsReview.vue';
+import ParentBindPage from '../../pages/ParentBindPage.vue';
+import { buildDirectorDashboardTasks } from '../../lib/directorDashboardTasks.js';
+
+const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const row = (id, check, over = {}) => ({
+  id, claimed_name: `學生${id}`, relationship: 'mother', phone: '0911000111', check, ready: ['phone_match', 'phone_new'].includes(check),
+  candidates: [{ id: id + 100, name: `學生${id}`, school: '大直國小', grade_id: 7 }], ...over,
+});
+const button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
+const posted = () => fetch.mock.calls.filter(([, o]) => o?.method === 'POST').map(([, o]) => JSON.parse(o.body));
+let wrapper;
+afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
+
+describe('主任審核家長的綁定申請 (#1442)', () => {
+  async function open(rows, results = []) {
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method === 'POST') return reply({ results });
+      return reply(String(url).includes('/students?') ? { data: [{ id: 900, name: '正確名字', school: '大直國小', grade: 'J1' }] } : { enabled: true, data: rows });
+    }));
+    wrapper = mount(BindingRequestsReview, { props: { campusId: 3 }, attachTo: document.body });
+    await flushPromises();
+  }
+
+  it('batch-approves only the clear ones, after showing who they are', async () => {
+    await open([row(1, 'phone_match'), row(2, 'phone_new'), row(3, 'phone_differs')], [
+      { id: 1, result: 'approved', notified: true }, { id: 2, result: 'needs_check', notified: false }]);
+    expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(2);
+    button('選取可一起核准的 2 筆').click();
+    await flushPromises();
+    button('核准 2 筆').click();
+    await flushPromises();
+    expect(posted()).toEqual([]);
+    const dialog = document.querySelector('[role=alertdialog]').textContent;
+    expect(dialog).toContain('學生1');
+    expect(dialog).toContain('0911-000-111');
+    button('核准').click();
+    await flushPromises();
+    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: false, items: [{ id: 1, student_id: 101 }, { id: 2, student_id: 102 }] }]);
+    expect(wrapper.text()).toContain('已核准 1 筆。1 筆沒有處理');
+    expect(wrapper.emitted('approved')).toHaveLength(1);
+  });
+
+  it('needs a chosen student before a doubtful one can be approved', async () => {
+    await open([row(4, 'not_found', { candidates: [] })], [{ id: 4, result: 'approved', notified: false }]);
+    button('審核').click();
+    await flushPromises();
+    expect(button('核准').disabled).toBe(true);
+    const search = document.querySelector('input[type=search]');
+    search.value = '正確';
+    search.dispatchEvent(new Event('input'));
+    button('搜尋').click();
+    await flushPromises();
+    button('核准').click();
+    await flushPromises();
+    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900 }] }]);
+    expect(wrapper.text()).toContain('1 位家長沒收到 LINE 通知');
+  });
+
+  it('makes the reviewer choose again for someone the campus removed before', async () => {
+    await open([row(5, 'removed_before')]);
+    expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(0);
+    button('審核').click();
+    await flushPromises();
+    expect(document.querySelector('[role=alertdialog]').textContent).toContain('分校曾解除過這個 LINE');
+    expect(button('核准').disabled).toBe(true);
+  });
+
+  it('shows nothing when no one is waiting, and a campus switch drops the old list', async () => {
+    await open([]);
+    expect(wrapper.find('[data-testid=binding-requests]').exists()).toBe(false);
+    let release;
+    fetch.mockImplementationOnce(() => new Promise((ok) => { release = () => ok(reply({ data: [row(8, 'phone_match')] })); }));
+    await wrapper.setProps({ campusId: 9 });
+    await wrapper.setProps({ campusId: 15 });
+    release();
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('學生8');
+  });
+
+  it('puts waiting requests on the director to-do list', () => {
+    expect(buildDirectorDashboardTasks({ bindingRequestCount: 2 }).find((t) => t.id === 'binding-requests')).toMatchObject({ count: 2, target: { page: 'binding-management' } });
+    expect(buildDirectorDashboardTasks({}).some((t) => t.id === 'binding-requests')).toBe(false);
+  });
+});
+
+describe('家長填綁定申請 (#1442)', () => {
+  async function open(answer, hash = '#/bind?campus=3') {
+    window.history.replaceState(null, '', `/${hash}`);
+    vi.stubGlobal('fetch', vi.fn(async () => answer));
+    wrapper = mount(ParentBindPage, { attachTo: document.body });
+    await flushPromises();
+  }
+  const send = () => wrapper.find('[data-testid=bind-send]');
+
+  it('writes the message for the parent to send from their own LINE, and sends nothing itself', async () => {
+    await open(reply({ campus_name: '大直分校', line_id: '@abc123' }));
+    await send().trigger('click');
+    expect(wrapper.text()).toContain('請填孩子的姓名');
+    await wrapper.find('#bind-name').setValue(' 王小明 ');
+    await wrapper.find('input[value=媽媽]').setValue();
+    await wrapper.find('#bind-phone').setValue('0911-000');
+    await send().trigger('click');
+    expect(wrapper.text()).toContain('09 開頭的 10 個數字');
+    expect(send().attributes('href')).toBeUndefined();
+    await wrapper.find('#bind-phone').setValue('0911-000-111');
+    const [path, text] = send().attributes('href').split('/?');
+    expect(path).toBe('https://line.me/R/oaMessage/%40abc123');
+    expect(decodeURIComponent(text)).toBe('綁定申請 王小明 媽媽 0911000111');
+    send().element.addEventListener('click', (e) => e.preventDefault());
+    await send().trigger('click');
+    expect(wrapper.text()).toContain('請在 LINE 按「傳送」');
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual(['/api/v1/parent/binding-form?campus_id=3']);
+  });
+
+  it('says so when the campus is not open or cannot be reached', async () => {
+    await open(reply({}, 404));
+    expect(wrapper.text()).toContain('這間分校還沒開放');
+    wrapper.unmount();
+    await open(reply({}, 503));
+    expect(wrapper.text()).toContain('再試一次');
+    wrapper.unmount();
+    await open(reply({}), '#/bind');
+    expect(wrapper.text()).toContain('這間分校還沒開放');
+  });
+});
