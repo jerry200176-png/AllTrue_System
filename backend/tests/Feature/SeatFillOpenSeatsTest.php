@@ -48,6 +48,8 @@ class SeatFillOpenSeatsTest extends TestCase
         $this->assertSame([$other], collect($this->seats())->firstWhere('start_min', 1080)['moved']);
         (clone $coming)->delete();
         $this->assertSame(['date' => '2026-06-10', 'on_leave' => [], 'renewing' => [$other], 'moved' => []], $facts());
+        DB::table('Student')->where('id', $other)->update(['enable' => 0]);
+        $this->assertSame(['date' => '2026-06-10', 'on_leave' => [], 'renewing' => [], 'moved' => [$other]], $facts());
     }
 
     public function test_the_last_lesson_of_a_course_is_free_once_but_does_not_repeat(): void

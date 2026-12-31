@@ -16,16 +16,18 @@ use App\Services\StrandedBalances;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
  * ABOUTME: Collects who could use an open shared seat: add a subject, a trial, a makeup owed, lessons left unscheduled.
  * ABOUTME: Each need says whether it is new income, a trial (may be free) or a lesson already owed, and carries no name.
+ * `since` is the day the family asked (trial) or came to try (after_trial).
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-type Block array{weekday:int,start_min:int,end_min:int}
- * @phpstan-type SeatNeed array{kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,campus_id:int,home_campus_id:int,grade:int|null,subject_id:int,class_type:string,duration_min:int|null,unavailable:list<Block>,wanted:list<Block>|null,not_date:string|null,why:string}
+ * @phpstan-type SeatNeed array{kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,campus_id:int,home_campus_id:int,grade:int|null,subject_id:int,class_type:string,duration_min:int|null,unavailable:list<Block>,wanted:list<Block>|null,not_date:string|null,since:string|null,why:string}
  */
 final class SeatFillNeedsLoader
 {
@@ -35,6 +37,9 @@ final class SeatFillNeedsLoader
     /** Lessons agreed on, but no money for them is on the books. */
     public const UNPAID = 'unpaid';
     public const KINDS = ['trial', 'after_trial', 'add_subject', 'makeup', 'unscheduled'];
+
+    /** Lessons the family already agreed on, paid or not: filling a seat with them brings no new income. */
+    public const AGREED_KINDS = ['makeup', 'unscheduled'];
 
     /** Kinds that may take a seat which is free on one day only. */
     public const ONE_DAY_KINDS = ['trial', 'makeup'];
@@ -64,9 +69,7 @@ final class SeatFillNeedsLoader
     {
         $site = TeachingCampus::sameSiteIds($campusId);
         $asOf = $snapshot['as_of'];
-        $rows = DB::table('Student')->whereIn('CampusID', $site)->where('enable', 1)
-            ->where(fn ($q) => $q->where('status', 'active')->orWhereNull('status')->orWhere('status', ''))
-            ->get(['id', 'ClassID', 'CampusID']);
+        $rows = self::enrolled()->whereIn('CampusID', $site)->get(['id', 'ClassID', 'CampusID']);
         [$grades, $homes] = [$rows->pluck('ClassID', 'id'), $rows->pluck('CampusID', 'id')];
         $notes = SchedulingNote::query()->whereNull('removed_at')->whereIn('student_id', $grades->keys())->orderBy('id')->get();
         // A director wrote "fixed, do not move" for these students: they are left alone entirely.
@@ -94,6 +97,12 @@ final class SeatFillNeedsLoader
         return $needs;
     }
 
+    /** Students who have not left: the only ones the engine ever names. */
+    public static function enrolled(): Builder
+    {
+        return DB::table('Student')->where('enable', 1)->where(fn ($q) => $q->where('status', 'active')->orWhereNull('status')->orWhere('status', ''));
+    }
+
     /**
      * @param list<int> $site
      * @return list<SeatNeed>
@@ -104,7 +113,7 @@ final class SeatFillNeedsLoader
         $rows = AdmissionInquiry::query()->whereIn('campus_id', $site)
             ->whereIn('status', [AdmissionInquiry::STATUS_NEW, AdmissionInquiry::STATUS_CONTACTED])
             ->where('created_at', '>=', Carbon::parse($asOf)->subDays(self::RECENT_DAYS))
-            ->orderBy('id')->get(['id', 'campus_id', 'grade', 'subject', 'preferred_slots']);
+            ->orderBy('id')->get(['id', 'campus_id', 'grade', 'subject', 'preferred_slots', 'created_at']);
         foreach ($rows as $row) {
             $name = (string) $row->subject;
             $subject = $subjects[$name] ??= (int) FrontendSubjectIdResolver::resolve($name);
@@ -114,6 +123,7 @@ final class SeatFillNeedsLoader
                     'grade' => SeatFillSnapshotLoader::grade((['P' => 0, 'J' => 6, 'H' => 9][substr($grade, 0, 1)] ?? 99) + (int) substr($grade, 1)),
                     'wanted' => self::wantedTimes((array) $row->preferred_slots),
                     'home' => (int) $row->campus_id,
+                    'since' => substr((string) $row->created_at, 0, 10),
                 ]);
             }
         }
@@ -139,6 +149,8 @@ final class SeatFillNeedsLoader
     }
 
     /**
+     * Only trials of the last `after_trial_days`: experience says that whoever has not enrolled by then rarely does.
+     *
      * @param Collection<int, mixed> $grades
      * @param Collection<int, Collection<int, \stdClass>> $courses
      * @return list<SeatNeed>
@@ -146,18 +158,20 @@ final class SeatFillNeedsLoader
     private function triedNotEnrolled(Collection $grades, Collection $courses, string $asOf): array
     {
         $lesson = fn ($q) => $q->select(DB::raw(1))->from('ClassSession as cs')->whereColumn('cs.StudentClassID', 'sc.ID');
+        $from = Carbon::parse($asOf)->subDays((int) config('seat_fill.after_trial_days'))->toDateString();
         $rows = DB::table('StudentClass as sc')->whereIn('sc.StudentID', $grades->keys())->where('sc.ClassType', 'trial')
             ->whereNull('sc.trial_converted_to_id')->whereIn('sc.trial_target_class_type', SeatFillOpenSeats::SHARED_TYPES)
-            ->whereExists(fn ($q) => $lesson($q)->whereIn('cs.Status', ClassSession::HELD_STATUSES)
-                ->where('cs.SessionDate', '>=', Carbon::parse($asOf)->subDays(self::RECENT_DAYS)->toDateString()))
             ->whereNotExists(fn ($q) => $lesson($q)->where('cs.SessionDate', '>=', $asOf)->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses()))
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('admission_inquiries as i')->whereColumn('i.trial_student_class_id', 'sc.ID')
                 ->whereIn('i.status', [AdmissionInquiry::STATUS_LOST, AdmissionInquiry::STATUS_ENROLLED]))
-            ->orderBy('sc.ID')->get(['sc.ID', 'sc.StudentID', 'sc.SubjectID', 'sc.trial_target_class_type']);
+            ->select(['sc.ID', 'sc.StudentID', 'sc.SubjectID', 'sc.trial_target_class_type'])
+            ->selectSub(fn ($q) => $lesson($q)->select(DB::raw('MAX(cs.SessionDate)'))->whereIn('cs.Status', ClassSession::HELD_STATUSES), 'tried_on')
+            ->having('tried_on', '>=', $from)->orderBy('sc.ID')->get();
         $needs = [];
         foreach ($rows as $row) {
             if (!$courses->get($row->StudentID, collect())->contains('SubjectID', $row->SubjectID)) {
-                $needs[] = $this->need('after_trial', self::PAID_NEW, true, (int) $row->StudentID, (int) $row->ID, (int) $row->SubjectID, $row->trial_target_class_type, null, '試聽過這一科，還沒報名');
+                $needs[] = $this->need('after_trial', self::PAID_NEW, true, (int) $row->StudentID, (int) $row->ID, (int) $row->SubjectID, $row->trial_target_class_type, null, '最近試聽過這一科，還沒報名',
+                    ['since' => substr((string) $row->tried_on, 0, 10)]);
             }
         }
 
@@ -363,13 +377,13 @@ final class SeatFillNeedsLoader
     }
 
     /**
-     * @param array{home?:int,grade?:int|null,wanted?:list<Block>|null,not_date?:string} $extra
+     * @param array{home?:int,grade?:int|null,wanted?:list<Block>|null,not_date?:string,since?:string} $extra
      * @return SeatNeed
      */
     private function need(string $kind, string $income, bool $weekly, ?int $student, ?int $source, int $subject, string $type, ?int $minutes, string $why, array $extra = []): array
     {
         return ['kind' => $kind, 'income' => $income, 'weekly' => $weekly, 'student_id' => $student, 'source_id' => $source, 'campus_id' => 0, 'home_campus_id' => $extra['home'] ?? 0,
             'grade' => $extra['grade'] ?? null, 'subject_id' => $subject, 'class_type' => $type, 'duration_min' => $minutes, 'unavailable' => [],
-            'wanted' => $extra['wanted'] ?? null, 'not_date' => $extra['not_date'] ?? null, 'why' => $why];
+            'wanted' => $extra['wanted'] ?? null, 'not_date' => $extra['not_date'] ?? null, 'since' => $extra['since'] ?? null, 'why' => $why];
     }
 }

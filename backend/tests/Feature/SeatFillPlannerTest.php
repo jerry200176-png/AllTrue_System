@@ -6,6 +6,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\ScheduleGuardService;
 use App\Services\SeatFill\SeatFillPlanner;
+use App\Services\SeatFill\SeatFillTurns;
 use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -57,7 +58,7 @@ class SeatFillPlannerTest extends TestCase
         $this->assertFalse($settings['enabled']);
         $this->assertSame([], $settings['campus_ids']);
         $this->assertFalse($settings['allow_one_on_two_in_three']);
-        $this->assertSame(1, $settings['max_stage_gap']);
+        $this->assertSame([1, 2, 14, 14], [$settings['max_stage_gap'], $settings['agreed_per_day'], $settings['after_trial_days'], $settings['repeat_days']]);
     }
 
     public function test_every_usual_way_to_write_off_keeps_the_switches_off(): void
@@ -338,6 +339,122 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame(['2026-06-09' => 5], array_count_values(array_column($tomorrow['suggestions'], 'date')));
     }
 
+    public function test_recent_trials_come_first_newest_first_and_older_ones_are_dropped(): void
+    {
+        [, , $newcomer] = $this->openMathSeat(); // one seat a week, and a classmate who could add maths
+        $trials = [];
+        foreach (['2026-06-01', '2026-06-05'] as $date) {
+            $course = $this->course($this->student(), $this->teacher(), self::MATH, 'trial', ['trial_target_class_type' => 'one_on_two']);
+            $trials[$date] = [(int) DB::table('StudentClass')->where('ID', $course)->value('StudentID'), $this->lesson($course, $date, '10:00', '12:00', 'attended')];
+        }
+        $first = fn (): ?int => $this->plan()['suggestions'][0]['student_id'] ?? null;
+        $this->assertSame($trials['2026-06-05'][0], $first());
+        DB::table('ClassSession')->where('id', $trials['2026-06-05'][1])->update(['SessionDate' => '2026-05-24']);
+        $this->assertSame($trials['2026-06-01'][0], $first());
+        DB::table('ClassSession')->where('id', $trials['2026-06-01'][1])->update(['SessionDate' => '2026-05-24']);
+        $this->assertSame($newcomer, $first());
+        $this->assertSame(0, $this->plan()['needs']['after_trial']);
+    }
+
+    public function test_lessons_already_agreed_on_take_at_most_two_of_the_five(): void
+    {
+        foreach (['13:00', '15:00', '17:00', '19:00', '13:00', '15:00'] as $start) {
+            $this->weekly($this->student(null, 9), $this->teacher(), 2, $start, self::MATH, 'one_on_three');
+        }
+        foreach (range(1, 6) as $n) {
+            $student = $this->student(null, 9);
+            $this->weekly($student, $this->teacher(), 6, '18:00', self::MATH, 'one_on_one');
+            $n > 3 ? $this->lesson($this->course($student, $this->teacher(), self::MATH, 'one_on_three', ['ScheduleMode' => 'count']), '2026-06-04', '10:00', '12:00', 'leave')
+                : $this->course($student, $this->teacher(), self::MATH, 'one_on_three', ['Charge' => $n * 1000]);
+        }
+        $agreed = fn (): int => count(array_filter(app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1)['suggestions'], fn ($s) => in_array($s['kind'], ['makeup', 'unscheduled'], true)));
+        $this->assertSame(2, $agreed());
+        config(['seat_fill.agreed_per_day' => 4]);
+        $this->assertSame(4, $agreed());
+    }
+
+    public function test_night_after_night_nobody_is_called_again_too_soon(): void
+    {
+        config(['seat_fill.repeat_days' => 14]);
+        foreach (range(1, 6) as $weekday) {
+            $this->weekly($this->student(), $this->teacher(), $weekday, '18:00', $weekday % 2 ? self::MATH : self::ENGLISH, 'one_on_three');
+            foreach ([self::MATH, self::ENGLISH] as $subject) {
+                $this->weekly($this->student(), $this->teacher(), $weekday, '14:00', $subject, 'one_on_three');
+                $this->weekly($this->student(), $this->teacher(), $weekday, '16:00', $subject);
+            }
+        }
+        // Six packages that ran out last week, and three students who tried maths in the first days of the run.
+        foreach (range(1, 6) as $weekday) {
+            $course = $this->weekly($this->student(), $this->teacher(), $weekday, '16:00', self::MATH);
+            DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>', '2026-06-13')->delete();
+        }
+        $tried = [];
+        foreach (['2026-06-05', '2026-06-09', '2026-06-12'] as $date) {
+            $tried[] = $student = $this->student();
+            $course = $this->course($student, $this->teacher(), self::MATH, 'trial', ['trial_target_class_type' => 'one_on_three']);
+            $this->lesson($course, $date, '10:00', '12:00', 'attended');
+        }
+        $this->inquiry(['created_at' => '2026-06-09 12:00:00']);
+
+        $last = $kinds = [];
+        foreach (range(0, 24) as $night) {
+            $asOf = Carbon::parse(self::TODAY)->addDays($night)->toDateString();
+            Carbon::setTestNow(Carbon::parse($asOf.' 05:00:00', 'Asia/Taipei'));
+            foreach (app(SeatFillPlanner::class)->plan($this->campus, $asOf)['suggestions'] as $s) {
+                $kinds[$s['kind']] = ($kinds[$s['kind']] ?? 0) + 1;
+                foreach (array_filter(['s'.$s['student_id'], $s['ask_first_student_id'] ? 's'.$s['ask_first_student_id'] : null, $s['student_id'] ? null : 'i'.$s['source_id']], fn ($who) => $who !== null && $who !== 's') as $who) {
+                    $rest = $s['kind'] === 'after_trial' && $who === 's'.$s['student_id'] ? 2 : 14;
+                    $this->assertGreaterThanOrEqual($rest, $night - ($last[$who] ?? -99), "$who on $asOf");
+                    $last[$who] = $night;
+                }
+            }
+        }
+        $this->assertGreaterThan(5, $kinds['after_trial']);
+        $this->assertGreaterThan(5, $kinds['add_subject']);
+        $this->assertSame(2, $kinds['trial'], 'the day after the family asked, and two weeks later');
+        foreach ($tried as $student) {
+            $this->assertArrayHasKey('s'.$student, $last);
+        }
+    }
+
+    public function test_seat_waiting_for_a_renewal_is_listed_only_when_that_student_has_a_turn(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $lapsed = $this->student();
+        $course = $this->weekly($lapsed, $teacher, 3, '18:00', self::MATH);
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>=', self::TODAY)->delete();
+        DB::table('StudentClass')->where('ID', $course)->update(['Stop' => 1, 'RemainingSessions' => 0]);
+        config(['seat_fill.repeat_days' => 14]);
+        $turn = fn (int $student): bool => (new SeatFillTurns(self::TODAY, []))->studentDue($student);
+        $give = function (int $from, bool $due) use ($turn): int {
+            for ($id = 100000 + $from; $turn($id) !== $due; $id++);
+            DB::table('Student')->where('id', $from)->update(['id' => $id]);
+            DB::table('StudentClass')->where('StudentID', $from)->update(['StudentID' => $id]);
+
+            return $id;
+        };
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        $newcomer = $give($newcomer, true);
+        $lapsed = $give($lapsed, false);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+        $lapsed = $give($lapsed, true);
+        $this->assertSame($lapsed, $this->offerFor($this->plan(), $newcomer)['ask_first_student_id'] ?? null);
+        $this->assertNull($this->offerFor($this->plan(), $lapsed), 'asked about renewing, not about one more subject');
+        DB::statement('SET FOREIGN_KEY_CHECKS=1');
+    }
+
+    public function test_a_former_regular_with_lessons_left_can_take_the_old_seat_back(): void
+    {
+        [$teacher] = $this->openMathSeat();
+        $former = $this->student();
+        $course = $this->weekly($former, $teacher, 3, '18:00', self::MATH);
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>=', self::TODAY)->delete();
+        DB::table('StudentClass')->where('ID', $course)->update(['week' => null, 'time' => null]); // no standing time any more
+        Student::query()->whereKeyNot($former)->update(['enable' => 0]);
+        $offer = $this->offerFor($this->plan(), $former);
+        $this->assertSame(['unscheduled', $teacher, false, null], [$offer['kind'] ?? null, $offer['teacher_id'] ?? null, $offer['held_for_renewal'] ?? null, $offer['ask_first_student_id'] ?? null]);
+    }
+
     public function test_seat_freed_by_one_leave_goes_only_to_a_one_off_lesson(): void
     {
         [$teacher, , $newcomer] = $this->openMathSeat();
@@ -374,6 +491,15 @@ class SeatFillPlannerTest extends TestCase
         $this->assertNotNull($offer);
         $this->assertSame([$teacher, true, [$lapsed]], [$offer['teacher_id'], $offer['held_for_renewal'], $offer['renewal_student_ids']]);
         $this->assertStringContainsString('續課', implode('', $offer['reasons']));
+        $this->assertSame($lapsed, $offer['ask_first_student_id']);
+        Artisan::call('seat-fill:plan');
+        $this->assertStringContainsString("先問學生 #$lapsed 續課，不續再問 學生 #$newcomer", Artisan::output());
+
+        // A student who left is not asked at all; the seat is simply free.
+        Student::query()->whereKey($lapsed)->update(['status' => 'inactive']);
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertSame([$teacher, false, null], [$offer['teacher_id'] ?? null, $offer['held_for_renewal'], $offer['ask_first_student_id']]);
+        Student::query()->whereKey($lapsed)->update(['status' => 'active']);
 
         // A seat nobody is waiting for goes first, even though it is a day later.
         $free = $this->teacher();
@@ -550,12 +676,13 @@ class SeatFillPlannerTest extends TestCase
     public function test_one_on_two_student_who_may_renew_is_asked_before_a_third_student_comes(): void
     {
         [$teacher] = $this->openMathSeat();
-        $lapsed = $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+        $former = $this->student();
+        $lapsed = $this->weekly($former, $teacher, 3, '18:00', self::MATH);
         DB::table('ClassSession')->where('StudentClassID', $lapsed)->where('SessionDate', '>=', self::TODAY)->delete();
         DB::table('StudentClass')->where('ID', $lapsed)->update(['Stop' => 1]);
         $three = $this->student();
         $this->weekly($three, $this->teacher(), 4, '16:00', self::ENGLISH, 'one_on_three');
-        Student::query()->whereKeyNot($three)->update(['enable' => 0]);
+        Student::query()->whereKeyNot([$three, $former])->update(['enable' => 0]);
 
         $this->assertTrue($this->offerFor($this->plan(), $three)['held_for_renewal'] ?? null);
         config(['seat_fill.allow_one_on_two_in_three' => true]);

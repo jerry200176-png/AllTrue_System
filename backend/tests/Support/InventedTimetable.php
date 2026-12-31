@@ -55,7 +55,8 @@ trait InventedTimetable
 
     private function turnOn(int $campus): void
     {
-        config(['seat_fill.enabled' => true, 'seat_fill.campus_ids' => [$campus]]);
+        // Without turns, so that a test about seats need not know whose turn it is; the tests about turns switch them on.
+        config(['seat_fill.enabled' => true, 'seat_fill.campus_ids' => [$campus], 'seat_fill.repeat_days' => 0]);
     }
 
     private function campus(): int

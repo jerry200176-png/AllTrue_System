@@ -28,7 +28,7 @@ final class SeatFillOpenSeats
 
     /**
      * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
-     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now, `moved` those now booked at another time;
+     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now, `moved` those now booked at another time or no longer enrolled;
      * `stages` are the school stages of whoever sits here.
      *
      * @param Snapshot $snapshot
@@ -48,6 +48,7 @@ final class SeatFillOpenSeats
             }
         }
 
+        $enrolled = SeatFillNeedsLoader::enrolled()->whereIn('id', array_unique(array_column($snapshot['lessons'], 'student_id')))->pluck('id')->map(fn ($id) => (int) $id)->all();
         $lastBooked = self::lastBooked(array_merge($snapshot['lessons'], $snapshot['leaves']));
         $seats = [];
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
@@ -58,7 +59,7 @@ final class SeatFillOpenSeats
             if (array_filter($here, $onDate) === []) {
                 continue;
             }
-            $gone = self::gone($seat, array_merge($here, $leaves), $lastBooked, $snapshot['as_of']);
+            $gone = self::gone($seat, array_merge($here, $leaves), $lastBooked, $enrolled, $snapshot['as_of']);
             $back = array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $gone['renewing'], true)));
             $coming = array_filter(array_merge($here, $leaves), fn (array $lesson): bool => $lesson['date'] >= $seat['date']);
             $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + [
@@ -138,22 +139,24 @@ final class SeatFillOpenSeats
 
     /**
      * Regulars who came to this weekly place more than once, last time within RENEWAL_DAYS, and have nothing booked here from
-     * that day on. `moved`: the same subject is booked at another time, so nobody waits for this seat; the others may still renew.
+     * that day on. `moved`: the same subject is booked at another time, or the student left, so nobody waits for this seat; the
+     * others may still renew.
      * Past lessons count whether or not the contract was stopped: a used-up package often is.
      *
      * @param array{date:string,...} $seat
      * @param list<SnapshotLesson> $lessons at this weekly time, leaves included
      * @param array<string, string> $lastBooked
+     * @param list<int> $enrolled
      * @return array{renewing:list<int>,moved:list<int>}
      */
-    private static function gone(array $seat, array $lessons, array $lastBooked, string $asOf): array
+    private static function gone(array $seat, array $lessons, array $lastBooked, array $enrolled, string $asOf): array
     {
         $since = Carbon::parse($asOf)->subDays(self::RENEWAL_DAYS)->toDateString();
         $dates = $moved = [];
         foreach ($lessons as $lesson) {
             if ($lesson['student_id'] !== null && $lesson['class_type'] !== 'trial') {
                 $dates[$lesson['student_id']][] = $lesson['date'];
-                if ($lastBooked[$lesson['student_id'].'|'.$lesson['subject_id']] >= $seat['date']) {
+                if (!in_array($lesson['student_id'], $enrolled, true) || $lastBooked[$lesson['student_id'].'|'.$lesson['subject_id']] >= $seat['date']) {
                     $moved[$lesson['student_id']] = true;
                 }
             }

@@ -62,6 +62,19 @@ class SeatFillNeedsLoaderTest extends TestCase
         $this->assertSame([], $this->needs('add_subject', $student));
     }
 
+    public function test_only_trials_held_in_the_last_two_weeks_are_followed_up(): void
+    {
+        $student = $this->student();
+        $lesson = $this->lesson($this->trial($student), '2026-05-25', '18:00', '20:00', 'attended');
+        $this->assertSame(['2026-05-25'], array_column($this->needs('after_trial', $student), 'since'));
+        DB::table('ClassSession')->where('id', $lesson)->update(['SessionDate' => '2026-05-24']);
+        $this->assertSame([], $this->needs('after_trial', $student));
+        config(['seat_fill.after_trial_days' => 20]);
+        $this->assertCount(1, $this->needs('after_trial', $student));
+        DB::table('ClassSession')->where('id', $lesson)->update(['Status' => 'absent']);
+        $this->assertSame([], $this->needs('after_trial', $student), 'the trial was never held');
+    }
+
     public function test_only_open_inquiries_of_this_campus_count(): void
     {
         $this->inquiry(['campus_id' => $this->campus()]);
@@ -69,6 +82,7 @@ class SeatFillNeedsLoaderTest extends TestCase
 
         $own = $this->inquiry();
         $this->assertSame([$own->id], array_column($this->needs('trial'), 'source_id'));
+        $this->assertSame([self::TODAY], array_column($this->needs('trial'), 'since'));
         foreach (['lost', 'enrolled', 'trial_scheduled'] as $status) {
             $own->forceFill(['status' => $status])->save();
             $this->assertSame([], $this->needs('trial'), $status);

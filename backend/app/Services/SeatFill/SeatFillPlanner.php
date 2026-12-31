@@ -12,10 +12,15 @@ use Carbon\Carbon;
  * ABOUTME: Pairs open shared seats with the students who suit them best and keeps only what the schedule guard accepts.
  * ABOUTME: Read-only: it proposes a few seats per campus for a director to call about; it books and sends nothing.
  *
+ * Who comes first: students who tried a subject in the last after_trial_days and have not enrolled, newest trial first. Then
+ * families asking for a trial, one more subject, and lessons already agreed on take turns; of the last kind at most
+ * agreed_per_day. Seats a former regular may still renew come last, and there that regular is the one to ask first.
+ * Nobody is named twice within repeat_days, except after a trial: SeatFillTurns explains how that works without writing anything.
+ *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-import-type Seat from SeatFillOpenSeats
  * @phpstan-import-type SeatNeed from SeatFillNeedsLoader
- * @phpstan-type Suggestion array{campus_id:int,date:string,weekday:int,start_time:string,end_time:string,teacher_id:int,room_id:int|null,room_checked:bool,seats_left:int,freed_by_leave:bool,held_for_renewal:bool,renewal_student_ids:list<int>,class_type:string,subject_id:int,kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,score:float,reasons:list<string>}
+ * @phpstan-type Suggestion array{campus_id:int,date:string,weekday:int,start_time:string,end_time:string,teacher_id:int,room_id:int|null,room_checked:bool,seats_left:int,freed_by_leave:bool,held_for_renewal:bool,renewal_student_ids:list<int>,ask_first_student_id:int|null,class_type:string,subject_id:int,kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,score:float,reasons:list<string>}
  * @phpstan-type Report array{campus_id:int,as_of:string,enabled:bool,lesson_days:list<string>,open_seats:int,needs:array<string,int>,checked:int,refused:int,refused_by:array<string,int>,suggestions:list<Suggestion>}
  */
 final class SeatFillPlanner
@@ -73,16 +78,27 @@ final class SeatFillPlanner
         $seats = array_values(array_filter($seats, fn (array $seat): bool => in_array($seat['date'], $days, true)));
         $needs = $enabled ? $this->needs->load($campusId, $snapshot) : [];
 
-        $taken = array_fill_keys(array_map(self::person(...), $earlier), true);
+        $turns = new SeatFillTurns($asOf, $snapshot['lessons']);
+        // Whoever may still renew is asked about that first, not about one more subject.
+        $lapsed = array_merge([], ...array_column($seats, 'renewing'));
+        $needs = array_values(array_filter($needs, fn (array $need): bool => $turns->due($need) && !($need['kind'] === 'add_subject' && in_array($need['student_id'], $lapsed, true))));
+        $taken = array_fill_keys(array_merge([], ...array_map(self::people(...), $earlier)), true);
         $used = array_map(fn (array $s): array => $s + ['start_min' => (int) SeatFillTime::minutes($s['start_time']), 'end_min' => (int) SeatFillTime::minutes($s['end_time'])], $earlier);
         $suggestions = $refusedBy = [];
         $room = array_fill_keys($days, (int) config('seat_fill.suggestions_per_day'));
+        $agreed = array_fill_keys($days, (int) config('seat_fill.agreed_per_day'));
         $checked = $refused = 0;
         foreach ($this->candidates($seats, $needs, $snapshot) as [$seat, $need, $score, $reasons]) {
             if (array_sum($room) === 0 || $checked >= (int) config('seat_fill.max_checks')) {
                 break;
             }
-            if ($room[$seat['date']] === 0 || isset($taken[self::person($need)]) || self::collides($seat, $used)) {
+            $isAgreed = in_array($need['kind'], SeatFillNeedsLoader::AGREED_KINDS, true);
+            $held = self::heldForRenewal($seat, $need);
+            // The regular who may renew is the one to call, so this seat waits until that student has a turn.
+            $askFirst = $held ? array_values(array_filter(array_diff($seat['renewing'], [$need['student_id']]), fn (int $student): bool => $turns->studentDue($student) && !isset($taken['student:'.$student])))[0] ?? null : null;
+            $people = self::people(['ask_first_student_id' => $askFirst] + $need);
+            if ($room[$seat['date']] === 0 || ($isAgreed && $agreed[$seat['date']] === 0) || ($held && $askFirst === null)
+                || array_intersect_key($taken, array_flip($people)) !== [] || self::collides($seat, $used)) {
                 continue;
             }
             $checked++;
@@ -93,20 +109,21 @@ final class SeatFillPlanner
                 }
                 continue;
             }
-            $taken[self::person($need)] = true;
+            $taken += array_fill_keys($people, true);
             $used[] = $seat;
             $room[$seat['date']]--;
+            $agreed[$seat['date']] -= (int) $isAgreed;
             $suggestions[] = [
                 'campus_id' => $campusId, 'date' => $seat['date'], 'weekday' => $seat['weekday'],
                 'start_time' => SeatFillTime::clock($seat['start_min']), 'end_time' => SeatFillTime::clock($seat['end_min']),
                 'teacher_id' => $seat['teacher_id'], 'room_id' => $seat['room_id'], 'room_checked' => $seat['room_id'] !== null, 'seats_left' => $seat['seats_left'],
-                'freed_by_leave' => self::freedByLeave($seat, $need), 'held_for_renewal' => $held = self::heldForRenewal($seat, $need), 'renewal_student_ids' => $held ? $seat['renewing'] : [],
+                'freed_by_leave' => self::freedByLeave($seat, $need), 'held_for_renewal' => $held, 'renewal_student_ids' => $held ? $seat['renewing'] : [], 'ask_first_student_id' => $askFirst,
                 'class_type' => $need['class_type'], 'subject_id' => $need['subject_id'], 'kind' => $need['kind'], 'income' => $need['income'], 'weekly' => $need['weekly'],
                 'student_id' => $need['student_id'], 'source_id' => $need['source_id'], 'score' => $score, 'reasons' => [$need['why'], ...$this->warnings($seat, $need), ...$reasons],
             ];
         }
 
-        usort($suggestions, fn (array $a, array $b): int => [$a['date'], $a['held_for_renewal'], $b['score']] <=> [$b['date'], $b['held_for_renewal'], $a['score']]);
+        usort($suggestions, fn (array $a, array $b): int => $a['date'] <=> $b['date']); // stable: within a day the order of calling stays
 
         return ['campus_id' => $campusId, 'as_of' => $asOf, 'enabled' => $enabled, 'lesson_days' => $days, 'open_seats' => count($seats),
             'needs' => array_merge(array_fill_keys(SeatFillNeedsLoader::KINDS, 0), array_count_values(array_column($needs, 'kind'))),
@@ -114,8 +131,8 @@ final class SeatFillPlanner
     }
 
     /**
-     * Best pairs first within a kind, kinds taking turns, so one large group cannot fill every place on the list.
-     * Seats a student may still renew come after all the others.
+     * Recent trials first, newest first. Then best pairs first within a kind, kinds taking turns, so one large group cannot
+     * fill every place on the list. Seats a student may still renew come after all the others.
      *
      * @param list<Seat> $seats
      * @param list<SeatNeed> $needs
@@ -136,7 +153,7 @@ final class SeatFillPlanner
             $seenWeekly[$weekKey] = true;
             foreach ($needs as $need) {
                 if (($firstWeek || !$need['weekly']) && self::teaches($taught[$seat['teacher_id']][$need['subject_id']] ?? [], $need) && self::fits($seat, $need)) {
-                    if ($seat['moved'] !== [] || self::freedByLeave($seat, $need) || self::heldForRenewal($seat, $need)) {
+                    if ($seat['moved'] !== [] || $seat['renewing'] !== [] || self::freedByLeave($seat, $need)) {
                         $absence[$index][] = $need;
                     } else {
                         $ordinary[$index][] = $need;
@@ -152,7 +169,7 @@ final class SeatFillPlanner
                 $kept = [];
                 foreach ($this->ranked($seat, $fitting, $view) as [$need, $score, $reasons]) {
                     $kept[$need['kind']] = ($kept[$need['kind']] ?? 0) + 1;
-                    if ($kept[$need['kind']] <= self::PICKS_PER_SEAT) {
+                    if ($need['kind'] === 'after_trial' || $kept[$need['kind']] <= self::PICKS_PER_SEAT) {
                         $queues[(int) self::heldForRenewal($seat, $need)][$need['kind']][] = [$seat, $need, $score, $reasons];
                     }
                 }
@@ -161,8 +178,11 @@ final class SeatFillPlanner
         foreach ([0, 1] as $held) {
             $kinds = $queues[$held] ?? [];
             foreach (array_keys($kinds) as $kind) {
-                usort($kinds[$kind], fn (array $a, array $b): int => $b[2] <=> $a[2]); // stable: equal scores keep the earlier seat first
+                // Stable: equal scores keep the earlier seat first. Only recent trials are put in order of their date.
+                usort($kinds[$kind], fn (array $a, array $b): int => $kind === 'after_trial' ? [$b[1]['since'], $b[2]] <=> [$a[1]['since'], $a[2]] : $b[2] <=> $a[2]);
             }
+            yield from $kinds['after_trial'] ?? [];
+            unset($kinds['after_trial']);
             $longest = max([0, ...array_map('count', array_values($kinds))]);
             for ($turn = 0; $turn < $longest; $turn++) {
                 foreach (SeatFillNeedsLoader::KINDS as $kind) {
@@ -206,7 +226,7 @@ final class SeatFillPlanner
     {
         return array_keys(array_filter([
             '有同學這天請假，只空這一次' => self::freedByLeave($seat, $need),
-            '原本坐這個位子的學生最近還來上課，後面還沒排課；請先問這位學生要不要續課' => self::heldForRenewal($seat, $need),
+            '原本坐這個位子的學生最近還來上課，後面還沒排課；請先打給這位學生問要不要續課，不續再問下一位' => self::heldForRenewal($seat, $need),
         ]));
     }
 
@@ -243,7 +263,9 @@ final class SeatFillPlanner
      */
     private static function heldForRenewal(array $seat, array $need): bool
     {
-        return $seat['renewing'] !== [] && ($seat['students_present'] + count($seat['on_leave']) + count($seat['renewing']) >= self::places($need) || self::splitsPair($seat, 'if_renewed'));
+        $others = array_diff($seat['renewing'], [$need['student_id']]);
+
+        return $others !== [] && ($seat['students_present'] + count($seat['on_leave']) + count($others) >= self::places($need) || self::splitsPair($seat, 'if_renewed'));
     }
 
     /**
@@ -386,9 +408,13 @@ final class SeatFillPlanner
         return false;
     }
 
-    /** @param array<string, mixed> $row a need or a suggestion */
-    private static function person(array $row): string
+    /**
+     * @param array<string, mixed> $row a suggestion, or a need with the student to ask first
+     * @return list<string> everybody this row would have the director call
+     */
+    private static function people(array $row): array
     {
-        return $row['student_id'] !== null ? 'student:'.$row['student_id'] : 'inquiry:'.$row['source_id'];
+        return [$row['student_id'] !== null ? 'student:'.$row['student_id'] : 'inquiry:'.$row['source_id'],
+            ...($row['ask_first_student_id'] !== null ? ['student:'.$row['ask_first_student_id']] : [])];
     }
 }

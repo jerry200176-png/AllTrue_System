@@ -8,6 +8,12 @@ return [
     'campus_ids' => array_values(array_filter(array_map('intval', explode(',', (string) env('SEAT_FILL_CAMPUS_IDS', ''))))),
     // Per campus and lesson day: about as many calls as one director can make in a morning.
     'suggestions_per_day' => 5,
+    // Of those, at most this many for lessons already agreed on (owed, or not paid yet), so they leave room for new income.
+    'agreed_per_day' => 2,
+    // A student who tried a subject this recently and has not enrolled comes first; after that the family has decided.
+    'after_trial_days' => 14,
+    // Nobody is listed twice within this many days (an even number; 0 = no limit). See SeatFillTurns for the rule.
+    'repeat_days' => 14,
     // How many coming lesson days (days with an open seat) the list covers.
     'lesson_days' => 3,
     // Seats from tomorrow up to this many days ahead.
