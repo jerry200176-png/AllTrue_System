@@ -9,6 +9,8 @@ use App\Models\Student;
 use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Models\User;
+use App\Services\ParentBinding\BindingRequestService;
+use App\Services\ParentBinding\LineBindingWriter;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
@@ -17,6 +19,8 @@ use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Tests\TestCase;
 
 /** PB-06 (#1442): the parent asks from their own LINE chat, the campus approves, also many at once. */
@@ -35,6 +39,10 @@ class BindingRequestTest extends TestCase
         $this->campus = $this->campusWithLine();
         $this->director = $this->directorOf($this->campus);
         Http::fake(['https://api.line.me/*' => Http::response(['ok' => true], 200)]);
+        $this->beforeApplicationDestroyed(function (): void {
+            BindingRequest::flushEventListeners();
+            StudentGuardian::flushEventListeners();
+        });
     }
 
     private function campusWithLine(): Campus
@@ -226,6 +234,82 @@ class BindingRequestTest extends TestCase
         $this->review([$pick], ['confirmed' => true])->assertJsonPath('results.0.result', 'removed_before');
         $this->assertSame(0, StudentLineBinding::query()->count());
         $this->review([$pick + ['check' => 'removed_before']], ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
+    }
+
+    public function test_what_the_old_campus_did_with_a_transferred_child_does_not_show_at_the_new_one(): void
+    {
+        $other = $this->campusWithLine();
+        $moved = $this->student('轉學生', null, $other);
+        $sibling = $this->student('轉學手足', null, $other);
+        $writer = app(LineBindingWriter::class);
+        $writer->bind($moved, 'U-dad', 'pairing_code');
+        $writer->bind($moved, 'U-mom', 'pairing_code');
+        $writer->bind($sibling, 'U-aunt', 'pairing_code');
+        StudentGuardian::query()->whereHas('guardian', fn ($g) => $g->where('line_user_id', 'U-mom'))->update(['status' => StudentGuardian::STATUS_REVOKED]);
+        StudentLineBinding::query()->where('line_user_id', 'U-mom')->delete();
+        Guardian::query()->where('line_user_id', 'U-aunt')->update(['phone_normalized' => '0911000111']);
+        Student::query()->whereIn('id', [$moved->id, $sibling->id])->update(['CampusID' => $this->campus->id]);
+
+        $this->ask('U-mom', '轉學生', '0911000111');
+        $this->assertSame(['phone_new', true], [$this->pending()[0]['check'], $this->pending()[0]['ready']]);
+
+        // The same three facts recorded by this campus do count.
+        StudentGuardian::query()->whereHas('guardian', fn ($g) => $g->where('line_user_id', 'U-aunt'))->update(['campus_id' => $this->campus->id]);
+        $this->assertSame('phone_shared', $this->pending()[0]['check']);
+        StudentLineBinding::query()->where('line_user_id', 'U-dad')->update(['campus_id' => $this->campus->id]);
+        $this->assertSame('has_parent', $this->pending()[0]['check']);
+        StudentGuardian::query()->where('status', StudentGuardian::STATUS_REVOKED)->update(['campus_id' => $this->campus->id]);
+        $this->assertSame('removed_before', $this->pending()[0]['check']);
+    }
+
+    public function test_an_approval_that_cannot_open_the_portal_is_undone_and_stays_waiting(): void
+    {
+        $child = $this->student('王小明');
+        $this->ask('U-a', '王小明', '0911000111');
+        $told = Http::recorded()->count();
+        $broken = true;
+        StudentGuardian::saving(function () use (&$broken): void {
+            throw_if($broken, new RuntimeException('synthetic'));
+        });
+        $item = [['id' => $this->pending()[0]['id'], 'student_id' => $child->id]];
+        $this->review($item)->assertJsonPath('results.0', ['id' => $item[0]['id'], 'result' => 'failed', 'notified' => false]);
+
+        $this->assertSame(['pending', '0911000111'], [BindingRequest::query()->sole()->status, BindingRequest::query()->sole()->phone]);
+        $this->assertSame(0, StudentLineBinding::query()->count());
+        $this->assertSame($told, Http::recorded()->count(), 'the parent is not told it worked');
+
+        $broken = false;
+        $this->review($item)->assertJsonPath('results.0.result', 'approved');
+        $this->assertSame([(int) $child->id], $this->childrenOf('U-a'));
+    }
+
+    public function test_a_failed_query_leaves_no_name_or_phone_in_the_error(): void
+    {
+        $this->student('王小明');
+        $this->ask('U-a', '王小明', '0911000111');
+        $service = app(BindingRequestService::class);
+        $logged = '';
+        Log::listen(function ($m) use (&$logged): void {
+            $logged .= $m->message . json_encode($m->context, JSON_UNESCAPED_UNICODE);
+        });
+        $error = function (callable $call): string {
+            try {
+                $call();
+            } catch (\Throwable $e) {
+                return $e . $e->getPrevious();
+            }
+            $this->fail('expected an error');
+        };
+        BindingRequest::creating(fn () => DB::table('no_such_table')->insert(['phone' => '0911000222', 'name' => '孩子乙']));
+        $seen = $error(fn () => $service->submit((int) $this->campus->id, 'U-b', '孩子乙', 'mother', '0911000222', 1));
+        $seen .= $error(function () use ($service): void {
+            BindingRequest::retrieved(fn (BindingRequest $r) => DB::table('no_such_table')->where('phone', $r->phone)->where('name', $r->claimed_name)->get());
+            $service->pending((int) $this->campus->id);
+        });
+
+        $this->assertStringContainsString('query failed', $seen);
+        $this->assertStringContainsString('query_failed', $logged);
+        $this->assertDoesNotMatchRegularExpression('/0911000|王小明|孩子乙/u', $seen . $logged);
     }
 
     public function test_a_batch_takes_only_the_clear_ones_and_a_person_can_confirm_the_rest_one_by_one(): void
