@@ -1,0 +1,220 @@
+<?php
+
+namespace Tests\Unit\SeatFill;
+
+use App\Services\SeatFill\SeatFillRanker;
+use App\Services\SeatFill\SeatFillRankerSnapshot;
+use PHPUnit\Framework\TestCase;
+
+/** Every campus, person and lesson below is invented. */
+class SeatFillRankerTest extends TestCase
+{
+    /** A Wednesday. */
+    private const AS_OF = '2030-05-15';
+
+    private const CAMPUS = 1;
+
+    private const MATH = 11;
+
+    public function test_empty_snapshot_gives_no_suggestions(): void
+    {
+        $this->assertSame([], $this->rank([], $this->need()));
+        $ranked = (new SeatFillRanker())->rankNeedsForSeat($this->seat(), [$this->need()], ['as_of' => self::AS_OF, 'lessons' => []]);
+        $this->assertSame([0.0], array_column($ranked, 'score'));
+    }
+
+    public function test_weekday_and_day_number_follow_iso(): void
+    {
+        $this->assertSame(3, SeatFillRankerSnapshot::weekday(SeatFillRankerSnapshot::dayNumber(self::AS_OF)));
+        $this->assertSame(7, SeatFillRankerSnapshot::weekday(SeatFillRankerSnapshot::dayNumber('2030-05-19')));
+        $this->assertSame(1, SeatFillRankerSnapshot::dayNumber('2030-03-01') - SeatFillRankerSnapshot::dayNumber('2030-02-28'));
+    }
+
+    public function test_suggestions_are_distinct_times_with_plain_reasons(): void
+    {
+        $slots = $this->rank($this->busyCampus(), $this->need());
+
+        $this->assertCount(5, $slots);
+        foreach ($slots as $i => $slot) {
+            $this->assertSame(self::CAMPUS, $slot['campus_id']);
+            $this->assertSame($slot['start_min'] + 120, $slot['end_min']);
+            $this->assertGreaterThan(0, $slot['seats_left']);
+            $this->assertNotEmpty($slot['reasons']);
+            foreach ($slot['reasons'] as $reason) {
+                $this->assertMatchesRegularExpression('/\p{Han}/u', $reason);
+            }
+            foreach (array_slice($slots, $i + 1) as $other) {
+                $this->assertTrue($slot['weekday'] !== $other['weekday'] || abs($slot['start_min'] - $other['start_min']) >= 60);
+            }
+        }
+    }
+
+    public function test_no_suggestion_breaks_a_seat_rule(): void
+    {
+        $lessons = $this->busyCampus();
+        foreach (['one_on_one', 'one_on_two', 'one_on_three', 'trial'] as $type) {
+            $limit = ['one_on_one' => 1, 'one_on_two' => 2, 'one_on_three' => 3, 'trial' => 3][$type];
+            foreach ($this->rank($lessons, $this->need(['class_type' => $type]), 20) as $slot) {
+                $beside = [];
+                foreach ($lessons as $l) {
+                    if ($l['teacher_id'] === $slot['teacher_id'] && $this->weekdayOf($l) === $slot['weekday']
+                        && $l['start_min'] < $slot['end_min'] && $l['end_min'] > $slot['start_min']) {
+                        $this->assertNotSame('one_on_one', $l['class_type']);
+                        $this->assertSame(self::CAMPUS, $l['campus_id']);
+                        $beside[$l['student_id']] = true;
+                    }
+                }
+                $this->assertLessThan($limit, count($beside));
+                $this->assertSame($limit - count($beside), $slot['seats_left']);
+                $this->assertSame($beside === [] ? 'free_time' : 'open_seat', $slot['kind']);
+            }
+        }
+    }
+
+    public function test_one_on_one_lesson_blocks_its_teacher(): void
+    {
+        $lessons = $this->weekly(1, 7, 2, 1080, 'one_on_one');
+        $this->assertSame([], $this->rank($lessons, $this->need(['class_type' => 'one_on_two'])));
+    }
+
+    public function test_full_shared_lesson_is_not_offered(): void
+    {
+        $lessons = [...$this->weekly(1, 7, 2, 1080, 'one_on_two'), ...$this->weekly(2, 7, 2, 1080, 'one_on_two')];
+        $this->assertSame([], $this->rank($lessons, $this->need(['class_type' => 'one_on_two'])));
+
+        $third = $this->rank($lessons, $this->need(['class_type' => 'one_on_three']));
+        $this->assertSame([2, 1080, 1], [$third[0]['weekday'], $third[0]['start_min'], $third[0]['seats_left']]);
+    }
+
+    public function test_teacher_at_another_campus_is_not_offered(): void
+    {
+        $lessons = [
+            ...$this->weekly(1, 7, 2, 1080, 'one_on_two', weeksAgo: [5, 6]),
+            ...$this->weekly(2, 7, 2, 1080, 'one_on_two', campus: 2),
+        ];
+        $this->assertSame([], $this->rank($lessons, $this->need()));
+    }
+
+    public function test_student_is_never_double_booked(): void
+    {
+        $lessons = [...$this->busyCampus(), ...$this->weekly(500, 99, 2, 1080, 'one_on_two', subject: 12)];
+        $slots = $this->rank($lessons, $this->need(['student_id' => 500]), 20);
+        $this->assertNotEmpty($slots);
+        foreach ($slots as $slot) {
+            $this->assertFalse($slot['weekday'] === 2 && $slot['start_min'] < 1200 && $slot['end_min'] > 1080);
+        }
+    }
+
+    public function test_unavailable_blocks_are_respected(): void
+    {
+        $blocks = [['weekday' => 2], ['weekday' => 4, 'start_min' => 1000, 'end_min' => 1300]];
+        $slots = $this->rank($this->busyCampus(), $this->need(['unavailable' => $blocks]), 20);
+        $this->assertNotEmpty($slots);
+        foreach ($slots as $slot) {
+            $this->assertNotSame(2, $slot['weekday']);
+            $this->assertFalse($slot['weekday'] === 4 && $slot['start_min'] < 1300 && $slot['end_min'] > 1000);
+        }
+    }
+
+    public function test_unknown_student_and_grade_still_work(): void
+    {
+        $slots = $this->rank($this->busyCampus(), $this->need(['student_id' => null, 'grade' => null]));
+        $this->assertCount(5, $slots);
+    }
+
+    public function test_same_answer_whatever_order_the_lessons_come_in(): void
+    {
+        $lessons = $this->busyCampus();
+        $expected = $this->rank($lessons, $this->need());
+        $this->assertSame($expected, $this->rank(array_reverse($lessons), $this->need()));
+        $this->assertSame($expected, $this->rank($lessons, $this->need()));
+    }
+
+    public function test_the_time_similar_students_choose_comes_first(): void
+    {
+        $lessons = [];
+        foreach (range(1, 6) as $student) {
+            $lessons = [...$lessons, ...$this->weekly($student, 20 + $student, 5, 1110, 'one_on_two')];
+        }
+        $lessons = [...$lessons, ...$this->weekly(9, 40, 1, 1110, 'one_on_two')];
+        $slots = $this->rank($lessons, $this->need());
+        $this->assertSame([5, 1110], [$slots[0]['weekday'], $slots[0]['start_min']]);
+        $this->assertSame('open_seat', $slots[0]['kind']);
+    }
+
+    public function test_needs_for_a_seat_are_ranked_and_impossible_ones_dropped(): void
+    {
+        $lessons = [...$this->busyCampus(), ...$this->weekly(500, 99, 2, 1080, 'one_on_two', subject: 12)];
+        $needs = [
+            $this->need(['student_id' => 500]),              // already in class at that time
+            $this->need(['campus_id' => 2]),                 // other campus
+            $this->need(['class_type' => 'one_on_one']),     // cannot share
+            $this->need(),
+            $this->need(['subject_id' => 77]),               // the teacher was never seen teaching it
+        ];
+        $ranked = (new SeatFillRanker())->rankNeedsForSeat($this->seat(), $needs, ['as_of' => self::AS_OF, 'lessons' => $lessons]);
+
+        $this->assertSame([3, 4], array_column($ranked, 'need_index'));
+        $this->assertGreaterThan($ranked[1]['score'], $ranked[0]['score']);
+        $this->assertNotEmpty($ranked[0]['reasons']);
+    }
+
+    /** @return array{teacher_id:int,campus_id:int,weekday:int,start_min:int,end_min:int} */
+    private function seat(): array
+    {
+        return ['teacher_id' => 21, 'campus_id' => self::CAMPUS, 'weekday' => 2, 'start_min' => 1080, 'end_min' => 1200];
+    }
+
+    /**
+     * @param array<string, mixed> $change
+     * @return array<string, mixed>
+     */
+    private function need(array $change = []): array
+    {
+        return $change + ['student_id' => null, 'campus_id' => self::CAMPUS, 'grade' => 8, 'subject_id' => self::MATH,
+            'class_type' => 'one_on_two', 'duration_min' => 120, 'unavailable' => []];
+    }
+
+    /** One shared lesson with a free seat each day, plus a one-on-one teacher and a full class. */
+    private function busyCampus(): array
+    {
+        $lessons = [];
+        foreach ([[1, 1080], [2, 1080], [3, 1110], [4, 1080], [5, 1110], [6, 600], [6, 840], [7, 840]] as $i => [$weekday, $start]) {
+            $lessons = [...$lessons,
+                ...$this->weekly(100 + $i, 21, $weekday, $start, 'one_on_two'),
+                ...$this->weekly(200 + $i, 22, $weekday, $start, 'one_on_one'),
+                ...$this->weekly(300 + $i, 23, $weekday, $start, 'one_on_two'),
+                ...$this->weekly(400 + $i, 23, $weekday, $start, 'one_on_two'),
+            ];
+        }
+
+        return $lessons;
+    }
+
+    /**
+     * @param list<int> $weeksAgo negative = weeks ahead
+     * @return list<array<string, mixed>>
+     */
+    private function weekly(int $student, int $teacher, int $weekday, int $start, string $type, int $campus = self::CAMPUS, int $subject = self::MATH, array $weeksAgo = [3, 2, 1, -1, -2]): array
+    {
+        $lessons = [];
+        foreach ($weeksAgo as $weeks) {
+            $days = $weekday - 3 - 7 * $weeks;
+            $lessons[] = ['student_id' => $student, 'teacher_id' => $teacher, 'campus_id' => $campus, 'subject_id' => $subject,
+                'grade' => 8, 'class_type' => $type, 'date' => date('Y-m-d', strtotime(self::AS_OF." $days days")),
+                'start_min' => $start, 'end_min' => $start + 120];
+        }
+
+        return $lessons;
+    }
+
+    private function weekdayOf(array $lesson): int
+    {
+        return (int) date('N', strtotime($lesson['date']));
+    }
+
+    private function rank(array $lessons, array $need, int $top = 5): array
+    {
+        return (new SeatFillRanker())->rankSlots($need, ['as_of' => self::AS_OF, 'lessons' => $lessons], $top);
+    }
+}
