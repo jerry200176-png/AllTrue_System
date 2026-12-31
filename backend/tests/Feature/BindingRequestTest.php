@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\BindingRequest;
 use App\Models\Campus;
+use App\Models\Guardian;
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Models\User;
 use App\Services\ParentBinding\ParentGuardianAccessService;
@@ -274,6 +276,56 @@ class BindingRequestTest extends TestCase
         $rows = $this->pending();
         $results = $this->review(array_map(fn ($r) => ['id' => $r['id'], 'student_id' => $child->id], $rows))->json('results');
         $this->assertSame(['approved', 'changed'], array_column($results, 'result'));
+        $this->assertSame(['has_parent', false], [$this->pending()[0]['check'], $this->pending()[0]['ready']]);
+    }
+
+    public function test_nothing_the_reviewer_gets_depends_on_another_campuss_families(): void
+    {
+        $other = $this->campusWithLine();
+        $this->student('別校學生', '0911000001', $other);
+        $guardian = Guardian::query()->create(['display_name' => '別校家長', 'phone' => '0911000002', 'phone_normalized' => '0911000002']);
+        $this->guards($guardian, $this->student('別校手足', null, $other));
+        $items = [];
+        foreach (['甲同學' => '0911000001', '乙同學' => '0911000002', '丙同學' => '0911000003'] as $name => $phone) {
+            $items[] = ['student_id' => $this->student($name)->id];
+            $this->ask('U-' . $phone, $name, $phone);
+        }
+
+        $rows = $this->pending();
+        $this->assertSame(array_fill(0, 3, ['phone_new', true]), array_map(fn ($r) => [$r['check'], $r['ready']], $rows));
+
+        // The same guardian at this campus is this campus's own information.
+        $this->guards($guardian, $this->student('本校手足'));
+        $this->assertSame(['phone_new', 'phone_shared', 'phone_new'], array_column($this->pending(), 'check'));
+
+        // Children without a registered phone are approved together, whatever another campus has; the shared one waits.
+        $items = array_map(fn ($i, $r) => $i + ['id' => $r['id']], $items, $rows);
+        $this->assertSame(['approved', 'needs_check', 'approved'], array_column($this->review($items)->json('results'), 'result'));
+        $this->assertSame([null, '0911000002', null], BindingRequest::query()->orderBy('id')->pluck('phone')->all());
+    }
+
+    private function guards(Guardian $guardian, Student $student): void
+    {
+        StudentGuardian::query()->create([
+            'student_id' => $student->id, 'guardian_id' => $guardian->id, 'campus_id' => $student->CampusID,
+            'role' => StudentGuardian::ROLE_MOTHER, 'is_primary' => true, 'status' => StudentGuardian::STATUS_ACTIVE, 'source' => StudentGuardian::SOURCE_STAFF,
+        ]);
+    }
+
+    public function test_the_audit_says_whether_a_decision_was_made_in_a_batch_and_every_phone_is_cleared(): void
+    {
+        foreach (['U-a' => '甲同學', 'U-b' => '乙同學', 'U-c' => '丙同學'] as $line => $name) {
+            $this->ask($line, $name);
+        }
+        $items = array_map(fn ($r) => ['id' => $r['id']], $this->pending());
+        $this->assertSame(['rejected', 'rejected'], array_column($this->review(array_slice($items, 0, 2), ['action' => 'reject'])->json('results'), 'result'));
+        $this->assertSame([null, null, '0911000111'], BindingRequest::query()->orderBy('id')->pluck('phone')->all());
+        $this->review([$items[2]], ['action' => 'reject', 'confirmed' => true])->assertJsonPath('results.0.result', 'rejected');
+        $this->assertSame([null, null, null], BindingRequest::query()->orderBy('id')->pluck('phone')->all());
+
+        $methods = DB::table('security_audit_events')->where('event_type', 'line.binding_request.reviewed')->orderBy('id')->pluck('metadata')
+            ->map(fn ($m) => json_decode($m, true)['method'])->all();
+        $this->assertSame(['batch', 'batch', 'one_by_one'], $methods);
     }
 
     public function test_an_approval_is_refused_when_the_student_changed_after_the_list_was_shown(): void

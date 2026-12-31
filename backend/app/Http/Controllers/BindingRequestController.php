@@ -88,7 +88,7 @@ class BindingRequestController extends Controller
             try {
                 $done = $in['action'] === 'approve'
                     ? $this->requests->approve($campusId, $id, (int) $item['student_id'], (string) $item['check'], $confirmed, $actorId)
-                    : $this->requests->reject($campusId, $id, $actorId);
+                    : $this->requests->reject($campusId, $id, $confirmed, $actorId);
             } catch (\Throwable $e) {
                 // One failed row must not hide what already happened to the others.
                 Log::error('line.binding_request.review_failed', ['id' => $id, 'campus_id' => $campusId, 'error_class' => $e::class]);
