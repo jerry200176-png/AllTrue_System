@@ -683,6 +683,20 @@ final class LessonNotHeldTest extends TestCase
             DB::table($table)->delete();
         }
 
+        // The lesson was once taken as held and that was undone: people's undo writes the same void reason, so the form stays evidence.
+        $undone = fn (int $day): ClassSession => ClassSession::findOrFail($form($day)->ClassSessionID);
+        $this->signIn($course, $wasPresent = $undone(-41), ['SessionDeducted' => 0, 'VoidedAt' => now()]);
+        $this->debit($course, $wasDebited = $undone(-42), 'deduct');
+        $this->debit($course, $wasDebited, 'reverse');
+        $wasPlanDebited = $undone(-43);
+        foreach (['attendance' => -1, 'reversal' => 1] as $reason => $delta) {
+            DB::table('package_session_ledger')->insert(['package_id' => 1, 'student_class_id' => $course->ID, 'class_session_id' => $wasPlanDebited->id,
+                'delta' => $delta, 'reason' => $reason]);
+        }
+        foreach ([$wasPresent, $wasDebited, $wasPlanDebited] as $lesson) {
+            $this->write($lesson, LessonNotHeld::LEARNING_RECORD);
+        }
+
         // Nothing left on it: eligible, and a form touched after the preview needs a new preview.
         $token = $this->mark([$blank->id])->assertJsonPath('data.0.eligible', true)->json('preview_token');
         DB::table('LearningRecord')->where('id', $record->id)->update(['updated_at' => now()->addMinute()]);

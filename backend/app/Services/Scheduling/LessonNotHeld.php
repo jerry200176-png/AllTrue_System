@@ -239,7 +239,8 @@ final class LessonNotHeld
     /**
      * Until 2026-08-28 every past lesson got an empty pending form by itself, held or not, and the integrity sweep then voided
      * those on lessons without attendance. Only a row that still looks exactly like that passes: any other filled column
-     * (one added later too), any other void reason and anything a person hung on it count as evidence.
+     * (one added later too), any other void reason and anything a person hung on it count as evidence. Undoing an attendance
+     * writes the same void reason, so any sign-in or debit the lesson ever had, voided or given back too, counts as well.
      */
     private static function isVoidedBlankForm(LearningRecord $record): bool
     {
@@ -250,7 +251,10 @@ final class LessonNotHeld
             && !$record->SessionDeducted && !$record->ExcludeFromSubjectCount
             && array_diff(array_keys($filled), self::AUTOMATIC_FORM_COLUMNS) === []
             && $record->authorSnapshots()->doesntExist() && $record->feedback()->doesntExist() && $record->teacherComment()->doesntExist()
-            && StudentPlanUnit::query()->where('completed_session_id', $record->ClassSessionID)->doesntExist();
+            && StudentPlanUnit::query()->where('completed_session_id', $record->ClassSessionID)->doesntExist()
+            && StudentSignIn::query()->where('ClassSessionID', $record->ClassSessionID)->doesntExist()
+            && DB::table('session_deduction_ledger')->where('class_session_id', $record->ClassSessionID)->doesntExist()
+            && PackageSessionLedger::query()->where('class_session_id', $record->ClassSessionID)->doesntExist();
     }
 
     /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */
