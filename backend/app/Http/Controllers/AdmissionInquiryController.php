@@ -55,7 +55,7 @@ class AdmissionInquiryController extends Controller
                 'subject_type' => 'admission_inquiry',
                 'subject_id' => $result['inquiry']->id,
             ],
-            ['reason_code' => $result['duplicate'] ? 'duplicate' : 'created']
+            ['reason_code' => $result['reopened'] ? 'resubmitted' : ($result['duplicate'] ? 'duplicate' : 'created')]
         );
         return response()->json(['message' => '已收到問班需求，主任將與您聯絡。'], 202);
     }
@@ -179,17 +179,23 @@ class AdmissionInquiryController extends Controller
         $this->ensureEnabled();
         AdmissionEnrollment::authorize($request, $admissionInquiry);
         return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request) {
-            abort_if(in_array($locked->status, [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST], true), 422, '已結案的詢問不能安排追蹤。');
             $data = $request->validate([
                 'follow_up_at' => 'nullable|date',
                 'staff_notes' => 'nullable|string|max:1000',
+                'reopen' => 'nullable|boolean',
             ]);
+            // #6951: the parent changed their mind. Asked for by name, so an old tab cannot reopen a closed inquiry by saving a date.
+            $reopened = $locked->status === AdmissionInquiry::STATUS_LOST && $request->boolean('reopen');
+            if ($reopened) {
+                $locked->reopen();
+            }
+            abort_if(in_array($locked->status, [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST], true), 422, '已結案的詢問不能安排追蹤。');
             $locked->fill([
-                'follow_up_at' => !empty($data['follow_up_at']) ? Carbon::parse($data['follow_up_at'])->startOfDay() : null,
+                'follow_up_at' => !empty($data['follow_up_at']) ? Carbon::parse($data['follow_up_at'])->startOfDay() : ($reopened ? $locked->follow_up_at : null),
                 'staff_notes' => array_key_exists('staff_notes', $data) ? $data['staff_notes'] : $locked->staff_notes,
                 'assigned_to' => $locked->assigned_to ?: $request->attributes->get('auth_user')->id,
             ])->save();
-            AdmissionEnrollment::audit($request, $locked, 'follow_up_saved');
+            AdmissionEnrollment::audit($request, $locked, $reopened ? 'reopened' : 'follow_up_saved');
             return response()->json(['status' => $locked->status, 'follow_up_at' => $locked->follow_up_at]);
         });
     }
@@ -250,7 +256,10 @@ class AdmissionInquiryController extends Controller
                 }
             }
             $enrollmentRequest = $request;
+            // #6951: after a missed trial and a reopen the student exists; the missed trial must not block the next one.
+            $studentId = Student::query()->whereKey($admissionInquiry->student_id)->value('id');
             $payload = [
+                'student_id' => $studentId, 'force' => $studentId !== null, 'force_reason' => $studentId !== null ? 'create_trial' : null,
                 'student' => ['name' => $admissionInquiry->student_name, 'grade' => $admissionInquiry->grade, 'school' => $admissionInquiry->school_name, 'parent_name' => $admissionInquiry->parent_name, 'parent_phone' => $admissionInquiry->parent_phone],
                 'teacher_id' => $data['teacher_id'], 'subject' => $admissionInquiry->subject, 'class_type' => 'trial', 'total_classes' => 1,
                 'confirmed_dates' => [], 'future_dates' => [$trialDate], 'start_time' => $data['start_time'], 'duration_minutes' => $data['duration_minutes'],

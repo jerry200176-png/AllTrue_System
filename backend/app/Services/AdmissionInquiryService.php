@@ -63,7 +63,7 @@ final class AdmissionInquiryService
         return hash_hmac('sha256', "admission-v1|{$kind}|{$campusId}|{$value}", $key);
     }
 
-    /** @return array{inquiry: AdmissionInquiry, duplicate: bool} */
+    /** @return array{inquiry: AdmissionInquiry, duplicate: bool, reopened: bool} */
     public function submit(array $data): array
     {
         $campusId = (int) $data['campus_id'];
@@ -82,7 +82,13 @@ final class AdmissionInquiryService
                     ->first();
 
                 if ($inquiry) {
-                    return ['inquiry' => $inquiry, 'duplicate' => true];
+                    // #6951: the parent is told 已收到, so a closed inquiry must come back to the staff list.
+                    $closed = $inquiry->status === AdmissionInquiry::STATUS_LOST;
+                    if ($closed) {
+                        $inquiry->reopen();
+                    }
+
+                    return ['inquiry' => $inquiry, 'duplicate' => true, 'reopened' => $closed];
                 }
 
                 $inquiry = AdmissionInquiry::create([
@@ -101,7 +107,7 @@ final class AdmissionInquiryService
                     'consent_at' => now(),
                 ]);
 
-                return ['inquiry' => $inquiry, 'duplicate' => false];
+                return ['inquiry' => $inquiry, 'duplicate' => false, 'reopened' => false];
             });
         } catch (\Illuminate\Database\QueryException $exception) {
             // A unique-key race can happen when two public submissions arrive together.
@@ -117,7 +123,7 @@ final class AdmissionInquiryService
                 ->value('id');
             $inquiry = AdmissionInquiry::findOrFail($identityKey);
 
-            return ['inquiry' => $inquiry, 'duplicate' => true];
+            return ['inquiry' => $inquiry, 'duplicate' => true, 'reopened' => false];
         }
     }
 }

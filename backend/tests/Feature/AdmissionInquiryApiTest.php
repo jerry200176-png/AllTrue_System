@@ -296,6 +296,31 @@ class AdmissionInquiryApiTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_a_missed_trial_can_be_booked_again_for_the_same_student_after_reopening(): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        Carbon::setTestNow(Carbon::parse('2026-09-04 10:00:00', 'Asia/Taipei'));
+        $campus = Campus::factory()->create(['active' => true]);
+        $teacher = User::create(['LoginName' => 'admission-teacher-' . uniqid() . '@example.com', 'Name' => '試聽老師', 'PSW' => 'secret', 'type' => 'T', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => $campus->id, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1]);
+        $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id, '陳家長', '0911222333', '陳小安'))->assertStatus(202);
+        $inquiry = AdmissionInquiry::firstOrFail();
+        $send = fn (string $step, array $body = []) => $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken((int) $campus->id)])
+            ->postJson("/api/v1/admission-inquiries/{$inquiry->id}/{$step}", $body);
+        $trial = ['teacher_id' => $teacher->id, 'trial_date' => '2026-09-12', 'start_time' => '18:00', 'duration_minutes' => 90];
+
+        $first = (int) $send('trial', $trial)->assertCreated()->json('student_class_id');
+        $send('trial-result', ['trial_result' => 'no_show'])->assertOk();
+        $send('lost')->assertOk();
+        $send('follow-up', ['reopen' => true])->assertOk()->assertJsonPath('status', 'contacted');
+        $second = (int) $send('trial', ['trial_date' => '2026-09-19'] + $trial)->assertCreated()->json('student_class_id');
+
+        $this->assertNotSame($first, $second);
+        $this->assertSame(1, Student::where('name', '陳小安')->count());
+        $this->assertSame(['trial_scheduled', $second, null], [$inquiry->fresh()->status, $inquiry->fresh()->trial_student_class_id, $inquiry->fresh()->trial_result]);
+        Carbon::setTestNow();
+    }
+
     public function test_enrollment_link_reuses_same_student_and_is_idempotent(): void
     {
         config(['perfflags.admissions_funnel_v1' => true]);
@@ -362,6 +387,63 @@ class AdmissionInquiryApiTest extends TestCase
         $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->postJson("/api/v1/admission-inquiries/{$inquiry->id}/contact", [])
             ->assertStatus(422);
+    }
+
+    /** @return array<string, array{array<string, mixed>, string}> */
+    public static function stepsBeforeClosing(): array
+    {
+        return [
+            'never contacted' => [[], 'new'],
+            'contacted' => [['status' => 'contacted', 'contacted_at' => '2026-12-01 10:00:00'], 'contacted'],
+            'trial done without a recorded call' => [['status' => 'trial_completed', 'trial_completed_at' => '2026-12-02 10:00:00', 'trial_result' => 'attended'], 'trial_completed'],
+        ];
+    }
+
+    /** @dataProvider stepsBeforeClosing */
+    public function test_a_closed_inquiry_reopens_at_the_step_it_was_closed_from(array $before, string $step): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        $campus = Campus::factory()->create(['active' => true]);
+        $other = Campus::factory()->create(['active' => true]);
+        $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202);
+        $inquiry = AdmissionInquiry::firstOrFail();
+        $inquiry->update($before);
+        $mine = ['Authorization' => 'Bearer ' . $this->directorToken((int) $campus->id)];
+        $url = "/api/v1/admission-inquiries/{$inquiry->id}";
+
+        $this->withHeaders($mine)->postJson("{$url}/lost", ['staff_notes' => '先不考慮'])->assertOk();
+        $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken((int) $other->id)])->postJson("{$url}/follow-up", ['reopen' => true])->assertForbidden();
+        $this->withHeaders($mine)->postJson("{$url}/follow-up", ['follow_up_at' => '2027-01-05'])->assertStatus(422); // an old tab saving a date
+        $this->assertSame('lost', $inquiry->fresh()->status);
+
+        $this->withHeaders($mine)->postJson("{$url}/follow-up", ['reopen' => true])->assertOk()->assertJsonPath('status', $step);
+        $after = $inquiry->fresh();
+        $this->assertSame($step, $after->status);
+        $this->assertSame('先不考慮', $after->staff_notes);
+        $this->assertSame(now()->toDateString(), $after->follow_up_at->toDateString()); // listed as due today
+        $this->withHeaders($mine)->postJson("{$url}/follow-up", ['reopen' => true, 'follow_up_at' => '2027-01-05'])->assertOk()->assertJsonPath('status', $step);
+        $this->assertSame('2027-01-05', $inquiry->fresh()->follow_up_at->toDateString());
+        $reasons = array_column($this->withHeaders($mine)->getJson($url)->assertOk()->json('history'), 'reason_code');
+        $this->assertSame(1, count(array_keys($reasons, 'reopened', true)));
+    }
+
+    public function test_a_closed_inquiry_reopens_when_the_parent_sends_the_form_again(): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        $campus = Campus::factory()->create(['active' => true]);
+        $first = $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202)->json();
+        $inquiry = AdmissionInquiry::firstOrFail();
+        $inquiry->update(['status' => 'lost']);
+
+        $again = $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202)->json();
+
+        $this->assertSame($first, $again); // the public answer never says that an inquiry already existed
+        $this->assertSame(1, AdmissionInquiry::count());
+        $this->assertSame('new', $inquiry->fresh()->status);
+
+        $inquiry->update(['status' => 'enrolled', 'enrolled_at' => now()]);
+        $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202);
+        $this->assertSame('enrolled', $inquiry->fresh()->status);
     }
 
     private function payload(

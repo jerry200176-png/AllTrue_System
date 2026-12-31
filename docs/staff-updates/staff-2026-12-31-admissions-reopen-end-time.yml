@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-31-admissions-reopen-end-time
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新生問班更好用了
+    summary: 試聽選結束時間；結案可恢復；iPad 直立不再被切掉。
+    items:
+      - category: improved
+        text: 安排試聽時直接選「開始」和「結束」時間，不用再填幾分鐘。
+      - category: added
+        text: 「暫不繼續」的詢問，選好回訪日期、按「恢復這筆詢問」就能接著處理；上次試聽沒來的可以再約。
+      - category: fixed
+        text: iPad 直立時，問班內容的右邊不會再被切掉。
+    source_refs:
+      - "changelog:2026-12-31:admissions-reopen-end-time"

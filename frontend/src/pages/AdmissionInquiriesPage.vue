@@ -212,14 +212,15 @@
                     <option v-for="h in holdsHere" :key="h.id" :value="String(h.id)">{{ h.hold_date }} {{ h.start_time }}–{{ h.end_time }} {{ h.teacher_name }}{{ h.note ? '｜' + h.note : '' }}</option>
                   </select>
                 </label>
-                <div class="admission-mini-form">
+                <div class="admission-mini-form admission-trial-form">
                   <select v-model="trial.teacher_id" aria-label="試聽老師" required><option value="" disabled>選擇老師</option><option v-for="teacher in teachers" :key="teacher.id" :value="teacher.id">{{ teacher.name || teacher.Name || teacher.username }}</option></select>
                   <input v-model="trial.trial_date" type="date" required aria-label="試聽日期" />
-                  <input v-model="trial.start_time" type="time" required aria-label="開始時間" />
-                  <input v-model="trial.duration_minutes" type="number" min="30" max="480" step="30" required aria-label="分鐘數" />
+                  <label class="admission-time">開始<input :value="trial.start_time" type="time" required aria-label="開始時間" @input="moveStart($event.target.value)" /></label>
+                  <label class="admission-time">結束<input v-model="trial.end_time" type="time" required aria-label="結束時間" /></label>
                 </div>
+                <p v-if="!trialLengthOk" class="admission-error" role="alert">結束時間要比開始時間晚 30 分鐘到 8 小時。</p>
                 <div class="admission-action-buttons">
-                  <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy || !trial.teacher_id || !trial.trial_date" @click="scheduleTrial">建立試聽（帶入學生資料）</Button>
+                  <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy || !trial.teacher_id || !trial.trial_date || !trialLengthOk" @click="scheduleTrial">建立試聽（帶入學生資料）</Button>
                   <Button v-if="detail.status === 'contacted'" type="button" variant="destructive" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="markLost">標為暫不繼續</Button>
                 </div>
               </div>
@@ -240,7 +241,11 @@
               </div>
             </div>
             <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><CircleCheck :size="16" aria-hidden="true" />已連結正式課程</div>
-            <div v-if="detail.status === 'lost'" class="admission-empty compact" role="status">此詢問已結案（暫不繼續）。</div>
+            <div v-if="detail.status === 'lost'" class="admission-empty compact" role="status">
+              <span>此詢問已結案（暫不繼續）。</span>
+              <label class="admission-time">回訪日期<input v-model="followUpAt" type="date" aria-label="回訪日期" /></label>
+              <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="runAction('follow-up', { reopen: true, follow_up_at: followUpAt || null })">恢復這筆詢問</Button>
+            </div>
           </div>
           <details v-if="detail.history?.length" class="admission-history" aria-label="詢問歷程">
             <summary>處理歷程（{{ detail.history.length }}）</summary>
@@ -258,6 +263,7 @@ import { enrollAdmission } from '../lib/admissionEnrollment.js';
 import { admissionAction, getAdmissionBranches, getAdmissionTeachers, getTrialHolds, submitAdmissionInquiry } from '../api';
 import { addDays } from '../lib/calendarDateUtils.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
+import { addMinutesToTime } from '../lib/learningRecordDate.js';
 import { holdDurationMinutes } from '../lib/trialHolds.js';
 import { GRADES, SUBJECTS } from '../lib/constants';
 import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus, publicLinkBranchName } from '../lib/admissionsUrl';
@@ -297,14 +303,21 @@ const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch 
 let copyTimer = null, copyGen = 0;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
-const newTrial = () => ({ teacher_id: '', trial_date: '', start_time: '16:00', duration_minutes: 120, trial_hold_id: '' });
+const newTrial = () => ({ teacher_id: '', trial_date: '', start_time: '16:00', end_time: '18:00', trial_hold_id: '' });
 const trial = ref(newTrial());
 // 試聽暫留 (in-app #575): a held slot prefills the trial; the server checks it still matches and releases it.
 const trialHolds = ref([]);
 const holdsHere = computed(() => trialHolds.value.filter((h) => Number(h.campus_id) === Number(props.branchId)));
 function applyHold() {
   const hold = holdsHere.value.find((h) => String(h.id) === String(trial.value.trial_hold_id));
-  if (hold) trial.value = { ...trial.value, teacher_id: hold.teacher_id, trial_date: hold.hold_date, start_time: hold.start_time, duration_minutes: holdDurationMinutes(hold) };
+  if (hold) trial.value = { ...trial.value, teacher_id: hold.teacher_id, trial_date: hold.hold_date, start_time: hold.start_time, end_time: hold.end_time };
+}
+const trialMinutes = computed(() => holdDurationMinutes(trial.value));
+const trialLengthOk = computed(() => trialMinutes.value >= 30 && trialMinutes.value <= 480); // the server's own limits
+// Moving the start keeps the length, as calendars do.
+function moveStart(start_time) {
+  const end_time = trialLengthOk.value && start_time ? addMinutesToTime(start_time, trialMinutes.value) : trial.value.end_time;
+  trial.value = { ...trial.value, start_time, end_time };
 }
 let holdRequest = 0;
 async function loadTrialHolds(view) {
@@ -338,7 +351,7 @@ function formatDateTime(value) {
   const time = new Date(taipei ? value.replace(' ', 'T') + '+08:00' : value);
   return Number.isNaN(time.getTime()) ? '' : time.toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Taipei' });
 }
-const historyLabel = e => ({ submit: '收到問班需求', contacted: '已聯絡家長', owner_assigned: '認領負責', trial_scheduled: '已安排試聽', trial_completed: '已記錄試聽結果', enrolled: '已連結正式課程', lost: '已結案', follow_up_saved: '已更新追蹤' }[e.reason_code] || '更新詢問');
+const historyLabel = e => ({ submit: '收到問班需求', contacted: '已聯絡家長', owner_assigned: '認領負責', trial_scheduled: '已安排試聽', trial_completed: '已記錄試聽結果', enrolled: '已連結正式課程', lost: '已結案', reopened: '已重新開啟', resubmitted: '家長再次送出，已重新開啟', follow_up_saved: '已更新追蹤' }[e.reason_code] || '更新詢問');
 
 const publicFormUrl = computed(() => {
   if (typeof window === 'undefined') return buildPublicAdmissionsUrl({ branchId: props.branchId });
@@ -418,7 +431,7 @@ let staffView = 0;
 watch(detail, (row) => {
   showDirectTrial.value = false;
   contactNote.value = row?.staff_notes || '';
-  followUpAt.value = admissionDay(row?.follow_up_at);
+  followUpAt.value = row?.status === 'lost' ? ymdInTaipei() : admissionDay(row?.follow_up_at);
   trial.value = newTrial();
   formal.value = { sessions: 8, start_date: '' };
   trialResult.value = 'attended';
@@ -434,7 +447,8 @@ async function claimInquiry() { await runAction('claim'); }
 async function saveFollowUp() { await runAction('follow-up', { follow_up_at: followUpAt.value || null, staff_notes: contactNote.value }); }
 async function contactInquiry() { await runAction('contact', { staff_notes: contactNote.value }); }
 async function scheduleTrial() {
-  const scheduled = await runAction('trial', { ...trial.value, teacher_id: Number(trial.value.teacher_id), duration_minutes: Number(trial.value.duration_minutes), trial_hold_id: trial.value.trial_hold_id ? Number(trial.value.trial_hold_id) : null });
+  const { end_time, ...slot } = trial.value;
+  const scheduled = await runAction('trial', { ...slot, teacher_id: Number(slot.teacher_id), duration_minutes: trialMinutes.value, trial_hold_id: trial.value.trial_hold_id ? Number(trial.value.trial_hold_id) : null });
   if (scheduled) await loadTrialHolds(staffView);
 }
 async function recordResult() { await runAction('trial-result', { trial_result: trialResult.value }); }
@@ -494,6 +508,7 @@ onBeforeUnmount(() => { staffView++; copyGen++; clearTimeout(copyTimer); });
 </script>
 
 <style scoped>
+.admission-page-staff { container: admission-staff / inline-size; }
 .admission-page { color: var(--ds-ink); font-family: var(--font-ui, system-ui, sans-serif); }
 .admission-page-public { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; background: linear-gradient(150deg, var(--ds-primary-wash), var(--ds-canvas)); }
 .admission-public-card { width: min(100%, 560px); padding: clamp(24px, 5vw, 48px); border: 1px solid var(--ds-hairline); border-radius: 16px; background: var(--ds-canvas); box-shadow: var(--ds-shadow-2); }
@@ -507,6 +522,10 @@ h1 { margin: 8px 0; font-size: clamp(26px, 5vw, 36px); line-height: 1.2; }
 fieldset { border: 0; } legend { margin-bottom: 16px; font-size: 18px; font-weight: 700; }
 label { display: grid; gap: 6px; margin: 14px 0; font-size: 13px; font-weight: 600; } label span { color: var(--ds-danger); }
 input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--ds-hairline-input); border-radius: var(--ds-radius-md); background: var(--ds-canvas); color: var(--ds-ink); font: inherit; } textarea { min-height: 90px; resize: vertical; }
+/* iOS gives date and time fields a width of their own and they stick out of the card (#6951). */
+input[type="date"], input[type="time"] { min-width: 0; -webkit-appearance: none; appearance: none; }
+.admission-time { margin: 0; gap: 4px; min-width: 0; }
+.admission-time input { font-size: var(--ds-font-size-md); font-weight: 400; }
 .admission-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 22px; } .admission-actions .admission-button:last-child { flex: 1; }
 .admission-consent { display: flex; align-items: center; gap: 8px; } .admission-consent input { width: 20px; min-height: 20px; }
 .admission-error { margin: 14px 0; padding: 10px 12px; border-radius: var(--ds-radius-md); background: var(--ds-danger-wash); color: var(--ds-danger); }
@@ -524,6 +543,7 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-history { padding: 0 14px; border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas-soft); } .admission-history summary { cursor: pointer; min-height: 44px; line-height: 44px; font-weight: 600; }
 .admission-history[open] { padding-bottom: 14px; } .admission-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; } .admission-history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; color: var(--ds-ink); font-size: 13px; } .admission-history time { color: var(--ds-ink-mute); font-size: 12px; white-space: nowrap; }
 .admission-note { margin: 0; padding: 12px; background: var(--ds-primary-wash); border-radius: var(--ds-radius-md); font-size: 13px; } .admission-workflow { display: grid; gap: 14px; } .admission-panel { display: grid; gap: 10px; padding: 16px; box-shadow: none; } .admission-panel h3 { font-size: 15px; margin: 0; } .admission-mini-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; } .admission-hold-pick { display: grid; gap: 4px; font-size: var(--ds-font-size-md); font-weight: 600; } .admission-hold-pick select { min-height: 44px; font-weight: 400; }
+.admission-trial-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
 .admission-empty, .admission-loading { display: grid; justify-items: center; gap: 14px; padding: 48px 24px; text-align: center; color: var(--ds-ink-mute); } .admission-empty.compact { padding: 18px; border: 1px dashed var(--ds-hairline); border-radius: var(--ds-radius-md); display: flex; align-items: center; gap: 10px; text-align: left; } .admission-empty > svg { color: var(--ds-primary-text); }
 .admission-skeleton { display: grid; gap: 12px; margin-bottom: 20px; } .admission-skeleton-row { height: 64px; border-radius: var(--ds-radius-md); background: linear-gradient(90deg, var(--ds-surface-0), var(--ds-primary-wash), var(--ds-surface-0)); background-size: 200% 100%; animation: admission-shimmer 1.2s ease-in-out infinite; }
 @keyframes admission-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
@@ -577,10 +597,13 @@ button.admission-stat-chip:focus-visible { outline: 2px solid var(--ds-cta); out
 
 .admission-button { min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
 
-@media (max-width: 720px) {
-  .admission-filters-bar { flex-direction: column; align-items: stretch; }
+/* The menu takes 250px of an upright iPad, so list and detail stack by the room that is left, not by the screen (#6951). */
+@container admission-staff (max-width: 760px) {
   .admission-staff-grid { grid-template-columns: minmax(0, 1fr); }
   .admission-rows { max-height: 31dvh; }
+}
+@media (max-width: 720px) {
+  .admission-filters-bar { flex-direction: column; align-items: stretch; }
   .admission-meta { grid-template-columns: 1fr 1fr; }
   .admission-action-buttons { flex-direction: column; align-items: stretch; }
   .admission-action-buttons .admission-button { width: 100%; }

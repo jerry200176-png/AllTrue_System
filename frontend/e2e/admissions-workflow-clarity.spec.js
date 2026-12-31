@@ -63,6 +63,22 @@ async function installAdmissionsMock(page, { empty = false } = {}) {
 }
 
 test.describe('Admissions Workflow Clarity Browser Verification', () => {
+  test('an upright iPad beside the open menu shows the whole trial form (#6951)', async ({ page }) => {
+    await page.setViewportSize({ width: 834, height: 1194 });
+    await installAdmissionsMock(page);
+    await page.goto('/pilot-mount.html?page=admissions&branch=1');
+    await page.addStyleTag({ content: 'body { padding-left: 250px; box-sizing: border-box; }' }); // the open menu
+    await page.locator('.admission-queue-item').nth(1).click();
+    const end = page.getByLabel('結束時間');
+    await expect(end).toBeVisible();
+    const cut = await page.locator('.admission-detail').evaluate(card => {
+      const edge = Math.min(card.getBoundingClientRect().right, innerWidth);
+      return [...card.querySelectorAll('input, select, button, textarea')].filter(el => el.getBoundingClientRect().right > edge).length;
+    });
+    expect(cut).toBe(0);
+    if (process.env.ADMISSIONS_SHOT_DIR) await page.screenshot({ path: path.join(outDir, 'trial-form-ipad-834.png') });
+  });
+
   test('jump directly to an overdue inquiry without opening unrelated details or writing', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.clock.setFixedTime(new Date('2026-12-14T00:00:00+08:00'));
