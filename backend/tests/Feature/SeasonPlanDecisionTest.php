@@ -214,7 +214,9 @@ final class SeasonPlanDecisionTest extends TestCase
             $course = $this->makeStuckCourse();
             $groups[SeasonPlanSettings::heldBack((int) $course->StudentID)][] = $course;
         }
-        $quiet = $this->makeCourse($this->makeStudent());
+        $quiet = $this->makeCourse($this->makeStudent()); // no reason, but active: in a group like everyone else
+        $dormant = $this->makeCourse($this->makeStudent(), [], '數學', false);
+        $this->makeLesson($dormant, '2026-11-10', '18:00', '19:30', 'attended');
         $suggested = $groups[false][0];
         foreach (['2027-01-21', '2027-01-26', '2027-02-10'] as $date) {
             $this->makeLesson($suggested, $date, '18:00', '19:30', 'attended');
@@ -222,12 +224,12 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->makeLesson($suggested, '2027-01-28', '18:00', '19:30', 'leave');
         $this->makeLesson($suggested, '2027-02-11', '18:00', '19:30', 'attended');
         $this->makeLesson($groups[true][0], '2027-01-26', '18:00', '19:30', 'attended');
-        $this->makeLesson($quiet, '2027-01-26', '18:00', '19:30', 'attended');
-        // During the season: a new stuck point must not pull a student into a group, a contract that ended must not drop one out.
+        $this->makeLesson($dormant, '2027-01-26', '18:00', '19:30', 'attended');
+        // During the season a dormant student comes back and a contract ends: nobody enters or leaves a group.
         Carbon::setTestNow(Carbon::parse('2027-02-20 10:00:00', 'Asia/Taipei'));
-        $this->makeRecord($quiet, '2027-01-27', ['StuckPoints' => '範例卡點']);
         DB::table('StudentClass')->where('ID', $groups[true][1]->ID)->update(['Stop' => 1]);
 
+        $groups[SeasonPlanSettings::heldBack((int) $quiet->StudentID)][] = $quiet;
         [$s, $h] = [count($groups[false]), count($groups[true])];
         $this->as($this->director)->getJson('/api/v1/season-plan/result?branch_id=' . $this->campus)->assertOk()->assertExactJson([
             'season_key' => 'winter-2027', 'suggested' => ['students' => $s, 'lessons' => 3], 'held_back' => ['students' => $h, 'lessons' => 1],
@@ -239,6 +241,29 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->getJson('/api/v1/season-plan/result?branch_id=' . $this->campus)->assertOk()->assertJsonPath('extra_lessons_per_100', null);
     }
 
+    public function test_moving_or_cancelling_a_lesson_does_not_change_the_groups(): void
+    {
+        config(['season_plan.holdout_percent' => 50]);
+        $moved = $this->makeCourse($this->makeStudent(), ['week' => 5, 'time' => '18:00:00'], '數學', false); // only reason: a closed day
+        $closedDay = $this->makeLesson($moved, '2027-02-05', '18:00', '19:30');
+        $before = $this->makeLesson($moved, '2027-01-15', '18:00', '19:30');
+        $cancelled = $this->makeCourse($this->makeStudent(), [], '數學', false);
+        $old = $this->makeLesson($cancelled, '2027-01-19', '18:00', '19:30');
+        Carbon::setTestNow(Carbon::parse('2027-01-21 10:00:00', 'Asia/Taipei'));
+        $url = '/api/v1/season-plan/result?branch_id=' . $this->campus;
+        $groups = fn () => array_map(fn ($g) => $g['students'], array_intersect_key($this->as($this->director)->getJson($url)->assertOk()->json(), ['suggested' => 1, 'held_back' => 1]));
+        $start = $groups();
+        $this->assertSame(2, array_sum($start));
+
+        // In the season: attendance is taken late, lessons move out of the closed days and out of the weeks before the season, one is cancelled and booked again.
+        DB::table('ClassSession')->where('id', $closedDay)->update(['SessionDate' => '2027-01-28', 'OriginalSessionDate' => '2027-02-05']);
+        DB::table('ClassSession')->where('id', $before)->update(['SessionDate' => '2027-01-29', 'OriginalSessionDate' => '2027-01-15']);
+        DB::table('ClassSession')->where('id', $old)->update(['Status' => 'cancelled']);
+        $this->makeLesson($cancelled, '2027-01-30', '18:00', '19:30', 'attended');
+        Carbon::setTestNow(Carbon::parse('2027-03-01 10:00:00', 'Asia/Taipei'));
+        $this->assertSame($start, $groups());
+    }
+
     public function test_a_lesson_pulled_forward_is_extra_in_the_season_but_not_in_the_long_window(): void
     {
         config(['season_plan.holdout_percent' => 50]);
@@ -247,7 +272,7 @@ final class SeasonPlanDecisionTest extends TestCase
             $course = $this->makeStuckCourse();
             $courses[SeasonPlanSettings::heldBack((int) $course->StudentID) ? 'held' : 'suggested'] ??= $course;
             if (!in_array($course, $courses, true)) {
-                DB::table('LearningRecord')->where('StudentClassID', $course->ID)->delete();
+                DB::table('ClassSession')->where('StudentClassID', $course->ID)->delete();
             }
         }
         // Both students bought two lessons. The suggested one takes the last of them in the break instead of in March.

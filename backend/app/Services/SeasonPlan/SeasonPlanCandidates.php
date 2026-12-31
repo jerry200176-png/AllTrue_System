@@ -25,13 +25,12 @@ final class SeasonPlanCandidates
 
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
-     * @param  bool  $bookable  Only enrolled students and running contracts; false = everyone who had lessons then.
      * @param  list<int>  $pinned  Contracts with a saved decision, newest last: used as long as they run, whatever was taught last.
      * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
      */
-    public function at(int $branch, string $before, bool $bookable = true, array $pinned = []): array
+    public function at(int $branch, string $before, array $pinned = []): array
     {
-        $recent = $this->recentLessons($branch, $before, $bookable);
+        $recent = $this->recentLessons($branch, $before);
         $lastHeld = $recent->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'))
             ->filter(fn ($on) => $on >= $this->daysBefore($before, 'active_days'));
         $studentIds = $recent->whereIn('StudentClassID', $lastHeld->keys())->pluck('StudentID')->unique()->values()->all();
@@ -47,7 +46,7 @@ final class SeasonPlanCandidates
 
         $stuck = $this->openStuckPoints($keyOf, $before);
         $overdue = $this->overdueUnits($keyOf, $before);
-        $closed = $this->lessonsOnClosedDays($courses->filter(fn (StudentClass $c) => !$bookable || !$c->Stop), $keyOf, $bookable);
+        $closed = $this->lessonsOnClosedDays($courses->filter(fn (StudentClass $c) => !$c->Stop), $keyOf);
         $drops = $this->scoreDrops($branch, $studentIds, $before);
         $students = Student::query()->whereIn('id', $studentIds)->get(['id', 'name', 'ClassID'])->keyBy('id');
         $teachers = User::query()->whereIn('id', $courses->pluck('TeacherID')->unique())->get(['id', 'Name', 'status'])->keyBy('id');
@@ -56,7 +55,7 @@ final class SeasonPlanCandidates
         $out = [];
         foreach ($courses->groupBy(fn (StudentClass $c) => $keyOf[$c->ID]) as $key => $group) {
             $held = $group->filter(fn ($c) => isset($lastHeld[$c->ID]));
-            $course = $group->filter(fn ($c) => !$bookable || !$c->Stop)
+            $course = $group->filter(fn ($c) => !$c->Stop)
                 ->sortBy([fn ($a, $b) => ($pinned[$b->ID] ?? -1) <=> ($pinned[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID])->first();
             $student = $students->get($course->StudentID ?? 0);
             if ($held->isEmpty() || $course === null || $student === null) {
@@ -89,17 +88,34 @@ final class SeasonPlanCandidates
     }
 
     /** Lessons held in the last weeks, per contract. */
-    private function recentLessons(int $branch, string $before, bool $enrolledOnly): Collection
+    private function recentLessons(int $branch, string $before): Collection
     {
         return DB::table('Student as st')->join('StudentClass as sc', 'sc.StudentID', '=', 'st.id')
             ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
-            ->where('st.CampusID', $branch)->when($enrolledOnly, fn ($q) => $q->where('st.enable', 1))
+            ->where('st.CampusID', $branch)->where('st.enable', 1)
             ->whereNotIn('sc.ClassType', self::OTHER_TYPES)
             ->where('cs.SessionDate', '>=', $this->daysBefore($before, 'order_days'))->where('cs.SessionDate', '<', $before)
             ->whereIn('cs.Status', AttendanceStatus::attendedSessionStatuses())
             ->groupBy('cs.StudentClassID', 'sc.StudentID')
             ->selectRaw('cs.StudentClassID, sc.StudentID, COUNT(*) as held, MAX(cs.SessionDate) as last_on')
             ->get();
+    }
+
+    /**
+     * Students with a regular lesson on the calendar in the weeks before this day. Whatever its status is now, and by its
+     * first date when it was moved: late attendance, a move or a cancellation afterwards does not change who was active.
+     *
+     * @return Collection<int,int>
+     */
+    public function activeStudents(int $branch, string $before): Collection
+    {
+        $weeks = [$this->daysBefore($before, 'active_days'), Carbon::parse($before)->subDay()->toDateString()];
+
+        return DB::table('Student as st')->join('StudentClass as sc', 'sc.StudentID', '=', 'st.id')
+            ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
+            ->where('st.CampusID', $branch)->whereNotIn('sc.ClassType', self::OTHER_TYPES)
+            ->whereRaw('COALESCE(cs.OriginalSessionDate, cs.SessionDate) BETWEEN ? AND ?', $weeks)
+            ->distinct()->pluck('st.id')->map(fn ($id) => (int) $id);
     }
 
     /**
@@ -219,10 +235,9 @@ final class SeasonPlanCandidates
      *
      * @param  Collection<int,StudentClass>  $courses
      * @param  array<int,string>  $keyOf
-     * @param  bool  $skipMoved  false for the result, so that what a director does later does not change the groups
      * @return array<string,list<string>>
      */
-    private function lessonsOnClosedDays(Collection $courses, array $keyOf, bool $skipMoved): array
+    private function lessonsOnClosedDays(Collection $courses, array $keyOf): array
     {
         $closed = SeasonPlanSettings::season()['closed_dates'];
         $days = $moved = [];
@@ -232,14 +247,14 @@ final class SeasonPlanCandidates
         foreach ($lessons as $l) {
             [$on, $from] = [substr((string) $l->SessionDate, 0, 10), substr((string) $l->OriginalSessionDate, 0, 10)];
             if ($from !== '' && $from !== $on) {
-                $moved[$l->StudentClassID][$from] = $skipMoved;
+                $moved[$l->StudentClassID][$from] = true;
             } else {
                 $days[$keyOf[$l->StudentClassID]][$on] = $on;
             }
         }
         foreach ($courses as $course) {
             foreach ($closed as $date) {
-                if (SeasonPlanSlots::weeklyTimes($course, $date) !== [] && !($moved[$course->ID][$date] ?? false)) {
+                if (SeasonPlanSlots::weeklyTimes($course, $date) !== [] && !isset($moved[$course->ID][$date])) {
                     $days[$keyOf[$course->ID]][$date] = $date;
                 }
             }
