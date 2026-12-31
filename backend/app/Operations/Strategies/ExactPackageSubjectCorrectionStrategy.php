@@ -14,7 +14,6 @@ use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
-use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -53,24 +52,6 @@ final class ExactPackageSubjectCorrectionStrategy
         $this->require(hash_equals($this->expectedDigest, $digest) && ($parameters['decision_reference'] ?? null) === self::REF,
             'case_parameters_mismatch');
         $this->case = (object) (['campus' => $parameters['campus_id']] + $parameters['manifest']);
-    }
-
-    /** A correction never renews or combines stale approvals. Reject the entire draft on drift.
-     * @param \Illuminate\Support\Collection<int,\stdClass> $events
-     */
-    public static function approvalExpiry(object $request, \Illuminate\Support\Collection $events, bool $complete = true): Carbon
-    {
-        $count = $complete ? 2 : 1;
-        if ($events->count() !== $count || $events->pluck('approver_role')->unique()->count() !== $count
-            || $events->pluck('approver_id')->unique()->count() !== $count || $events->pluck('commit_sha')->unique()->count() !== 1
-            || !$events->every(fn ($e) => (int) $e->approver_id > 0 && $e->approver === 'user:'.$e->approver_id
-                && $e->approver !== $request->actor && in_array($e->approver_role, ['director', 'super_admin'], true)
-                && $e->phase === 'execute' && $e->parameters_hash === $request->parameters_hash
-                && $e->expires_at && Carbon::parse($e->expires_at)->isFuture())) {
-            throw new \RuntimeException('POP correction requires separate, current approvals bound to this request.');
-        }
-
-        return Carbon::parse((string) $events->min('expires_at'));
     }
 
     /** Reload from the POP request, never from a caller-provided plan or snapshot. */
@@ -135,7 +116,7 @@ final class ExactPackageSubjectCorrectionStrategy
             // The approval can expire while waiting for business row locks. Check again before any writes.
             $events = DB::table('pop_approval_events')->where('operation_id', $requestId)
                 ->where('event_type', 'approved')->lockForUpdate()->get();
-            self::approvalExpiry($request, $events);
+            ExactCaseApprovals::approvalExpiry($request, $events);
             $this->require($events->whereNotNull('token_hash')->count() === 1, 'approval_missing');
             $this->require(app(SharedPackagePlanningService::class)->usedUpRefusal($this->case->package, $this->case->overlap) === null,
                 'pool_exhausted');
