@@ -188,6 +188,7 @@ class BindingRequestTest extends TestCase
         $this->review([['id' => $row['id'], 'student_id' => $child->id]])->assertJsonPath('results.0.result', 'approved');
         $this->text('U-a', '綁定申請 王小明 媽媽 0911000222', 2000);
         $this->assertSame([], $this->pending(), 'a decided request does not come back');
+        $this->assertNull(BindingRequest::query()->sole()->phone, 'the phone is only for deciding');
         $this->text('U-a', $old, 3000);
         $again = $this->pending();
         $this->assertCount(1, $again, 'asking again later is a new request');

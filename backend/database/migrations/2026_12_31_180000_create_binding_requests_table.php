@@ -21,7 +21,7 @@ return new class extends Migration
             $table->string('line_user_id', 64);
             $table->string('claimed_name', 32);
             $table->string('relationship', 10);
-            $table->string('phone', 10);
+            $table->string('phone', 10)->nullable(); // cleared once the campus decides
             $table->unsignedBigInteger('sent_at_ms'); // when the parent sent it, by LINE's clock: a redelivery is not a new request
             $table->string('status', 10)->default('pending');
             $table->unsignedBigInteger('student_id')->nullable(); // set on approval

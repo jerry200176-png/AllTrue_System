@@ -132,7 +132,7 @@ final class BindingRequestService
             // sharing the typed number stay closed.
             $binding = $this->writer->bind($student, $request->line_user_id, 'pairing_code', 'binding_request');
             $request->update([
-                'status' => BindingRequest::APPROVED, 'student_id' => $student->id, 'binding_id' => $binding->getKey(),
+                'status' => BindingRequest::APPROVED, 'phone' => null, 'student_id' => $student->id, 'binding_id' => $binding->getKey(),
                 'reviewed_by' => $actorId, 'reviewed_at' => now(),
             ]);
             $this->audit($request, 'approved', $actorId, $confirmed);
@@ -149,7 +149,7 @@ final class BindingRequestService
             if (!$request || $request->status !== BindingRequest::PENDING) {
                 return ['result' => 'gone'];
             }
-            $request->update(['status' => BindingRequest::REJECTED, 'reviewed_by' => $actorId, 'reviewed_at' => now()]);
+            $request->update(['status' => BindingRequest::REJECTED, 'phone' => null, 'reviewed_by' => $actorId, 'reviewed_at' => now()]);
             $this->audit($request, 'rejected', $actorId, true);
 
             return ['result' => 'rejected', 'request' => $request];
