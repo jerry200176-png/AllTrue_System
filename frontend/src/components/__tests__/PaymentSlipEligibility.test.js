@@ -93,13 +93,28 @@ describe('#6814 payment notice eligibility', () => {
       delivery_channels: { telegram: 1, line: 0 } };
     const view = await open(receipt);
     global.fetch.mockResolvedValueOnce(ok(receipt)).mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    const summary = view.get('[data-testid="slip-send-summary"]').text();
+    expect(summary).toContain('Telegram 1 位');
+    expect(summary).toContain('3,000');
+    expect(summary).not.toContain('LINE');
+    expect(posts()).toHaveLength(0);
     await click(view);
-    expect(askConfirm.mock.calls[0][0].message).toContain('Telegram 1 位');
-    expect(askConfirm.mock.calls[0][0].message).not.toContain('LINE');
+    expect(askConfirm).not.toHaveBeenCalled();
     expect(posts()[0][1].body.get('expected_parent_count')).toBe('1');
     expect(posts()[0][1].body.get('recipient_snapshot')).toBe('telegram');
     expect(view.text()).toContain('已傳給 1 位');
+    expect(view.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    await click(view);
+    expect(posts()).toHaveLength(1);
     view.unmount();
+  });
+
+  it('will not offer a one-click send when channel counts do not add up', async () => {
+    const w = await open({ ...bill, recipient_count: 1, recipient_snapshot: 'test-version', delivery_channels: { line: 1, telegram: 1 } });
+    expect(w.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    expect(w.text()).toContain('收件人數異常');
+    expect(posts()).toHaveLength(0);
+    w.unmount();
   });
 
   it.each([true, false])('invalidates the cached dialog and reloads only an open slip on return (owner closes: %s)', async (closes) => {
@@ -133,8 +148,8 @@ describe('#6814 payment notice eligibility', () => {
 
   it('rechecks a previously empty recipient list without sending or assuming the parent must rebind', async () => {
     const w = await open({ ...bill, parent_line_bound: 0 });
-    await click(w);
-    expect(w.text()).toContain('驗證');
+    expect(w.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    expect(w.get('[data-testid="slip-not-bound"]').text()).toContain('驗證');
     global.fetch.mockResolvedValueOnce(ok(bill));
     await click(w, 'slip-refresh');
     expect(w.find('[data-testid="slip-not-bound"]').exists()).toBe(false);
@@ -175,12 +190,12 @@ describe('#6814 payment notice eligibility', () => {
     expect(posts()).toHaveLength(1);
     expect(posts()[0][1].body.get('recipient_snapshot')).toBe('previous');
     expect(w.text()).toContain('尚未傳送');
-    expect(askConfirm.mock.calls[0][0].message).toContain('1 位');
+    expect(w.get('[data-testid="slip-send-summary"]').text()).toContain('1 位');
     global.fetch.mockResolvedValueOnce(ok(next)).mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
     await click(w);
     expect(posts()).toHaveLength(2);
     expect(posts()[1][1].body.get('recipient_snapshot')).toBe('current');
-    expect(askConfirm).toHaveBeenCalledTimes(2);
+    expect(askConfirm).not.toHaveBeenCalled();
   });
 
   it('shows the next step before sending a shared estimate, and rechecks a newly issued bill without posting it', async () => {
@@ -244,6 +259,39 @@ describe('#6814 payment notice eligibility', () => {
     expect(w.text()).not.toContain('・估算');
     expect(w.get('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
     expect(posts()).toHaveLength(0);
+  });
+
+  it('requires a refresh if the last recipient disappears at the final check', async () => {
+    const data = { ...bill, recipient_snapshot: 'bound' };
+    const w = await open(data);
+    global.fetch.mockResolvedValueOnce(ok(data)).mockResolvedValueOnce({
+      ok: false, json: async () => ({ code: 'no_verified_campus_parent' }),
+    });
+    await click(w);
+    expect(w.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    expect(w.find('[data-testid="slip-send-summary"]').exists()).toBe(false);
+    await click(w);
+    expect(posts()).toHaveLength(1);
+    global.fetch.mockResolvedValueOnce(ok(data));
+    await click(w, 'slip-refresh');
+    expect(w.get('[data-testid="slip-send-summary"]').text()).toContain('本校 LINE');
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('requires a new click after the Telegram setting changes even for the same parent', async () => {
+    const previous = { ...bill, recipient_snapshot: 'same', recipient_count: 1, delivery_channels: { line: 0, telegram: 1 } };
+    const current = { ...previous, delivery_channels: { line: 1, telegram: 0 } };
+    const w = await open(previous);
+    expect(w.get('[data-testid="slip-send-summary"]').text()).toContain('Telegram');
+    global.fetch.mockResolvedValueOnce(ok(current));
+    await click(w);
+    expect(posts()).toHaveLength(0);
+    expect(w.get('[data-testid="slip-send-summary"]').text()).toContain('本校 LINE');
+    expect(w.text()).toContain('尚未傳送');
+    global.fetch.mockResolvedValueOnce(ok(current)).mockResolvedValueOnce(ok({ total: 1, sent: 1 }));
+    await click(w);
+    expect(posts()).toHaveLength(1);
+    expect(askConfirm).not.toHaveBeenCalled();
   });
 
   it('keeps a channel error distinct from an unverified binding', async () => {

@@ -107,7 +107,7 @@
       </div>
     </SectionCard>
 
-    <SectionCard v-if="notify" title="刷卡通知家長">
+    <SectionCard v-if="notify" title="家長通知管道">
       <div :class="sectionBody">
         <label v-for="item in notifyOptions" :key="item.key" class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
           <input
@@ -271,6 +271,16 @@ const notifyOptions = computed(() => {
       description: data.telegram_ready
         ? '已驗證私聊的家長只收 Telegram 文字，不另傳 LINE 或照片。其他家長依上方設定通知。'
         : '請先聯絡管理員完成本分校的 Telegram 機器人與私聊驗證設定。目前依 LINE 設定通知。',
+    });
+  }
+  if (typeof data?.settings.billing_telegram === 'boolean') {
+    options.push({
+      key: 'billing_telegram',
+      label: '繳費單與收據優先用 Telegram',
+      disabled: !data.telegram_ready && !data.settings.billing_telegram,
+      description: data.telegram_ready
+        ? '只在你按下傳送時通知，不會自動催繳。已驗證私聊的家長只收 Telegram，其他符合資格的家長收 LINE。關閉後仍可手動傳 LINE。'
+        : '請先完成本分校的 Telegram 機器人與私聊驗證設定。關閉後仍可手動傳 LINE。',
     });
   }
   return options;

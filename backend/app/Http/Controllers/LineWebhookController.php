@@ -586,7 +586,8 @@ class LineWebhookController extends Controller
             return $campus;
         }
 
-        if (!empty($data['settings']['swipe_telegram']) && !LineNotifySettings::telegramReady($campus)) {
+        $enableTelegram = !empty($data['settings']['swipe_telegram']) || !empty($data['settings']['billing_telegram']);
+        if ($enableTelegram && !LineNotifySettings::telegramReady($campus)) {
             return response()->json(['message' => '請先完成本分校的 Telegram 機器人與私聊驗證設定。'], 422);
         }
 

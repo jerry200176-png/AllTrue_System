@@ -28,7 +28,7 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
 });
 Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
     Route::get('schedule-discrepancies', [ScheduleDiscrepancyController::class, 'index']);
-    Route::get('schedule-discrepancies/summary', [ScheduleDiscrepancyController::class, 'pendingCount']);
+    Route::get('schedule-discrepancies/summary', [ScheduleDiscrepancyController::class, 'summary']);
     Route::put('schedule-discrepancies/{id}', [ScheduleDiscrepancyController::class, 'updateStatus']);
     Route::get('reports/teacher-learning-fill-rates', [ClassSessionController::class, 'directorTeacherLearningFillRates']);
 });

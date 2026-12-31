@@ -3,7 +3,7 @@
     <DialogContent
       data-testid="slip-modal-panel"
       aria-label="繳費單"
-      class="tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl"
+      class="tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-y-auto tw:p-0 tw:sm:max-w-2xl tw:max-sm:[&_.slip-preview-wrap]:p-0"
       @open-auto-focus="focusPanel"
       @close-auto-focus="giveFocusBack"
     >
@@ -12,7 +12,7 @@
         <DialogDescription class="tw:sr-only">下載的圖片與這裡看到的完全一樣</DialogDescription>
       </DialogHeader>
 
-      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-4 tw:pb-4 tw:text-tpl-body tw:sm:px-6">
         <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" data-testid="slip-loading" role="status" aria-label="載入中">
           <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
           <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
@@ -30,6 +30,16 @@
             <BillingDocument ref="docRef" :doc="doc" />
           </div>
         </template>
+      </div>
+
+      <div v-if="doc && !loading && !error && (invalidChannels || directSend) && !sentNotice && !deliveryPending"
+        class="tw:shrink-0 tw:border-t tw:bg-background tw:px-4 tw:py-2 tw:sm:px-6">
+        <p v-if="invalidChannels" :id="summaryId" class="tw:m-0 tw:text-tpl-body">收件人數異常，請重新載入繳費單。</p>
+        <p v-else :id="summaryId" ref="summary" data-testid="slip-send-summary"
+          class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">
+          {{ doc.student_name }} {{ doc.amount_label }} <strong class="tw:whitespace-nowrap">{{ formatAmount(doc.amount) }}</strong>。
+          傳給 {{ recipientCount(raw) }} 位已驗證家長（{{ deliveryChannels(raw) }}）。傳送後無法收回。
+        </p>
       </div>
 
       <Alert v-if="(actionError || deliveryPending) && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
@@ -54,11 +64,13 @@
         <p class="tw:m-0 tw:text-tpl-body">{{ sentNotice }}</p>
       </Alert>
 
-      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:max-md:grid tw:max-md:grid-cols-2 tw:max-md:[&>button]:px-1 tw:max-md:[&>button]:whitespace-normal tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
-        <!-- #6573: always here. No bill yet goes out by its course; no bound parent is said on press, not hidden. -->
-        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting || sharedEstimate || !!deliveryPending" @click="sendToParents">
+      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:shrink-0 tw:max-md:grid tw:max-md:grid-cols-2 tw:max-md:[&>button]:px-1 tw:max-md:[&>button]:whitespace-normal tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
+        <!-- Keep the action visible and explain when a refresh is required. -->
+        <Button type="button" :variant="directSend ? 'default' : 'outline'" :class="control.row" data-testid="slip-send-line"
+          :aria-describedby="(invalidChannels || directSend) && !sentNotice && !deliveryPending ? summaryId : undefined"
+          :disabled="sending || exporting || sharedEstimate || notBound || invalidChannels || !!sentNotice || !!deliveryPending" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
-          {{ sending ? '傳送中…' : deliveryPending ? '待核對' : '傳給家長' }}
+          {{ sending ? '傳送中…' : deliveryPending ? '待核對' : sentNotice ? '已處理' : '傳給家長' }}
         </Button>
         <!-- in-app #553: the same content as text, for pasting into a message. -->
         <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" :disabled="sending" @click="copyText">
@@ -69,7 +81,7 @@
           <Copy aria-hidden="true" class="tw:size-4" />
           {{ copying ? '已複製' : '複製圖片' }}
         </Button>
-        <Button type="button" :class="control.row" data-testid="slip-download" :disabled="exporting || sending" @click="downloadPng">
+        <Button type="button" :variant="directSend ? 'outline' : 'default'" :class="control.row" data-testid="slip-download" :disabled="exporting || sending" @click="downloadPng">
           <Download aria-hidden="true" class="tw:size-4" />
           下載圖片
         </Button>
@@ -89,7 +101,8 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
-import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
+import { useSlipDeliveryPreview } from '../composables/useSlipDeliveryPreview.js';
+import { formatAmount, paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
 import { loadSlipData, sendSlipToParents, recipientCount, deliveryChannels } from '../lib/slipData.js';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { captureRequestScope } from '../lib/requestScope.js';
@@ -127,6 +140,9 @@ const deliveryPending = ref('');
 const notBound = ref(false);
 let returnFocusEl = null;
 let panelEl = null;
+
+const { summaryId, summary, invalidChannels, directSend } = useSlipDeliveryPreview(raw, sharedEstimate, notBound);
+
 watch(() => props.show, (visible) => {
   if (visible) returnFocusEl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 }, { immediate: true });
@@ -197,6 +213,7 @@ async function load(target = { invoiceId: props.invoiceId, studentClassId: props
     if (seq !== loadSeq) return;
     if (!currentScope()) throw new Error('使用者或分校已變動，請重新開啟。');
     raw.value = data;
+    notBound.value = recipientCount(data) === 0;
     loading.value = false;
     await nextTick();
     if (seq !== loadSeq) return;
@@ -267,6 +284,7 @@ function showChanged(fresh, message = '這張繳費單的金額剛剛有變動�
   copying.value = false;
   textCopy.value = '';
   raw.value = fresh;
+  notBound.value = recipientCount(fresh) === 0;
   sending.value = false; // sendToParents' finally only frees the button for the slip it started on
   actionError.value = message;
 }
@@ -278,6 +296,7 @@ function checkPreview(slip, fresh, recipientsChanged = false) {
     return false;
   }
   if (recipientsChanged || fresh?.recipient_snapshot !== slip.recipient_snapshot
+    || fresh?.delivery_channels?.telegram !== slip.delivery_channels?.telegram || fresh?.delivery_channels?.line !== slip.delivery_channels?.line
     || recipientCount(fresh) !== recipientCount(slip) || recipientCount(fresh) === 0) {
     showChanged(fresh, '');
     showRecipientCount(fresh);
@@ -286,6 +305,7 @@ function checkPreview(slip, fresh, recipientsChanged = false) {
   return true;
 }
 async function sendToParents() {
+  if (sentNotice.value || invalidChannels.value || exporting.value) return;
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
@@ -295,11 +315,10 @@ async function sendToParents() {
     return;
   }
   // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
-  if (sharedEstimate.value) return;
-  notBound.value = recipientCount(slip) === 0;
-  if (notBound.value) return;
+  if (sharedEstimate.value || notBound.value || recipientCount(slip) === 0) return;
   const recipients = recipientCount(slip) > 0 ? `${recipientCount(slip)} 位已驗證的家長` : '已綁定的家長';
-  const { ask } = confirmForSlip();
+  // The preview replaces the confirmation dialog only while its recipient summary is on this page.
+  const ask = directSend.value ? () => summary.value?.isConnected === true : confirmForSlip().ask;
   if (!await ask({ title: '傳給家長？', message: `會把這張繳費單傳給${recipients}（${deliveryChannels(slip)}）。傳出後收不回。`, confirmLabel: '傳送' })) return;
   if (raw.value !== slip || sending.value || exporting.value || deliveryPending.value || !currentScope()) return;
   sending.value = true;
