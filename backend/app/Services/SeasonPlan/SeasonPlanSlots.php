@@ -37,7 +37,7 @@ final class SeasonPlanSlots
     /** @var array<string,true> student|date that already got an added lesson */
     private array $added = [];
 
-    /** @var array<string,bool> contract|date|start => on the calendar (true), or cancelled or on leave (false) */
+    /** @var array<string,int> contract|date|start => lesson there: 2 = on the calendar, 1 = on leave, 0 = cancelled */
     private array $booked = [];
 
     public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
@@ -67,7 +67,11 @@ final class SeasonPlanSlots
         $time = fn (array $x): string => "{$x['date']}|{$x['start_time']}|{$x['end_time']}";
         foreach ($c['keep'] as $old) {
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
-            $slot['booked'] = array_filter($c['course_ids'], fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? false) !== [];
+            $lesson = max(array_map(fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? 0, $c['course_ids']));
+            if ($lesson === 1) {
+                continue; // booking answers that this lesson exists already, and adds nothing
+            }
+            $slot['booked'] = $lesson === 2;
             $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($slot['booked'] || $slot['date'] <= SeasonPlanSettings::today());
             if (!$isDone) {
                 [$s, $e] = [self::minutes($slot['start_time']), self::minutes($slot['end_time'])];
@@ -170,7 +174,8 @@ final class SeasonPlanSlots
     /** null = not possible, true = joins a running class, false = the teacher is free. */
     private function fits(array $c, string $date, int $s, int $e): ?bool
     {
-        if ($s < self::OPEN || $e > self::CLOSE) {
+        // The 加課 window only knows starts on :00 and :30, so a class that starts off that grid cannot be joined from here.
+        if ($s < self::OPEN || $e > self::CLOSE || $s % self::STEP !== 0) {
             return null;
         }
         foreach ($this->studentDay[$date][$c['student_id']] ?? [] as [$from, $to]) {
@@ -284,9 +289,13 @@ final class SeasonPlanSlots
         foreach ($lessons as $l) {
             $date = substr((string) $l->SessionDate, 0, 10);
             $key = "{$l->ID}|{$date}|" . substr($l->StartTime, 0, 5);
-            $on = !in_array($l->Status, SessionStatus::futureReservationExclusionStatuses(), true);
-            $this->booked[$key] = $on || ($this->booked[$key] ?? false);
-            if (!$on) {
+            $lesson = match (true) {
+                in_array($l->Status, SessionStatus::confirmedLeaveStatuses(), true) => 1,
+                in_array($l->Status, SessionStatus::futureReservationExclusionStatuses(), true) => 0,
+                default => 2,
+            };
+            $this->booked[$key] = max($lesson, $this->booked[$key] ?? 0);
+            if ($lesson !== 2) {
                 continue;
             }
             $this->studentBusy($date, (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));

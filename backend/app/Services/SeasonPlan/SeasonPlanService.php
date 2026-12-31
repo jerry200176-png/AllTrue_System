@@ -5,6 +5,7 @@ namespace App\Services\SeasonPlan;
 use App\Models\SeasonPlanDecision;
 use App\Support\AccountingCourseClarity;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 
@@ -92,6 +93,7 @@ final class SeasonPlanService
      * A contract that is fully planned uses its farthest planned lesson when one is added in the break (加課, or the swap of a
      * shared package), so a season lesson can be one pulled forward. The long window (some weeks more, up to yesterday) shows whether
      * lessons were really added.
+     * Known and accepted: a transferred student, a back-filled lesson or an old move without OriginalSessionDate can still shift the groups.
      *
      * @return array<string,mixed>
      */
@@ -145,7 +147,7 @@ final class SeasonPlanService
         // the parent turned down.
         $slots = $this->slots->allocate($open->sortBy(fn (array $c) => match (true) {
             $c['changed'] && $c['keep'] !== null => 1,
-            $c['saved']?->decision === SeasonPlanDecision::SKIPPED, $c['saved']?->parent_answer === 'no' => 3,
+            $this->isTurnedDown($c) => 3,
             default => $c['saved']?->decision === null ? 2 : 0,
         })->all(), $branch);
         $rows = $open->map(fn (array $c, int $i) => $c + ['slots' => $slots[$i]])
@@ -163,7 +165,29 @@ final class SeasonPlanService
         $counts['approved'] = $rows->where('saved.decision', SeasonPlanDecision::APPROVED)->count();
         $counts['skipped'] = $rows->where('saved.decision', SeasonPlanDecision::SKIPPED)->count();
 
-        return $rows->all();
+        return $this->sharePulls($rows)->all();
+    }
+
+    /**
+     * Each planned lesson is promised once, in row order (a row turned down comes last), and never more than the dates still
+     * to book: not on the calendar yet and not past.
+     */
+    private function sharePulls(Collection $rows): Collection
+    {
+        $promised = $pulls = [];
+        foreach ($rows->sortBy(fn (array $c) => $this->isTurnedDown($c) ? 1 : 0) as $i => $c) {
+            $toBook = count(array_filter($c['slots'], fn (array $s) => !$s['booked'] && $s['date'] > SeasonPlanSettings::today()));
+            $mine = array_slice(array_diff_key($c['room']['pulls'], $promised), 0, $toBook, true);
+            $promised += $mine;
+            $pulls[$i] = array_values($mine);
+        }
+
+        return $rows->map(fn (array $c, int $i) => $c + ['pulls' => $pulls[$i]]);
+    }
+
+    private function isTurnedDown(array $c): bool
+    {
+        return $c['saved']?->decision === SeasonPlanDecision::SKIPPED || $c['saved']?->parent_answer === 'no';
     }
 
     /** 高三, 國三, a stuck point, overdue unit or lower score, the rest, and a closed day alone last; then fewer lessons lately. */
@@ -193,14 +217,12 @@ final class SeasonPlanService
 
     private function item(array $c): array
     {
-        $toBook = count(array_filter($c['slots'], fn (array $s) => !$s['booked']));
-
         return [
             'student_id' => $c['student_id'], 'student_name' => $c['student_name'], 'grade_label' => self::GRADES[$c['grade']] ?? '',
             'course_id' => (int) $c['course']->ID, 'subject' => $c['subject'], 'teacher_name' => $c['teacher_name'],
             'class_type_label' => AccountingCourseClarity::classTypeLabel($c['course']->ClassType),
             'reasons' => $c['reasons'], 'only_closure' => $this->onlyClosure($c),
-            'open_lessons' => $c['room']['open_lessons'], 'book' => $c['room']['book'], 'book_via' => $c['room']['via'], 'pulls' => array_slice($c['room']['pulls'], 0, $toBook),
+            'open_lessons' => $c['room']['open_lessons'], 'book' => $c['room']['book'], 'book_via' => $c['room']['via'], 'pulls' => $c['pulls'],
             'slots' => $c['slots'], 'message' => $this->message($c, $c['slots']),
             'decision' => $c['saved']?->decision, 'parent_answer' => $c['saved']?->parent_answer,
         ];
