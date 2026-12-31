@@ -43,7 +43,7 @@
           </p>
           <p v-else class="tw:text-tpl-secondary">填寫缺卡當天的實際時間。一天有兩段班，可新增時段。</p>
           <p v-if="shown?.withdrawn" class="tw:text-tpl-secondary">{{ preview ? '此版本沒有時段。' : '本月核對表已撤回。可查看前一版，或重新填寫後儲存。' }}</p>
-          <div v-if="preview || shown?.version > 1 || hasHistory" class="tw:flex tw:flex-wrap tw:gap-2">
+          <div v-if="!selectionExpired && (preview || shown?.version > 1 || hasHistory)" class="tw:flex tw:flex-wrap tw:gap-2">
             <Button v-if="!preview && hasHistory" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(null, true)">查看主任帳號舊表</Button>
             <Button v-if="shown?.version > 1" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version - 1, preview?.directorHistory)">查看前一版</Button>
             <Button v-if="preview && (preview.directorHistory ? shown.version < preview.last : shown.version + 1 < latest)" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version + 1, preview.directorHistory)">查看下一版</Button>
@@ -69,9 +69,9 @@
             <Textarea :id="'work-' + field + '-' + i" v-model="row[field]" :readonly="locked" :required="field === 'reason'"
               rows="2" maxlength="500" class="tw:min-h-14 tw:resize-y" />
           </div>
-          <Button v-if="!preview && draft.length > 1" type="button" :disabled="busy" variant="ghost" :class="[control.row, 'tw:justify-self-end']" @click="draft.splice(i, 1)">移除時段 {{ i + 1 }}</Button>
+          <Button v-if="!preview && !selectionExpired && draft.length > 1" type="button" :disabled="busy" variant="ghost" :class="[control.row, 'tw:justify-self-end']" @click="draft.splice(i, 1)">移除時段 {{ i + 1 }}</Button>
         </fieldset>
-        <Button v-if="!preview && draft.length < 124" type="button" variant="outline" :disabled="busy" :class="control.row" @click="add">新增時段</Button>
+        <Button v-if="!preview && !selectionExpired && draft.length < 124" type="button" variant="outline" :disabled="busy" :class="control.row" @click="add">新增時段</Button>
         <Button v-if="canWithdraw" type="button" variant="ghost" :class="control.row" @click="withdrawPrompt = true">撤回本月核對表</Button>
       </template>
     </div>
@@ -107,6 +107,7 @@ const employee = ref('');
 const reading = ref(false);
 const saving = ref(false);
 const error = ref('');
+const selectionExpired = ref(false);
 const saved = ref(false);
 const conflict = ref(0);
 const withdrawPrompt = ref(false);
@@ -119,7 +120,7 @@ const hasHistory = computed(() => selected.value?.has_director_history === true)
 const shown = computed(() => preview.value || original.value);
 const latest = computed(() => conflict.value || original.value?.version || 0);
 const busy = computed(() => reading.value || saving.value);
-const locked = computed(() => !!preview.value || busy.value);
+const locked = computed(() => !!preview.value || busy.value || selectionExpired.value);
 const baseline = computed(() => original.value?.entries.length ? original.value.entries : [empty()]);
 const dirty = computed(() => ready.value && JSON.stringify(draft.value) !== JSON.stringify(baseline.value));
 const canWithdraw = computed(() => !!original.value?.entries.length && !dirty.value && !locked.value && !conflict.value);
@@ -146,7 +147,7 @@ const target = () => ({ ...monthScope(), teacher_id: employee.value });
 let visit = 0;
 let sameScope = () => false;
 function resetEmployee() {
-  ready.value = saved.value = withdrawPrompt.value = false;
+  ready.value = saved.value = withdrawPrompt.value = selectionExpired.value = false;
   original.value = preview.value = null;
   draft.value = [];
   conflict.value = 0;
@@ -180,6 +181,12 @@ async function request(path, payload, accept) {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
     }, token, current);
+    if (!current()) return;
+    if (payload && (response.status === 403 || response.status === 404)) {
+      selectionExpired.value = true;
+      error.value = '這次沒有儲存。請先記下畫面上的內容，關閉核對表後確認分校，再重新選擇員工。';
+      return;
+    }
     const data = await response.json();
     if (!current()) return;
     if (payload && response.status === 409 && Number.isInteger(data.latest_version) && data.latest_version > 0) {

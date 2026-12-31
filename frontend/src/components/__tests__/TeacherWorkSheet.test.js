@@ -112,6 +112,16 @@ it('rejects overlapping intervals, keeps a failed save, and never retries a conf
   expect(button('儲存新版').disabled).toBe(true);
 });
 
+it.each([403, 404])('keeps a draft and asks to reselect the person instead of retrying a rejected save (%s)', async status => {
+  await open((url, opts) => opts.method === 'POST' ? result({}, status) : sheet(1));
+  await input('#work-note-0', '送出前帳號已重新連結');
+  await press('儲存新版');
+  expect(find('#work-note-0').value).toBe('送出前帳號已重新連結');
+  expect(find('[role="dialog"]').textContent).toContain('重新選擇員工');
+  expect(button('儲存新版').disabled).toBe(true);
+  expect(writes).toHaveLength(1);
+});
+
 it('opens the linked director history read-only, keeping its version numbers separate from the draft', async () => {
   const history = [];
   await open(url => {
