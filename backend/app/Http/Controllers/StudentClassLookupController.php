@@ -8,6 +8,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\Billing\ContractMoneyVerdict;
+use App\Services\Billing\HourlyContractHours;
 use App\Services\BillingPayableResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -52,8 +53,10 @@ class StudentClassLookupController extends Controller
         $verdicts = $courses->isEmpty() ? [] : app(ContractMoneyVerdict::class)->forCourses($courses->values());
         $invoiceCounts = app(BillingPayableResolver::class)->invoiceAggregateByStudentClassIds($courses->keys()->all());
 
+        $hours = app(HourlyContractHours::class)->forCourses($courses->values());
+
         $rows = array_map(fn (int $id) => $courses->has($id)
-            ? $this->row($courses[$id], $campusNames->all(), $verdicts[$id]->status ?? null, (int) ($invoiceCounts[$id]['active_invoice_count'] ?? 0))
+            ? $this->row($courses[$id], $campusNames->all(), $verdicts[$id]->status ?? null, (int) ($invoiceCounts[$id]['active_invoice_count'] ?? 0), $hours[$id] ?? null)
             : ['id' => $id, 'found' => false], $ids);
 
         return response()->json(['data' => $rows])->header('Cache-Control', 'private, no-store');
@@ -74,18 +77,24 @@ class StudentClassLookupController extends Controller
 
     /**
      * @param array<int, string> $campusNames
+     * @param array{actual_minutes:int, stored_adjustment:int, locked:bool, differs:bool}|null $hours #6879: an hourly count contract's lesson hours
      * @return array<string, mixed>
      */
-    private function row(StudentClass $c, array $campusNames, ?string $status, int $invoiceCount): array
+    private function row(StudentClass $c, array $campusNames, ?string $status, int $invoiceCount, ?array $hours = null): array
     {
         $count = (string) ($c->ScheduleMode ?? 'count') === 'count';
         $rate = $c->Rate === null ? null : (float) $c->Rate;
         $charge = $c->currentContractCharge();
         $base = $count && $rate > 0 ? $c->rateTimesQuantity() : null;
+        $lessonBase = $base !== null && $hours !== null ? (int) round($rate * $hours['actual_minutes'] / 60) : null;
         $notes = array_filter([
             ContractMoneyState::isWaived($c) ? '不收了' : null,
             self::STATUS_NOTE[$status] ?? null,
-            $charge !== null && $base !== null && $charge !== $base ? '總費用與單價×堂數不同' : null,
+            // #6879: the adjustment may offset an excluded lesson's fee. A total matching the hours shown is exact.
+            $charge !== null && $base !== null && $charge !== $lessonBase && $charge !== $base + ($hours['stored_adjustment'] ?? 0)
+                ? '總費用與單價×堂數不同' : null,
+            $hours !== null && $hours['differs']
+                ? ($hours['locked'] ? '實際上課時數與帳單不同' : '實際上課時數與合約金額不同') : null,
         ]);
 
         return [
@@ -103,8 +112,10 @@ class StudentClassLookupController extends Controller
             'sessions' => $c->SessionCount === null ? null : (int) $c->SessionCount,
             // What the rate multiplies: hours for an hourly contract (rate_unit = hour), else the session count.
             'rate_unit' => (string) $c->rate_unit === 'hour' ? 'hour' : 'session',
-            'quantity' => $base === null ? null : $c->pricedQuantity(),
-            'rate_x_sessions' => $base,
+            // An hourly count contract shows the summed hours of its lessons (#6879); 15 or 4.5, not the stored whole hours.
+            'quantity' => $base === null ? null : ($hours === null ? $c->pricedQuantity() : $hours['actual_minutes'] / 60),
+            // Shown as rate x quantity = this, so it is the product of the quantity above; the note compares the stored base.
+            'rate_x_sessions' => $lessonBase ?? $base,
             'has_invoice' => $invoiceCount > 0,
             'money_note' => implode('；', $notes),
         ];
