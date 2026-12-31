@@ -354,6 +354,45 @@ class SeatFillPlannerTest extends TestCase
         $this->assertPassesGuard($report['suggestions']);
     }
 
+    public function test_seat_of_a_student_who_has_not_renewed_yet_comes_last_and_says_to_ask_first(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $lapsed = $this->student();
+        $course = $this->weekly($lapsed, $teacher, 3, '18:00', self::MATH);
+        // The package ran out last week: nothing booked any more, and the contract is already stopped.
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>=', self::TODAY)->delete();
+        DB::table('StudentClass')->where('ID', $course)->update(['Stop' => 1, 'RemainingSessions' => 0]);
+
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertNotNull($offer);
+        $this->assertSame([$teacher, true, [$lapsed]], [$offer['teacher_id'], $offer['held_for_renewal'], $offer['renewal_student_ids']]);
+        $this->assertStringContainsString('續課', implode('', $offer['reasons']));
+
+        // A seat nobody is waiting for goes first, even though it is a day later.
+        $free = $this->teacher();
+        $this->weekly($this->student(), $free, 4, '18:00', self::MATH);
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertSame([$free, false, []], [$offer['teacher_id'], $offer['held_for_renewal'], $offer['renewal_student_ids']]);
+
+        // Someone who left more than two weeks ago is not waited for.
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>', '2026-05-20')->delete();
+        $held = array_filter($this->plan()['suggestions'], fn ($s) => $s['held_for_renewal']);
+        $this->assertSame([], $held);
+    }
+
+    public function test_one_seat_seen_through_two_staggered_lessons_is_offered_once(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $this->weekly($this->student(), $teacher, 3, '18:30', self::MATH, 'one_on_three');
+        foreach (range(1, 4) as $ignored) {
+            $this->weekly($this->student(), $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+        }
+        $suggestions = $this->plan()['suggestions'];
+        $this->assertCount(1, array_filter($suggestions, fn ($s) => $s['teacher_id'] === $teacher));
+        $this->assertNoClash($suggestions, 'staggered');
+    }
+
     public function test_command_is_read_only_and_quiet_when_switched_off(): void
     {
         [, , $newcomer] = $this->openMathSeat();

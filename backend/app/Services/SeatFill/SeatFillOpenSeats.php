@@ -12,11 +12,14 @@ use Illuminate\Support\Facades\DB;
  * ABOUTME: Who occupies a seat is decided by SubstituteService (the same rule as the calendar), not here.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,on_leave:list<int>}
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,on_leave:list<int>,renewing:list<int>}
  */
 final class SeatFillOpenSeats
 {
     public const SHARED_TYPES = ['one_on_two', 'one_on_three'];
+
+    /** A student seen here this recently with nothing booked after it has probably just not renewed yet. */
+    private const RENEWAL_DAYS = 14;
 
     public function __construct(private readonly SubstituteService $occupancy)
     {
@@ -24,7 +27,7 @@ final class SeatFillOpenSeats
 
     /**
      * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
-     * weekly place this is and who only miss that day.
+     * weekly place this is and who only miss that day; `renewing` are regulars whose lessons here ran out just now.
      *
      * @param Snapshot $snapshot
      * @return list<Seat> earliest first
@@ -53,10 +56,32 @@ final class SeatFillOpenSeats
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
             $away = array_filter($snapshot['leaves'], fn (array $leave): bool => $leave['date'] === $seat['date'] && $leave['teacher_id'] === $seat['teacher_id']
                 && SeatFillTime::overlap($leave, $seat) && !in_array($leave['student_id'], $seat['student_ids'], true));
-            $seats[] = $seat + ['on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id'))))];
+            $seats[] = $seat + ['on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id')))), 'renewing' => $this->renewing($seat, $snapshot)];
         }
 
         return $seats;
+    }
+
+    /**
+     * Came to this weekly place more than once, last time within RENEWAL_DAYS, and has nothing booked here from that day on.
+     * Past lessons count whether or not the contract was stopped: a used-up package often is.
+     *
+     * @param array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,...} $seat
+     * @param Snapshot $snapshot
+     * @return list<int>
+     */
+    private function renewing(array $seat, array $snapshot): array
+    {
+        $since = Carbon::parse($snapshot['as_of'])->subDays(self::RENEWAL_DAYS)->toDateString();
+        $dates = [];
+        foreach (array_merge($snapshot['lessons'], $snapshot['leaves']) as $lesson) {
+            if ($lesson['student_id'] !== null && $lesson['teacher_id'] === $seat['teacher_id'] && $lesson['class_type'] !== 'trial'
+                && SeatFillTime::overlap($lesson, $seat) && Carbon::parse($lesson['date'])->dayOfWeekIso === $seat['weekday']) {
+                $dates[$lesson['student_id']][] = $lesson['date'];
+            }
+        }
+
+        return array_keys(array_filter($dates, fn (array $on): bool => count($on) > 1 && max($on) >= $since && max($on) < $seat['date']));
     }
 
     /**
