@@ -5,7 +5,7 @@ asks:
   - "LINE 傳繳費單要點哪裡"
   - "傳給家長按不了"
   - "繳費單怎麼發 LINE"
-  - "Telegram 帳單通知怎麼開"
+  - "Telegram 帳單通知怎麼開？可以手動一鍵傳送繳費單跟收據嗎"
   - "可以用 Telegram 傳繳費單嗎"
 audiences: [director]
 screen: tuition-collect
