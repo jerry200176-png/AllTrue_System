@@ -7,6 +7,7 @@ use App\Models\ClassSession;
 use App\Models\ExceptionWorkflow;
 use App\Models\SchedulingNote;
 use App\Models\StudentClass;
+use App\Services\Billing\ContractMoneyVerdict;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\ScheduleGuardService;
@@ -31,6 +32,8 @@ final class SeatFillNeedsLoader
     public const PAID_NEW = 'paid_new';
     public const TRIAL = 'trial';
     public const OWED = 'owed';
+    /** Lessons agreed on, but no money for them is on the books. */
+    public const UNPAID = 'unpaid';
     public const KINDS = ['trial', 'after_trial', 'add_subject', 'makeup', 'unscheduled'];
 
     /** Kinds that may take a seat which is free on one day only. */
@@ -39,12 +42,18 @@ final class SeatFillNeedsLoader
     /** Older inquiries and leaves are a different conversation from "there is a seat this week". */
     private const RECENT_DAYS = 56;
 
+    /** A subject the student took or tried this recently is not suggested as something they do not have. */
+    private const SUBJECT_KNOWN_DAYS = 90;
+
     /** The fixed answers of the public inquiry form: weekdays, and from/to in minutes. */
     private const FORM_DAYS = ['平日' => [1, 2, 3, 4, 5], '週六' => [6], '週日' => [7]];
     private const FORM_HOURS = ['上午' => [0, 720], '下午' => [720, 1080], '晚上' => [1020, 1440]];
 
-    public function __construct(private readonly StrandedBalances $stranded, private readonly ContractSlotParser $slots)
-    {
+    public function __construct(
+        private readonly StrandedBalances $stranded,
+        private readonly ContractSlotParser $slots,
+        private readonly ContractMoneyVerdict $money,
+    ) {
     }
 
     /**
@@ -69,7 +78,7 @@ final class SeatFillNeedsLoader
             $this->inquiries($site, $asOf),
             $this->triedNotEnrolled($grades, $courses, $asOf),
             $this->addSubject($grades, $courses, $snapshot),
-            $this->makeups($site, $grades, $asOf),
+            $this->makeups($site, $grades, $snapshot),
             $this->unscheduled($site, $grades, $snapshot),
         );
         $blocked = $this->blockedTimes($notes, $grades, $asOf);
@@ -156,7 +165,8 @@ final class SeatFillNeedsLoader
     }
 
     /**
-     * A student who already takes shared lessons, and a subject that same-grade students here take but this one does not.
+     * A student who already takes shared lessons, and a subject that same-grade students here take but this one does not:
+     * no running course, nothing taken, tried or booked lately, and the family did not decline it after a trial.
      *
      * @param Collection<int, mixed> $grades
      * @param Collection<int, Collection<int, \stdClass>> $courses
@@ -171,6 +181,7 @@ final class SeatFillNeedsLoader
                 $common[$lesson['grade']][(int) $lesson['subject_id']] = true;
             }
         }
+        $known = $this->knownSubjects($grades, $snapshot['as_of']);
         $needs = [];
         foreach (array_keys($this->stillComing($snapshot)) as $student) {
             $own = $courses->get($student, collect());
@@ -178,8 +189,8 @@ final class SeatFillNeedsLoader
             if ($type === null || !$grades->has($student)) {
                 continue;
             }
-            foreach (array_keys(array_diff_key($common[(int) $grades[$student]] ?? [], $own->pluck('ID', 'SubjectID')->all())) as $subject) {
-                $needs[] = $this->need('add_subject', self::PAID_NEW, true, $student, null, $subject, $type, null, '同年級有人在上這一科，這位學生還沒有');
+            foreach (array_keys(array_diff_key($common[(int) $grades[$student]] ?? [], $own->pluck('ID', 'SubjectID')->all(), $known[$student] ?? [])) as $subject) {
+                $needs[] = $this->need('add_subject', self::PAID_NEW, true, $student, null, $subject, $type, null, '同年級有人在上這一科，這位學生目前沒有上');
             }
         }
 
@@ -187,30 +198,51 @@ final class SeatFillNeedsLoader
     }
 
     /**
+     * @param Collection<int, mixed> $grades
+     * @return array<int, array<int, true>> student => subjects taken or tried lately, booked, or declined after a trial
+     */
+    private function knownSubjects(Collection $grades, string $asOf): array
+    {
+        $since = Carbon::parse($asOf)->subDays(self::SUBJECT_KNOWN_DAYS)->toDateString();
+        $rows = DB::table('StudentClass as sc')->whereIn('sc.StudentID', $grades->keys())
+            ->where(fn ($q) => $q
+                ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('ClassSession as cs')->whereColumn('cs.StudentClassID', 'sc.ID')
+                    ->where('cs.SessionDate', '>=', $since)->whereNotIn('cs.Status', [SessionStatus::CANCELLED, SessionStatus::VOIDED]))
+                ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('admission_inquiries as i')->whereColumn('i.trial_student_class_id', 'sc.ID')
+                    ->where('i.status', AdmissionInquiry::STATUS_LOST)))
+            ->distinct()->get(['sc.StudentID', 'sc.SubjectID']);
+        $known = [];
+        foreach ($rows as $row) {
+            $known[(int) $row->StudentID][(int) $row->SubjectID] = true;
+        }
+
+        return $known;
+    }
+
+    /**
      * Leaves still waiting for a makeup (as LeaveAndMakeupList), minus those settled another way: a closed case, a lesson
-     * the system already added at the end, or a monthly course, whose leave is simply not billed.
+     * the system already added at the end, or a monthly course, whose leave is simply not billed. As with unscheduled
+     * lessons, only for students who still come.
      *
      * @param list<int> $site
      * @param Collection<int, mixed> $grades
+     * @param Snapshot $snapshot
      * @return list<SeatNeed>
      */
-    private function makeups(array $site, Collection $grades, string $asOf): array
+    private function makeups(array $site, Collection $grades, array $snapshot): array
     {
+        $asOf = $snapshot['as_of'];
+        $coming = $this->stillComing($snapshot);
         $rows = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->whereIn(DB::raw(StudentClass::teachingCampusSql()), $site)->whereIn('sc.StudentID', $grades->keys())
             ->where('sc.Stop', 0)->whereIn('sc.ClassType', SeatFillOpenSeats::SHARED_TYPES)
             ->whereIn('cs.Status', [SessionStatus::LEAVE, SessionStatus::LEAVE_REQUESTED])
             ->whereBetween('cs.SessionDate', [Carbon::parse($asOf)->subDays(self::RECENT_DAYS)->toDateString(), Carbon::parse($asOf)->addDays(14)->toDateString()])
             ->orderBy('cs.id')
-            ->get(['cs.id', 'cs.Status', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.ID as course_id', 'sc.StudentID', 'sc.SubjectID', 'sc.ClassType', 'sc.ScheduleMode']);
+            ->get(['cs.id', 'cs.Status', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.ID as course_id', 'sc.StudentID', 'sc.SubjectID', 'sc.ClassType', 'sc.ScheduleMode'])
+            ->filter(fn (\stdClass $row): bool => isset($coming[$row->StudentID]));
         $cases = ExceptionWorkflow::query()->where('type', 'student_leave')->whereIn('class_session_id', $rows->pluck('id'))->orderBy('id')->get()->keyBy('class_session_id');
-        $replaced = [];
-        $notes = DB::table('ClassSession')->whereIn('StudentClassID', $rows->pluck('course_id')->unique())
-            ->where('Note', 'like', '%'.CourseLeaveCascadeService::NOTE_AUTO_EXTENDED.'%')->whereNotIn('Status', [SessionStatus::CANCELLED, SessionStatus::VOIDED])->pluck('Note');
-        foreach ($notes as $note) {
-            preg_match_all('/:ls=(\d+)/', (string) $note, $m);
-            $replaced += array_fill_keys($m[1], true);
-        }
+        $replaced = $this->replacedLeaves($rows);
         $needs = [];
         foreach ($rows as $row) {
             $case = $cases->get($row->id);
@@ -228,6 +260,37 @@ final class SeatFillNeedsLoader
     }
 
     /**
+     * Leaves for which the leave rules already added a lesson at the end. Those rules name the leave in the added lesson's
+     * note; the older notes without a lesson id are read by CourseLeaveCascadeService itself.
+     *
+     * @param Collection<int, \stdClass> $leaves
+     * @return array<int, true> by id of the missed lesson
+     */
+    private function replacedLeaves(Collection $leaves): array
+    {
+        $added = ClassSession::query()->whereIn('StudentClassID', $leaves->pluck('course_id')->unique())
+            ->where('Note', 'like', '%'.CourseLeaveCascadeService::NOTE_AUTO_EXTENDED.'%')->whereNotIn('Status', [SessionStatus::CANCELLED, SessionStatus::VOIDED])
+            ->get(['id', 'StudentClassID', 'Note']);
+        preg_match_all('/:ls=(\d+)/', $added->implode('Note', "\n"), $named);
+        $replaced = array_fill_keys(array_map('intval', $named[1]), true);
+
+        $unnamed = $added->reject(fn (ClassSession $lesson): bool => str_contains((string) $lesson->Note, ':ls='));
+        $sessions = ClassSession::query()->whereIn('StudentClassID', $unnamed->pluck('StudentClassID')->unique())->get()->groupBy('StudentClassID');
+        foreach ($unnamed as $lesson) {
+            // That reader looks for lessons it could still take back; one already taught replaced the leave just as well.
+            $sessions[$lesson->StudentClassID]->firstWhere('id', $lesson->id)->Status = SessionStatus::SCHEDULED;
+        }
+        foreach ($leaves as $leave) {
+            if ($sessions->has($leave->course_id)
+                && CourseLeaveCascadeService::findAppendedSessionForLeave($sessions[$leave->course_id], (string) $leave->SessionDate, (int) $leave->id) !== null) {
+                $replaced[(int) $leave->id] = true;
+            }
+        }
+
+        return $replaced;
+    }
+
+    /**
      * Lessons left on a contract with nothing planned, only for students who still come. Bringing back students who
      * stopped coming is a closed decision and not done here.
      *
@@ -241,14 +304,16 @@ final class SeatFillNeedsLoader
         $coming = $this->stillComing($snapshot);
         $rows = collect($site)->flatMap(fn (int $campus) => array_merge(...array_values($this->stranded->rows($campus))))
             ->filter(fn (array $r) => (int) $r['remaining'] > 0 && !$r['balance_unsure'] && isset($coming[$r['student_id']]) && $grades->has($r['student_id']));
-        $courses = DB::table('StudentClass')->whereIn('ID', $rows->pluck('student_class_id'))->whereIn('ClassType', SeatFillOpenSeats::SHARED_TYPES)
-            ->get(['ID', 'ClassType', 'SessionDuration'])->keyBy('ID');
+        $courses = StudentClass::query()->whereIn('ID', $rows->pluck('student_class_id'))->whereIn('ClassType', SeatFillOpenSeats::SHARED_TYPES)->get()->keyBy('ID');
+        $verdicts = $this->money->forCourses($courses);
         $needs = [];
         foreach ($rows as $row) {
             $course = $courses->get($row['student_class_id']);
             if ($course !== null) {
-                $needs[] = $this->need('unscheduled', self::OWED, false, (int) $row['student_id'], (int) $row['student_class_id'], (int) $row['subject_id'], $course->ClassType,
-                    (int) $course->SessionDuration ?: null, '還有 '.$row['remaining'].' 堂沒排課（還課，不是新收入）');
+                $verdict = $verdicts[(int) $row['student_class_id']] ?? null;
+                $received = $verdict !== null && ($verdict->applied > 0 || $verdict->isSettled());
+                $needs[] = $this->need('unscheduled', $received ? self::OWED : self::UNPAID, false, (int) $row['student_id'], (int) $row['student_class_id'], (int) $row['subject_id'], $course->ClassType,
+                    (int) $course->SessionDuration ?: null, '還有 '.$row['remaining'].' 堂沒排課'.($received ? '（還課，不是新收入）' : '，但這份合約還沒有入帳紀錄；請先核對繳費'));
             }
         }
 

@@ -57,7 +57,7 @@ class PlanSeatFillCommand extends Command
             $this->info("分校 {$report['campus_id']}：空位 {$report['open_seats']} 個，建議 ".count($report['suggestions'])." 筆，被衝堂檢查擋下 {$report['refused']} 筆");
             foreach ($report['suggestions'] as $s) {
                 $who = $s['student_id'] !== null ? "學生 #{$s['student_id']}" : "詢問單 #{$s['source_id']}";
-                $this->line("  {$s['date']} {$s['start_time']}-{$s['end_time']} 老師 #{$s['teacher_id']} ← {$who}（".['owed' => '還課', 'trial' => '試聽，可能免費', 'paid_new' => '新收入'][$s['income']].'）'.implode('；', $s['reasons']));
+                $this->line("  {$s['date']} {$s['start_time']}-{$s['end_time']} 老師 #{$s['teacher_id']} ← {$who}（".['owed' => '還課', 'trial' => '試聽，可能免費', 'paid_new' => '新收入', 'unpaid' => '還沒入帳'][$s['income']].'）'.implode('；', $s['reasons']));
             }
         }
 

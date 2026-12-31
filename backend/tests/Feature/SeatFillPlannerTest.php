@@ -453,6 +453,23 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame([], json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
     }
 
+    public function test_plain_text_names_each_kind_of_income_and_never_calls_an_unpaid_lesson_repayment(): void
+    {
+        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH);
+        $student = $this->student();
+        $this->weekly($student, $this->teacher(), 5, '16:00', self::ENGLISH);
+        $course = $this->course($student, $this->teacher(), self::MATH, 'one_on_two', ['Charge' => 20000]);
+        $line = function () use ($student): string {
+            $this->assertSame(0, Artisan::call('seat-fill:plan'));
+
+            return (string) collect(explode("\n", Artisan::output()))->first(fn (string $text) => str_contains($text, "學生 #$student"));
+        };
+        $this->assertStringContainsString('（還沒入帳）', $line());
+        $this->assertStringNotContainsString('還課', $line());
+        DB::table('StudentClass')->where('ID', $course)->update(['Paid' => 1]);
+        $this->assertStringContainsString('（還課）', $line());
+    }
+
     public function test_night_run_is_registered_only_when_switched_on(): void
     {
         $registered = function (): bool {
