@@ -78,6 +78,41 @@ describe('SeasonPlanPage', () => {
     expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'manual-session', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00' }]]);
   });
 
+  describe('after 家長答應, by how many lessons the course can still take', () => {
+    const [first, second] = row(1).slots;
+    const answered = async (over) => {
+      read = () => reply(plan([row(1, { decision: 'approved', parent_answer: 'yes', ...over })]));
+      await open();
+    };
+    it.each([
+      ['monthly: no limit', { open_lessons: null }, ['復原', '排課', '排課'], null],
+      ['enough for every date', { open_lessons: 2 }, ['復原', '排課', '排課'], null],
+      ['fewer than the dates', { open_lessons: 1 }, ['復原', '排課', '排課', '續課'], '還能排 1 堂'],
+      ['none', { open_lessons: 0 }, ['復原', '續課'], '還能排 0 堂'],
+      ['none, and the dates are gone', { open_lessons: 0, slots: [] }, ['復原', '續課'], '還能排 0 堂'],
+      ['one left for the one date not booked yet', { open_lessons: 1, slots: [{ ...first, booked: true }, second] }, ['復原', '排課'], null],
+      ['none left because every date is booked', { open_lessons: 0, slots: [{ ...first, booked: true }, { ...second, booked: true }] }, ['復原'], null],
+    ])('%s', async (_, over, expected, left) => {
+      await answered(over);
+      expect(buttons(student(1))).toEqual(expected);
+      if (left) expect(student(1).text()).toContain(left);
+      else expect(student(1).text()).not.toContain('還能排');
+      expect(student(1).text().match(/已排課/g)?.length ?? 0).toBe((over.slots ?? []).filter((slot) => slot.booked).length);
+    });
+
+    it('opens the purchase window of that student and course, and saves nothing by itself', async () => {
+      await answered({ open_lessons: 0 });
+      await press('續課', student(1));
+      expect(view.emitted('navigate')).toEqual([[{ target: 'students', intent: 'purchase', studentId: 1, courseId: 10 }]]);
+      expect(calls).toEqual([]);
+    });
+
+    it('does not ask for more lessons before the parent has answered', async () => {
+      await answered({ open_lessons: 0, parent_answer: null });
+      expect(buttons(student(1))).toEqual(['復原', '複製訊息', '家長答應', '家長不要']);
+    });
+  });
+
   it('steps back one step at a time', async () => {
     await open();
     await press('核准', student(1));
