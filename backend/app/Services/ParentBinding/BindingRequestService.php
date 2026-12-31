@@ -5,7 +5,6 @@ namespace App\Services\ParentBinding;
 use App\Helpers\FeatureFlag;
 use App\Models\BindingRequest;
 use App\Models\Guardian;
-use App\Models\ParentSession;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentGuardian;
@@ -20,7 +19,7 @@ use Illuminate\Support\Facades\Schema;
 /**
  * PB-06 (#1442): the parent fills in the child's name, their relationship and their phone; the campus approves.
  * Nothing the parent typed is proof. An approval therefore opens exactly one student, like the one-time QR, and the
- * typed phone never links this LINE account to another child.
+ * typed phone never links this LINE account to another child and is never saved on the student: name + phone is a login.
  */
 final class BindingRequestService
 {
@@ -94,17 +93,18 @@ final class BindingRequestService
 
     /**
      * @param int|null $studentId the student the reviewer saw; approval is refused when it is no longer the right one
+     * @param string $seen the verdict the reviewer saw; a different one now means they decided on something else
      * @param bool $confirmed a person checked this one request by hand
      * @return array{result:string,request?:BindingRequest,student?:Student}
      */
-    public function approve(int $campusId, int $requestId, ?int $studentId, bool $confirmed, int $actorId): array
+    public function approve(int $campusId, int $requestId, ?int $studentId, string $seen, bool $confirmed, int $actorId): array
     {
         $lineUserId = BindingRequest::query()->where('campus_id', $campusId)->whereKey($requestId)->value('line_user_id');
         if (!is_string($lineUserId)) {
             return ['result' => 'gone'];
         }
 
-        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $requestId, $studentId, $confirmed, $actorId) {
+        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $requestId, $studentId, $seen, $confirmed, $actorId) {
             $request = BindingRequest::query()->where('campus_id', $campusId)->whereKey($requestId)->lockForUpdate()->first();
             if (!$request || $request->status !== BindingRequest::PENDING) {
                 return ['result' => 'gone'];
@@ -115,19 +115,18 @@ final class BindingRequestService
             }
             // Judged again on the locked rows, never on what the screen showed.
             $same = $this->sameName($campusId, $request->claimed_name);
-            if (!$confirmed && (!in_array($this->verdict($request, $same), self::READY, true) || (int) $same->first()?->id !== (int) $student->id)) {
+            // The reviewer may have searched for another student: the warning follows the student being bound.
+            $verdict = $this->removedBefore([(int) $student->id], $request->line_user_id) ? 'removed_before' : $this->verdict($request, $same);
+            if ($verdict !== $seen) {
+                return ['result' => $verdict === 'removed_before' ? 'removed_before' : 'changed'];
+            }
+            if (!$confirmed && (!in_array($verdict, self::READY, true) || (int) $same->first()?->id !== (int) $student->id)) {
                 return ['result' => 'needs_check'];
             }
 
             // 'pairing_code': campus staff vouch for one parent and one child. It is not a proven phone, so siblings
             // sharing the typed number stay closed.
             $binding = $this->writer->bind($student, $request->line_user_id, 'pairing_code', 'binding_request');
-            if (!StudentContactPhone::hasUsableContactPhone($student) && !$this->phoneInUse($request->phone, (int) $student->id)) {
-                $student->parent_phone = $request->phone;
-                $student->save();
-                $request->phone_saved = true;
-                app(GuardianSyncService::class)->syncPrimaryFromStudent($student);
-            }
             $request->update([
                 'status' => BindingRequest::APPROVED, 'student_id' => $student->id, 'binding_id' => $binding->getKey(),
                 'reviewed_by' => $actorId, 'reviewed_at' => now(),
@@ -153,33 +152,6 @@ final class BindingRequestService
         });
     }
 
-    /**
-     * Unbinding also takes off the phone this parent's approval put on the student; name + phone would let them straight
-     * back in. A phone staff typed or changed since stays. Call inside the transaction that removes the binding.
-     */
-    public function forgetSavedPhone(int $studentId, string $lineUserId): void
-    {
-        if (!Schema::hasTable('binding_requests')) {
-            return;
-        }
-        $saved = BindingRequest::query()->where('student_id', $studentId)->where('line_user_id', $lineUserId)->where('phone_saved', true);
-        $phones = (clone $saved)->pluck('phone')->all();
-        $student = $phones === [] ? null : Student::query()->whereKey($studentId)->lockForUpdate()->first();
-        if ($student && in_array(Guardian::normalizePhone($student->parent_phone), $phones, true)) {
-            $phone = Guardian::normalizePhone($student->parent_phone);
-            if (GuardianSyncService::dualWriteEnabled()) {
-                StudentGuardian::query()->where('student_id', $studentId)->where('source', StudentGuardian::SOURCE_LEGACY_PHONE)
-                    ->where('status', '!=', StudentGuardian::STATUS_REVOKED)
-                    ->whereHas('guardian', fn ($g) => $g->where('phone_normalized', $phone))->get()
-                    ->each(fn (StudentGuardian $link) => app(GuardianSyncService::class)->revoke($link));
-            }
-            Student::query()->whereKey($studentId)->update(['parent_phone' => null]);
-            // It was the student's only phone, so every phone login came from it.
-            ParentSession::query()->where('StudentID', $studentId)->whereNull('line_user_id')->where('ExpiresAt', '>', now())->update(['ExpiresAt' => now()]);
-        }
-        $saved->update(['phone_saved' => false]);
-    }
-
     /** @return Collection<int, Student> */
     private function sameName(int $campusId, string $name): Collection
     {
@@ -191,14 +163,14 @@ final class BindingRequestService
     /** @param Collection<int, Student> $same */
     private function verdict(BindingRequest $request, Collection $same): string
     {
+        if ($this->removedBefore($same->pluck('id')->map(fn ($id) => (int) $id)->all(), $request->line_user_id)) {
+            return 'removed_before';
+        }
         if ($same->count() !== 1) {
             return $same->isEmpty() ? 'not_found' : 'same_name';
         }
         /** @var Student $student */
         $student = $same->first();
-        if ($this->removedBefore((int) $student->id, $request->line_user_id)) {
-            return 'removed_before';
-        }
         if (StudentContactPhone::matchesNormalizedInput($student, $request->phone)) {
             return 'phone_match';
         }
@@ -212,15 +184,19 @@ final class BindingRequestService
         return $this->phoneInUse($request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
     }
 
-    /** The campus took this LINE account off this child earlier, or limited it. */
-    private function removedBefore(int $studentId, string $lineUserId): bool
+    /**
+     * The campus took this LINE account off one of these children earlier, or limited it.
+     *
+     * @param array<int, int> $studentIds
+     */
+    private function removedBefore(array $studentIds, string $lineUserId): bool
     {
-        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->where('student_id', $studentId)
+        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->whereIn('student_id', $studentIds)
             ->where('status', '!=', StudentGuardian::STATUS_ACTIVE)
             ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->exists();
     }
 
-    /** Any campus: a number that already identifies another family must not be given to this student automatically. */
+    /** Any campus: a number that already identifies another family needs a person to look. */
     private function phoneInUse(string $phone, int $exceptStudentId): bool
     {
         $phone = Guardian::normalizePhone($phone);
