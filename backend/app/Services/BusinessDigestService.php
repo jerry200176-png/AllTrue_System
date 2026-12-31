@@ -6,6 +6,7 @@ use App\Models\CoursePackage;
 use App\Services\Billing\TuitionListCounts;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -502,13 +503,10 @@ class BusinessDigestService
      */
     public function divergentPeople(?int $campusId, int $limit = 20): array
     {
-        $q = DB::table('StudentClass as sc')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')
+        $q = $this->divergentCourses($campusId)
+            ->whereNotNull('s.id')
             ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('sc.ScheduleMode', 'count')
             ->where('sc.SessionCount', '>', 0)
-            ->whereNotNull('sc.SessionCount')->whereNotNull('sc.RemainingSessions')->whereNotNull('sc.UsedSessions')
-            ->whereRaw('sc.RemainingSessions <> (sc.SessionCount - sc.UsedSessions)')
             ->orderByDesc('sc.RemainingSessions')
             ->limit(max(1, min(50, $limit)))
             ->select([
@@ -521,9 +519,6 @@ class BusinessDigestService
                 'sc.UsedSessions as used_sessions',
                 'sc.Rate as rate',
             ]);
-        if ($campusId !== null && $campusId > 0) {
-            $q->where('s.CampusID', $campusId);
-        }
 
         return $q->get()->map(function ($r) {
             $remaining = (int) $r->remaining_sessions;
@@ -642,19 +637,32 @@ class BusinessDigestService
     }
 
     /**
-     * @return array{total:int, reviewable:int, reviewable_sessions:int, active_legacy_baseline:int, inactive_history:int}
+     * Lesson-count courses whose stored remaining is not bought minus used: one rule for the count and the list.
+     * #6612: a course whose balance LessonBalance takes from its shared plan is left out. Its own column holds the plan's
+     * remaining, which differs from its own bought minus used as soon as another subject uses a lesson.
      */
-    private function remainingDivergence(?int $campusId): array
+    private function divergentCourses(?int $campusId): Builder
     {
         $q = DB::table('StudentClass as sc')
+            ->leftJoin('Student as s', 's.id', '=', 'sc.StudentID')
             ->where('sc.ScheduleMode', 'count')
             ->whereNotNull('sc.SessionCount')->whereNotNull('sc.RemainingSessions')->whereNotNull('sc.UsedSessions')
             ->whereRaw('sc.RemainingSessions <> (sc.SessionCount - sc.UsedSessions)');
         if ($campusId !== null && $campusId > 0) {
-            $q->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
+            $q->where('s.CampusID', $campusId);
         }
+        $linked = (clone $q)->where('sc.PackageID', '>', 0)->pluck('sc.ID')->all();
+        $onPlan = array_filter(app(LessonBalance::class)->forCourses($linked), static fn (array $balance): bool => $balance['package_id'] !== null);
 
-        $row = $q
+        return $q->whereNotIn('sc.ID', array_keys($onPlan));
+    }
+
+    /**
+     * @return array{total:int, reviewable:int, reviewable_sessions:int, active_legacy_baseline:int, inactive_history:int}
+     */
+    private function remainingDivergence(?int $campusId): array
+    {
+        $row = $this->divergentCourses($campusId)
             ->selectRaw('COUNT(sc.ID) AS total')
             ->selectRaw('COALESCE(SUM(CASE WHEN (sc.Stop = 0 OR sc.Stop IS NULL) AND sc.SessionCount > 0 THEN 1 ELSE 0 END), 0) AS reviewable')
             ->selectRaw('COALESCE(SUM(CASE WHEN (sc.Stop = 0 OR sc.Stop IS NULL) AND sc.SessionCount > 0 THEN ABS((sc.SessionCount - sc.UsedSessions) - sc.RemainingSessions) ELSE 0 END), 0) AS reviewable_sessions')
