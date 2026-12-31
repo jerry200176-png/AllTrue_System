@@ -251,7 +251,7 @@ final class SeatFillNeedsLoader
             if (isset($replaced[$row->id]) || ($case !== null ? $case->directorBlockedReason() !== null : $needsCase)) {
                 continue;
             }
-            $minutes = (int) SeatFillTime::minutes($row->EndTime) - (int) SeatFillTime::minutes($row->StartTime);
+            $minutes = SeatFillTime::end($row->EndTime) - (int) SeatFillTime::minutes($row->StartTime);
             $needs[] = $this->need('makeup', self::OWED, false, (int) $row->StudentID, (int) $row->id, (int) $row->SubjectID, $row->ClassType, $minutes, '請假還沒補課（還課，不是新收入）',
                 ['not_date' => substr((string) $row->SessionDate, 0, 10)]);
         }
@@ -349,7 +349,7 @@ final class SeatFillNeedsLoader
         $blocked = [];
         foreach ($notes as $note) {
             $blocked[(int) $note->student_id][] = ['weekday' => (int) $note->weekday, 'start_min' => SeatFillTime::minutes($note->start_time) ?? 0,
-                'end_min' => SeatFillTime::minutes($note->end_time) ?? 1440];
+                'end_min' => SeatFillTime::end($note->end_time)];
         }
         $courses = StudentClass::applyHoldsTemplateSeat(DB::table('StudentClass'), 'StudentClass')->whereIn('StudentID', $grades->keys())->where('ClassType', '!=', 'trial')->get();
         foreach (ScheduleGuardService::templatesActiveInWindow($courses->all(), $asOf, null) as $course) {

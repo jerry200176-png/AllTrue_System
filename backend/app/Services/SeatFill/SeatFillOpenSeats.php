@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-import-type SnapshotLesson from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,pair_becomes_three:array{once:bool,weekly:bool,if_renewed:bool},on_leave:list<int>,renewing:list<int>}
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,pair_becomes_three:array{once:bool,weekly:bool,if_renewed:bool},stages:array{once:list<int>,weekly:list<int>},on_leave:list<int>,renewing:list<int>,moved:list<int>}
  */
 final class SeatFillOpenSeats
 {
@@ -28,7 +28,8 @@ final class SeatFillOpenSeats
 
     /**
      * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
-     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now.
+     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now, `moved` those now booked at another time;
+     * `stages` are the school stages of whoever sits here.
      *
      * @param Snapshot $snapshot
      * @return list<Seat> earliest first
@@ -47,6 +48,7 @@ final class SeatFillOpenSeats
             }
         }
 
+        $lastBooked = self::lastBooked(array_merge($snapshot['lessons'], $snapshot['leaves']));
         $seats = [];
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
             $here = self::sameWeeklyTime($seat, $snapshot['lessons']);
@@ -56,15 +58,15 @@ final class SeatFillOpenSeats
             if (array_filter($here, $onDate) === []) {
                 continue;
             }
-            $renewing = self::renewing($seat, array_merge($here, $leaves), $snapshot['as_of']);
-            $back = array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $renewing, true)));
+            $gone = self::gone($seat, array_merge($here, $leaves), $lastBooked, $snapshot['as_of']);
+            $back = array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $gone['renewing'], true)));
             $coming = array_filter(array_merge($here, $leaves), fn (array $lesson): bool => $lesson['date'] >= $seat['date']);
             $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + [
-                'repeats' => self::repeats($here, $seat['own_student_ids']),
+                'repeats' => self::repeats($here, $seat['own_student_ids'], $seat['date']),
                 'pair_becomes_three' => ['once' => self::pairBecomesThree(array_filter($here, $onDate)), 'weekly' => self::pairBecomesThree($coming), 'if_renewed' => self::pairBecomesThree(array_merge($coming, $back))],
+                'stages' => ['once' => self::stages(array_filter($here, $onDate)), 'weekly' => self::stages($coming)],
                 'on_leave' => array_values(array_diff(array_unique(array_map('intval', array_column(array_filter($leaves, $onDate), 'student_id'))), $seat['student_ids'])),
-                'renewing' => $renewing,
-            ];
+            ] + $gone;
         }
 
         return $seats;
@@ -97,37 +99,68 @@ final class SeatFillOpenSeats
     }
 
     /**
-     * Is this somebody's weekly lesson with their own teacher? Not when a substitute covers it or it was moved here once.
+     * Is this somebody's weekly lesson with their own teacher, and does it go on after that day? Not when a substitute
+     * covers it, it was moved here once, or it is the last one: the newcomer would be left alone.
      *
      * @param list<SnapshotLesson> $here
      * @param list<int> $ownStudents
      */
-    private static function repeats(array $here, array $ownStudents): bool
+    private static function repeats(array $here, array $ownStudents, string $date): bool
     {
-        $times = array_count_values(array_map('intval', array_column($here, 'student_id')));
-
-        return max([0, ...array_values(array_intersect_key($times, array_flip($ownStudents)))]) > 1;
+        return array_filter($here, fn (array $lesson): bool => $lesson['date'] > $date && in_array($lesson['student_id'], $ownStudents, true)) !== [];
     }
 
     /**
-     * Came to this weekly place more than once, last time within RENEWAL_DAYS, and has nothing booked here from that day on.
+     * @param array<int, SnapshotLesson> $lessons
+     * @return list<int>
+     */
+    private static function stages(array $lessons): array
+    {
+        return array_values(array_unique(array_filter(array_map(fn (array $lesson): ?int => SeatFillRankerDemand::band($lesson['grade']), $lessons))));
+    }
+
+    /**
+     * @param list<SnapshotLesson> $lessons
+     * @return array<string, string> "student|subject" => the last day that student has this subject, anywhere on this site
+     */
+    private static function lastBooked(array $lessons): array
+    {
+        $last = [];
+        foreach ($lessons as $lesson) {
+            if ($lesson['student_id'] !== null && $lesson['class_type'] !== 'trial') {
+                $key = $lesson['student_id'].'|'.$lesson['subject_id'];
+                $last[$key] = max($last[$key] ?? '', $lesson['date']);
+            }
+        }
+
+        return $last;
+    }
+
+    /**
+     * Regulars who came to this weekly place more than once, last time within RENEWAL_DAYS, and have nothing booked here from
+     * that day on. `moved`: the same subject is booked at another time, so nobody waits for this seat; the others may still renew.
      * Past lessons count whether or not the contract was stopped: a used-up package often is.
      *
      * @param array{date:string,...} $seat
      * @param list<SnapshotLesson> $lessons at this weekly time, leaves included
-     * @return list<int>
+     * @param array<string, string> $lastBooked
+     * @return array{renewing:list<int>,moved:list<int>}
      */
-    private static function renewing(array $seat, array $lessons, string $asOf): array
+    private static function gone(array $seat, array $lessons, array $lastBooked, string $asOf): array
     {
         $since = Carbon::parse($asOf)->subDays(self::RENEWAL_DAYS)->toDateString();
-        $dates = [];
+        $dates = $moved = [];
         foreach ($lessons as $lesson) {
             if ($lesson['student_id'] !== null && $lesson['class_type'] !== 'trial') {
                 $dates[$lesson['student_id']][] = $lesson['date'];
+                if ($lastBooked[$lesson['student_id'].'|'.$lesson['subject_id']] >= $seat['date']) {
+                    $moved[$lesson['student_id']] = true;
+                }
             }
         }
+        $gone = array_filter($dates, fn (array $on): bool => count($on) > 1 && max($on) >= $since && max($on) < $seat['date']);
 
-        return array_keys(array_filter($dates, fn (array $on): bool => count($on) > 1 && max($on) >= $since && max($on) < $seat['date']));
+        return ['renewing' => array_keys(array_diff_key($gone, $moved)), 'moved' => array_keys(array_intersect_key($gone, $moved))];
     }
 
     /**
@@ -137,10 +170,11 @@ final class SeatFillOpenSeats
     private function openRows(array $slots, int $campusId): array
     {
         $site = TeachingCampus::sameSiteIds($campusId);
-        $rows = array_map(fn (array $slot): array => ['start_min' => SeatFillTime::minutes($slot['start_time']) ?? 0, 'end_min' => SeatFillTime::minutes($slot['end_time']) ?? 0] + $slot, $slots);
+        $rows = array_map(fn (array $slot): array => ['start_min' => SeatFillTime::minutes($slot['start_time']) ?? 0, 'end_min' => SeatFillTime::end($slot['end_time'])] + $slot, $slots);
         $open = [];
         foreach ($rows as $row) {
-            if ((int) $row['campus_id'] !== $campusId || $row['remaining_capacity'] <= 0 || !in_array($row['class_type'], self::SHARED_TYPES, true)) {
+            // The guard reads an end of 00:00 as the start of the day, so it cannot vouch for a lesson that runs until midnight.
+            if ($row['end_min'] >= 1440 || (int) $row['campus_id'] !== $campusId || $row['remaining_capacity'] <= 0 || !in_array($row['class_type'], self::SHARED_TYPES, true)) {
                 continue;
             }
             foreach ($rows as $other) {

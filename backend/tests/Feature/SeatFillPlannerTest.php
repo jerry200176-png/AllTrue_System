@@ -57,6 +57,20 @@ class SeatFillPlannerTest extends TestCase
         $this->assertFalse($settings['enabled']);
         $this->assertSame([], $settings['campus_ids']);
         $this->assertFalse($settings['allow_one_on_two_in_three']);
+        $this->assertSame(1, $settings['max_stage_gap']);
+    }
+
+    public function test_every_usual_way_to_write_off_keeps_the_switches_off(): void
+    {
+        $switches = ['SEAT_FILL_ENABLED' => 'enabled', 'SEAT_FILL_ALLOW_ONE_ON_TWO_IN_THREE' => 'allow_one_on_two_in_three'];
+        foreach (['off' => false, 'no' => false, '0' => false, 'false' => false, 'nonsense' => false, 'on' => true, 'true' => true, '1' => true] as $value => $expected) {
+            foreach ($switches as $variable => $key) {
+                $_ENV[$variable] = $_SERVER[$variable] = (string) $value;
+                $settings = require config_path('seat_fill.php');
+                unset($_ENV[$variable], $_SERVER[$variable]);
+                $this->assertSame($expected, $settings[$key], "$variable=$value");
+            }
+        }
     }
 
     public function test_full_lesson_is_never_offered(): void
@@ -219,6 +233,8 @@ class SeatFillPlannerTest extends TestCase
         $trials = fn () => array_values(array_filter($this->plan()['suggestions'], fn ($s) => $s['kind'] === 'trial'));
         $found = $trials();
         $this->assertCount(1, $found);
+        $this->assertSame(1, $found[0]['seats_left']);
+        $this->assertContains('老師這堂共班課還有 1 個位子', $found[0]['reasons']);
         $this->assertSame([$teacher, 'trial', 'trial', null, $inquiry->id], [$found[0]['teacher_id'], $found[0]['class_type'], $found[0]['income'], $found[0]['student_id'], $found[0]['source_id']]);
 
         $inquiry->update(['preferred_slots' => ['週日上午']]);
@@ -399,6 +415,136 @@ class SeatFillPlannerTest extends TestCase
         $offer = $this->offerFor($this->plan(), $newcomer);
         $this->assertNotNull($offer);
         $this->assertSame(['2026-06-17', '13:00'], [$offer['date'], $offer['start_time']]);
+    }
+
+    public function test_student_who_moved_to_another_weekday_is_not_waited_for(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $student = $this->student();
+        $moved = $this->weekly($student, $teacher, 3, '18:00', self::MATH);
+        // From this week on the family comes on Saturdays: those lessons are booked.
+        DB::table('ClassSession')->where('StudentClassID', $moved)->where('SessionDate', '>=', self::TODAY)->update(['SessionDate' => DB::raw('DATE_ADD(SessionDate, INTERVAL 3 DAY)')]);
+        DB::table('StudentClass')->where('ID', $moved)->update(['week' => 6]);
+        DB::table('scheduling_notes')->insert(['campus_id' => $this->campus, 'student_id' => $newcomer, 'kind' => 'unavailable', 'weekday' => 6]);
+
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertNotNull($offer);
+        $this->assertSame([$teacher, 3, false, []], [$offer['teacher_id'], $offer['weekday'], $offer['held_for_renewal'], $offer['renewal_student_ids']]);
+        $this->assertStringNotContainsString('續課', implode('', $offer['reasons']));
+
+        // Booked Saturdays of another subject say nothing about maths on Wednesdays.
+        $maths = $this->course($student, $teacher, self::MATH, 'one_on_two', ['Stop' => 1]);
+        DB::table('ClassSession')->where('StudentClassID', $moved)->where('SessionDate', '<', self::TODAY)->update(['StudentClassID' => $maths]);
+        DB::table('StudentClass')->where('ID', $moved)->update(['SubjectID' => self::ENGLISH]);
+        $this->assertSame([$student], $this->offerFor($this->plan(), $newcomer)['renewal_student_ids'] ?? null);
+    }
+
+    public function test_last_lesson_of_the_only_classmate_is_no_weekly_place(): void
+    {
+        [$teacher, $regular, $newcomer] = $this->openMathSeat();
+        $course = (int) DB::table('StudentClass')->where('StudentID', $regular)->value('ID');
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>', '2026-06-10')->delete();
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'from next week on the newcomer would sit alone');
+
+        $asked = $this->inquiry();
+        $trial = collect($this->plan()['suggestions'])->firstWhere('source_id', $asked->id);
+        $this->assertSame([$teacher, '2026-06-10', false], [$trial['teacher_id'] ?? null, $trial['date'] ?? null, $trial['weekly'] ?? null], 'one evening is still free');
+    }
+
+    public function test_teacher_must_have_taught_the_subject_at_that_school_stage(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(null, 8), $teacher, 3, '18:00', self::ENGLISH);
+        $newcomer = $this->student(null, 8);
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
+        $this->weekly($this->student(null, 8), $this->teacher(), 4, '18:00', self::MATH, 'one_on_one');
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'never taught maths');
+
+        $pupil = $this->student(null, 2);
+        $this->weekly($pupil, $teacher, 1, '18:00', self::MATH, 'one_on_one');
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'taught maths to 小二 only');
+
+        Student::query()->whereKey($pupil)->update(['ClassID' => 7]);
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertSame([$teacher, self::MATH], [$offer['teacher_id'] ?? null, $offer['subject_id'] ?? null]);
+    }
+
+    public function test_primary_and_senior_high_do_not_share_a_lesson_unless_allowed(): void
+    {
+        $teacher = $this->teacher();
+        $child = $this->student(null, 4);
+        $this->weekly($child, $teacher, 3, '18:00', self::MATH);
+        foreach ([8, 11] as $grade) {
+            $this->weekly($this->student(null, $grade), $teacher, 1, '18:00', self::MATH, 'one_on_one');
+        }
+        $newcomer = $this->student(null, 11);
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
+        $offered = fn () => $this->offerFor($this->plan(), $newcomer)['teacher_id'] ?? null;
+        $this->assertNull($offered(), '高二 beside 小四');
+
+        config(['seat_fill.max_stage_gap' => 2]);
+        $this->assertSame($teacher, $offered());
+
+        config(['seat_fill.max_stage_gap' => 1]);
+        Student::query()->whereKey($child)->update(['ClassID' => 9]);
+        $this->assertSame($teacher, $offered(), '高二 beside 國三');
+        Student::query()->whereKey($child)->update(['ClassID' => 4]);
+        Student::query()->whereKey($newcomer)->update(['ClassID' => 8]);
+        // English is what this student takes; a peer has to take maths for it to be suggested.
+        $this->assertSame($teacher, $offered(), '國二 beside 小四');
+    }
+
+    public function test_classmate_who_only_misses_this_week_still_counts_for_the_stage_rule(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(null, 11), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $child = $this->student(null, 4);
+        $course = $this->weekly($child, $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $newcomer = $this->student(null, 11);
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+        DB::table('ClassSession')->where(['StudentClassID' => $course, 'SessionDate' => '2026-06-10'])->update(['Status' => 'cancelled']);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+        Student::query()->whereKey($child)->update(['ClassID' => 10]);
+        $this->assertSame($teacher, $this->offerFor($this->plan(), $newcomer)['teacher_id'] ?? null);
+    }
+
+    public function test_makeup_is_not_offered_on_the_day_of_the_leave_itself(): void
+    {
+        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH);
+        $student = $this->student();
+        $course = $this->weekly($student, $this->teacher(), 1, '16:00', self::MATH, 'one_on_two', null, null, 90);
+        $this->lesson($course, '2026-06-10', '14:00', '16:00', 'leave');
+        $offer = $this->offerFor($this->plan(), $student);
+        $this->assertSame(['makeup', '2026-06-17'], [$offer['kind'] ?? null, $offer['date'] ?? null]);
+    }
+
+    public function test_note_without_hours_blocks_the_whole_day_and_one_until_midnight_the_evening(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $id = DB::table('scheduling_notes')->insertGetId(['campus_id' => $this->campus, 'student_id' => $newcomer, 'kind' => 'unavailable', 'weekday' => 3]);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+        DB::table('scheduling_notes')->where('id', $id)->update(['start_time' => '19:00', 'end_time' => '00:00']);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+        DB::table('scheduling_notes')->where('id', $id)->update(['start_time' => '00:00', 'end_time' => '17:00']);
+        $this->assertNotNull($this->offerFor($this->plan(), $newcomer));
+    }
+
+    public function test_lessons_that_run_until_midnight_still_block_and_are_never_offered(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $dates = fn (): array => array_column($this->plan()['suggestions'], 'date', 'student_id');
+        $this->assertSame('2026-06-10', $dates()[$newcomer] ?? null);
+
+        $lesson = $this->lesson($this->course($newcomer, $this->teacher(), self::ENGLISH), '2026-06-10', '19:00', '00:00', 'scheduled');
+        $this->assertNotSame('2026-06-10', $dates()[$newcomer] ?? null, 'the student is busy that evening');
+        DB::table('ClassSession')->where('id', $lesson)->delete();
+
+        $lesson = $this->lesson($this->course($this->student(), $teacher, self::ENGLISH, 'one_on_one'), '2026-06-10', '19:00', '00:00', 'scheduled');
+        $this->assertNotContains('2026-06-10', $dates(), 'the teacher is alone with another student');
+        DB::table('ClassSession')->where('id', $lesson)->delete();
+
+        DB::table('ClassSession')->where('StartTime', '18:00')->update(['StartTime' => '22:00', 'EndTime' => '00:00']);
+        $this->assertSame([0, []], [$this->plan()['open_seats'], $dates()]);
     }
 
     public function test_one_on_two_student_who_may_renew_is_asked_before_a_third_student_comes(): void

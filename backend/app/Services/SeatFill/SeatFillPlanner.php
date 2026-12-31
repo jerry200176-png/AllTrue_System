@@ -126,7 +126,7 @@ final class SeatFillPlanner
     {
         $taught = $seenWeekly = [];
         foreach ($snapshot['lessons'] as $lesson) {
-            $taught[$lesson['teacher_id']][(int) $lesson['subject_id']] = true;
+            $taught[$lesson['teacher_id']][(int) $lesson['subject_id']][SeatFillRankerDemand::band($lesson['grade']) ?? 0] = true;
         }
         $ordinary = $absence = [];
         foreach ($seats as $index => $seat) {
@@ -135,8 +135,8 @@ final class SeatFillPlanner
             $firstWeek = !isset($seenWeekly[$weekKey]);
             $seenWeekly[$weekKey] = true;
             foreach ($needs as $need) {
-                if (($firstWeek || !$need['weekly']) && isset($taught[$seat['teacher_id']][$need['subject_id']]) && self::fits($seat, $need)) {
-                    if (self::freedByLeave($seat, $need) || self::heldForRenewal($seat, $need)) {
+                if (($firstWeek || !$need['weekly']) && self::teaches($taught[$seat['teacher_id']][$need['subject_id']] ?? [], $need) && self::fits($seat, $need)) {
+                    if ($seat['moved'] !== [] || self::freedByLeave($seat, $need) || self::heldForRenewal($seat, $need)) {
                         $absence[$index][] = $need;
                     } else {
                         $ordinary[$index][] = $need;
@@ -175,8 +175,8 @@ final class SeatFillPlanner
     }
 
     /**
-     * The ranker thinks in weekly habits and would call these seats full, so the habit of whoever is on leave or has not
-     * renewed is left out. Only for seats whose places fits() has already counted.
+     * The ranker thinks in weekly habits and would call these seats full, so the habit of whoever is on leave, has not
+     * renewed or has moved to another time is left out. Only for seats whose places fits() has already counted.
      *
      * @param list<Seat> $seats
      * @param Snapshot $snapshot
@@ -186,7 +186,7 @@ final class SeatFillPlanner
     {
         $absent = [];
         foreach ($seats as $seat) {
-            foreach ([...$seat['on_leave'], ...$seat['renewing']] as $student) {
+            foreach ([...$seat['on_leave'], ...$seat['renewing'], ...$seat['moved']] as $student) {
                 $absent[$student.'|'.$seat['teacher_id']] = true;
             }
         }
@@ -257,6 +257,33 @@ final class SeatFillPlanner
         return $seat['pair_becomes_three'][$when] && config('seat_fill.allow_one_on_two_in_three') !== true;
     }
 
+    /**
+     * Has this teacher lately taught the subject at the student's school stage?
+     *
+     * @param array<int, true> $stages the stages this teacher was seen teaching the subject to
+     * @param SeatNeed $need
+     */
+    private static function teaches(array $stages, array $need): bool
+    {
+        $stage = SeatFillRankerDemand::band($need['grade']);
+
+        return $stage === null ? $stages !== [] : isset($stages[$stage]);
+    }
+
+    /**
+     * Would this student sit beside someone from too different a school stage, such as primary beside senior high?
+     *
+     * @param Seat $seat
+     * @param SeatNeed $need
+     */
+    private static function tooFarApart(array $seat, array $need): bool
+    {
+        $stage = SeatFillRankerDemand::band($need['grade']);
+        $beside = $seat['stages'][$need['weekly'] ? 'weekly' : 'once'];
+
+        return $stage !== null && $beside !== [] && max($stage, ...$beside) - min($stage, ...$beside) > (int) config('seat_fill.max_stage_gap');
+    }
+
     /** @param SeatNeed $need */
     private static function places(array $need): int
     {
@@ -271,10 +298,11 @@ final class SeatFillPlanner
     private static function fits(array $seat, array $need): bool
     {
         if (in_array($need['student_id'], $seat['student_ids'], true) || $need['not_date'] === $seat['date']
-            // A seat that is free on one day only, or a lesson held there once, is no weekly place.
+            // A seat that is free on one day only, or a lesson that does not go on, is no weekly place.
             || ($need['weekly'] && !$seat['repeats'])
             || (!in_array($need['kind'], SeatFillNeedsLoader::ONE_DAY_KINDS, true) && self::freedByLeave($seat, $need))
             || self::splitsPair($seat, $need['weekly'] ? 'weekly' : 'once')
+            || self::tooFarApart($seat, $need)
             // The newcomer sits through the lesson that is already there; an owed lesson must have that same length.
             || ($need['duration_min'] !== null && $need['duration_min'] !== $seat['end_min'] - $seat['start_min'])
             || self::places($need) <= $seat['students_present']) {
@@ -349,7 +377,7 @@ final class SeatFillPlanner
                 return true;
             }
             foreach (TeacherClassCalendar::possibleStudentBookings($date, [$studentId])[$studentId] ?? [] as $row) {
-                if (SeatFillTime::overlap($seat, ['start_min' => (int) SeatFillTime::minutes($row->start_time), 'end_min' => (int) SeatFillTime::minutes($row->end_time)])) {
+                if (SeatFillTime::overlap($seat, ['start_min' => (int) SeatFillTime::minutes($row->start_time), 'end_min' => SeatFillTime::end($row->end_time)])) {
                     return true;
                 }
             }

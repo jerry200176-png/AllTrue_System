@@ -35,8 +35,11 @@ class SeatFillNeedsLoaderTest extends TestCase
     public function test_a_subject_with_a_trial_booked_is_not_suggested(): void
     {
         [, , $student] = $this->openMathSeat();
-        $this->lesson($this->trial($student), '2026-06-12', '10:00', '12:00', 'scheduled');
+        $trial = $this->trial($student);
+        $this->lesson($trial, '2026-06-12', '10:00', '12:00', 'scheduled');
         $this->assertSame([], $this->needs('add_subject', $student));
+        $this->assertSame([], $this->needs('after_trial', $student));
+        $this->lesson($trial, '2026-06-05', '10:00', '12:00', 'attended');
         $this->assertSame([], $this->needs('after_trial', $student));
     }
 
@@ -115,6 +118,19 @@ class SeatFillNeedsLoaderTest extends TestCase
         $this->assertSame([], $this->needs('makeup'), 'seven weeks without a lesson');
         $this->lesson($course, '2026-05-25', '16:00', '18:00', 'attended');
         $this->assertCount(1, $this->needs('makeup'));
+    }
+
+    public function test_a_makeup_belongs_to_the_campus_that_teaches_the_course_and_to_a_running_course(): void
+    {
+        $student = $this->student();
+        $this->weekly($student, $this->teacher(), 5, '16:00', self::ENGLISH);
+        $course = $this->course($student, $this->teacher(), self::MATH);
+        $this->leave($course);
+        $this->assertCount(1, $this->needs('makeup'));
+        DB::table('StudentClass')->where('ID', $course)->update(['teaching_campus_id' => $this->campus()]);
+        $this->assertSame([], $this->needs('makeup'));
+        DB::table('StudentClass')->where('ID', $course)->update(['teaching_campus_id' => null, 'Stop' => 1]);
+        $this->assertSame([], $this->needs('makeup'));
     }
 
     public function test_a_leave_case_decides_whether_a_makeup_is_open(): void
