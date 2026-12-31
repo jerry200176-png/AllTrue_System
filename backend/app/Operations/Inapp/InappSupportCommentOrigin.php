@@ -45,6 +45,9 @@ final class InappSupportCommentOrigin
                     ->selectSub(DB::table('pop_approval_events as a')->select('a.approver_id')
                         ->whereColumn('a.operation_id', 'r.id')->where('a.event_type', 'approved')
                         ->where('a.approver_role', 'super_admin')->limit(1), 'reviewer_id')
+                    ->selectSub(DB::table('pop_approval_events as s')->selectRaw('1')
+                        ->whereColumn('s.operation_id', 'r.id')->where('s.event_type', 'approved')
+                        ->where('s.approver_role', 'policy')->where('s.approver', 'like', 'policy:'.InappStandingPolicy::ID.'@%')->limit(1), 'by_policy')
                     ->limit(2 * count($chunk) + 1)->get();
                 if ($rows->count() > 2 * count($chunk)) continue;
                 $origins = [];
@@ -71,8 +74,10 @@ final class InappSupportCommentOrigin
                     $op = $row->operation_id;
                     if ($op === InappReportFollowupCommentStrategy::OPERATION) {
                         $expected = $p['expected_status'] ?? null;
-                        if (!in_array($expected, ['new', 'triaged', 'in_progress'], true) || ($receipt['status'] ?? null) !== $expected) continue;
-                        if ($expected === 'new' && (!$row->reviewer_id || (int) $row->reviewer_id !== (int) $comment->author_user_id)) continue;
+                        if (!in_array($expected, ['new', 'triaged', 'in_progress', 'resolved'], true) || ($receipt['status'] ?? null) !== $expected) continue;
+                        // A standing-approved reissue is attributed to the issuing super admin by the executor.
+                        $standing = $expected === 'resolved' && !$row->reviewer_id && $row->by_policy;
+                        if (in_array($expected, ['new', 'resolved'], true) && !$standing && (!$row->reviewer_id || (int) $row->reviewer_id !== (int) $comment->author_user_id)) continue;
                     }
                     if ($op === InappReportResolveAfterDeployStrategy::OPERATION && !in_array($receipt['status'] ?? null, ['resolved', 'closed'], true)) continue;
                     if ($op === InappReportTriageStrategy::OPERATION) {

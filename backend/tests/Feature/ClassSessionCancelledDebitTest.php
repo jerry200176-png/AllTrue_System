@@ -422,6 +422,290 @@ final class ClassSessionCancelledDebitTest extends TestCase
         $this->assertSame('changed_since_return', $this->refusal($this->undo($returned, false)));
     }
 
+    /** A machine may ask for a preview. The sole writer is the normal executor after a separate decision. */
+    public function test_a_plan_only_debit_returns_once_with_a_reviewed_preview_and_the_original_undo(): void
+    {
+        [$service, $request, $actor] = $this->requestReturn();
+        $before = $this->state();
+        $this->assertSame([2, 1], $this->used());
+        $preview = $service->runDryRun($request, $actor, null, 'pop_machine', [$this->campus->id]);
+        $this->assertSame('succeeded', $preview['result']);
+        $this->assertSame([2, 1], [$preview['plan']['before']['plan']['used'], $preview['plan']['after']['plan']['used']]);
+        $this->assertArrayNotHasKey('preview_token', $preview['plan']);
+        $this->assertSame($before, $this->state());
+        $this->assertFalse(\App\Operations\Inapp\InappStandingPolicy::governs(app(\App\Operations\PopOperationCatalog::class)->operation('return-cancelled-plan-debit')));
+        $sha = str_repeat('a', 40);
+        $token = $service->approve($request, 'founder-go-return-test', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id, [], 15)['token'];
+        $execute = fn () => $service->run($request, 'execute', $token, $sha, 'pop-pi-local');
+        $result = $execute();
+        $this->assertSame('succeeded', $result['result']);
+        $this->assertSame([1, 1], $this->used());
+        $this->assertSame($result['execution_id'], $execute()['execution_id']);
+        $this->assertSame('succeeded', $service->run($request, 'verify', $token, $sha, 'pop-pi-local')['result']);
+        $this->assertSame([1, 1], $this->used());
+        $this->assertSame('rolled_back', $service->run($request, 'rollback', $token, $sha, 'pop-pi-local')['result']);
+        $this->assertSame($before, $this->state());
+    }
+
+    public function test_normal_local_executor_verifies_once_and_only_undoes_by_request(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $before = $this->state();
+        self::assertSame('succeeded', $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id])['result']);
+        $sha = str_repeat('a', 40);
+        $manifest = tempnam(sys_get_temp_dir(), 'debit-deployed-');
+        try {
+            file_put_contents($manifest, json_encode(['backend_sha' => $sha]));
+            $local = new \App\Operations\PopOperationService(app(\App\Operations\PopOperationCatalog::class), null, $manifest);
+            self::assertSame('idle', $local->runApprovedLocally()['status']);
+            $service->approve($id, 'founder-go-return-test', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id);
+            $receipt = $local->runApprovedLocally();
+            self::assertSame(['verify', 'succeeded'], [$receipt['phase'], $receipt['status']]);
+            self::assertSame([1, 1], $this->used());
+            self::assertSame('idle', $local->runApprovedLocally()['status']);
+            self::assertSame('rolled_back', $local->runApprovedLocally($id, 'rollback')['status']);
+            self::assertSame('skipped', $local->runApprovedLocally($id, 'rollback')['status']);
+            self::assertSame($before, $this->state());
+        } finally {
+            @unlink($manifest);
+        }
+    }
+
+    /** #6913: head office sees which lesson and which numbers before it approves, and reading changes nothing. */
+    public function test_head_office_reviews_the_waiting_return_on_the_report_and_approves_it(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $manifest = tempnam(sys_get_temp_dir(), 'debit-deployed-');
+        try {
+            file_put_contents($manifest, json_encode(['backend_sha' => str_repeat('a', 40)]));
+            $local = new \App\Operations\PopOperationService(app(\App\Operations\PopOperationCatalog::class), null, $manifest);
+            $this->app->instance(\App\Operations\PopOperationService::class, $local);
+            $read = fn () => $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bugId)->assertOk();
+            $read()->assertJsonPath('data', null);
+            $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+            $before = $this->state();
+            $case = $read()->json('data');
+            self::assertSame(['kind' => 'debit_return', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => str_repeat('a', 40),
+                'student' => '合成學生', 'subject' => '課程', 'plan' => '合成方案',
+                'lesson_date' => self::CANCELLED, 'lesson_start' => '19:00', 'lesson_end' => '21:00',
+                'before' => ['used' => 2, 'remaining' => 6], 'after' => ['used' => 1, 'remaining' => 7]], $case);
+            self::assertSame($before, $this->state());
+
+            DB::table('bug_report_comments')->insert(['bug_report_id' => $this->bugId, 'author_user_id' => $this->hq->id, 'body' => '補充', 'is_internal_note' => 0, 'created_at' => now()]);
+            $read()->assertExactJson(['data' => ['kind' => 'debit_return', 'state' => 'stale']]);
+            DB::table('bug_report_comments')->where('bug_report_id', $this->bugId)->delete();
+
+            $approve = '/api/v1/pop/operations/requests/'.$id.'/approvals';
+            $this->postJson($approve, ['approval_reference' => 'case-test', 'commit_sha' => $case['commit_sha']])->assertStatus(409);
+            $this->postJson($approve, ['approval_reference' => 'founder-go-case-test', 'commit_sha' => $case['commit_sha']])->assertOk();
+            $read()->assertJsonPath('data', null);
+            self::assertSame($before, $this->state(), 'approval alone changes no count');
+            self::assertSame('succeeded', $local->runApprovedLocally()['status']);
+            self::assertSame([1, 1], $this->used());
+        } finally {
+            @unlink($manifest);
+        }
+    }
+
+    /** #6933: the inbox names the waiting return without simulating it, so listing reports never locks a lesson. */
+    public function test_the_inbox_marks_the_waiting_return_without_running_its_preview(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $list = fn () => $this->getJson('/api/v1/bugs?branch_id='.$this->campus->id.'&status=awaiting_approval')->assertOk();
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+        $before = $this->state();
+        $simulated = 0;
+        DB::listen(function ($query) use (&$simulated): void {
+            if (str_starts_with(strtolower($query->sql), 'insert into `package_session_ledger`')) $simulated++;
+        });
+        $list()->assertJsonPath('total', 1)->assertJsonPath('awaiting_approval_count', 1)
+            ->assertJsonPath('data.0.id', $this->bugId)->assertJsonPath('data.0.awaiting_approval', true);
+        self::assertSame(0, $simulated);
+        self::assertSame($before, $this->state());
+
+        DB::table('pop_operation_requests')->where('id', $id)->decrement('catalog_version');
+        $list()->assertJsonPath('total', 0);
+        DB::table('pop_operation_requests')->where('id', $id)->increment('catalog_version');
+        DB::table('bug_reports')->where('id', $this->bugId)->update(['status' => 'closed']);
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+    }
+
+    public function test_machine_can_only_request_and_preview_the_exact_return_over_http(): void
+    {
+        [, , , $params, $key] = $this->requestReturn();
+        $before = $this->state();
+        $this->flushHeaders();
+        $root = '/api/v1/pop/machine/operations';
+        $draft = fn (array $input) => $this->withHeader('X-POP-MACHINE-KEY', $key)->postJson($root.'/return-cancelled-plan-debit/draft',
+            ['parameters' => $input, 'idempotency_key' => 'debit-http']);
+        $draft($params + ['count' => 2])->assertUnprocessable();
+        $draft(['lesson_id' => '1'] + $params)->assertUnprocessable();
+        $id = $draft($params)->assertCreated()->json('data.id');
+        $preview = $this->postJson("$root/requests/$id/dry-run")->assertOk()->assertJsonPath('data.plan.after.plan.used', 1);
+        self::assertStringNotContainsString('preview_token', $preview->getContent());
+        self::assertStringNotContainsString('reporter_user_id', $preview->getContent());
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->count());
+        self::assertSame($before, $this->state());
+    }
+
+    public function test_a_request_cannot_substitute_another_issue_or_another_package(): void
+    {
+        [$service, , $actor, $params] = $this->requestReturn();
+        $before = $this->state();
+        foreach (['issue_number', 'package_id', 'course_id', 'lesson_id'] as $wrong) {
+            $draft = $service->createDraft('return-cancelled-plan-debit', [$wrong => $params[$wrong] + 1] + $params,
+                'debit-mismatch-'.$wrong, $actor, 'pop_machine', [$this->campus->id]);
+            self::assertSame('failed', $service->runDryRun($draft['id'], $actor, null, 'pop_machine', [$this->campus->id])['result']);
+        }
+        self::assertSame($before, $this->state());
+    }
+
+    public function test_the_campus_claim_cannot_extend_the_issued_scope(): void
+    {
+        [$service, , $actor, $params] = $this->requestReturn();
+        $campus = $params['campus_id'] + 1;
+        $this->expectException(\RuntimeException::class);
+        $service->createDraft('return-cancelled-plan-debit', ['campus_id' => $campus] + $params, 'debit-wrong-campus', $actor, 'pop_machine', [$campus]);
+    }
+
+    public function test_corrected_request_cannot_use_a_standing_approval_or_a_machine_execution(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        self::assertSame('succeeded', $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id])['result']);
+        $before = $this->state();
+        $sha = str_repeat('c', 40);
+        foreach ([
+            fn () => $service->approve($id, 'standing-a-auto-return-123456789abc', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id),
+            fn () => $service->approve($id, 'founder-go-return-test', $actor, 'pop_machine', $sha),
+            fn () => $service->run($id, 'execute', null, $sha, $actor),
+        ] as $attempt) {
+            try {
+                $attempt();
+                self::fail('A human approval is required.');
+            } catch (\RuntimeException $denied) {
+                self::assertNotEmpty($denied->getMessage());
+            }
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->count());
+        self::assertSame($before, $this->state());
+    }
+
+    public function test_two_ledgers_must_be_reviewed_outside_the_one_debit_request(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn(false);
+        $before = $this->state();
+        $result = $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+        self::assertSame('failed', $result['result']);
+        self::assertSame($before, $this->state());
+    }
+
+    public function test_another_client_at_the_same_campus_cannot_review_the_request(): void
+    {
+        [$service, $id] = $this->requestReturn();
+        $other = \App\Operations\Inapp\InappAgentClients::issue($this->hq, 'second', [(int) $this->campus->id]);
+        $actor = \App\Operations\Inapp\InappAgentClients::actor($other['record']['id']);
+        $this->expectException(\RuntimeException::class);
+        $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_preview_timeout_after_ledger_write_leaves_no_simulated_debit_return(bool $execute): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $preview = fn () => $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+        $sha = str_repeat('b', 40);
+        if ($execute) {
+            self::assertSame('succeeded', $preview()['result']);
+            $token = $service->approve($id, 'founder-go-return-test', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id, [], 15)['token'];
+        }
+        $before = $this->state();
+        $level = DB::transactionLevel();
+        $written = $injected = false;
+        DB::connection()->listen(static function ($event) use (&$written, &$injected): void {
+            if (!$injected && str_starts_with(strtolower($event->sql), 'insert') && str_contains($event->sql, 'package_session_ledger')) {
+                $written = true;
+            }
+        });
+        DB::connection()->beforeExecuting(static function (string $sql) use (&$written, &$injected): void {
+            if (!$written || $injected) return;
+            $injected = true;
+            throw new \Illuminate\Database\QueryException('mysql', $sql, [],
+                new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+        });
+        $result = $execute ? $service->run($id, 'execute', $token, $sha, 'pop-pi-local') : $preview();
+        self::assertTrue($injected);
+        self::assertSame('failed', $result['result']);
+        self::assertSame($level, DB::transactionLevel());
+        self::assertSame($before, $this->state());
+    }
+
+    public static function invalidReturns(): array
+    {
+        return [['description'], ['closed'], ['revoked'], ['attendance'], ['receipt'], ['approval expiry']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidReturns')]
+    public function test_a_changed_source_or_a_missing_receipt_cannot_commit_a_return(string $change): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        self::assertSame('succeeded', $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id])['result']);
+        $sha = str_repeat('b', 40);
+        $token = $service->approve($id, 'founder-go-return-test', 'user:'.$this->hq->id, 'super_admin', $sha, $this->hq->id, [], 15)['token'];
+        $report = DB::table('bug_reports')->where('id', $this->bugId);
+        $injected = false;
+        if ($change === 'description') $report->update(['description' => '合成補充']);
+        if ($change === 'closed') $report->update(['status' => 'closed']);
+        if ($change === 'revoked') \App\Operations\Inapp\InappAgentClients::revoke((int) substr($actor, strrpos($actor, ':') + 1));
+        if ($change === 'attendance') $this->signIn($this->cancelled);
+        if ($change === 'approval expiry') {
+            DB::connection()->beforeExecuting(static function (string $sql) use (&$injected): void {
+                if ($injected || !str_starts_with(strtolower($sql), 'insert') || !str_contains($sql, 'security_audit_events')) return;
+                $injected = true;
+                Carbon::setTestNow(now()->addMinutes(16));
+            });
+        }
+        if ($change === 'receipt') {
+            DB::connection()->beforeExecuting(static function (string $sql, array $bindings) use (&$injected): void {
+                if ($injected || !str_starts_with(strtolower($sql), 'insert') || !str_contains($sql, 'pop_execution_records')
+                    || !in_array('execute', $bindings, true)) return;
+                $injected = true;
+                throw new \Illuminate\Database\QueryException('mysql', $sql, [],
+                    new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+            });
+        }
+        $before = $this->state();
+        self::assertSame('failed', $service->run($id, 'execute', $token, $sha, 'pop-pi-local')['result']);
+        self::assertSame(in_array($change, ['receipt', 'approval expiry'], true), $injected);
+        self::assertSame($before, $this->state());
+        self::assertFalse(DB::table('security_audit_events')->where('event_type', 'cancelled_debit.returned')->exists());
+    }
+
+    /** @return array{\App\Operations\PopOperationService, string, string, array<string,int>, string} */
+    private function requestReturn(bool $planOnly = true): array
+    {
+        if ($planOnly) {
+            DB::table('session_deduction_ledger')->where('class_session_id', $this->cancelled->id)->delete();
+            $this->recount();
+        }
+        DB::table('bug_reports')->where('id', $this->bugId)->update(['status' => 'in_progress']);
+        config(['pop_inapp.github_repo' => 'test/project']);
+        \Illuminate\Support\Facades\Http::fake(['*/issues/42' => \Illuminate\Support\Facades\Http::response([
+            'number' => 42, 'state' => 'open', 'user' => ['login' => 'test'],
+            'repository_url' => 'https://api.github.com/repos/test/project',
+            'body' => 'SourceRef: alltrue:bug_report:'.$this->bugId,
+        ]), '*' => \Illuminate\Support\Facades\Http::response([])]);
+        $issuer = $this->user('S');
+        $client = \App\Operations\Inapp\InappAgentClients::issue($issuer, 'fixture', [(int) $this->campus->id]);
+        $actor = \App\Operations\Inapp\InappAgentClients::actor($client['record']['id']);
+        $service = app(\App\Operations\PopOperationService::class);
+        $params = ['campus_id' => (int) $this->campus->id, 'bug_id' => $this->bugId, 'issue_number' => 42,
+            'lesson_id' => (int) $this->cancelled->id, 'course_id' => (int) $this->member->ID, 'package_id' => (int) $this->plan->id];
+        $req = $service->createDraft('return-cancelled-plan-debit', $params, 'debit-request-test', $actor, 'pop_machine', [$this->campus->id]);
+        return [$service, $req['id'], $actor, $params, $client['key']];
+    }
+
     /** A lesson the course charged without it being held, so the course's own debits outnumber its held lessons. */
     private function absentButCharged(): ClassSession
     {

@@ -45,7 +45,7 @@ import { Input } from './ui/input';
 import { useSpeechInput } from '../composables/useSpeechInput.js';
 import { recordSentence } from '../lib/assistantLog.js';
 import { askModel, mayAskModel, modelNames, proposedSentence } from '../lib/assistantModel.js';
-import { parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from '../lib/assistantRequests.js';
+import { parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from '../lib/assistantRequests.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, offer, readAssistantSentence } from '../lib/directorAssistant.js';
@@ -181,7 +181,7 @@ async function send(sentence, courseId = null) {
   let { kind } = request;
   let ctx = null; // what the rules read, once it is here
   const record = (understood, action = null, lessons = null) => {
-    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots', 'teacher-leave'].includes(kind) ? requestShape(asked, ctx) : {}) };
+    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots', 'teacher-leave', 'leave-run'].includes(kind) ? requestShape(asked, ctx) : {}) };
     const intent = { teacher: 'substitute', slots: 'add-lesson', 'teacher-leave': 'teacher-leave' }[kind] ?? action ?? shape.intent;
     return recordSentence({ token, branchId, shape: { ...shape, intent }, understood, action });
   };
@@ -220,8 +220,9 @@ async function send(sentence, courseId = null) {
     let result = kind === 'teacher' ? parseTeacherChange(asked, ctx) : kind === 'slots' ? parseSlotSearch(asked, ctx, time)
       : kind === 'teacher-leave' ? parseTeacherLeave(asked, ctx) : null;
     if (!result) {
-      kind = 'lesson';
-      result = parseScheduleSentence(asked, lessons, today);
+      result = parseLeaveRun(asked, ctx);
+      kind = result ? 'leave-run' : 'lesson';
+      result ??= parseScheduleSentence(asked, lessons, today);
       if (!people && !result.ok && !result.understood && mentionsLesson(asked).leave) { // 「陳大文 明天 請假」: it may be a teacher's full name
         [teachers] = await inTime([readTeachers(branchId, token).catch(() => [])]);
         if (moved()) return;
@@ -259,6 +260,21 @@ async function send(sentence, courseId = null) {
       const intent = result.lesson ? 'add-lesson' : 'new-course';
       return say(`${known}這些時段老師有空（一堂 ${result.minutes / 60} 小時），點一個就打開${result.lesson ? '加課' : '排課'}，按確認才會存。`, { done: true, choices: slots.map(({ date: newDate, start, teacher }) => ({
         name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id, minutes: result.minutes, subject: result.subject }, result.lesson ? report : undefined) })) });
+    }
+    if (result.lessons) { // several days: one button per lesson, and a lesson that was confirmed leaves the list
+      const report = record(true, result.intent, lessons);
+      let left = result.lessons;
+      const list = () => say(left.length ? `${result.who}還有 ${left.length} 堂課。一堂一堂點，按確認才會存。` : `${result.who}的課都按過確認了。`, { choices: left.map((one) => ({
+        name: one.name, open: () => go({ intent: result.intent, lesson: one.lesson }, (outcome) => {
+          if (outcome === 'confirmed') {
+            left = left.filter((other) => other !== one);
+            list();
+          }
+          return report(outcome);
+        }) })) });
+      list();
+      text.value = '';
+      return;
     }
     const { lesson } = result;
     say(`帶你去看${lesson.studentName} ${spokenDate(lesson.date)}的課，按確認才會存。`, { done: true });

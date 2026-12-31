@@ -7,10 +7,12 @@ FROM node:22-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae444
 FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
 FROM php:8.2-cli-trixie@sha256:c920cf7866c427c21c203fb0e7b1b7996554761bd1c34e5ea646054723df2abb
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git jq python3 unzip libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libfreetype-dev libicu-dev \
+ && apt-get install -y --no-install-recommends git jq python3 python3-yaml openssh-client unzip libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libfreetype-dev libicu-dev \
  && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
  && docker-php-ext-install -j"$(nproc)" pdo_mysql bcmath zip gd intl pcntl \
  && rm -rf /var/lib/apt/lists/* \
  && printf 'memory_limit=-1\n' > /usr/local/etc/php/conf.d/review-evidence.ini
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer

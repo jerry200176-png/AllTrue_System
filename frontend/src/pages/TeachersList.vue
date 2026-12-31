@@ -49,7 +49,7 @@
         <label for="teachers-subject-filter">科目</label>
         <select id="teachers-subject-filter" v-model="filterSubjectId" :class="directoryField" aria-label="依科目篩選">
           <option value="">全部</option>
-          <option v-for="s in subjects" :key="s.id" :value="s.id">{{ s.name }}</option>
+          <option v-for="s in displaySubjects" :key="s.id" :value="s.id">{{ s.displayName }}</option>
         </select>
       </div>
     </div>
@@ -351,13 +351,13 @@
               <label class="tw:text-tpl-caption">可授課科目</label>
               <div class="branch-chip-group">
                 <label
-                  v-for="s in subjects"
+                  v-for="s in displaySubjects"
                   :key="'subj-'+s.id"
                   :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
                 >
                   <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="tw:sr-only" @change="formSubjectSelectionChanged = true" />
                   <span class="chip-check" aria-hidden="true">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
-                  {{ s.name }}
+                  {{ s.displayName }}
                 </label>
               </div>
               <p v-if="subjects.length === 0" class="hint tw:text-tpl-caption">目前沒有可選科目，請先確認科目資料已建立。</p>
@@ -376,12 +376,12 @@
                   </thead>
                   <tbody>
                     <tr v-for="subject in selectedSubjectsForForm" :key="'scope-' + subject.id">
-                      <th scope="row">{{ subject.name }}</th>
+                      <th scope="row">{{ subject.displayName }}</th>
                       <td v-for="lv in LEVEL_OPTIONS" :key="'scope-' + subject.id + '-' + lv.value">
                       <label class="teacher-scope-choice">
                         <input
                           type="checkbox"
-                          :aria-label="`${subject.name} ${lv.label}`"
+                          :aria-label="`${subject.displayName} ${lv.label}`"
                           :checked="hasScope(subject.id, lv.value)"
                           @change="toggleScope(subject.id, lv.value)"
                         />
@@ -634,6 +634,7 @@ import { PageHeader, StatItem, StatStrip, control, pageTabs } from '../component
 import { Skeleton } from '../components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
+import { formatSubjectOptions } from '../lib/subjectLabels.js';
 import { useToast } from '../composables/useToast';
 import { useDelayedLoading } from '../composables/useDelayedLoading';
 
@@ -756,8 +757,12 @@ const form = ref({
   rfid_by_branch: {}
 });
 
+const displaySubjects = computed(() =>
+  formatSubjectOptions(subjects.value, formBranchOptions.value)
+);
+
 const selectedSubjectsForForm = computed(() =>
-  subjects.value.filter((s) => (form.value.subject_ids || []).map(Number).includes(Number(s.id)))
+  displaySubjects.value.filter((s) => (form.value.subject_ids || []).map(Number).includes(Number(s.id)))
 );
 
 function hasScope(subjectId, level) {
@@ -1310,7 +1315,11 @@ async function loadSubjects() {
     // Use API subjects directly — no hardcoded category filtering
     // Server already returns sorted by name (alphabetical)
     subjects.value = list
-      .map((item) => ({ id: Number(item.id), name: item.name || item.Subject_Name || '' }))
+      .map((item) => ({
+        id: Number(item.id),
+        name: item.name || item.Subject_Name || '',
+        campus_id: item.campus_id ?? null,
+      }))
       .filter((item) => Number.isFinite(item.id) && item.id > 0 && item.name !== '');
   } catch (_) {
     subjects.value = [];

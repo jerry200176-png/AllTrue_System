@@ -1664,6 +1664,7 @@ import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo }
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
 import { trackedFetch } from '../lib/loadingBar';
+import { isUserNote } from '../lib/sessionNoteDisplay';
 import {
   buildCourseLeaveDeepLink,
   pendingLeaveSessionLabel,
@@ -2994,7 +2995,7 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
-const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+const { links: manualPackageLinks, state: packageLookup, open: reviewSharedCourse } = useSharedBookingReview({
   scope() {
     if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
       || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
@@ -3005,22 +3006,13 @@ const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse
   },
   sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
   today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+  navigation: {
+    managerOpen: () => courseManagerOpen.value, narrowed: handoffNarrowedList,
+    deferRestore: () => { restoreAfterSharedReview = true; },
+    close: closeManualSessionModal, openList: openUsageReviewSessions,
+    openManager: course => openCourseManager(course, 'sessions'),
+  },
 });
-
-function reviewSharedCourse(id) {
-  const course = findPackageCourse(id);
-  if (!course) return;
-  // A handoff restores its old filters on close. A sibling can also be outside those filters.
-  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
-  // Returning to the original list now could close the sibling drawer before anyone can read it.
-  if (handoffNarrowedList.value) {
-    restoreAfterSharedReview = true;
-    handoffNarrowedList.value = false;
-  }
-  closeManualSessionModal();
-  if (useDialog) return openCourseManager(course, 'sessions');
-  return openUsageReviewSessions(course);
-}
 
 const showPackageConversionModal = ref(false);
 const packageConversionCourse = ref(null);
@@ -4736,24 +4728,6 @@ const showSessionNotes = ref(localStorage.getItem('cm_show_notes') === '1');
 const toggleSessionNotes = () => {
   showSessionNotes.value = !showSessionNotes.value;
   localStorage.setItem('cm_show_notes', showSessionNotes.value ? '1' : '0');
-};
-
-// 系統自動產生的 Note 片段 pattern，符合的不算使用者備註
-const SYSTEM_NOTE_PATTERNS = [
-  /^系統/,                        // 系統重建堂次、系統判定補登、系統調整堂次…
-  /^auto-extended-after-leave/,
-  /^leave-policy-shift$/,
-  /^leave$/,
-  /^retro-leave$/,
-  /^cancelled-after-attended$/,
-  /^revert-to-scheduled$/,
-  /^請假自動順延$/,
-];
-const isSystemNotePart = (part) => SYSTEM_NOTE_PATTERNS.some((p) => p.test(part.trim()));
-// 備註被 '; ' 分隔後，只要有任一片段不是系統備註，就視為使用者備註
-const isUserNote = (note) => {
-  if (!note || !note.trim()) return false;
-  return note.trim().split(/;\s*/).some((part) => part.trim() && !isSystemNotePart(part));
 };
 
 const groupCoursesByStudent = (list = []) => {

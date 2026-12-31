@@ -18,6 +18,9 @@ on:
       - 'backend/phpunit.xml'
       - 'backend/tests/bootstrap.php'
       - 'backend/.env.example'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/vitest.config.js'
   workflow_dispatch:
 
 permissions:

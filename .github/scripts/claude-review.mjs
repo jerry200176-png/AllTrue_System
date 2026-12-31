@@ -11,10 +11,13 @@
 // starts the isolated test evidence job. verify then needs the comment to carry that job's evidence line unchanged and
 // refuses a pass unless the evidence is `pass` for this run and head. A third verdict, `unverified`, records "no
 // blocking finding, but the tests behind this change were not verified": it is neither a pass nor a veto.
+// Reading the whole change (#6872): the reviewer reads one patch file per changed file (review-input.mjs) and its
+// comment must say `Files read: X/Y`. Y is the job's own count; a pass needs X = Y.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { checkStates, requiredChecks, rollupFor } from './land-queue.mjs';
 import { CLAUDE_LOGIN, bindRuns, byClaude, claudeRunMarker, prScope, reviewMarker } from './review-gate.mjs';
+import { filesReadLine } from './review-input.mjs';
 
 const SHA40 = /^[0-9a-f]{40}$/;
 const VERDICTS = ['pass', 'fail', 'unverified'];
@@ -45,14 +48,17 @@ export function decideReview({ pr, head, repo, states, comments, scope }) {
 }
 
 // structured: the action's structured_output JSON string; scope: decide's; evidence: {result, line} of the evidence
-// job (empty when it did not run). -> {ok, why}; ok only for a consistent pass.
-export function verifyOutcome({ structured, comments, pr, head, runId, scope, evidence }) {
+// job (empty when it did not run); input: {withPatch} the number of patch files review-input.mjs wrote, as the job
+// output gave it (a caller that passes no input at all gets no check of the count). -> {ok, why}; ok only for a
+// consistent pass.
+export function verifyOutcome({ structured, comments, pr, head, runId, scope, evidence, input }) {
   const no = (why) => ({ ok: false, why });
   let verdict;
   try { verdict = JSON.parse(structured)?.verdict; } catch { verdict = undefined; }
   if (!VERDICTS.includes(verdict)) return no('no structured verdict from the reviewer (expected {"verdict":"pass"|"fail"|"unverified"})');
   const line = typeof evidence?.line === 'string' ? evidence.line : '';
-  const proven = evidence?.result === 'pass' && line.startsWith(`Evidence (isolated run ${runId}, head ${head}): tests=pass; `);
+  // tests=pass for this run and head, and a reverse run in which the changed tests failed without the fix
+  const proven = evidence?.result === 'pass' && line.startsWith(`Evidence (isolated run ${runId}, head ${head}): tests=pass; `) && line.includes('; revert-to-red=red (');
   if (verdict === 'pass' && scope !== 'lower' && !proven) return no('R3/T3 pass without passing isolated test evidence for this run and head');
   const cited = (Array.isArray(comments) ? comments : []).filter((c) => (c?.body || '').includes(claudeRunMarker(runId)));
   if (!cited.length) return no(`no comment cites this run (${claudeRunMarker(runId)}); the reviewer did not post its verdict`);
@@ -62,6 +68,15 @@ export function verifyOutcome({ structured, comments, pr, head, runId, scope, ev
     if (!byClaude(c)) return no(`comment identity is ${c.user?.login} (${c.user?.type}) via app ${c.performed_via_github_app?.slug ?? 'none'}; expected ${CLAUDE_LOGIN} via the Claude GitHub App`);
     if (!c.body.includes(verdictMarker(head, verdict)) || others.some((x) => c.body.includes(`verdict=${x} -->`))) return no('posted marker does not match the structured verdict');
     if (line && !c.body.includes(line)) return no('the comment does not carry the evidence line unchanged');
+    if (input !== undefined) {
+      const total = typeof input?.withPatch === 'string' && /^[1-9]\d{0,5}$/.test(input.withPatch) ? Number(input.withPatch) : 0;
+      if (!total) return no('the number of patch files the reviewer was given is missing or unreadable');
+      const said = c.body.split(/\r?\n/).filter((l) => /^\s*Files read:/.test(l));
+      if (said.length > 1) return no('the comment has more than one `Files read:` line');
+      const read = /^Files read: (\d{1,6})\/(\d{1,6})$/.exec(said[0] || '');
+      if (!read || Number(read[2]) !== total || Number(read[1]) > total) return no(`the comment has no line \`${filesReadLine('X', total)}\` (X = patch files read to the end)`);
+      if (verdict === 'pass' && Number(read[1]) !== total) return no(`pass after the reviewer read ${Number(read[1])} of ${total} patch files`);
+    }
   }
   if (pr?.head?.sha !== head) return no('head moved during the review');
   return verdict === 'pass' ? { ok: true, why: 'pass' } : no(`review verdict: ${verdict} (see the comment on the PR)`);
@@ -87,7 +102,7 @@ function decide(n, head) {
 function verify(n, head) {
   try {
     return verifyOutcome({ structured: process.env.STRUCTURED_OUTPUT, comments: readComments(n), pr: api(`pulls/${n}`), head, runId: Number(process.env.GITHUB_RUN_ID),
-      scope: process.env.SCOPE, evidence: { result: process.env.EVIDENCE_RESULT, line: process.env.EVIDENCE_LINE } });
+      scope: process.env.SCOPE, evidence: { result: process.env.EVIDENCE_RESULT, line: process.env.EVIDENCE_LINE }, input: { withPatch: process.env.INPUT_WITH_PATCH } });
   } catch (e) { return { ok: false, why: `unreadable (${firstLine(e)})` }; }
 }
 
