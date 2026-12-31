@@ -86,6 +86,41 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertSame(12375, (int) $course->refresh()->Charge);
     }
 
+    public static function singleLessonPrices(): array
+    {
+        return [
+            'switch from a per-lesson price' => ['session', 825],
+            'resave an hourly price based on three whole hours' => ['hour', 2475],
+        ];
+    }
+
+    #[DataProvider('singleLessonPrices')]
+    public function test_saving_a_single_150_minute_lesson_prices_two_and_a_half_hours(string $unit, int $charge): void
+    {
+        // In-app #707: 150 minutes at 825 per hour rounds once, from 2062.50 to 2063.
+        [$token, $course] = $this->contract([
+            'SessionCount' => 1, 'RemainingSessions' => 1, 'UsedSessions' => 0,
+            'SessionDuration' => 150, 'TotalHours' => 3, 'rate_unit' => $unit, 'Charge' => $charge,
+        ]);
+        $this->lessons($course, [['13:00', '15:30']]);
+
+        foreach (['save', 'repeat'] as $step) {
+            $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", [
+                'rate_unit' => 'hour', 'rate_per_30min' => 825, 'sessions_purchased' => 1,
+            ])->assertOk();
+
+            $course->refresh();
+            $this->assertSame('hour', $course->rate_unit);
+            $this->assertSame(2063, (int) $course->Charge, $step);
+            $this->assertSame(-412, (int) $course->actual_hours_adjustment);
+            $this->assertSame(3, (int) $course->TotalHours);
+        }
+
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()
+            ->assertJsonPath('estimated_amount', 2063)->assertJsonPath('charged_sessions', 1);
+        $this->assertFalse(Invoice::query()->where('StudentClassID', $course->ID)->exists());
+    }
+
     public function test_saving_an_unchanged_rate_after_settlement_and_billing_preserves_the_exact_fee(): void
     {
         [$token, $course] = $this->contract();
