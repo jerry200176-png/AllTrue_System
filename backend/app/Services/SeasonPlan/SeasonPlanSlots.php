@@ -3,6 +3,7 @@
 namespace App\Services\SeasonPlan;
 
 use App\Models\StudentClass;
+use App\Services\ManualSessionBookingService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SubstituteService;
@@ -111,7 +112,7 @@ final class SeasonPlanSlots
     /** A free seat in a running class first, then an hour next to the teacher's other lessons, then a day the teacher is not in yet. */
     private function bestOn(array $c, string $date): ?array
     {
-        $length = max(30, $c['minutes']);
+        $length = ManualSessionBookingService::durationForDate($c['course'], $date);
         $lessons = array_filter($this->teacherDay[$date][$c['course']->TeacherID] ?? [],
             fn ($e) => in_array($e['campus_id'], $c['site'], true));
         $starts = range(self::OPEN, self::CLOSE, self::STEP);
