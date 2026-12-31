@@ -63,7 +63,7 @@ final class SeatFillRankerTeachers
         $open = $room['sharing'] !== [];
         // Families stay with the teacher who gave the trial, or who taught this subject before.
         $knowsStudent = array_filter($this->snapshot->ofStudent($student), fn (array $h): bool => $h['teacher'] === $teacher
-            && $h['subject'] === $need['subject_id'] && $h['first'] <= $this->snapshot->today) !== [];
+            && $h['subject'] === $need['subject_id'] && $h['held'] > 0) !== [];
         $fit = ($taught !== [] ? 1.0 : 0.25)
             * ($knows ? 2.0 : 1.0)
             * ($onSite ? 1.0 : ($hours !== null ? 0.5 : 0.25))

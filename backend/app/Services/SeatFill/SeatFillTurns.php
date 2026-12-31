@@ -12,7 +12,7 @@ namespace App\Services\SeatFill;
  * - 16 is no whole number of weeks, so a student's turn moves on two weekdays each time. A seat only shows up in the days
  *   just before its lesson; with whole weeks some students would have their turn on the wrong weekday for ever.
  * - Students with the same turn day who suit the same seat take the first place by rotation, each time the next best.
- * - A student who tried a subject in the last after_trial_days and has not enrolled may be listed every other day, because
+ * - A student who came to try a subject in the last after_trial_days and has not enrolled may be listed every other day, because
  *   that is when families decide. "Every other day" follows the calendar and the same hash, not the trial, so a second trial
  *   can never put the student on two lists in a row.
  * - After those days the student rests for 16 days before the ordinary turns start again.
@@ -43,7 +43,7 @@ final class SeatFillTurns
         $even = 2 * intdiv(max(0, (int) config('seat_fill.repeat_days')) + 1, 2);
         $this->cycle = $even > 0 && $even % 7 === 0 ? $even + 2 : $even;
         foreach ($lessons as $lesson) {
-            if ($lesson['student_id'] !== null && $lesson['class_type'] === 'trial' && $lesson['date'] < $asOf) {
+            if ($lesson['student_id'] !== null && $lesson['class_type'] === 'trial' && $lesson['held']) {
                 $this->lastTrial[$lesson['student_id']] = max($this->lastTrial[$lesson['student_id']] ?? 0, self::day($lesson['date']));
             }
         }

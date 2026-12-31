@@ -218,13 +218,13 @@ final class SeatFillRanker
         $sameDay = $adjacent = $tried = $sameClock = false;
         foreach ($index->ofStudent($need['student_id'] ?? null) as $habit) {
             if ($habit['weekday'] !== $weekday) {
-                $sameClock = $sameClock || ($habit['start'] === $start && $habit['class_type'] !== 'trial' && $index->isStanding($habit));
+                $sameClock = $sameClock || ($habit['start'] === $start && $habit['class_type'] !== 'trial' && $habit['upcoming'] > 0);
 
                 continue;
             }
             if (abs($habit['start'] - $start) <= $tolerance) {
-                $tried = true;
-            } elseif ($index->isStanding($habit)) {
+                $tried = $tried || $habit['held'] > 0;
+            } elseif ($habit['upcoming'] > 0) {
                 $sameDay = true;
                 $adjacent = $adjacent || abs($habit['end'] - $start) <= $tolerance || abs($habit['start'] - $end) <= $tolerance;
             }
@@ -248,7 +248,7 @@ final class SeatFillRanker
         if ($pick['knows_student']) {
             $reasons[] = '學生上過這位老師的這一科';
         } elseif ($pick['knows_grade']) {
-            $reasons[] = '老師教過這個學程的這一科';
+            $reasons[] = '老師有教這個學程的這一科';
         }
         if ($reasons === []) {
             $reasons[] = $pick['on_site'] ? '老師這時段在班內而且有空' : '老師這時段沒有排課，要先問老師';

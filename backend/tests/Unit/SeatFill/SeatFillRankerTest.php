@@ -118,6 +118,21 @@ class SeatFillRankerTest extends TestCase
         }
         $ahead = $this->rank([...$lessons, ...$this->weekly(500, 32, 4, 1080, 'trial', weeksAgo: [-1])], $this->need(['student_id' => 500]));
         $this->assertNotContains('學生上過這位老師的這一科', array_merge(...array_column($ahead, 'reasons')), 'a trial next week is not a teacher the student has had');
+
+        $said = fn (array $lesson): bool => in_array('學生上過這位老師的這一科', array_merge(...array_column($this->rank([...$lessons, $lesson], $this->need(['student_id' => 500])), 'reasons')), true);
+        $lesson = $this->weekly(500, 32, 4, 1080, 'trial', weeksAgo: [1])[0];
+        $this->assertTrue($said(['held' => true] + $lesson));
+        $this->assertFalse($said(['held' => false] + $lesson), 'the student did not come');
+        $this->assertFalse($said(['subject_id' => 12] + $lesson), 'another subject');
+        $this->assertFalse($said(['date' => self::AS_OF, 'held' => false] + $lesson), 'the lesson is still to come today');
+        $this->assertFalse($said(['date' => self::AS_OF] + $lesson), 'today has only begun');
+    }
+
+    public function test_a_time_the_student_missed_is_not_called_a_time_the_student_came(): void
+    {
+        $lesson = $this->weekly(500, 21, 3, 1110, 'trial', weeksAgo: [1])[0];
+        $said = fn (bool $held): bool => in_array('學生來上過這個時間的課', $this->rank([...$this->busyCampus(), ['held' => $held] + $lesson], $this->need(['student_id' => 500]))[0]['reasons'], true);
+        $this->assertSame([true, false], [$said(true), $said(false)]);
     }
 
     public function test_same_hour_on_another_day_is_said_only_while_that_course_goes_on(): void
@@ -126,6 +141,9 @@ class SeatFillRankerTest extends TestCase
             $this->rank([...$this->busyCampus(), ...$this->weekly(500, 99, 5, 1080, 'one_on_two', subject: 12, weeksAgo: $weeksAgo)], $this->need(['student_id' => 500])), 'reasons'));
         $this->assertContains('學生別天也在這個鐘點上課', $reasons([3, 2, 1, -1, -2]));
         $this->assertNotContains('學生別天也在這個鐘點上課', $reasons([7, 6, 5]));
+        $this->assertNotContains('學生別天也在這個鐘點上課', $reasons([3, 2, 1]), 'the last lesson was last week');
+        $trial = [...$this->busyCampus(), ...$this->weekly(500, 99, 5, 1080, 'trial', subject: 12, weeksAgo: [-1])];
+        $this->assertNotContains('學生別天也在這個鐘點上課', array_merge(...array_column($this->rank($trial, $this->need(['student_id' => 500])), 'reasons')), 'one trial is no habit');
     }
 
     public function test_unavailable_blocks_are_respected(): void

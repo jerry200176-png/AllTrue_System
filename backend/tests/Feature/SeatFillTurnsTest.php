@@ -56,6 +56,14 @@ class SeatFillTurnsTest extends TestCase
         }
     }
 
+    public function test_a_trial_nobody_came_to_changes_no_turns(): void
+    {
+        foreach (range(1, 40) as $student) {
+            $missed = array_filter(range(11, 60), fn (int $day): bool => $this->turns($day, $student, [10], false)->studentDue($student));
+            $this->assertSame(array_filter(range(11, 60), fn (int $day): bool => $this->turns($day, $student, [])->studentDue($student)), $missed, "student $student");
+        }
+    }
+
     public function test_an_inquiry_has_its_first_turn_the_day_after_it_came_in(): void
     {
         $due = fn (int $day): bool => $this->turns($day, 1, [])->due(['kind' => 'trial', 'student_id' => null, 'since' => self::FROM]);
@@ -108,11 +116,11 @@ class SeatFillTurnsTest extends TestCase
     }
 
     /** @param list<int> $trialDays */
-    private function turns(int $day, int $student, array $trialDays): SeatFillTurns
+    private function turns(int $day, int $student, array $trialDays, bool $held = true): SeatFillTurns
     {
         $date = fn (int $n): string => Carbon::parse(self::FROM)->addDays($n)->toDateString();
 
         return new SeatFillTurns($date($day), array_map(fn (int $n): array => ['student_id' => $student, 'teacher_id' => 1, 'campus_id' => 1, 'home_campus_id' => 1, 'subject_id' => 1,
-            'grade' => 8, 'class_type' => 'trial', 'date' => $date($n), 'start_min' => 1080, 'end_min' => 1200], $trialDays));
+            'grade' => 8, 'class_type' => 'trial', 'date' => $date($n), 'start_min' => 1080, 'end_min' => 1200, 'held' => $held], $trialDays));
     }
 }

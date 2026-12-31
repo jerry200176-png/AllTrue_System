@@ -7,10 +7,11 @@ namespace App\Services\SeatFill;
  *
  * Dated lessons are folded into weekly "habits": one student with one teacher at one
  * weekday + start. A habit remembers the dates it was seen on, so a caller can tell a
- * standing weekly lesson from a one-off.
+ * standing weekly lesson from a one-off. `held` = the student really came; where a lesson does not
+ * say, every lesson before today counts.
  *
- * @phpstan-type Lesson array{student_id:int|null,teacher_id:int|null,campus_id:int,subject_id:int|null,grade:int|null,class_type:string,date:string,start_min:int,end_min:int,home_campus_id?:int|null}
- * @phpstan-type Habit array{student:int,teacher:int,campus:int,home:int,subject:int,grade:int|null,class_type:string,weekday:int,start:int,end:int,first:int,last:int,count:int,upcoming:int,days:array<int,true>}
+ * @phpstan-type Lesson array{student_id:int|null,teacher_id:int|null,campus_id:int,subject_id:int|null,grade:int|null,class_type:string,date:string,start_min:int,end_min:int,home_campus_id?:int|null,held?:bool}
+ * @phpstan-type Habit array{student:int,teacher:int,campus:int,home:int,subject:int,grade:int|null,class_type:string,weekday:int,start:int,end:int,first:int,last:int,count:int,upcoming:int,held:int,days:array<int,true>}
  */
 final class SeatFillRankerSnapshot
 {
@@ -51,12 +52,14 @@ final class SeatFillRankerSnapshot
             $home = (int) ($lesson['home_campus_id'] ?? $lesson['campus_id']);
             $id = $home.'|'.$student.'|'.$teacher.'|'.$lesson['campus_id'].'|'.$subject.'|'.$lesson['class_type'].'|'.$weekday.'|'.$start.'|'.$end;
             $upcoming = $day >= $this->today ? 1 : 0;
+            $held = (int) ($lesson['held'] ?? $day < $this->today);
             if (isset($keys[$id])) {
                 $habit = &$this->habits[$keys[$id]];
                 $habit['first'] = min($habit['first'], $day);
                 $habit['last'] = max($habit['last'], $day);
                 $habit['count']++;
                 $habit['upcoming'] += $upcoming;
+                $habit['held'] += $held;
                 $habit['days'][$day] = true;
                 unset($habit);
 
@@ -79,6 +82,7 @@ final class SeatFillRankerSnapshot
                 'last' => $day,
                 'count' => 1,
                 'upcoming' => $upcoming,
+                'held' => $held,
                 'days' => [$day => true],
             ];
             $this->byTeacher[$teacher][$weekday][] = $key;

@@ -21,7 +21,17 @@ class SeatFillSnapshotLoaderTest extends TestCase
         [$student, $teacher] = [$this->student(null, 9), $this->teacher()];
         $this->lesson($this->course($student, $teacher, self::MATH), '2026-06-10', '18:30', '20:00', 'scheduled');
         $this->assertSame([['student_id' => $student, 'teacher_id' => $teacher, 'campus_id' => $this->campus, 'home_campus_id' => $this->campus, 'subject_id' => self::MATH,
-            'grade' => 9, 'class_type' => 'one_on_two', 'date' => '2026-06-10', 'start_min' => 1110, 'end_min' => 1200]], $this->load()['lessons']);
+            'grade' => 9, 'class_type' => 'one_on_two', 'date' => '2026-06-10', 'start_min' => 1110, 'end_min' => 1200, 'held' => false]], $this->load()['lessons']);
+    }
+
+    public function test_only_a_lesson_the_student_came_to_counts_as_held(): void
+    {
+        $course = $this->course($this->student(), $this->teacher(), self::MATH);
+        foreach (['attended' => true, 'completed' => true, 'late' => true, 'absent' => false, 'scheduled' => false] as $status => $held) {
+            DB::table('ClassSession')->delete();
+            $this->lesson($course, '2026-06-01', '18:00', '20:00', $status);
+            $this->assertSame([$held], array_column($this->load()['lessons'], 'held'), $status);
+        }
     }
 
     public function test_a_lesson_until_midnight_ends_after_it_began(): void
