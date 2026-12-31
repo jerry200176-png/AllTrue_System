@@ -256,7 +256,8 @@ class BindingRequestTest extends TestCase
         $this->assertSame(['confirm_person', 'confirm_person', 'phone_new'], $checks());
         $this->assertSame([false, false, true], array_column($this->pending(), 'ready'));
         Student::query()->whereKey($removed->id)->update(['parent_phone' => '0911000111']);
-        $this->assertSame('confirm_person', $checks()[0], 'a matching phone does not hide it');
+        Student::query()->whereKey($hasDad->id)->update(['parent_phone' => '0911000222']);
+        $this->assertSame(['confirm_person', 'confirm_person'], array_slice($checks(), 0, 2), 'a matching phone does not hide it');
         $mom()->update(['campus_id' => null]);
         $this->assertSame('confirm_person', $checks()[0], 'nor does a link without a campus');
 
@@ -270,6 +271,8 @@ class BindingRequestTest extends TestCase
 
         // The same facts recorded by this campus are named.
         StudentLineBinding::query()->where('line_user_id', 'U-dad')->update(['campus_id' => $this->campus->id]);
+        $this->assertSame('phone_match', $checks()[1], 'at this campus a second parent with the registered phone is clear');
+        Student::query()->whereKey($hasDad->id)->update(['parent_phone' => null]);
         $this->assertSame('has_parent', $checks()[1]);
         $mom()->update(['status' => StudentGuardian::STATUS_REVOKED, 'campus_id' => $this->campus->id]);
         $this->assertSame('removed_before', $checks()[0]);

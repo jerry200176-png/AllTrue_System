@@ -184,15 +184,16 @@ final class BindingRequestService
         }
         /** @var Student $student */
         $student = $same->first();
+        $parents = StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->pluck('campus_id');
+        $boundElsewhere = $parents->isNotEmpty() && !$parents->contains((int) $request->campus_id);
         if (StudentContactPhone::matchesNormalizedInput($student, $request->phone)) {
-            return 'phone_match';
+            return $boundElsewhere ? 'confirm_person' : 'phone_match';
         }
         if (StudentContactPhone::hasUsableContactPhone($student)) {
             return 'phone_differs';
         }
-        $parents = StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->pluck('campus_id');
         if ($parents->isNotEmpty()) {
-            return $parents->contains((int) $request->campus_id) ? 'has_parent' : 'confirm_person';
+            return $boundElsewhere ? 'confirm_person' : 'has_parent';
         }
 
         return $this->phoneInUse((int) $request->campus_id, $request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
