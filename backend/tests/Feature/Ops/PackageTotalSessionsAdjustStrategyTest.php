@@ -152,6 +152,7 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
 
         $this->assertTrue($plan['ok'], json_encode($plan['errors']));
         $this->assertSame([12, 8, $this->tail($pkg, 8)], [$plan['from_total'], $plan['to_total'], array_column($plan['cancel_sessions'], 'session_id')]);
+        $this->assertDatabaseCount('course_package_session_changes', 0);
         $this->assertCount(4, $plan['cancel_sessions']);
         $this->assertSame(['session_id', 'course_id', 'date', 'start', 'end'], array_keys($plan['cancel_sessions'][0]));
         $this->assertSame($before, $this->state($pkg));
@@ -401,6 +402,50 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertSame(6, ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $pkg)->pluck('ID'))->where('Status', 'scheduled')->count());
     }
 
+    public function test_managed_cuts_are_recorded_once_per_pool_in_order_and_never_as_renewals(): void
+    {
+        $pkg = $this->package(12, 2, 5, 1, 'count', 2);
+        foreach ([10, 8] as $total) {
+            $plan = $this->strategy()->plan($this->params($pkg, $total, null, ['request_id' => 'cut-'.$total]));
+            $this->assertTrue($plan['ok']);
+            $this->strategy()->execute($plan, []);
+        }
+        $rows = DB::table('course_package_session_changes')->where('package_id', $pkg)->orderBy('id')->get();
+        $this->assertCount(2, $rows);
+        $this->assertSame([0, $rows[0]->id], $rows->pluck('previous_revision')->all());
+        $this->assertSame(['adjust', 'adjust'], $rows->pluck('kind')->all());
+        $this->assertSame([12, 10], $rows->pluck('total_before')->all());
+        $this->assertSame([10, 8], $rows->pluck('total_after')->all());
+        $this->assertSame([10, 8], $rows->pluck('remaining_before')->all());
+        $this->assertSame([8, 6], $rows->pluck('remaining_after')->all());
+        foreach ($rows as $row) {
+            $this->assertSame(2, $row->used_before);
+            $this->assertSame(0, $row->actor_id);
+            $this->assertNull($row->member_id);
+            $this->assertDatabaseHas('security_audit_events', ['correlation_id' => $row->request_id, 'event_type' => 'pop.package_total_sessions_adjust']);
+        }
+    }
+
+    public function test_failed_history_write_rolls_back_a_managed_cut_and_its_cancellations(): void
+    {
+        $pkg = $this->package(12, 2, 10);
+        $before = $this->state($pkg);
+        $plan = $this->strategy()->plan($this->params($pkg, 8));
+        DB::connection()->beforeExecuting(static function (string $sql) {
+            if (str_starts_with(strtolower($sql), 'insert into `course_package_session_changes`')) {
+                throw new RuntimeException('history unavailable');
+            }
+        });
+        try {
+            $this->strategy()->execute($plan, []);
+            $this->fail('A cut without its history must not commit');
+        } catch (RuntimeException $error) {
+            $this->assertSame('history unavailable', $error->getMessage());
+        }
+        $this->assertSame($before, $this->state($pkg));
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+    }
+
     /** Fixed seed: whatever the mix of used and planned lessons, a cut never leaves more live lessons than the new total and never cancels a taught one. */
     public function test_any_mix_of_used_and_planned_lessons_ends_within_the_new_total(): void
     {
@@ -547,6 +592,16 @@ final class PackageTotalSessionsAdjustStrategyTest extends TestCase
         $this->assertSame($offsets($screen), $offsets($managed));
         $this->assertCount(4, $offsets($managed));
         $this->assertSame(1, DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->where('result', 'succeeded')->count());
+
+        $this->flushHeaders();
+        $member = StudentClass::where('PackageID', $managed)->value('ID');
+        $this->withHeaders($login('A', true))->getJson("/api/v1/course-packages/{$managed}?changes_for_member={$member}")
+            ->assertOk()->assertJsonCount(1, 'changes')->assertJsonPath('changes.0.kind', 'adjust')
+            ->assertJsonPath('changes.0.total_before', 12)->assertJsonPath('changes.0.total_after', 8);
+        // A form left open before the approved cut cannot silently restore its old total.
+        $this->putJson("/api/v1/course-packages/{$managed}", ['total_sessions' => 12])->assertStatus(409);
+        $this->assertSame(8, (int) CoursePackage::find($managed)->total_sessions);
+        $this->assertSame(1, DB::table('course_package_session_changes')->where('package_id', $managed)->count());
     }
 
     /** The in-app agent proposes and previews with its own key; the approval stays a head-office person's, one request at a time. */

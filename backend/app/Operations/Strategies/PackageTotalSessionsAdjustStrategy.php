@@ -13,6 +13,7 @@ use App\Models\SecurityAuditEvent;
 use App\Operations\Inapp\InappAgentClients;
 use App\Operations\Inapp\InappReportResolveEvidence;
 use App\Operations\Inapp\InappSafetyHold;
+use App\Services\CoursePackageSessionHistory;
 use App\Services\PackageTotalSessionsService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use Illuminate\Support\Facades\DB;
@@ -123,6 +124,7 @@ final class PackageTotalSessionsAdjustStrategy
                 ['verification_method' => $kind, 'old_session_count' => $seen['from_total'], 'new_session_count' => $p['new_total'],
                     'row_count' => count($ids), 'reason_code' => $p['decision_reference']]);
             if (!DB::table('security_audit_events')->where('correlation_id', $correlationId)->exists()) throw new RuntimeException('package_total_adjust_audit_not_persisted');
+            app(CoursePackageSessionHistory::class)->recordManagedCut($package, $seen['from_total'], $correlationId);
 
             return ['ok' => true, 'approval_kind' => $kind, 'to_total' => $p['new_total'], 'cancelled_session_ids' => $ids, 'snapshot' => $snapshot];
         }, 3);

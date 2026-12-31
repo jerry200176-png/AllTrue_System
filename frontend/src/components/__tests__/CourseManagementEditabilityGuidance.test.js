@@ -23,7 +23,7 @@ describe('CourseManagement editability guidance', () => {
 
   it('preselects total-session adjustment for shared package guidance', () => {
     expect(source).toContain("purchaseForm.value.package_op = 'set'");
-    expect(source).toContain('purchaseForm.value.sessions = getPackageTotalSessions(course)');
+    expect(source).toContain('form.sessions = data.total_sessions');
     expect(source).toContain('function canOpenEditabilityAction(action)');
   });
 });
