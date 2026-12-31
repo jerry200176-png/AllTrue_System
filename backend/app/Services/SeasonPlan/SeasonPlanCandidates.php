@@ -26,9 +26,10 @@ final class SeasonPlanCandidates
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
      * @param  bool  $bookable  Only enrolled students and running contracts; false = everyone who had lessons then.
+     * @param  list<int>  $pinned  Contracts with a saved decision, newest last: used as long as they run, whatever was taught last.
      * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
      */
-    public function at(int $branch, string $before, bool $bookable = true): array
+    public function at(int $branch, string $before, bool $bookable = true, array $pinned = []): array
     {
         $recent = $this->recentLessons($branch, $before, $bookable);
         $lastHeld = $recent->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'))
@@ -51,11 +52,12 @@ final class SeasonPlanCandidates
         $students = Student::query()->whereIn('id', $studentIds)->get(['id', 'name', 'ClassID'])->keyBy('id');
         $teachers = User::query()->whereIn('id', $courses->pluck('TeacherID')->unique())->get(['id', 'Name', 'status'])->keyBy('id');
 
+        $pinned = array_flip($pinned);
         $out = [];
         foreach ($courses->groupBy(fn (StudentClass $c) => $keyOf[$c->ID]) as $key => $group) {
             $held = $group->filter(fn ($c) => isset($lastHeld[$c->ID]));
             $course = $group->filter(fn ($c) => !$bookable || !$c->Stop)
-                ->sortBy([fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID])->first();
+                ->sortBy([fn ($a, $b) => ($pinned[$b->ID] ?? -1) <=> ($pinned[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID])->first();
             $student = $students->get($course->StudentID ?? 0);
             if ($held->isEmpty() || $course === null || $student === null) {
                 continue;
