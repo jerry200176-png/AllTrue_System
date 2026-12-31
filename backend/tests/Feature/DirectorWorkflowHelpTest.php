@@ -1,0 +1,75 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\StaffReads\SearchHelp;
+use Illuminate\Http\Request;
+use Tests\TestCase;
+
+final class DirectorWorkflowHelpTest extends TestCase
+{
+    private function lookup(string $query, string $role = 'director'): array
+    {
+        $request = Request::create('/');
+        $request->attributes->set('auth_role', $role);
+
+        return (new SearchHelp())->read($request, ['query' => $query, 'limit' => 10])['results'];
+    }
+
+    private function checkFirst(array $queries, array $steps): void
+    {
+        foreach ($queries as $query) {
+            $hit = $this->lookup($query)[0] ?? null;
+            self::assertNotNull($hit, $query);
+            foreach ($steps as $step) {
+                self::assertStringContainsString($step, $hit['text'], $query);
+            }
+        }
+    }
+
+    public function test_payment_receipt_is_manual_and_distinct_from_an_unpaid_slip(): void
+    {
+        $this->checkFirst([
+            '收據怎麼給家長', '收完錢怎麼傳收據', '收據要去哪邊印', '收款後怎麼傳收據給家長',
+            '收款完成要怎麼把收據給家長', '能重印收據嗎', '怎麼找以前的收據',
+            '收錢後可以一鍵傳收據嗎', '之前的收據如何補印', '幫家長找上個月的收據',
+        ], ['確認入帳', '傳收據給家長', '查看收據', '不會自動', '結果不明', '傳繳費單']);
+
+        $this->checkFirst([
+            '繳費單傳給家長', 'LINE 傳繳費單', 'Telegram 帳單通知怎麼開', '繳費單怎麼發 LINE', '可以用 Telegram 傳繳費單嗎',
+            '傳繳費單要點哪裡', '帳單可以用Telegram嗎', '傳給家長按不了',
+            '繳費通知可以走 Telegram 嗎', '怎麼用 LINE 傳繳費單給家長', 'Telegram 帳單是不是會自動傳',
+            '怎麼把繳費單直接傳到家長的 LINE？為什麼有的學生不能傳？',
+        ], ['傳給家長', '預設關閉', '繳費單與收據優先用 Telegram', '已驗證', 'LINE', '10 分鐘', '每人只走一種管道']);
+    }
+
+    public function test_binding_guidance_depends_on_the_option_shown_at_the_campus(): void
+    {
+        $this->checkFirst([
+            'LINE 綁定怎麼做', '家長綁不上 LINE', '家長沒登記手機怎麼綁定', '綁定 QR code 在哪', '家長 LINE 怎麼連',
+            '家長沒留電話要怎麼綁 LINE', '怎麼幫家長產生綁定 QR', '新生綁定家長帳號',
+            '家長加了好友就綁好了嗎', '媽媽要幫兩個孩子綁定 LINE', '家長沒有手機資料要怎麼綁定',
+        ], ['若', '綁定孩子', '傳送', '分校確認', '產生綁定 QR', '綁定 學生姓名 家長手機', '綁定成功', '家長綁不上怎麼辦']);
+    }
+
+    public function test_new_round_presets_do_not_replace_existing_exam_subjects(): void
+    {
+        $this->checkFirst([
+            '段考科目怎麼選', '段考分數在哪裡填', '國小段考科目太多', '老師看不到段考登分', '高中段考科目',
+            '開新段考會帶什麼科目', '怎麼加段考科目', '小學段考怎麼登分',
+            '國中段考先帶哪些科目', '開段考怎麼加物理', '段考選不同年級會怎樣',
+        ], ['開新段考', '國語、數學', '國文、英文、數學', '加科目', '發布', '登分', '儲存', '既有場次', '主任能改']);
+    }
+
+    public function test_cached_director_answers_are_not_returned_to_other_roles(): void
+    {
+        foreach (['收完錢怎麼傳收據', 'Telegram 帳單通知怎麼開', '家長沒登記手機怎麼綁定', '段考科目怎麼選'] as $query) {
+            $answer = $this->lookup($query)[0] ?? null;
+            self::assertNotNull($answer, $query);
+            foreach (['teacher', 'parent', 'super_admin', 'director'] as $role) {
+                $titles = array_column($this->lookup($query, $role), 'title');
+                self::assertSame(in_array($role, ['director', 'super_admin'], true), in_array($answer['title'], $titles, true), $query.' / '.$role);
+            }
+        }
+    }
+}
