@@ -110,6 +110,10 @@ class StudentController extends Controller
             $query->whereIn('CampusID', $campusIds);
         }
 
+        if ($request->filled('siblings_of')) {
+            $query->siblingsOf((int) $request->input('siblings_of'));
+        }
+
         if ($request->filled('name')) {
             Utf8mb3SearchSanitizer::applyLike($query, 'name', $request->input('name'));
         }

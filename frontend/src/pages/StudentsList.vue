@@ -739,6 +739,17 @@
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
             </section>
 
+            <section v-if="editingStudentId && siblings" class="tw:grid tw:gap-3" data-testid="student-siblings">
+              <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">手足（同一位家長）</h3>
+              <ul v-if="siblings.length" class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
+                <li v-for="s in siblings" :key="s.id" class="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-2 tw:py-2">
+                  <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ s.name }}</span>
+                  <span :class="dataTable.sub">{{ [getGradeLabel(s.grade), s.status === 'active' ? '' : '目前沒有在學'].filter(Boolean).join('・') }}</span>
+                </li>
+              </ul>
+              <p v-else :class="['tw:m-0', dataTable.sub]">沒有找到。兩位學生的家長手機填同一支，就會自動出現在這裡。</p>
+            </section>
+
             <section class="tw:grid tw:gap-3">
               <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">其他</h3>
               <div v-if="editingStudentId" class="tw:grid tw:gap-1.5">
@@ -1198,6 +1209,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { trialTargetPayload } from '../lib/trialTarget.js';
+import { fetchSiblings } from '../lib/studentSiblings.js';
 import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
 
 const props = defineProps({
@@ -1329,6 +1341,7 @@ const lineBindings = ref([]);
 const canIssuePairingCode = ref(false);
 const pairingStudent = ref(null);
 const lineBindingsLoading = ref(false);
+const siblings = ref(null); // null = not known (loading or failed): the section stays hidden rather than say there are none
 // null until the server confirms which contact editor owns these fields.
 const multiGuardianEnabled = ref(null);
 /** Edit + multi-guardian: guardians are SSOT — hide duplicate parent_name/phone editors. */
@@ -2497,6 +2510,7 @@ const resetStudentEditor = () => {
   lineBindingsLoading.value = false;
   guardiansLoading.value = false;
   guardianForm.value = emptyGuardianForm();
+  siblings.value = null;
 };
 const openAddStudent = () => {
   resetStudentEditor();
@@ -2527,7 +2541,18 @@ const editStudent = (student) => {
   if (laravelId) {
     fetchLineBindings(laravelId);
     fetchGuardians(laravelId);
+    loadSiblings(laravelId);
   }
+};
+
+const loadSiblings = async (studentId) => {
+  const form = studentForm.value;
+  const headers = sessionAuthHeaders();
+  if (!headers || !props.branchId) return;
+  try {
+    const rows = await fetchSiblings(props.branchId, studentId, trackedFetch, headers);
+    if (ownsStudentForm(form)) siblings.value = rows;
+  } catch { /* stays hidden */ }
 };
 
 // A save already sent cannot be cancelled. Keep the form open until its result is shown,
