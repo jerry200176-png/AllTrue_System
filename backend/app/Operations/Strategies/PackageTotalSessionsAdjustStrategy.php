@@ -10,7 +10,9 @@ use App\Models\BugReportContractLink;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\SecurityAuditEvent;
+use App\Operations\Inapp\InappAgentClients;
 use App\Operations\Inapp\InappReportResolveEvidence;
+use App\Operations\Inapp\InappSafetyHold;
 use App\Services\CoursePackageSessionHistory;
 use App\Services\PackageTotalSessionsService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
@@ -33,6 +35,8 @@ use RuntimeException;
  * rule that it may not approve this one (clause 6 report and open issue, clause 8 at most 30 lessons per request).
  * Clauses 7, 9 and 11 (daily caps, the off switch, the weekly sample) belong to the standing rule, which this class
  * does not contain: here every request needs a super admin (governs()).
+ * Requests of the in-app agent: clause 6 refuses them too, and so do a report held for a person and a key that is no
+ * longer valid for the campus. plan() runs at the dry run and again before execute, so both are checked twice.
  *
  * The lessons to cancel are never chosen here. PackageTotalSessionsService::preview() names them and apply() cancels
  * them, so the edit screen and this operation cannot drift apart. The service adds no lessons when no refill step is
@@ -70,6 +74,7 @@ final class PackageTotalSessionsAdjustStrategy
             if ($p['bug_id'] === null) $blockers[] = 'report_evidence_missing';
             elseif (!in_array((string) BugReport::query()->whereKey($p['bug_id'])->first()?->getRawOriginal('status'), BugReportContractLink::OPEN_REPORT_STATUSES, true)) $blockers[] = 'report_not_open';
             elseif (!$this->evidence->issueOwnsReport((int) Str::afterLast($p['github_issue_url'], '/'), $p['bug_id'], true)) $blockers[] = 'tracking_issue_not_open';
+            $seen['errors'] = $this->agentRefusals($p, $blockers, (string) ($context['operation_id'] ?? ''));
             // Clause 8.
             if ($seen['from_total'] - $p['new_total'] > self::STANDING_MAX_CUT) $blockers[] = 'cut_exceeds_standing_limit';
         }
@@ -142,6 +147,23 @@ final class PackageTotalSessionsAdjustStrategy
     public function rollback(array $snapshot, array $context): array
     {
         throw new RuntimeException('package_total_adjust_rollback_is_a_person_raising_the_total');
+    }
+
+    /**
+     * What refuses a request drafted by the in-app agent, whoever approves it. Any other requester: nothing here.
+     *
+     * @param list<string> $reportBlockers clause 6
+     * @return list<string>
+     */
+    private function agentRefusals(array $p, array $reportBlockers, string $requestId): array
+    {
+        $actor = DB::table('pop_operation_requests')->where('id', $requestId)->value('actor');
+        $client = InappAgentClients::forActor((string) $actor);
+        if ($client === null) return [];
+        if (InappAgentClients::denial($client) !== null || !in_array($p['campus_id'], InappAgentClients::campusIds($client), true)) return ['requester_outside_scope'];
+        if ($reportBlockers !== []) return $reportBlockers;
+
+        return InappSafetyHold::held(BugReport::query()->findOrFail($p['bug_id'])) ? ['safety_review_required'] : [];
     }
 
     /** Shape only; no database read. Ids must be ascending and distinct so one list has one spelling (it is part of the approved hash). */

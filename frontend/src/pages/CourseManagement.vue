@@ -1678,6 +1678,7 @@ import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo }
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
 import { trackedFetch } from '../lib/loadingBar';
+import { isUserNote } from '../lib/sessionNoteDisplay';
 import {
   buildCourseLeaveDeepLink,
   pendingLeaveSessionLabel,
@@ -4736,24 +4737,6 @@ const showSessionNotes = ref(localStorage.getItem('cm_show_notes') === '1');
 const toggleSessionNotes = () => {
   showSessionNotes.value = !showSessionNotes.value;
   localStorage.setItem('cm_show_notes', showSessionNotes.value ? '1' : '0');
-};
-
-// 系統自動產生的 Note 片段 pattern，符合的不算使用者備註
-const SYSTEM_NOTE_PATTERNS = [
-  /^系統/,                        // 系統重建堂次、系統判定補登、系統調整堂次…
-  /^auto-extended-after-leave/,
-  /^leave-policy-shift$/,
-  /^leave$/,
-  /^retro-leave$/,
-  /^cancelled-after-attended$/,
-  /^revert-to-scheduled$/,
-  /^請假自動順延$/,
-];
-const isSystemNotePart = (part) => SYSTEM_NOTE_PATTERNS.some((p) => p.test(part.trim()));
-// 備註被 '; ' 分隔後，只要有任一片段不是系統備註，就視為使用者備註
-const isUserNote = (note) => {
-  if (!note || !note.trim()) return false;
-  return note.trim().split(/;\s*/).some((part) => part.trim() && !isSystemNotePart(part));
 };
 
 const groupCoursesByStudent = (list = []) => {

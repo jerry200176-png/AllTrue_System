@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-31-assistant-leave-several-days
+    published_at: "2026-12-31"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會處理連續幾天請假
+    summary: 試點分校在首頁打一句話，就能列出學生那幾天要請假的課。
+    items:
+      - category: added
+        text: 打「王小明 下週一到三 請假」，會列出那幾天的課，一堂一堂點，按確認才會存。
+    source_refs:
+      - "changelog:2026-12-31:assistant-leave-several-days"

@@ -3,8 +3,7 @@
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\{DB, Http};
 
 require __DIR__.'/../../vendor/autoload.php';
 require __DIR__.'/alltrueTestDatabase.php';

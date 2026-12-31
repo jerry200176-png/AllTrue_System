@@ -14,7 +14,7 @@ use Throwable;
 /** Publication time is separate from the original timestamp bound to native authorship receipts. */
 final class RetestDelivery
 {
-    private const PUBLICATION = 'comment_publication';
+    public const PUBLICATION = 'comment_publication';
 
     /** The caller holds the parent lock through both the public write and this private receipt. */
     public static function record(BugReport $bug, BugReportComment $comment, int $actor): void

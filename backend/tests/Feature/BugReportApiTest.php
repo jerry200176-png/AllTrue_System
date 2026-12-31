@@ -1012,6 +1012,26 @@ class BugReportApiTest extends TestCase
         $this->assertEquals('Second', $data[1]['title']);
     }
 
+    /** #6933: people quote a report by its number, so the number finds it; a campus account still finds only its own. */
+    public function test_keyword_search_finds_a_report_by_its_number_without_widening_who_sees_it(): void
+    {
+        [$adminToken, $admin] = $this->createUserToken([1], 'kwNumberAdmin@test.com', 'S');
+        [$otherToken] = $this->createUserToken([1], 'kwNumberOther@test.com', 'T');
+        $wanted = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $admin->id,
+            'title' => '排課頁面空白', 'description' => '切換分校後空白', 'severity' => 'high', 'status' => 'closed']);
+        BugReport::create(['CampusID' => 1, 'reporter_user_id' => $admin->id,
+            'title' => '帳單問題', 'description' => '金額計算錯誤', 'severity' => 'medium', 'status' => 'new']);
+        $search = fn (string $token, string $keyword) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/bugs?branch_id=1&keyword=' . urlencode($keyword))->assertOk();
+
+        foreach ([(string) $wanted->id, '#' . $wanted->id, ' #' . $wanted->id . ' '] as $keyword) {
+            $this->assertSame([$wanted->id], array_column($search($adminToken, $keyword)->json('data'), 'id'), $keyword);
+        }
+        $this->assertSame([], $search($adminToken, '#' . ($wanted->id + 1000))->json('data'));
+        $this->assertSame([], $search($adminToken, $wanted->id . 'x')->json('data'));
+        $this->assertSame([], $search($otherToken, '#' . $wanted->id)->json('data'));
+    }
+
     public function test_keyword_search_does_not_leak_cross_campus(): void
     {
         [$tokenA, $userA] = $this->createUserToken([1], 'kwCampA@test.com', 'A');

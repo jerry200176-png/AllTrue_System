@@ -1889,7 +1889,7 @@ class ScheduleGuardService
      * @param  array<int, array<string, mixed>>  $overlaps
      * @return array<string, mixed>|null
      */
-    private function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false, ?int $proposedTeacher = null, array $coTeachers = []): ?array
+    public function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false, ?int $proposedTeacher = null, array $coTeachers = []): ?array
     {
         if (!$roomId) {
             return null;
