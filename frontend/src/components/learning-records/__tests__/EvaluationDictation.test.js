@@ -20,8 +20,11 @@ class OnDevice {
 }
 OnDevice.prototype.processLocally = false;
 const heard = text => ({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] });
-async function open(Recognition = OnDevice, props = {}) {
+// The one kind of browser that is asked: Chrome on a computer.
+const CHROME = { userAgentData: { mobile: false, platform: 'Windows', brands: [{ brand: 'Google Chrome' }] } };
+async function open(Recognition = OnDevice, props = {}, browser = CHROME) {
   made = [];
+  vi.stubGlobal('navigator', browser);
   if (Recognition) vi.stubGlobal('SpeechRecognition', Recognition);
   const w = mount(EvaluationDictation, { props });
   await flushPromises();
@@ -81,10 +84,20 @@ describe('EvaluationDictation', () => {
     }
   });
 
-  it('does not ask a test browser: the headless one crashes the page on that question', async () => {
-    vi.stubGlobal('navigator', { webdriver: true });
-    expect((await open()).listen().exists()).toBe(false);
+  // HB#394: asking crashed the whole tab in Samsung Internet, so its teachers could not open an evaluation at all.
+  it.each([
+    ['Samsung Internet on a phone', { userAgentData: { mobile: true, platform: 'Android', brands: [{ brand: 'Chromium' }, { brand: 'Samsung Internet' }] } }],
+    ['Samsung Internet on a tablet or showing the desktop site', { userAgentData: { mobile: false, platform: 'Linux', brands: [{ brand: 'Chromium' }, { brand: 'Samsung Internet' }] } }],
+    ['Chrome on an Android tablet', { userAgentData: { mobile: false, platform: 'Android', brands: [{ brand: 'Google Chrome' }] } }],
+    ['a browser that does not say what it is', {}],
+    ['a test browser', { ...CHROME, webdriver: true }],
+  ])('never asks %s, and the box still works by typing', async (_name, browser) => {
+    const { w, listen, fill } = await open(OnDevice, {}, browser);
     expect(OnDevice.available).not.toHaveBeenCalled();
+    expect(listen().exists()).toBe(false);
+    await w.find('textarea').setValue('授課進度 配方法');
+    await fill().trigger('click');
+    expect(w.emitted('fill')).toEqual([[{ Progress: '配方法' }]]);
   });
 
   it('waits for the last words before it fills the form', async () => {
