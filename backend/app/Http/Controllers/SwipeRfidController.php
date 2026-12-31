@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Campus;
 use App\Services\Line\ParentLinePush;
 use App\Services\Line\SwipePhotoDelivery;
-use App\Services\ReaderHeartbeat;
+use App\Services\RfidReaderHeartbeat;
 use App\Services\RecordStudentSwipe;
 use App\Models\ClassSession;
 use App\Models\Student;
@@ -162,19 +162,25 @@ class SwipeRfidController extends Controller
         }
     }
 
-    /** Reader software reports its own connectivity. No card lookup or attendance side effects. */
-    public function heartbeat(Request $request, ReaderHeartbeat $heartbeat)
+    /** Authenticated reader health check. Last successful access is visible for one minute. */
+    public function health(Request $request, RfidReaderHeartbeat $heartbeat): JsonResponse
     {
         $data = $request->validate(['branch_code' => 'required|string|max:32', 'rfid' => 'missing']);
+        $headers = ['Cache-Control' => 'private, no-store'];
         $campus = $this->authorizeCampus($request, trim($data['branch_code']));
         if ($campus instanceof JsonResponse) {
-            return response()->json(['ok' => false], 401);
+            return response()->json(['ok' => false], 401, $headers);
         }
 
-        return $heartbeat->record($campus) ? response()->noContent() : response()->json(['ok' => false], 503);
+        // Laravel also dispatches HEAD to GET handlers. A header probe is not a reader check.
+        if ($request->isMethod('GET') && !$heartbeat->record($campus)) {
+            return response()->json(['ok' => false], 503, $headers);
+        }
+
+        return response()->json(['service' => 'swipe-rfid', 'status' => 'ready'], 200, $headers);
     }
 
-    /** 分校代碼 + 該分校 Bearer Token；失敗回 JsonResponse。swipe、photo 與 heartbeat 共用。 */
+    /** 分校代碼 + 該分校 Bearer Token；失敗回 JsonResponse。swipe、photo 與 health 共用。 */
     private function authorizeCampus(Request $request, string $branchCode): Campus|JsonResponse
     {
         if (is_numeric($branchCode)) {

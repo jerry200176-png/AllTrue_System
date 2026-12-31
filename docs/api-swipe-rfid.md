@@ -210,7 +210,7 @@ flowchart TD
 3. 先上線伺服器，再更新並重啟 [GetRFID.py](../scripts/raspberry-pi/GetRFID.py)。編輯該校時按「測試設備連線」，最多等 45 秒，只在本次檢查後收到新回報才顯示成功。逾時請先核對版本、網路、分校代碼及現行授權碼。舊版仍能正常刷卡，但不會回報。
 4. 成功表示該分校至少一個讀卡程式剛完成連線驗證，不保證每台裝置、感應器或通知服務正常。多台設備請個別核對讀卡程式的連線回報結果。
 
-讀卡程式初始化後約每 30 秒向同一 HTTPS 站點送出一次 `POST /api/v1/swipe-rfid/heartbeat`，沿用第 3 節驗證，只送 `branch_code`。成功回 204，授權失敗回 401。獨立限流，每 IP 每分鐘 60 次。不刷卡、不扣堂、不推播。快取只放一個隨機回報識別，60 秒後到期。超級管理員的 `GET /api/v1/admin/campuses/{id}/reader-status` 回傳分校 ID 與回報識別或 null。舊授權回報不能用於新碼。伺服器若有多個節點，需共用快取。
+讀卡程式初始化後約每 30 秒向同一 HTTPS 站點查詢一次 `GET /api/v1/swipe-rfid/health`，分校代碼用 `branch_code` 查詢參數，授權碼只放在第 3 節的 Authorization 標頭。成功回 200 和 `{"service":"swipe-rfid","status":"ready"}`，授權失敗回 401。只有通過驗證的 GET 才會更新短暫連線紀錄，HEAD 不計入。獨立限流，每 IP 每分鐘 60 次。不刷卡、不扣堂、不推播。快取只放一個隨機回報識別，60 秒後到期。超級管理員的 `GET /api/v1/admin/campuses/{id}/reader-status` 回傳分校 ID 與回報識別或 null。舊授權回報不能用於新碼。伺服器若有多個節點，需共用快取。
 
 ## 9. 請求範例（cURL）
 

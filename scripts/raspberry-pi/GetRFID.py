@@ -80,7 +80,7 @@ SPI_DEVICE = int(os.environ.get("RC522_SPI_DEVICE", "0"))
 SPI_SPEED_HZ = max(10_000, int(os.environ.get("RC522_SPI_SPEED_HZ", "1000000")))
 
 # 寫入 NDJSON 與終端機標記，用於確認部署的腳本為最新版（非舊日誌）
-GETRFID_SCRIPT_TAG = "GetRFID-2026-04-02-pirc522-2.3"
+GETRFID_SCRIPT_TAG = "GetRFID-2026-12-31-pirc522-2.3"
 
 # 預設輪詢：實測 IRQ 模式若誤觸發會造成極短迴圈 + request 全失敗（見 debug NDJSON）。
 # 改 IRQ 等待：RFID_USE_IRQ=1
@@ -177,20 +177,20 @@ def reader_heartbeat(stop: threading.Event) -> None:
     if (url.scheme != "https" or not url.hostname or url.username is not None
             or url.query or url.fragment or not url.path.rstrip("/").endswith("/swipe-rfid")):
         return
-    endpoint = SWIPE_RFID_URL.rstrip("/") + "/heartbeat"
+    endpoint = SWIPE_RFID_URL.rstrip("/") + "/health"
     previous = None
     while True:
         try:
-            response = requests.post(
+            response = requests.get(
                 endpoint, headers={"Authorization": f"Bearer {CAMPUS_TOKEN}", "Accept": "application/json"},
-                json={"branch_code": BRANCH_CODE}, timeout=5, allow_redirects=False,
+                params={"branch_code": BRANCH_CODE}, timeout=5, allow_redirects=False,
             )
-            status = response.status_code
-        except requests.RequestException:
-            status = 0
-        if status != previous:
-            print("[刷卡機] 連線回報成功" if status == 204 else "[刷卡機] 連線回報失敗，請核對設定與網路")
-            previous = status
+            ready = response.status_code == 200 and response.json() == {"service": "swipe-rfid", "status": "ready"}
+        except (requests.RequestException, ValueError):
+            ready = False
+        if ready != previous:
+            print("[刷卡機] 連線回報成功" if ready else "[刷卡機] 連線回報失敗，請核對設定與網路", flush=True)
+            previous = ready
         if stop.wait(30):
             return
 

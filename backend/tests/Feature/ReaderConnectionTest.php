@@ -18,7 +18,7 @@ class ReaderConnectionTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PING = '/api/v1/swipe-rfid/heartbeat';
+    private const HEALTH = '/api/v1/swipe-rfid/health?branch_code=';
 
     private function staff(string $type = 'S'): string
     {
@@ -36,14 +36,18 @@ class ReaderConnectionTest extends TestCase
         $other = Campus::factory()->create(['Token' => 'other-reader']);
         $admin = $this->staff();
         $path = "/api/v1/admin/campuses/{$campus->id}/reader-status";
-        $ping = ['branch_code' => $campus->code];
-        $this->postJson(self::PING, $ping)->assertUnauthorized();
+        $ping = self::HEALTH.rawurlencode($campus->code);
+        $this->getJson($ping)->assertUnauthorized();
         $this->getJson($path)->assertUnauthorized();
         $this->withToken($this->staff('D'))->getJson($path)->assertForbidden();
-        $this->withToken('other-reader')->postJson(self::PING, $ping)->assertUnauthorized();
-        $this->withToken('test-reader')->postJson(self::PING, $ping + ['rfid' => 'unused'])->assertUnprocessable();
+        $this->withToken('other-reader')->getJson($ping)->assertUnauthorized();
+        $this->withToken('test-reader')->getJson($ping.'&rfid=unused')->assertUnprocessable();
         $this->withToken($admin)->getJson($path)->assertExactJson(['campus_id' => $campus->id, 'heartbeat' => null]);
-        $this->withToken('test-reader')->postJson(self::PING, $ping)->assertNoContent();
+        $this->withToken('test-reader')->json('HEAD', $ping)->assertOk();
+        $this->withToken($admin)->getJson($path)->assertJsonPath('heartbeat', null);
+        $health = $this->withToken('test-reader')->getJson($ping)->assertOk();
+        $health->assertExactJson(['service' => 'swipe-rfid', 'status' => 'ready']);
+        $this->assertStringContainsString('no-store', $health->headers->get('Cache-Control'));
         $status = $this->withToken($admin)->getJson($path)->assertOk();
         $first = $status->json('heartbeat');
         $this->assertIsString($first);
@@ -51,14 +55,14 @@ class ReaderConnectionTest extends TestCase
         $this->assertStringNotContainsString('test-reader', $status->getContent());
         $this->assertStringContainsString('no-store', $status->headers->get('Cache-Control'));
         $this->getJson("/api/v1/admin/campuses/{$other->id}/reader-status")->assertJsonPath('heartbeat', null);
-        $this->withToken('test-reader')->postJson(self::PING, ['branch_code' => (string) $campus->id])->assertNoContent();
+        $this->withToken('test-reader')->getJson(self::HEALTH.$campus->id)->assertOk();
         $second = $this->withToken($admin)->getJson($path)->assertOk()->json('heartbeat');
         $this->assertIsString($second);
         $this->assertNotSame($first, $second);
         $this->putJson("/api/v1/admin/campuses/{$campus->id}", ['Token' => 'replacement-test'])->assertOk();
         $this->getJson($path)->assertJsonPath('heartbeat', null);
-        $this->withToken('test-reader')->postJson(self::PING, $ping)->assertUnauthorized();
-        $this->withToken('replacement-test')->postJson(self::PING, $ping)->assertNoContent();
+        $this->withToken('test-reader')->getJson($ping)->assertUnauthorized();
+        $this->withToken('replacement-test')->getJson($ping)->assertOk();
         $this->travel(2)->minutes();
         $this->withToken($admin)->getJson($path)->assertJsonPath('heartbeat', null);
         $this->assertSame(0, StudentSignIn::count());
@@ -76,6 +80,6 @@ class ReaderConnectionTest extends TestCase
         ])->assertCreated()->assertJsonPath('has_swipe_token', true)->assertJsonMissingPath('Token');
         $id = $created->json('id');
         $this->putJson("/api/v1/admin/campuses/$id", ['Token' => ''])->assertOk()->assertJsonMissingPath('Token');
-        $this->withToken($draft)->postJson(self::PING, ['branch_code' => 'test-reader'])->assertNoContent();
+        $this->withToken($draft)->getJson(self::HEALTH.'test-reader')->assertOk();
     }
 }

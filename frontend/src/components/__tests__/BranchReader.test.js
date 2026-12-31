@@ -122,3 +122,46 @@ it('stops polling on close, even if a late response is delivered after reopening
   expect(status).toHaveBeenCalledTimes(2);
   expect(page.text()).not.toContain('連線成功');
 });
+
+it('shows connection feedback and a masked draft in the same dialog without sending a write', async () => {
+  vi.useFakeTimers();
+  const status = vi.fn()
+    .mockResolvedValueOnce(response({ campus_id: 7, heartbeat: 'before' }))
+    .mockResolvedValueOnce(response({ campus_id: 7, heartbeat: 'after' }));
+  await open(status);
+  net.mockClear();
+  expect(get('code').element.value).toBe('');
+  await click('check');
+  expect(get('result').text()).toContain('等待');
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(get('result').text()).toContain('至少一台');
+  await click('generate');
+  expect(get('code').attributes('type')).toBe('password');
+  expect(get('code').element.value.length).toBe(64);
+  expect(page.find('[data-testid="reader-check"]').exists()).toBe(false);
+  expect(page.get('[role="dialog"]').text()).toContain('舊碼會立即失效');
+  await page.get('form').trigger('submit');
+  expect(page.get('[role="dialog"]').text()).toContain('請先另存');
+  await page.get('.modal-backdrop').trigger('keydown', { key: 'Escape' });
+  expect(page.find('[role="dialog"]').exists()).toBe(false);
+  expect(net.mock.calls.every(([, opts]) => (opts.method ?? 'GET') === 'GET')).toBe(true);
+});
+
+it('cancels an active check when the branch code changes and allows an explicit retry', async () => {
+  vi.useFakeTimers();
+  const status = vi.fn().mockResolvedValue(response({ campus_id: 7, heartbeat: 'before' }));
+  await open(status);
+  await click('check');
+  const signal = net.mock.calls.at(-1)[1].signal;
+  const branch = page.get('input[placeholder*="banqiao"]');
+  await branch.setValue('other');
+  expect(signal.aborted).toBe(true);
+  expect(page.find('[data-testid="reader-check"]').exists()).toBe(false);
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(status).toHaveBeenCalledTimes(1);
+  await branch.setValue('demo');
+  await click('check');
+  await click('check');
+  expect(status).toHaveBeenCalledTimes(2);
+  expect(page.find('[data-testid="reader-result"]').exists()).toBe(false);
+});

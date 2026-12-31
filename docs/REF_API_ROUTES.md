@@ -995,7 +995,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | POST | `api/v1/swipe-rfid` | `SwipeRfidController@swipe` | public |
-| POST | `api/v1/swipe-rfid/heartbeat` | `SwipeRfidController@heartbeat` | public |
+| GET | `api/v1/swipe-rfid/health` | `SwipeRfidController@health` | public |
 
 ## /api/v1/system
 

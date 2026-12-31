@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /** A short-lived receipt for one campus, never a device credential or attendance event. */
-final class ReaderHeartbeat
+final class RfidReaderHeartbeat
 {
     private function key(Campus $campus): string
     {

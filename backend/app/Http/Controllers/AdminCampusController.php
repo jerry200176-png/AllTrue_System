@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Campus;
 use App\Models\UserCampus;
-use App\Services\ReaderHeartbeat;
+use App\Services\RfidReaderHeartbeat;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
@@ -24,7 +24,7 @@ class AdminCampusController extends Controller
         return response()->json($campuses);
     }
 
-    public function readerStatus(int $id, ReaderHeartbeat $heartbeat)
+    public function readerStatus(int $id, RfidReaderHeartbeat $heartbeat)
     {
         $campus = Campus::findOrFail($id);
         return response()->json(['campus_id' => $id, 'heartbeat' => $heartbeat->latest($campus)])
