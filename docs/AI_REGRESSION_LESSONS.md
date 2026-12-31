@@ -1217,7 +1217,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R55. 學習評量 `VoidedAt` 必須與 `ClassSession.Status` 對齊（resurrect-on-write）
 
-- **觸發情境**：2026-05-23 in-app #125 / GitHub #495：沈宇璿評量提交 409，原因是先前因「一般請假」自動連動 cascade void 了 LR，但同堂 ClassSession 後續又被改回 `attended/scheduled`，DB 留下 `VoidedAt!=NULL` 但堂次活著的孤兒 LR。
+- **觸發情境**：2026-05-23 in-app #125 / GitHub #495：學生壬評量提交 409，原因是先前因「一般請假」自動連動 cascade void 了 LR，但同堂 ClassSession 後續又被改回 `attended/scheduled`，DB 留下 `VoidedAt!=NULL` 但堂次活著的孤兒 LR。
 - **2026-05-31 延伸 in-app #146 / GitHub #618**：陳嘉軒 5/31 12:30-14:30（LR#7737, CS#9426）評量被作廢無法填寫。根因同類但 **VoidReason 不只「一般請假」**：`ClassSessionController` attended→scheduled 以 `voidAttendanceArtifacts('由已上調整狀態')` 作廢並沖回堂數；之後 scheduled→attended 走 generic 分支不還原（`restoreVoidedLearningRecord` 僅 `leave→attended` 觸發）。原 `=== '一般請假'` 字串相等判斷漏掉 `'由已上調整狀態'` → 老師永久 409。
 - **強制規則**：`LearningRecordController::store()` 遇到既有 LR `VoidedAt!=NULL` 時，必須檢查 `VoidReason` 屬 **`SYSTEM_RESURRECTABLE_VOID_REASONS` 白名單**（`一般請假`/`由已上調整狀態`/`補請假：已上課改請假`/`單堂標記請假`，皆為系統 cascade 作廢且作廢當下已沖回堂數或該堂未扣堂）且 `ClassSession.Status` 屬於 fillable（`attended/scheduled/completed/late`）→ 自動 resurrect（清 void 欄位、轉 `pending`、用新 payload 覆寫）；其他情境（手動作廢、真實取消 / leave）維持 409 拒絕。**新增系統作廢原因時，務必同步加入此白名單**（用 `in_array` 不要再寫死單一字串）。**`ClassSessionController` scheduled→attended/late 與點名寫入路徑也必須呼叫同一份 `restoreEligibleForSession`**，不可只靠老師重送 store（張韙 2026-08-14：attended→scheduled→attended 後老師端沒有草稿可點）。
 - **測試必補**：`LearningRecordVoidedResurrectTest`：(1) cascade voided（一般請假）+ 堂次 attended → 200 + LR 復活 (2) 手動作廢（VoidReason 非白名單）仍 409 (3) 堂次仍 leave/cancelled 仍 409 (4) #146：`由已上調整狀態` + 堂次 attended → 200 + 復活 + `SessionDeducted=false`。
@@ -1248,7 +1248,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R52. 代課／調課例外必須保留原 occurrence anchor（不可讓 `scheduled.original_schedule_id` 為 NULL）
 
-- **觸發情境**：2026-05-17 in-app bug #108：吳艾潼 5/17 10:00 化學一對二已先調課、再追加代課給鄭翔祐；`schedules` 留下 `scheduled.original_schedule_id=NULL` 的代課 row，導致行事曆仍掛在鄒宇旻欄，但代課候選又把鄭翔祐算成已滿／衝堂。
+- **觸發情境**：2026-05-17 in-app bug #108：吳艾潼 5/17 10:00 化學一對二已先調課、再追加代課給老師甲；`schedules` 留下 `scheduled.original_schedule_id=NULL` 的代課 row，導致行事曆仍掛在鄒宇旻欄，但代課候選又把老師甲算成已滿／衝堂。
 - **根因**：單堂 exception 沒有穩定 anchor。Google Calendar / Microsoft Graph / CalDAV 都用 `recurringEventId + originalStartTime`、`seriesMasterId + originalStartTime` 或 `UID + RECURRENCE-ID` 對齊「原本那一堂」；AllTrue 對應欄位就是 `schedules.original_schedule_id`。
 - **強制規則**：任何 `schedules.status='scheduled'` 且 `teacher_id != StudentClass.TeacherID` 的代課例外，都必須有非 NULL `original_schedule_id` 指向同課程同日的 `rescheduled` anchor；寫入路徑必須吸收並修補歷史 NULL anchor row，不可新增第二筆幽靈代課 row。
 - **資料修復規則**：歷史資料只可用 `schedules:backfill-substitute-anchors --dry-run` 先列清單，再備份 `schedules` 表後 `--apply`；此 command 只可更新 `schedules.original_schedule_id` 與刪除同 anchor 的 ghost `rescheduled` row，不可碰 `ClassSession`、堂數或評量。
@@ -1438,7 +1438,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R74. 代課衝突檢查必須排除「同一學生」既有佔用（續約雙軌自撞）
 
-- **觸發情境**：2026-07-18 in-app #203（R72 後仍回報）：沈宇璿換代課給鄭翔祐，7/18 13:00 顯示衝堂。Production 同時存在舊約 cancelled ClassSession + 續約 scheduled 例外（schedules #6034/#6079），代課老師已是續約列的 `teacher_id`。
+- **觸發情境**：2026-07-18 in-app #203（R72 後仍回報）：學生壬換代課給老師甲，7/18 13:00 顯示衝堂。Production 同時存在舊約 cancelled ClassSession + 續約 scheduled 例外（schedules #6034/#6079），代課老師已是續約列的 `teacher_id`。
 - **根因**：`ScheduleGuardService` 已支援 `exclude_student_id`，但代課 POST／availability 未傳入；availability 亦不接受該參數。挑選器把「同一學生」續約佔用當成他人衝堂。
 - **強制規則**：
   - 為學生 S 指派代課時，availability 與 capacity／跨分校檢查必須 `exclude_student_id=S`（或等價排除 S 的 schedules／ClassSession）。
@@ -1616,7 +1616,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R98. 主任／管理員角色的行事曆整週看起來全空：schedules 端點被自己的 user ID 誤當 teacher_id 過濾（in-app #219 追加根因，2026-08-06）
 
-- in-app #219（鄭宇志回報試聽課不顯示）第一輪修復（補齊 `ClassSessionController` 的預排候選清單、修正課程 3153 損毀的 `StartDate`）上線後，回報者反映問題仍存在。用 Super Admin 測試看起來資料正確，但這是**假陰性**——Super Admin 是最不可靠的角色測試代理，因為它不受 `CampusID`／`TeacherID` 任何範圍限制。改用真實建立（測完即刪）的主任帳號實測後，發現整週（非僅回報的那一天）0 堂課，即使載入進度顯示所有項目都抓到了。
+- in-app #219（回報者甲回報試聽課不顯示）第一輪修復（補齊 `ClassSessionController` 的預排候選清單、修正課程 3153 損毀的 `StartDate`）上線後，回報者反映問題仍存在。用 Super Admin 測試看起來資料正確，但這是**假陰性**——Super Admin 是最不可靠的角色測試代理，因為它不受 `CampusID`／`TeacherID` 任何範圍限制。改用真實建立（測完即刪）的主任帳號實測後，發現整週（非僅回報的那一天）0 堂課，即使載入進度顯示所有項目都抓到了。
 - 根因：`frontend/src/lib/calendarCourseLoad.js` 的 `buildSchedulesApiUrl()`（以及 `useCalendarDataLoad.js` 內同邏輯的 legacy fallback 分支）條件寫反——非老師角色（主任／管理員）呼叫 `/api/v1/schedules` 時，把**自己的登入者 user ID** 當成 `teacher_id` 帶進查詢字串（`!isTeacher && userId` 應為 `isTeacher && userId`；同檔案 `buildStudentClassesApiUrl()` 的對應邏輯是對的，可比對）。後端 `ScheduleController::index()` 對 `teacher_id` 參數是無條件 `where()`，不分角色、不檢查這個 ID 是否真的是老師。主任的 user ID 不可能等於任何老師的 ID，於是 schedules 這層對主任／管理員角色永遠回傳空陣列。
 - 行事曆週檢視的真相來源是「schedules 模板／例外層」+「class-sessions 已物化層」合併（見 G-007），只要某筆課程當週只活在還沒物化的 schedules 模板裡，主任視角就會直接看不到整筆——這解釋了「主任改不過去、CEO（Super Admin）改得過去」的根本原因，範圍比 in-app #219 原始回報的單一學生個案大得多。
 - **修法**：兩處 `teacher_id` 判斷條件改為 `isTeacher && userId`，與 `student-classes` 端點的既有正確邏輯一致。
@@ -1625,9 +1625,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R99. 同一位老師掛兩個帳號、UI 合併顯示成一欄時，「輸家」帳號的課程在日檢視消失（in-app #219/#223，2026-08-06）
 
-- R98 上線後，回報者（鄭宇志）用附截圖的方式再次確認：6/17、6/18 高為澎老師的試聽學生（吳宥萱）仍未顯示在課表，但**同一天同一位老師欄位底下其他學生的課程都正常顯示**——這個細節是關鍵，代表問題範圍已經跟 R98（整層資料消失）不同，是精準卡在單一課程。
-- 查證發現：系統裡「高為澎」其實掛了兩個獨立帳號（ID 73，account `Xizhi01`，`teaching_session_count` 268，實際在用的主帳號；ID 260，account `Kao`，`teaching_session_count` 0，幾乎沒用過的重複帳號）。吳宥萱的試聽課程（`StudentClass.ID` 3153）`TeacherID` 是 260。
-- 根因：`SmartCalendar.vue` 的 `filterTeacherOptions`（週/日檢視共用的老師欄位清單）刻意把顯示名稱相同的帳號合併成一欄（`alias_ids`），欄位代表 ID 取「目前載入範圍內課程數較多」的那個帳號（73）——這個合併機制本身是為了解決「同一人多帳號、UI 不要出現兩個一樣的老師欄」而設計，行為正確。但日檢視實際渲染課程用的 `getCoursesForTeacherAt()` 與計算容量徽章的 `getSlotOccupancy()`，比對的是 `course.teacher_id === 合併後的代表 ID`（單一 ID 嚴格比對），從未展開別名帳號集合。課程 3153 的 `teacher_id` 是 260（輸家帳號），欄位代表 ID 是 73，兩者永遠對不上，課程就直接消失——即使畫面上那一欄明明白白寫著「高為澎」。同一支檔案裡，週檢視「選老師 chip」篩選用的 `weekViewExpandedTeacherIdSet` 其實已經正確展開別名集合（`courses.value.filter(... aliasSet.has(...))`），只是日檢視這兩處被遺漏，沒有跟著套用同一套邏輯。
+- R98 上線後，回報者甲用附截圖的方式再次確認：6/17、6/18 老師乙的試聽學生（學生辛）仍未顯示在課表，但**同一天同一位老師欄位底下其他學生的課程都正常顯示**——這個細節是關鍵，代表問題範圍已經跟 R98（整層資料消失）不同，是精準卡在單一課程。
+- 查證發現：系統裡「老師乙」其實掛了兩個獨立帳號（ID 73，account `Xizhi01`，`teaching_session_count` 268，實際在用的主帳號；ID 260，account `Kao`，`teaching_session_count` 0，幾乎沒用過的重複帳號）。學生辛的試聽課程（`StudentClass.ID` 3153）`TeacherID` 是 260。
+- 根因：`SmartCalendar.vue` 的 `filterTeacherOptions`（週/日檢視共用的老師欄位清單）刻意把顯示名稱相同的帳號合併成一欄（`alias_ids`），欄位代表 ID 取「目前載入範圍內課程數較多」的那個帳號（73）——這個合併機制本身是為了解決「同一人多帳號、UI 不要出現兩個一樣的老師欄」而設計，行為正確。但日檢視實際渲染課程用的 `getCoursesForTeacherAt()` 與計算容量徽章的 `getSlotOccupancy()`，比對的是 `course.teacher_id === 合併後的代表 ID`（單一 ID 嚴格比對），從未展開別名帳號集合。課程 3153 的 `teacher_id` 是 260（輸家帳號），欄位代表 ID 是 73，兩者永遠對不上，課程就直接消失——即使畫面上那一欄明明白白寫著「老師乙」。同一支檔案裡，週檢視「選老師 chip」篩選用的 `weekViewExpandedTeacherIdSet` 其實已經正確展開別名集合（`courses.value.filter(... aliasSet.has(...))`），只是日檢視這兩處被遺漏，沒有跟著套用同一套邏輯。
 - **修法**：抽出共用的 `frontend/src/lib/teacherAliasMatch.js`（`resolveTeacherAliasIds` 取得某老師欄位的完整別名 ID 集合、`courseBelongsToTeacherAlias` 判斷課程是否屬於該集合），`getCoursesForTeacherAt()`、`getSlotOccupancy()`、`visibleTeachers` 排序用的 `teacherHasCourseToday()` 三處都改為比對別名集合而非單一 ID。
 - **測試**：新增 `teacherAliasMatch.test.js`，鎖住「課程掛在合併後的輸家帳號仍要能命中該欄位」的核心案例。
 - **防再犯**：(1) 「同一份資料在 UI 上被合併展示（多對一）」的功能，任何後續依這份合併結果做篩選/比對的程式碼，都必須走同一套展開邏輯，不能各自用合併後的單一代表值直接比對原始欄位——這是典型的「合併轉換做了，但下游比對忘記跟著改」；寫這類合併邏輯時，最好直接抽成共用函式讓所有比對點都吃同一份輸入，而不是分散在多個函式裡各自 inline。(2) 「同一顯示名稱、不同帳號 ID」本身也是一個值得盤點的資料品質問題——找找系統裡還有沒有其他重複帳號（例如 bulk onboarding 造成的），確認是否該直接停用/合併，而不是永遠指望前端 alias 合併機制兜底。
@@ -1640,7 +1640,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **修法**：`LearningRecord` 在刪除前先手動寫一筆 `ScheduleAuditLog` 快照（`old_data` = 完整內容）；`ClassSession::where(...)->delete()` 改成 `ClassSession::where(...)->get()->each->delete()`（逐筆刪除），讓既有 `ClassSessionObserver::deleted()` 正常觸發，不需要另外重寫一套邏輯。
 - **測試**：`RebuildDestructiveDeleteAuditTest`——驗證整批重建刪除 `ClassSession`／`LearningRecord` 前，`schedule_audit_logs` 都留下可還原的快照。
 - **防再犯**：(1) 任何要刪除「有價值內容」（使用者填寫的文字、審核紀錄等）的 Model 時，先確認是走 `->delete()`（觸發 events，既有 observer 可攔截）還是 `Model::where(...)->delete()`（query builder，繞過所有 events）——後者只適合「純粹衍生、可重算」的資料，不適合任何帶內容的紀錄。(2) 做任何有風險的 production 資料修正前，先確認「如果這個修正觸發了非預期的連鎖反應，有沒有辦法事後查到發生了什麼」——這次剛好系統已經有審計機制，只是被繞過，算是運氣好；下次不能只靠運氣，修正前應該先確認目標資料表有沒有審計/備份機制、機制實際上會不會被觸發。(3) `LearningRecord` 本身完全沒有任何審計/歷史版本機制（不像 `ClassSession` 有 `ScheduleAuditLog`），這次事件確認了一旦內容被覆蓋或刪除就無法還原——這是後續可評估是否要補上的技術債，記在 `docs/TECH_DEBT.md`。
-- **這次遺失的評量內容如何結案**：吳宥萱 6/18 試聽課的評量記錄已確認無法還原（無備份、無法聯繫到當事老師 高為澎 核實），CEO 已核准直接結案，不再追查；堂數與收費不受影響，純粹是這一筆評量文字內容遺失。
+- **這次遺失的評量內容如何結案**：學生辛 6/18 試聽課的評量記錄已確認無法還原（無備份、無法聯繫到當事老師乙核實），CEO 已核准直接結案，不再追查；堂數與收費不受影響，純粹是這一筆評量文字內容遺失。
 - **2026-11-20 後續**：防再犯 (3) 已做完（TD-074），見 R163。
 
 ### R101. 「這個行事曆格子對應哪一筆 ClassSession」在同一份檔案裡有兩套獨立比對邏輯，其中一套沒跟著新功能更新（in-app #224，2026-08-07）

@@ -667,7 +667,7 @@
 | 描述 | `ClassSession` 已有前例（`ScheduleAuditLog` + `ClassSessionObserver`）可以直接參考同一套 pattern：`created`/`updating`/`updated`/`deleted` 各自寫一筆快照。`LearningRecord` 承載的是老師手動輸入、無法自動重新產生的內容，遺失後果比 `ClassSession`（結構化欄位，理論上可從排課規則重建）更嚴重，卻是目前唯一沒有任何保護的核心業務資料表。 |
 | 建議做法 | 比照 `ClassSessionObserver` 的作法，新增 `LearningRecordObserver`，掛 `updating`/`updated`/`deleted` 三個事件，寫入既有的 `schedule_audit_logs`（或新開一張同構的 `learning_record_audit_logs`，視是否需要跟 `ClassSession` 的審計記錄分開查詢而定）。同時盤點專案裡是否還有其他會呼叫 `LearningRecord::where(...)->delete()`／`->update(...)` 批次操作的地方，確認都會被 Observer 涵蓋到（批次操作一樣要小心繞過 model events 的問題，見 R100）。 |
 | 清償成本估計 | 小～中（新增一個 Observer + 註冊 + 補測試，比照既有 `ClassSessionObserver` 模式，約半天到一天） |
-| 不做的代價 | 任何未來的資料修正、bug 修復、甚至老師自己手滑覆蓋，只要動到 `LearningRecord`，內容遺失就是無法逆轉的，且無法事後判斷「原本是不是真的有內容」——這次吳宥萱 6/18 試聽課的評量內容遺失就是因為沒有這層保護，最終只能結案放棄追查。 |
+| 不做的代價 | 任何未來的資料修正、bug 修復、甚至老師自己手滑覆蓋，只要動到 `LearningRecord`，內容遺失就是無法逆轉的，且無法事後判斷「原本是不是真的有內容」——這次學生辛 6/18 試聽課的評量內容遺失就是因為沒有這層保護，最終只能結案放棄追查。 |
 
 ### TD-075：`composer.json` 的 `audit.ignore`（accepted-risk 清單）沒有到期/複查機制
 

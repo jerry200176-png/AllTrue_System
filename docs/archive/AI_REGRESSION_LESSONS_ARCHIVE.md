@@ -1337,7 +1337,7 @@ Claude Code 在 2026-04-17 執行多工重構時，**靜默刪除了 `backend/ro
 
 | 項目 | 說明 |
 |------|------|
-| **曾發生的錯誤** | 老師評量頁（`LearningRecordsPage.vue`）的課表 widget，鄭翔祐 4/15 19:30-21:30 看到學生甲出現兩張「國文 未填」評量卡。 |
+| **曾發生的錯誤** | 老師評量頁（`LearningRecordsPage.vue`）的課表 widget，老師甲 4/15 19:30-21:30 看到學生甲出現兩張「國文 未填」評量卡。 |
 | **根本原因** | 同一 `StudentClassID` 同日同時段存在兩筆 `ClassSession`（`cancelled` + `scheduled`），`buildEvents` 直接迭代所有 `rawSessions` 而無 status 過濾或去重，每筆 ClassSession 都生成一張卡片。此問題與 §2026-04-14 智慧排課角標誤判（學生甲 4/15）**同源**，但 SmartCalendar 的修正（`SESSION_STATUS_PRIORITY` + `pickBestSessionRow`）未同步至 LearningRecordsPage。 |
 | **正確行為** | `buildEvents` 對每門課的 rawSessions 先以 `(session_date, start_time)` 分組，同組多筆用統一優先序（`attended/completed/late/absent > scheduled > leave/leave_adjusted/excused > cancelled`；同狀態 `id desc`）只保留最優一筆，再生成卡片。 |
 | **禁止回歸** | **(a)** 勿移除 `buildEvents` 中的 `deduplicateSessionsBySlot` 呼叫。**(b)** 勿把優先序改為 `cancelled` 高於 `scheduled`。**(c)** `SESSION_STATUS_PRIORITY` 與 `pickBestSession` 須與 `SmartCalendar.vue` 的同名常數保持一致。**(d)** 新增其他消費 `sessionDatesByClassId` 的路徑時，同樣必須套用去重。 |
