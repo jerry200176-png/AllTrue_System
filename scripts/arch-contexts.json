@@ -10,6 +10,7 @@
     { "context": "billing",        "match": "OrdinaryCloseEvidence|OrdinaryCloseCapture|OrdinaryCloseActivityCensus" },
     { "context": "billing",        "match": "PopOperationController|MonthlyContract|ContractRenewal|^RenewalSourcePreview$|MonthlyRenewalPeriod|ContractSessionCoverage" },
     { "context": "scheduling",     "match": "^MovedLessonRecords$" },
+    { "context": "scheduling",     "match": "^SeatFill" },
     { "context": "scheduling",     "match": "^PastUnmarkedLessonCensus$" },
     { "context": "scheduling",     "match": "^FixedWeekdayHistory$" },
     { "context": "scheduling",     "match": "^(Director|Teacher)TodaySessions(Controller)?$|^AssistantSentenceController$" },
