@@ -341,6 +341,11 @@ describe('老師請假 (#6468)', () => {
     expect(leave(choices.find((one) => one.name === name).sentence)).toMatchObject({ ok: true, start, end });
   });
 
+  it('picking the teacher keeps the time of a range, so whole days are still asked first', () => {
+    const [{ sentence }] = leave('林老師 下週一到下週三 下午 請假').choices;
+    expect(leave(sentence)).toMatchObject({ ok: false, message: expect.stringContaining('整天一起處理') });
+  });
+
   it.each(['陳老師 下週三 不請假', '陳老師 下週三 沒有請假', '陳老師 下週三 取消請假', '陳老師 每週三 請假', '陳老師 下週三 請假嗎', '陳老師 下週三 有沒有請假', '陳老師 以後 請假', '陳老師 下週三 請假 改 週五', '陳老師 下週三 請假 代課找黃老師', '跟陳大文老師 下週三 請假'])('never opens the window for: %s', (text) => {
     expect(leave(text)).toMatchObject({ ok: false, choices: [], understood: false });
   });
@@ -399,6 +404,12 @@ describe('學生連續幾天請假 (#6468)', () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain(words);
     expect(result.choices.map(({ name }) => name)).toEqual(names);
+  });
+
+  it.each(['王曉明 下週一到三 下午 請假', '王同學 下週一到三 16:00 請假', '王曉明 下週 下午 請假', '王曉明 下週一 16:00 到下週三 請假'])('picking the student keeps the time, so whole days are still asked first: %s', (text) => {
+    const two = [...sessions, ...more, lesson(31, 8, '王小美', '2026-12-29', '10:00', '12:00', 'Math', 11)];
+    const { choices } = run(text, { sessions: two });
+    expect(run(choices.find(({ name }) => name === '王小明').sentence, { sessions: two })).toMatchObject({ ok: false, message: expect.stringContaining('整天一起看') });
   });
 
   it('a button keeps every day of the range', () => {

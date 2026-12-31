@@ -223,6 +223,9 @@ const RANGE_WORD = /[到至~-]/;
 /** 「下週一到三」 is 「下週一到週三」. 「到三點」, 「到三號」 and 「到三天」 are left as typed. */
 const fullRange = (text) => plain(text).replace(/((?:週|周|星期|禮拜)\s*[一二三四五六日天]\s*[到至~-]\s*)([一二三四五六日天])(?![一二三四五六七八九十日天點號月年個\d])/g, '$1週$2');
 
+/** The days as one 「…到…」, then any time that was typed: picking a name must not widen 「下午」 to whole days. */
+const spanWithTimes = (span, when) => [span, ...when.filter(({ type }) => type === 'time' || type === 'part').map(({ raw }) => raw)].join(' ');
+
 /** When one end of 「…到…」 cannot be used, every button still has to keep the 「到」. 「下週」 is a week, not an end. */
 function keepRange(ask, days) {
   const [from, to] = days.map(({ raw }) => raw);
@@ -247,7 +250,7 @@ export function parseTeacherLeave(text, ctx) {
   const unread = letters((range ? r.rest.replace(RANGE_WORD, ' ') : r.rest).replace(LEAVE_WORDS, ' ').replace(FILLER, ''));
   if (unread) return no(`看不懂「${unread}」，請拿掉或換個寫法。代課老師在視窗裡選。`);
   const spoken = (name) => (name.endsWith('老師') ? name : `${name}老師`);
-  const pick = (names) => names.slice(0, 6).map((name) => ({ name, sentence: sentenceFor(r, ending, { teacher: name, when: span }) }));
+  const pick = (names) => names.slice(0, 6).map((name) => ({ name, sentence: sentenceFor(r, ending, { teacher: name, when: span && spanWithTimes(span, r.when) }) }));
   const names = unique(r.matches.map(({ name }) => name));
   if (names.length > 1) return no('一次一位老師，是哪一位要請假？', pick(names), true);
   if (r.matches.length > 1) return no(`有兩位以上的老師叫${names[0]}。請打「課表」，按「老師請假」自己選。`, [], true);
@@ -305,7 +308,7 @@ export function parseLeaveRun(text, ctx) {
   // As strict as a teacher's leave: 「不」, 「嗎」 or a second request must not list anything.
   const unread = letters((range ? words.rest.replace(RANGE_WORD, ' ') : words.rest).replace(LEAVE_REASONS, ' ').replace(FILLER, ''));
   const r = { ...words, unread, when: words.when.filter(({ type }) => type !== 'leave') };
-  const who = askWho({ ...r, when: [{ raw: span, type: 'day' }] }, ending);
+  const who = askWho({ ...r, when: [{ raw: spanWithTimes(span, r.when), type: 'day' }] }, ending);
   if (who) return who;
   if (!r.name) return no('沒寫是哪位學生，請寫全名。');
   if (days.length < r.when.length) {
