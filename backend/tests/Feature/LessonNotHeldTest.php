@@ -657,13 +657,18 @@ final class LessonNotHeldTest extends TestCase
         }
 
         // HB#223: an automatic form that was voided before anyone filled it in is not evidence; one trace of a person is.
-        foreach ([[], ['Content' => '（評量表）'], ['Progress' => 'Synthetic'], ['Comment' => 'Synthetic'], ['ReviewNote' => 'Synthetic'], ['CreatedByUserID' => 1],
-            ['ApprovedBy' => 1], ['Status' => 'approved'], ['VoidedAt' => null]] as $i => $trace) {
+        foreach ([[], ['Content' => " \n"], ['Content' => '（評量表）'], ['Progress' => 'Synthetic'], ['StuckPoints' => 'Synthetic'], ['Comment' => 'Synthetic'],
+            ['AttachmentUrl' => 'synthetic.pdf'], ['ReviewNote' => 'Synthetic'], ['CreatedByUserID' => 1], ['ApprovedBy' => 1], ['ApprovedAt' => now()],
+            ['Status' => 'approved'], ['Status' => 'changes_requested'], ['VoidedAt' => null]] as $i => $trace) {
             $form = $this->lesson($course, -20 - $i);
             $this->learningRecord($course, $form, (int) $this->student->id, now());
             DB::table('LearningRecord')->where('ClassSessionID', $form->id)->update($trace + ['Status' => 'pending']);
-            $this->write($form, $i < 2 ? null : LessonNotHeld::LEARNING_RECORD);
-            $this->assertSame(($trace + ['VoidedAt' => true])['VoidedAt'] !== null, DB::table('LearningRecord')->where('ClassSessionID', $form->id)->value('VoidedAt') !== null);
+            $row = DB::table('LearningRecord')->where('ClassSessionID', $form->id)->first();
+            $this->write($form, $i < 3 ? null : LessonNotHeld::LEARNING_RECORD);
+            if ($i < 3) {
+                $this->restore($form);
+            }
+            $this->assertEquals($row, DB::table('LearningRecord')->where('ClassSessionID', $form->id)->first(), 'marking and restoring leave the form as it was');
         }
 
         $debited = $this->lesson($course, -7);

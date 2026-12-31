@@ -206,6 +206,7 @@ final class LessonNotHeld
         }
         $packageId = (int) $course->PackageID;
         $plan = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->when($lock, static fn ($q) => $q->sharedLock())->first() : null;
+        $records = LearningRecord::query()->where('ClassSessionID', $id)->when($lock, static fn ($q) => $q->lockForUpdate())->get();
         $refusal = match (true) {
             isset(SessionDeductionMismatches::foreignEvidence(null, $id)['lessons'][$id]) => self::LINKED,
             $packageId > 0 && ($plan === null || !$plan->isOwnedBy((int) $course->StudentID, (int) $campus)) => self::FOREIGN_PLAN,
@@ -214,8 +215,7 @@ final class LessonNotHeld
             $course->isUsageSettlementLocked() => self::LOCKED,
             StudentSignIn::query()->where('ClassSessionID', $id)->whereNull('VoidedAt')->exists() => self::SIGN_IN,
             // A voided one counts too when someone once wrote about this lesson; a voided form nobody filled in does not.
-            LearningRecord::query()->where('ClassSessionID', $id)->get()
-                ->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
+            $records->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
