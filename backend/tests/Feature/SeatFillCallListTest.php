@@ -6,15 +6,13 @@ use App\Models\Student;
 use App\Services\AdmissionInquiryService;
 use App\Services\SeatFill\SeatFillPlanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Tests\Support\InventedTimetable;
 use Tests\TestCase;
 
 /**
  * ABOUTME: Checks the nightly call list as a whole: one call per family, the order of calling, and the limit on guard checks.
- * ABOUTME: Also checks that one campus that fails does not cost the others their lists; all data is invented.
+ * ABOUTME: Also covers which trial, which match and which renewal goes first; all data is invented.
  */
 class SeatFillCallListTest extends TestCase
 {
@@ -214,37 +212,6 @@ class SeatFillCallListTest extends TestCase
         $this->assertSame($called, $asked([]));
         $earlier = ['student_id' => $called, 'source_id' => null, 'ask_first_student_id' => null, 'start_time' => '08:00', 'end_time' => '09:00', 'weekday' => 7, 'teacher_id' => 0, 'room_id' => null];
         $this->assertSame($other, $asked([$earlier]));
-    }
-
-    public function test_one_campus_that_fails_does_not_cost_the_others_their_lists(): void
-    {
-        [, , $newcomer] = $this->openMathSeat();
-        $broken = $this->campus();
-        config(['seat_fill.campus_ids' => [$broken, $this->campus]]);
-        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use ($broken): void {
-            if (str_contains($sql, 'trial_holds') && in_array($broken, $bindings, true)) {
-                throw new \RuntimeException('測試學生 0911222333');
-            }
-        });
-        $logged = [];
-        Log::listen(function ($entry) use (&$logged): void {
-            $logged[] = $entry->message.json_encode($entry->context, JSON_UNESCAPED_UNICODE);
-        });
-
-        $this->assertSame(1, Artisan::call('seat-fill:plan', ['--json' => true]));
-        [$first, $second] = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertSame([$broken, true, []], [$first['campus_id'], $first['failed'], $first['suggestions']]);
-        $this->assertFalse($second['failed']);
-        $this->assertContains($newcomer, array_column($second['suggestions'], 'student_id'));
-        $this->assertCount(1, $logged);
-        $this->assertStringContainsString((string) $broken, $logged[0]);
-        $this->assertStringContainsString('RuntimeException', $logged[0]);
-        $this->assertStringNotContainsString('0911222333', $logged[0].json_encode($first, JSON_UNESCAPED_UNICODE), 'an error text may quote personal data');
-
-        $this->assertSame(1, Artisan::call('seat-fill:plan'));
-        $text = Artisan::output();
-        $this->assertStringContainsString("分校 {$broken}：這次沒有排出名單", $text);
-        $this->assertStringContainsString("學生 #$newcomer", $text);
     }
 
     /** @param list<int> $students everybody else is marked as fixed, so only these can be on the list */

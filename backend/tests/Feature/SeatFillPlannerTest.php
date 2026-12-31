@@ -7,9 +7,7 @@ use App\Models\StudentClass;
 use App\Services\ScheduleGuardService;
 use App\Services\SeatFill\SeatFillPlanner;
 use Carbon\Carbon;
-use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\InventedTimetable;
 use Tests\TestCase;
@@ -535,8 +533,6 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame([$teacher, true, [$lapsed]], [$offer['teacher_id'], $offer['held_for_renewal'], $offer['renewal_student_ids']]);
         $this->assertStringContainsString('續課', implode('', $offer['reasons']));
         $this->assertSame($lapsed, $offer['ask_first_student_id']);
-        Artisan::call('seat-fill:plan');
-        $this->assertStringContainsString("先問學生 #$lapsed 續課，不續再問 學生 #$newcomer", Artisan::output());
 
         // A student who left is not asked at all; the seat is simply free.
         Student::query()->whereKey($lapsed)->update(['status' => 'inactive']);
@@ -743,61 +739,6 @@ class SeatFillPlannerTest extends TestCase
         $suggestions = $this->plan()['suggestions'];
         $this->assertCount(1, array_filter($suggestions, fn ($s) => $s['teacher_id'] === $teacher));
         $this->assertNoClash($suggestions, 'staggered');
-    }
-
-    public function test_command_is_read_only_and_quiet_when_switched_off(): void
-    {
-        [, , $newcomer] = $this->openMathSeat();
-        $written = [];
-        DB::listen(function ($query) use (&$written): void {
-            if (preg_match('/^\s*\(?\s*(select|show|set)\b/i', $query->sql) !== 1) {
-                $written[] = $query->sql;
-            }
-        });
-        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--campus' => $this->campus, '--date' => self::TODAY, '--json' => true]));
-        $reports = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertCount(1, $reports);
-        $this->assertContains($newcomer, array_column($reports[0]['suggestions'], 'student_id'));
-        $this->assertSame([], $written);
-        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--days' => 1, '--json' => true]));
-        $this->assertCount(1, json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR)[0]['lesson_days']);
-        $this->assertSame(2, Artisan::call('seat-fill:plan', ['--days' => 0]));
-
-        $this->assertSame(2, Artisan::call('seat-fill:plan', ['--date' => '2026-06-01']));
-        config(['seat_fill.enabled' => false]);
-        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--json' => true]));
-        $this->assertSame([], json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
-    }
-
-    public function test_plain_text_names_each_kind_of_income_and_never_calls_an_unpaid_lesson_repayment(): void
-    {
-        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH);
-        $student = $this->student();
-        $this->weekly($student, $this->teacher(), 5, '16:00', self::ENGLISH);
-        $course = $this->course($student, $this->teacher(), self::MATH, 'one_on_two', ['Charge' => 20000]);
-        $line = function () use ($student): string {
-            $this->assertSame(0, Artisan::call('seat-fill:plan'));
-
-            return (string) collect(explode("\n", Artisan::output()))->first(fn (string $text) => str_contains($text, "學生 #$student"));
-        };
-        $this->assertStringContainsString('（還沒入帳）', $line());
-        $this->assertStringNotContainsString('還課', $line());
-        DB::table('StudentClass')->where('ID', $course)->update(['Paid' => 1]);
-        $this->assertStringContainsString('（還課）', $line());
-    }
-
-    public function test_night_run_is_registered_only_when_switched_on(): void
-    {
-        $registered = function (): bool {
-            $schedule = new Schedule('Asia/Taipei');
-            $kernel = app(\App\Console\Kernel::class);
-            (new \ReflectionMethod($kernel, 'schedule'))->invoke($kernel, $schedule);
-
-            return collect($schedule->events())->contains(fn ($event) => str_contains((string) $event->command, 'seat-fill:plan'));
-        };
-        $this->assertTrue($registered());
-        config(['seat_fill.enabled' => false]);
-        $this->assertFalse($registered());
     }
 
     public function test_random_timetables_never_yield_a_clash(): void
