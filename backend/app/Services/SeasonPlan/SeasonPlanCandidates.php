@@ -1,0 +1,194 @@
+<?php
+
+namespace App\Services\SeasonPlan;
+
+use App\Models\LearningRecord;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Services\TeacherScopeService;
+use App\Support\AttendanceStatus;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * One row per active student and subject, with the reasons to add a lesson. A reason always names a record: an unsolved
+ * stuck point, an overdue plan unit, a score drop, or the entrance exam of the grade. No record, no reason.
+ * Records are matched by student and subject, so a renewal keeps the history of the contract before it.
+ */
+final class SeasonPlanCandidates
+{
+    /** Not regular lessons: a trial student is not enrolled yet, 輔導 is not a course. */
+    private const OTHER_TYPES = ['trial', 'tutoring'];
+
+    /**
+     * @param  string  $before  Only what was on record before this day counts (exclusive).
+     * @param  bool  $bookable  Only enrolled students and running contracts; false = everyone who had lessons then.
+     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,minutes:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>}>
+     */
+    public function at(int $branch, string $before, bool $bookable = true): array
+    {
+        $lengths = $this->recentLessons($branch, $before, $bookable);
+        $studentIds = $lengths->pluck('StudentID')->unique()->values()->all();
+        if ($studentIds === []) {
+            return [];
+        }
+        $lastHeld = $lengths->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'));
+        $courses = StudentClass::query()->whereIn('StudentID', $studentIds)->whereNotIn('ClassType', self::OTHER_TYPES)
+            ->get(['ID', 'StudentID', 'SubjectID', 'TeacherID', 'ClassType', 'room_id', 'teaching_campus_id', 'SessionDuration', 'Stop'])->keyBy('ID');
+        $subjects = DB::table('Subject')->whereIn('id', $courses->pluck('SubjectID')->unique())->pluck('Subject_Name', 'id')->all();
+        $subjectOf = $courses->map(fn (StudentClass $c) => TeacherScopeService::normalizeSubjectName($c->displaySubjectName($subjects)));
+        $keyOf = $courses->map(fn (StudentClass $c) => $c->StudentID . '|' . $subjectOf[$c->ID])->all();
+
+        $stuck = $this->openStuckPoints($keyOf, $before);
+        $overdue = $this->overdueUnits($keyOf, $before);
+        $drops = $this->scoreDrops($branch, $studentIds, $before);
+        $students = Student::query()->whereIn('id', $studentIds)->get(['id', 'name', 'ClassID'])->keyBy('id');
+        $teachers = User::query()->whereIn('id', $courses->pluck('TeacherID')->unique())->get(['id', 'Name', 'status'])->keyBy('id');
+
+        $out = [];
+        foreach ($courses->groupBy(fn (StudentClass $c) => $keyOf[$c->ID]) as $key => $group) {
+            $held = $group->filter(fn ($c) => isset($lastHeld[$c->ID]));
+            $course = $group->filter(fn ($c) => !$bookable || !$c->Stop)
+                ->sortBy([fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID])->first();
+            $student = $students->get($course->StudentID ?? 0);
+            if ($held->isEmpty() || $course === null || $student === null) {
+                continue;
+            }
+            $grade = (int) $student->ClassID;
+            $units = $overdue[$key] ?? [];
+            $reasons = array_values(array_filter([$stuck[$key] ?? null, ...array_column($units, 'reason'), $drops[$key] ?? null]));
+            if ($exam = SeasonPlanSettings::nextExam($grade)) {
+                $reasons[] = ['kind' => 'exam', 'text' => SeasonPlanService::GRADES[$grade] . "，接下來要考{$exam['name']}", 'on' => isset($exam['unconfirmed']) ? null : $exam['starts_on']];
+            }
+            $teacher = $teachers->get($course->TeacherID);
+            $out[] = [
+                'student_id' => (int) $student->id, 'student_name' => (string) $student->name, 'grade' => $grade,
+                'course' => $course, 'subject' => $subjectOf[$course->ID], 'teacher_name' => (string) ($teacher->Name ?? ''),
+                'teacher_active' => $teacher !== null && !in_array(strtolower((string) $teacher->status), ['inactive', 'suspended'], true),
+                'minutes' => (int) ($lengths->whereIn('StudentClassID', $held->pluck('ID'))->sortByDesc('held')->first()->minutes ?? 0)
+                    ?: (int) ($course->SessionDuration ?: 120),
+                'reasons' => $reasons, 'units' => array_column($units, 'title'),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Lessons held in the last weeks, per contract and length. */
+    private function recentLessons(int $branch, string $before, bool $enrolledOnly): Collection
+    {
+        return DB::table('Student as st')->join('StudentClass as sc', 'sc.StudentID', '=', 'st.id')
+            ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
+            ->where('st.CampusID', $branch)->when($enrolledOnly, fn ($q) => $q->where('st.enable', 1))
+            ->whereNotIn('sc.ClassType', self::OTHER_TYPES)
+            ->where('cs.SessionDate', '>=', $this->daysBefore($before, 'active_days'))->where('cs.SessionDate', '<', $before)
+            ->whereIn('cs.Status', AttendanceStatus::attendedSessionStatuses())
+            ->groupBy('cs.StudentClassID', 'sc.StudentID', 'minutes')
+            ->selectRaw('cs.StudentClassID, sc.StudentID, TIME_TO_SEC(TIMEDIFF(cs.EndTime, cs.StartTime)) DIV 60 as minutes, COUNT(*) as held, MAX(cs.SessionDate) as last_on')
+            ->get();
+    }
+
+    /**
+     * The latest stuck point per student and subject whose newest check is not 「自己會了」. A check can itself be checked
+     * again later, so the chain is followed. A solved check from before checks were linked (#6094) closes what came before it.
+     *
+     * @param  array<int,string>  $keyOf
+     * @return array<string,array{kind:string,text:string,on:string}>
+     */
+    private function openStuckPoints(array $keyOf, string $before): array
+    {
+        $rows = LearningRecord::query()->active()->whereIn('StudentClassID', array_keys($keyOf))
+            ->where('SessionDate', '>=', $this->daysBefore($before, 'record_days'))->where('SessionDate', '<', $before)
+            ->where(fn ($q) => $q->where('StuckPoints', '<>', '')->orWhereNotNull('CheckResult'))
+            ->whereDoesntHave('classSession', fn ($q) => $q->where('Status', 'cancelled'))
+            ->orderBy('SessionDate')->orderBy('id')
+            ->get(['id', 'StudentClassID', 'SessionDate', 'StuckPoints', 'CheckResult', 'CheckOfRecordID']);
+        $checks = $rows->whereNotNull('CheckResult')->whereNotNull('CheckOfRecordID')->keyBy('CheckOfRecordID'); // last one wins
+        $open = [];
+        foreach ($rows as $row) {
+            $key = $keyOf[$row->StudentClassID];
+            if ($row->CheckResult === 'independent' && $row->CheckOfRecordID === null) {
+                unset($open[$key]);
+            }
+            $text = trim((string) $row->StuckPoints);
+            // Teachers fill the box with 「無」 when there is nothing: that is not a stuck point.
+            if ($text === '' || preg_match('/^(目前|暫時?)?(無|沒有|沒|none|no|n\/a|ok|[-—xX\/.]+)(明顯|特別)?的?(卡點|卡住|問題|困難|狀況)?[。.!！]?$/iu', $text) === 1) {
+                continue;
+            }
+            for ($check = $checks->get($row->id), $steps = 0; $check !== null && $check->CheckResult !== 'independent' && $steps < 50; $steps++) {
+                $check = $checks->get($check->id);
+            }
+            if ($check === null) {
+                $on = substr((string) $row->SessionDate, 0, 10);
+                $open[$key] = ['kind' => 'stuck', 'text' => '卡住的地方還沒解決：' . mb_strimwidth($text, 0, 120, '…'), 'on' => $on];
+            }
+        }
+
+        return $open;
+    }
+
+    /**
+     * At most two units per student and subject, of the newest running plan.
+     *
+     * @param  array<int,string>  $keyOf
+     * @return array<string,list<array{title:string,reason:array{kind:string,text:string,on:string}}>>
+     */
+    private function overdueUnits(array $keyOf, string $before): array
+    {
+        $rows = DB::table('student_learning_plans as p')->join('student_plan_units as u', 'u.plan_id', '=', 'p.id')
+            ->whereIn('p.student_class_id', array_keys($keyOf))->where('p.status', 'active')
+            ->where('u.planned_end', '<', Carbon::parse($before)->subDay()->toDateString())
+            ->where(fn ($q) => $q->whereNull('u.completed_at')->orWhere('u.completed_at', '>=', $before))
+            ->orderByDesc('p.id')->orderBy('u.planned_end')->orderBy('u.sort_order')
+            ->get(['p.id', 'p.student_class_id', 'u.title', 'u.planned_end']);
+        $out = $planOf = [];
+        foreach ($rows as $row) {
+            $key = $keyOf[$row->student_class_id];
+            $planOf[$key] ??= $row->id;
+            if ($planOf[$key] === $row->id && count($out[$key] ?? []) < 2) {
+                $title = trim((string) preg_replace('/\s+/u', ' ', $row->title));
+                $on = substr((string) $row->planned_end, 0, 10);
+                $out[$key][] = ['title' => $title, 'reason' => ['kind' => 'overdue', 'text' => "「{$title}」過了預定日期還沒上完", 'on' => $on]];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The last two exams of the subject, when the newer one is clearly lower. Scores waiting for a check are not used.
+     *
+     * @param  list<int>  $studentIds
+     * @return array<string,array{kind:string,text:string,on:string}>
+     */
+    private function scoreDrops(int $branch, array $studentIds, string $before): array
+    {
+        $rows = DB::table('exam_scores as s')->join('exam_rounds as r', 'r.id', '=', 's.exam_round_id')
+            ->join('exam_round_subjects as part', 'part.id', '=', 's.exam_round_subject_id')
+            ->whereIn('s.student_id', $studentIds)->where('r.campus_id', $branch)->whereIn('r.status', ['published', 'closed'])
+            ->whereNotNull('s.score')->where('s.is_absent', 0)->where('s.needs_check', 0)->where('part.max_score', '>', 0)
+            ->selectRaw('s.student_id, part.name, r.title, s.score, part.max_score, DATE(COALESCE(r.exam_date, s.recorded_at, s.created_at)) as taken_on')
+            ->orderByDesc('taken_on')->orderByDesc('s.id')->get();
+        $out = [];
+        $byKey = $rows->filter(fn ($r) => $r->taken_on !== null && $r->taken_on < $before)
+            ->groupBy(fn ($r) => $r->student_id . '|' . TeacherScopeService::normalizeSubjectName($r->name));
+        foreach ($byKey as $key => $scores) {
+            [$new, $old] = [$scores[0], $scores[1] ?? null];
+            if ($old === null || $new->taken_on < $this->daysBefore($before, 'record_days')
+                || $old->score / $old->max_score * 100 - $new->score / $new->max_score * 100 < config('season_plan.score_drop_points')) {
+                continue;
+            }
+            $label = fn ($s) => "{$s->title} " . (float) $s->score . ((float) $s->max_score === 100.0 ? ' 分' : ' 分（滿分 ' . (float) $s->max_score . '）');
+            $out[$key] = ['kind' => 'score', 'text' => '成績下降：' . $label($old) . ' → ' . $label($new), 'on' => $new->taken_on];
+        }
+
+        return $out;
+    }
+
+    private function daysBefore(string $date, string $setting): string
+    {
+        return Carbon::parse($date)->subDays((int) config("season_plan.$setting"))->toDateString();
+    }
+}

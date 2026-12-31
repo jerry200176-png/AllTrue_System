@@ -1,0 +1,285 @@
+<?php
+
+namespace App\Services\SeasonPlan;
+
+use App\Models\StudentClass;
+use App\Services\ScheduleGuardService;
+use App\Services\SubstituteService;
+use App\Support\AttendanceStatus;
+use App\Support\SessionStatus;
+use App\Support\TeachingCampus;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Finds dates for added lessons with the course's own teacher. Occupancy comes from SubstituteService and the capacity and
+ * room answers from ScheduleGuardService, the same rules as booking; this class only chooses among what they allow.
+ * Everything is read once per open day, never per student. Suggestions are placed one after another and each one takes its
+ * seat, so two of them never get the same last seat or the same teacher hour. Nothing is saved.
+ */
+final class SeasonPlanSlots
+{
+    private const OPEN = 9 * 60;
+    private const CLOSE = 21 * 60 + 30;
+    private const STEP = 30;
+
+    /** @var array<string,array<int,list<array<string,mixed>>>> date => teacher => who is with that teacher when */
+    private array $teacherDay = [];
+
+    /** @var array<string,array<int,list<array{int,int}>>> date => student => busy minutes */
+    private array $studentDay = [];
+
+    /** @var array<int,list<int>> student => all student rows of the same child (student_identity_members) */
+    private array $sameChild = [];
+
+    /** @var array<string,true> student|date that already got an added lesson */
+    private array $added = [];
+
+    public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
+
+    /**
+     * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first
+     * @return array<int,list<array{date:string,start_time:string,end_time:string,shared:bool}>> by the candidate's index
+     */
+    public function allocate(array $candidates, int $branch): array
+    {
+        $dates = SeasonPlanSettings::openDates();
+        if ($candidates === [] || $dates === []) {
+            return array_fill_keys(array_keys($candidates), []);
+        }
+        $this->load($candidates, $branch, $dates);
+
+        return array_map(fn (array $c) => $c['teacher_active'] ? $this->pick($c + ['site' => $this->site($c['course'], $branch)], $dates) : [], $candidates);
+    }
+
+    private function pick(array $c, array $dates): array
+    {
+        $best = [];
+        foreach ($dates as $date) {
+            if (!isset($this->added[$c['student_id'] . '|' . $date]) && !SeasonPlanSettings::isExamDay($c['grade'], $date)
+                && ($slot = $this->bestOn($c, $date)) !== null) {
+                $best[] = $slot;
+            }
+        }
+        usort($best, fn ($a, $b) => [$a['rank'], $a['date']] <=> [$b['rank'], $b['date']]);
+        $picked = [];
+        foreach ([2, 1] as $gap) { // spread the lessons out; back-to-back days only when nothing else is left
+            foreach ($best as $slot) {
+                $near = array_filter(array_keys($picked), fn ($d) => abs(Carbon::parse($d)->diffInDays($slot['date'])) < $gap);
+                if ($near === [] && count($picked) < (int) config('season_plan.max_slots')) {
+                    $picked[$slot['date']] = $slot;
+                }
+            }
+        }
+        ksort($picked);
+
+        return array_values(array_map(function (array $slot) use ($c) {
+            $this->take($c, $slot);
+
+            return ['date' => $slot['date'], 'start_time' => $slot['start_time'], 'end_time' => $slot['end_time'], 'shared' => $slot['shared']];
+        }, $picked));
+    }
+
+    /** A free seat in a running class first, then an hour next to the teacher's other lessons, then a day the teacher is not in yet. */
+    private function bestOn(array $c, string $date): ?array
+    {
+        $length = max(30, $c['minutes']);
+        $lessons = array_filter($this->teacherDay[$date][$c['course']->TeacherID] ?? [],
+            fn ($e) => in_array($e['campus_id'], $c['site'], true));
+        $starts = range(self::OPEN, self::CLOSE, self::STEP);
+        foreach ($lessons as $e) {
+            array_push($starts, $e['s'], $e['e'], $e['s'] - $length);
+        }
+        $order = [];
+        foreach (array_unique($starts) as $s) {
+            $gaps = array_map(fn ($e) => max($e['s'] - $s - $length, $s - $e['e']), $lessons); // negative = overlaps a class
+            $order[$s] = [$lessons === [] ? 1 : 0, $lessons === [] ? abs($s - 14 * 60) : max(0, min($gaps)), $s];
+        }
+        asort($order);
+        $free = null;
+        $classStarts = array_flip(array_column($lessons, 's'));
+        foreach (array_keys($order) as $s) {
+            if ($free !== null && !isset($classStarts[$s])) {
+                continue; // a free hour is found; only a seat in a class can still be better
+            }
+            $shared = $this->fits($c, $date, $s, $s + $length);
+            if ($shared === null || (!$shared && $free !== null)) {
+                continue;
+            }
+            $slot = ['date' => $date, 'start_time' => self::clock($s), 'end_time' => self::clock($s + $length), 'shared' => $shared,
+                'rank' => $shared ? 0 : 1 + $order[$s][0]];
+            if ($shared) {
+                return $slot;
+            }
+            $free = $slot;
+        }
+
+        return $free;
+    }
+
+    /** null = not possible, true = joins a running class, false = the teacher is free. */
+    private function fits(array $c, string $date, int $s, int $e): ?bool
+    {
+        if ($s < self::OPEN || $e > self::CLOSE) {
+            return null;
+        }
+        foreach ($this->studentDay[$date][$c['student_id']] ?? [] as [$from, $to]) {
+            if ($s < $to && $from < $e) {
+                return null;
+            }
+        }
+        $course = $c['course'];
+        $type = (string) $course->ClassType;
+        $meets = fn (array $x): bool => $s < $x['e'] && $x['s'] < $e;
+        $with = array_values(array_filter($this->teacherDay[$date][$course->TeacherID] ?? [], $meets));
+        if (array_filter($with, fn ($x) => !in_array($x['campus_id'], $c['site'], true) || $x['class_type'] !== $type)) {
+            return null; // the teacher is at another campus, or teaches another type of class
+        }
+        $running = array_filter($with, fn ($x) => $x['running'] && $x['s'] === $s);
+        if ($with !== [] && ($running === [] || $type === 'one_on_one')) {
+            return null;
+        }
+        $slot = ['day_of_week' => (int) date('N', strtotime($date)), 'schedule_date' => $date, 'start_time' => self::clock($s), 'end_time' => self::clock($e)];
+        if (!$this->guard->teacherCapacityDecision($type, $slot, $with)['allowed']) {
+            return null;
+        }
+        if ($course->room_id) {
+            $inRoom = [];
+            foreach ($this->teacherDay[$date] ?? [] as $entries) {
+                foreach ($entries as $x) {
+                    if ($x['room_id'] === (int) $course->room_id && $meets($x)) {
+                        $inRoom[] = $x;
+                    }
+                }
+            }
+            if ($this->guard->buildRoomCapacityConflict((int) $course->room_id, $slot, $inRoom, false, (int) $course->TeacherID)) {
+                return null;
+            }
+        }
+
+        return $with !== [];
+    }
+
+    private function take(array $c, array $slot): void
+    {
+        $course = $c['course'];
+        $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
+            $c['site'][0], $c['student_id'], (int) $course->room_id, false);
+        $this->added[$c['student_id'] . '|' . $slot['date']] = true;
+    }
+
+    private function occupy(string $date, int $teacher, string $start, string $end, string $type, int $campus, int $student, int $room, bool $running, string $anonymous = ''): void
+    {
+        [$s, $e] = [self::minutes($start), self::minutes($end)];
+        $this->teacherDay[$date][$teacher][] = [
+            's' => $s, 'e' => $e, 'start_time' => self::clock($s), 'end_time' => self::clock($e), 'class_type' => $type,
+            'campus_id' => $campus, 'student_id' => $student, 'source_id' => $anonymous, 'running' => $running, 'room_id' => $room,
+            // A string on purpose: the room rule counts it as this teacher, but skips the name lookups of its refusal text (no query per try).
+            'room_teacher_id' => (string) $teacher,
+        ];
+        $this->studentBusy($date, $student, $s, $e);
+    }
+
+    private function studentBusy(string $date, int $student, int $s, int $e): void
+    {
+        foreach ($this->sameChild[$student] ?? [$student] as $id) {
+            $this->studentDay[$date][$id][] = [$s, $e];
+        }
+    }
+
+    /** @param  list<string>  $dates */
+    private function load(array $candidates, int $branch, array $dates): void
+    {
+        $this->teacherDay = $this->studentDay = $this->sameChild = $this->added = [];
+        $courses = collect($candidates)->pluck('course');
+        $groups = DB::table('student_identity_members as m')->join('student_identity_members as o', 'o.identity_group_id', '=', 'm.identity_group_id')
+            ->whereIn('m.student_id', $courses->pluck('StudentID'))->where('m.status', 'active')->where('o.status', 'active')
+            ->get(['o.identity_group_id', 'o.student_id'])->groupBy('identity_group_id');
+        foreach ($groups as $members) {
+            $ids = $members->pluck('student_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+            $this->sameChild += array_fill_keys($ids, $ids);
+        }
+        $students = $courses->pluck('StudentID')->merge(array_keys($this->sameChild))->unique()->values();
+
+        // Everyone who may be with a suggested teacher, or in a suggested room (colleagues, substitutes of the campus).
+        $rooms = $courses->pluck('room_id')->filter()->unique()->values();
+        $teachers = $courses->pluck('TeacherID');
+        if ($rooms->isNotEmpty()) {
+            $teachers = $teachers->merge(DB::table('StudentClass')->whereIn('room_id', $rooms)->where('Stop', 0)->distinct()->pluck('TeacherID'))
+                ->merge(DB::table('UserCampus')->whereIn('CampusID', TeachingCampus::sameSiteIds($branch))->pluck('UserID'));
+        }
+        $teachers = $teachers->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        // ponytail: about ten small queries per open day, so a two-month summer season wants one ranged read for many teachers.
+        $busy = [];
+        foreach ($dates as $date) {
+            $busy[$date] = $this->substitutes->busySlotsWithCapacityByTeacher($teachers, $date);
+        }
+        $rows = collect($busy)->flatten(2);
+        $roomOf = $rooms->isEmpty() ? collect() : DB::table('StudentClass')->whereIn('ID', $rows->pluck('own_course_id')->unique())->pluck('room_id', 'ID');
+        foreach ($busy as $date => $byTeacher) {
+            foreach ($byTeacher as $teacher => $slots) {
+                foreach ($slots as $x) {
+                    [$kind, $id] = explode(':', $x['occupant_key'], 2);
+                    $this->occupy($date, $teacher, $x['start_time'], $x['end_time'], $x['class_type'], $x['campus_id'],
+                        $kind === 'student' ? (int) $id : 0, (int) ($roomOf[$x['own_course_id']] ?? 0), true, $x['occupant_key']);
+                }
+            }
+        }
+
+        $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->whereIn('sc.StudentID', $students)->whereBetween('cs.SessionDate', [$dates[0], end($dates)])
+            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
+            ->get(['sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime']);
+        foreach ($lessons as $l) {
+            $this->studentBusy(substr((string) $l->SessionDate, 0, 10), (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
+        }
+        $this->loadWeeklyLessons($teachers, $students->all(), $dates);
+    }
+
+    /**
+     * A contract that is not renewed yet has no lessons on the calendar for the coming weeks, but the student will most likely
+     * keep the weekly time. After the last lesson on the calendar, that time counts as taken.
+     */
+    private function loadWeeklyLessons(array $teachers, array $students, array $dates): void
+    {
+        $days = ['', '1', '2', '3', '4', '5', '6'];
+        $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID');
+        $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
+            ->where(fn ($q) => $q->whereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))
+            ->whereExists(fn ($q) => $q->from('ClassSession as h')->whereColumn('h.StudentClassID', 'sc.ID')
+                ->whereIn('h.Status', AttendanceStatus::attendedSessionStatuses())
+                ->where('h.SessionDate', '>=', Carbon::parse(SeasonPlanSettings::today())->subDays((int) config('season_plan.active_days'))->toDateString()))
+            ->select(['sc.*'])->selectRaw(StudentClass::teachingCampusSql() . ' as campus')->selectSub($last, 'last_on')->get();
+        foreach ($rows as $row) {
+            foreach ($dates as $date) {
+                foreach ($days as $n) {
+                    if ($date > substr((string) $row->last_on, 0, 10) && (int) $row->{"week$n"} === Carbon::parse($date)->dayOfWeekIso && $row->{"time$n"} !== null) {
+                        $start = self::minutes($row->{"time$n"});
+                        $end = $start + (int) (($n === '' ? null : $row->{"duration$n"}) ?: $row->SessionDuration ?: 120);
+                        $this->occupy($date, (int) $row->TeacherID, self::clock($start), self::clock($end), (string) $row->ClassType,
+                            (int) $row->campus, (int) $row->StudentID, (int) $row->room_id, false);
+                    }
+                }
+            }
+        }
+    }
+
+    /** @return list<int> the campus the course is taught at, first, and those in the same building */
+    private function site(StudentClass $course, int $branch): array
+    {
+        $campus = (int) ($course->teaching_campus_id ?: $branch);
+
+        return array_values(array_unique([$campus, ...TeachingCampus::sameSiteIds($campus)]));
+    }
+
+    private static function minutes(string $time): int
+    {
+        return (int) substr($time, 0, 2) * 60 + (int) substr($time, 3, 2);
+    }
+
+    private static function clock(int $minutes): string
+    {
+        return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+}
