@@ -1048,6 +1048,7 @@
       :payment-status="contractAdjustmentCourse?.payment_status || ''"
       :billing-available="isBillingCorrectionStructureEligible(contractAdjustmentCourse)"
       :fixed-schedule-available="canEditPaidFixedSchedule(contractAdjustmentCourse)"
+      :sibling-transfer-available="!!contractAdjustmentCourse && canSiblingTransfer(contractAdjustmentCourse)"
       @close="showContractAdjustmentModal = false"
       @choose="chooseContractAdjustment"
     />
@@ -2852,6 +2853,7 @@ function chooseContractAdjustment(action) {
     openBillingCorrectionModal(course);
     return;
   }
+  if (action === 'sibling-transfer') { if (canSiblingTransfer(course)) openSiblingTransfer(course); return; }
   if (action === 'transfer') openTransferSessionsModal(course);
   if (action === 'amendment') openContractAmendmentModal(course);
 }

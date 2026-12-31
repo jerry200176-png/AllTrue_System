@@ -50,6 +50,16 @@ describe('ContractAdjustmentChoiceModal', () => {
     expect(wrapper.emitted('choose')).toEqual([['billing'], ['amendment'], ['transfer']]);
   });
 
+  it('offers 轉給手足 where directors look for it, only when the contract can be transferred (#6951)', async () => {
+    const wrapper = mount(ContractAdjustmentChoiceModal, { props: { show: true, paymentStatus: 'paid' } });
+    const card = wrapper.get('[data-testid="contract-adjust-sibling"]');
+    expect(card.element.disabled).toBe(true);
+    expect(card.text()).toContain('已繳清、還沒結案的合約才能轉給手足');
+    await wrapper.setProps({ siblingTransferAvailable: true });
+    await card.trigger('click');
+    expect(wrapper.emitted('choose')).toEqual([['sibling-transfer']]);
+  });
+
   it('can be dismissed without selecting an adjustment', async () => {
     const wrapper = mount(ContractAdjustmentChoiceModal, {
       props: { show: true },
