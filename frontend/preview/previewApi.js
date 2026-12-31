@@ -96,13 +96,14 @@ const SEASON_ROWS = [
   ['測試歐陽丙', '高三', '物理', '一對一', [['overdue', '「電磁感應」原本 12/13 要上完，還沒上完', '2026-12-13']], ['2027-01-21 18:00 20:00', '2027-01-28 18:00 20:00']],
   ['測試丁生', '國一', '數學', '一對三', [['stuck', '一元一次方程式應用題列不出式子', '2026-12-24']], ['2027-01-25 16:00 18:00 shared']],
   ['測試戊生', '高二', '化學', '一對一', [['stuck', '莫耳濃度換算還不會自己做', '2026-12-22']], ['2027-01-27 18:00 20:00']],
+  ['測試己生', '國一', '英文', '一對三', [['closure', '2/5（五）固定的課遇到過年停課', '2027-02-05']], ['2027-01-24 10:00 12:00 shared']],
 ].map(([student_name, grade_label, subject, class_type_label, reasons, slots], i) => {
   const at = slots.map((slot) => slot.split(' ')).map(([date, start_time, end_time, shared]) => ({ date, start_time, end_time, shared: Boolean(shared) }));
   return {
     student_id: 2100 + i, student_name, grade_label, course_id: 9500 + i, subject, teacher_name: '測試老師', class_type_label, slots: at,
     reasons: reasons.map(([kind, text, on]) => ({ kind, text, on })),
     message: `家長您好，${student_name}最近的${subject}：${reasons[0][1]}。\n寒假想幫孩子加課：\n${at.map((x) => `${x.date.slice(5).replace('-', '/')} ${x.start_time}–${x.end_time}`).join('\n')}\n請問這些時間可以嗎？`,
-    decision: ['approved', 'skipped'][i - 3] ?? null, parent_answer: null,
+    only_closure: reasons.every(([kind]) => kind === 'closure'), decision: ['approved', 'skipped'][i - 3] ?? null, parent_answer: null,
   };
 });
 /** @returns {Promise<{status:number, body:any}|null>} null = no mock (caller fails closed) */
@@ -161,13 +162,16 @@ export async function previewResponse(url, req) {
     if (p === '/student-classes' && appPage === 'calendar') return ok({ data: ASSISTANT_COURSES, total: 2, last_page: 1 });
   }
   if (p === '/season-plan') {
-    return ok(url.searchParams.get('branch_id') === '1'
-      ? { enabled: true, season: { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: ['2027-02-04'] }, counts: {}, items: SEASON_ROWS }
-      : { enabled: false });
+    if (url.searchParams.get('branch_id') !== '1') return ok({ enabled: false });
+    const count = (key) => SEASON_ROWS.filter((x) => (x.decision ?? (x.only_closure ? 'closure_only' : 'open')) === key).length;
+    const season = { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: ['2027-02-04'] };
+    const counts = Object.fromEntries(['open', 'approved', 'skipped', 'closure_only'].map((key) => [key, count(key)]));
+    return ok({ enabled: true, season, counts, ...(url.searchParams.get('summary') ? {} : { items: SEASON_ROWS }) });
   }
   if (p === '/season-plan/decision') {
     const { student_id, decision, parent_answer } = await req.clone().json();
-    return ok(Object.assign(SEASON_ROWS.find((x) => x.student_id === student_id), { decision, parent_answer }));
+    const { slots, message } = Object.assign(SEASON_ROWS.find((x) => x.student_id === student_id), { decision, parent_answer });
+    return ok({ decision, parent_answer, slots, message });
   }
   if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
   if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
