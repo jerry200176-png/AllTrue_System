@@ -1,7 +1,7 @@
 <!-- 今日工作台's way into 假期加課. Not there at all unless this campus is switched on and there is somebody to act on. -->
 <template>
   <button
-    v-if="plan?.items.length"
+    v-if="Object.values(counts).some(Boolean)"
     type="button"
     class="tpl-card tw:flex tw:min-h-18 tw:w-full tw:cursor-pointer tw:items-center tw:gap-4 tw:rounded-3xl tw:border-solid tw:px-5 tw:py-4 tw:text-left tw:text-tpl-body tw:text-foreground tw:shadow-tpl-card tw:outline-none tw:transition-transform tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:motion-safe:active:scale-[0.98]"
     data-testid="season-plan-card"
@@ -26,6 +26,6 @@ const props = defineProps({
   refreshing: { type: Boolean, default: false }, // the home page's own 重新整理, also on every return to it
 });
 defineEmits(['open']);
-const { plan, counts, load } = useSeasonPlan(() => props.branchId);
+const { plan, counts, load } = useSeasonPlan(() => props.branchId, { summary: true });
 watch(() => props.refreshing, (now) => { if (now) load(); });
 </script>

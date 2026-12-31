@@ -9,18 +9,22 @@ const PATH = '/api/v1/season-plan';
 async function call(path, current, options = {}) {
   const response = await authedFetch(path, { ...options, headers: { Accept: 'application/json', 'Content-Type': 'application/json' } }, undefined, current);
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error('season-plan'), { said: body.message });
+  if (!response.ok) throw Object.assign(new Error('season-plan'), { said: body.message, item: body.item });
   return body;
 }
 
-/** 要看 = nobody decided yet. Rows, not students: two courses of one student are two decisions. */
-export const viewOf = (item) => item.decision ?? 'open';
+/** The filter a row belongs to; the names are the summary's counts. Rows, not students: two courses of one student are two decisions. */
+export const viewOf = (item) => item.decision ?? (item.only_closure ? 'closure_only' : 'open');
+const NONE = Object.freeze({ open: 0, approved: 0, skipped: 0, closure_only: 0 });
+let saves = Promise.resolve(); // a read started right after a decision waits for it, so the home card never shows the old numbers
 
-export function useSeasonPlan(branchId) {
-  const plan = ref(null); // the last answer for this campus: { branchId, enabled, season, items }
+/** `summary` reads the counts alone (the home page must not load every student). */
+export function useSeasonPlan(branchId, { summary = false } = {}) {
+  const plan = ref(null); // the last answer for this campus: { branchId, enabled, season, items, counts }
   const loading = ref(true);
   const failed = ref(false);
-  const counts = computed(() => (plan.value?.items ?? []).reduce((sum, item) => ({ ...sum, [viewOf(item)]: sum[viewOf(item)] + 1 }), { open: 0, approved: 0, skipped: 0 }));
+  const counts = computed(() => (summary ? { ...NONE, ...plan.value?.counts }
+    : (plan.value?.items ?? []).reduce((sum, item) => ({ ...sum, [viewOf(item)]: sum[viewOf(item)] + 1 }), NONE)));
   let turn = 0;
 
   async function load() {
@@ -33,10 +37,13 @@ export function useSeasonPlan(branchId) {
     loading.value = true;
     failed.value = false;
     try {
-      const { enabled, season, items } = await call(`${PATH}?branch_id=${branch}`, current);
+      await saves;
+      const body = await call(`${PATH}?branch_id=${branch}${summary ? '&summary=1' : ''}`, current);
       if (!current()) return;
-      if (enabled === true && !(season?.key && Array.isArray(items))) throw new Error('season-plan');
-      plan.value = { branchId: branch, enabled: enabled === true, season, items: enabled === true ? items.map((item) => ({ ...item, saving: false, error: '' })) : [] };
+      const enabled = body.enabled === true;
+      if (enabled && !(body.season?.key && (summary ? body.counts : Array.isArray(body.items)))) throw new Error('season-plan');
+      const items = enabled && !summary ? body.items.map((item) => ({ ...item, saving: false, error: '' })) : [];
+      plan.value = { branchId: branch, enabled, season: body.season, items, counts: enabled ? body.counts : null };
     } catch {
       if (current()) failed.value = true;
     }
@@ -44,20 +51,26 @@ export function useSeasonPlan(branchId) {
   }
   watch(() => Number(branchId()) || 0, load, { immediate: true });
 
-  /** Shows the decision at once; puts the old one back when it was not saved. */
+  /** Shows the decision at once; puts the old one back when it was not saved, or the server's fresh row when its dates were taken. */
   async function decide(item, decision, parentAnswer = null) {
     if (item.saving) return;
     const before = { decision: item.decision, parent_answer: item.parent_answer };
     const { branchId: branch, season } = plan.value;
     Object.assign(item, { decision, parent_answer: parentAnswer, saving: true, error: '' });
     try {
-      const saved = await call(`${PATH}/decision`, captureRequestScope(), {
+      const sent = call(`${PATH}/decision`, captureRequestScope(), {
         method: 'PUT',
-        body: JSON.stringify({ branch_id: branch, season_key: season.key, student_id: item.student_id, course_id: item.course_id, decision, parent_answer: parentAnswer }),
+        body: JSON.stringify({
+          branch_id: branch, season_key: season.key, student_id: item.student_id, course_id: item.course_id, decision, parent_answer: parentAnswer,
+          ...(decision === 'approved' ? { slots: item.slots } : {}),
+        }),
       });
-      Object.assign(item, { decision: saved.decision, parent_answer: saved.parent_answer });
+      saves = Promise.allSettled([saves, sent]);
+      const saved = await sent;
+      // The dates and the message come back as stored, so what is copied is what was approved.
+      Object.assign(item, { decision: saved.decision, parent_answer: saved.parent_answer, slots: saved.slots ?? item.slots, message: saved.message ?? item.message });
     } catch (error) {
-      Object.assign(item, before, { error: humanizeApiErrorMessage(error.said, '沒有存到，請再按一次。') });
+      Object.assign(item, before, error.item, { error: humanizeApiErrorMessage(error.said, '沒有存到，請再按一次。') });
     }
     item.saving = false;
   }

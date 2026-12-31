@@ -10,10 +10,11 @@ const row = (id, over = {}) => ({
   student_id: id, student_name: `測試${id}號`, grade_label: '國二', course_id: id * 10, subject: '數學', teacher_name: '測試老師', class_type_label: '一對一',
   reasons: [{ kind: 'stuck', text: '應用題列式還要提示', on: '2026-12-19' }, { kind: 'exam', text: '五月會考', on: null }],
   slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: false }, { date: '2027-01-26', start_time: '10:00', end_time: '12:00', shared: true }],
-  message: `您好，測試${id}號的寒假加課時間`, decision: null, parent_answer: null, ...over,
+  message: `您好，測試${id}號的寒假加課時間`, only_closure: false, decision: null, parent_answer: null, ...over,
 });
 const season = { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: ['2027-02-04'] };
-const plan = (items, over = {}) => ({ enabled: true, season, counts: { held_back: 3 }, items, ...over });
+const plan = (items) => ({ enabled: true, season, counts: { held_back: 3 }, items });
+const summary = (counts) => ({ enabled: true, season, counts: { open: 0, approved: 0, skipped: 0, closure_only: 0, ...counts } });
 
 let read;
 let save;
@@ -33,7 +34,7 @@ async function open(component = SeasonPlanPage, props = {}) {
 
 beforeEach(() => {
   read = () => reply(plan([row(1), row(2), row(3, { decision: 'approved' }), row(4, { decision: 'skipped' })]));
-  save = (body) => reply({ decision: body.decision, parent_answer: body.parent_answer });
+  save = (body) => reply({ decision: body.decision, parent_answer: body.parent_answer, slots: body.slots ?? row(1).slots, message: `已存的訊息 ${body.student_id}` });
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if ((options.method ?? 'GET') === 'GET') return read(String(url));
@@ -64,12 +65,12 @@ describe('SeasonPlanPage', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     await open();
     await press('核准', student(1));
-    expect(calls).toEqual([['PUT', '/api/v1/season-plan/decision', { branch_id: 3, season_key: 'winter-2027', student_id: 1, course_id: 10, decision: 'approved', parent_answer: null }]]);
+    expect(calls).toEqual([['PUT', '/api/v1/season-plan/decision', { branch_id: 3, season_key: 'winter-2027', student_id: 1, course_id: 10, decision: 'approved', parent_answer: null, slots: row(1).slots }]]);
     expect(chips()).toEqual(['要看 1', '已核准 2', '略過 1']);
     expect(buttons(student(1))).toEqual(['復原', '複製訊息', '家長答應', '家長不要']); // the row stays where it was
     expect(writeText).not.toHaveBeenCalled();
     await press('複製訊息', student(1));
-    expect(writeText).toHaveBeenCalledWith('您好，測試1號的寒假加課時間');
+    expect(writeText).toHaveBeenCalledWith('已存的訊息 1');
     expect(buttons(student(1))).toContain('已複製');
     await press('家長答應', student(1));
     expect(calls[1][2]).toMatchObject({ decision: 'approved', parent_answer: 'yes' });
@@ -96,7 +97,7 @@ describe('SeasonPlanPage', () => {
     await open();
     await press('核准', student(1));
     expect(chips()[1]).toBe('已核准 2');
-    expect(student(1).findAll('button').find((b) => b.text() === '家長答應').attributes('disabled')).toBeDefined();
+    for (const name of ['複製訊息', '家長答應']) expect(student(1).findAll('button').find((b) => b.text() === name).attributes('disabled')).toBeDefined(); // nothing to copy until it is stored
     answer(reply({ message: '這門課剛剛結束了。' }, 409));
     await flushPromises();
     expect(chips()).toEqual(['要看 2', '已核准 1', '略過 1']);
@@ -105,6 +106,45 @@ describe('SeasonPlanPage', () => {
     save = () => { throw new TypeError('Failed to fetch'); };
     await press('核准', student(1));
     expect(student(1).get('[role="alert"]').text()).toBe('沒有存到，請再按一次。');
+  });
+
+  it('puts the fresh dates and message on the row, still undecided, when the shown ones were taken', async () => {
+    const fresh = row(1, { slots: [{ date: '2027-01-28', start_time: '18:00', end_time: '20:00', shared: false }], message: '新的訊息' });
+    save = () => reply({ message: '時間剛被排走，已換成新的時間。', item: fresh }, 409);
+    await open();
+    await press('核准', student(1));
+    expect(chips()[0]).toBe('要看 2');
+    expect(student(1).get('[role="alert"]').text()).toBe('時間剛被排走，已換成新的時間。');
+    expect(student(1).text()).toContain('1/28（四）18:00–20:00');
+    expect(student(1).text()).toContain('新的訊息');
+    expect(student(1).text()).not.toContain('1/22');
+    save = (body) => reply({ ...body, message: '新的訊息' });
+    await press('核准', student(1));
+    expect(calls.at(-1)[2].slots).toEqual(fresh.slots);
+    expect(student(1).find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('offers only 復原 on an approved row whose dates are all taken', async () => {
+    read = () => reply(plan([row(3, { decision: 'approved', slots: [] })]));
+    await open();
+    expect(student(3).text()).toContain('這些時間都被排走了');
+    expect(student(3).text()).not.toContain('您好');
+    expect(buttons(student(3))).toEqual(['復原']);
+  });
+
+  it('keeps students who only lose a lesson to the closure in their own filter', async () => {
+    read = () => reply(plan([row(1, { only_closure: true }), row(2), row(5, { only_closure: true, decision: 'approved' })]));
+    await open();
+    expect(chips()).toEqual(['要看 1', '已核准 1', '略過 0', '過年停課 1']);
+    expect(student(1)).toBeUndefined();
+    await press('過年停課 1');
+    expect(buttons(student(1))).toEqual(['核准', '略過']);
+  });
+
+  it('shows no date beside a reason that has none', async () => {
+    read = () => reply(plan([row(1, { reasons: [{ kind: 'exam', text: '接下來要考會考', on: null }] })]));
+    await open();
+    expect(student(1).find('ul li').text()).toBe('接下來要考會考');
   });
 
   it('says so when the browser did not copy', async () => {
@@ -160,8 +200,11 @@ describe('SeasonPlanPage', () => {
 });
 
 describe('SeasonPlanCard on 今日工作台', () => {
-  it('shows the counts and opens the page', async () => {
+  beforeEach(() => { read = () => reply(summary({ open: 2, approved: 1 })); });
+
+  it('reads the summary alone, shows the counts and opens the page', async () => {
     await open(SeasonPlanCard);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/season-plan?branch_id=3&summary=1']);
     expect(view.text().replace(/\s+/g, '')).toBe('寒假加課要看2・已核准1');
     await view.get('button').trigger('click');
     expect(view.emitted('open')).toHaveLength(1);
@@ -169,7 +212,7 @@ describe('SeasonPlanCard on 今日工作台', () => {
 
   it.each([
     ['the campus is not switched on', () => reply({ enabled: false })],
-    ['there is nobody to act on', () => reply(plan([]))],
+    ['there is nobody to act on', () => reply(summary({}))],
     ['the list cannot be read', () => reply({}, 500)],
     ['the server does not know the feature', () => reply({ data: [] })],
   ])('is not there at all when %s', async (_, answer) => {
@@ -181,8 +224,24 @@ describe('SeasonPlanCard on 今日工作台', () => {
 
   it('reads again when the home page refreshes', async () => {
     await open(SeasonPlanCard);
-    read = () => reply(plan([row(3, { decision: 'approved' })]));
+    read = () => reply(summary({ approved: 1, closure_only: 4 }));
     await view.setProps({ refreshing: true });
+    await flushPromises();
+    expect(view.text().replace(/\s+/g, '')).toBe('寒假加課要看0・已核准1');
+  });
+
+  it('waits for a decision still being saved, so it never shows the old numbers', async () => {
+    let answer;
+    save = () => new Promise((done) => { answer = done; });
+    read = () => reply(plan([row(1)]));
+    await open();
+    await press('核准', student(1));
+    view.unmount();
+    fetch.mockClear();
+    await open(SeasonPlanCard);
+    expect(fetch).not.toHaveBeenCalled();
+    read = () => reply(summary({ approved: 1 }));
+    answer(reply({ decision: 'approved', parent_answer: null }));
     await flushPromises();
     expect(view.text().replace(/\s+/g, '')).toContain('要看0・已核准1');
   });

@@ -17,7 +17,7 @@
 
     <template v-else>
       <div class="tw:flex tw:flex-wrap tw:gap-2">
-        <FilterChip v-for="[key, label] in VIEWS" :key="key" :active="view === key" :count="counts[key]" @click="show(key)">{{ label }}</FilterChip>
+        <FilterChip v-for="[key, label] in views" :key="key" :active="view === key" :count="counts[key]" @click="show(key)">{{ label }}</FilterChip>
       </div>
       <SectionCard>
         <p v-if="!rows.length" class="tw:m-0 tw:p-8 tw:text-center tw:text-tpl-body">{{ view === 'open' ? '都看完了' : '還沒有' }}</p>
@@ -55,16 +55,17 @@
               </template>
             </div>
 
-            <div v-if="(!closed(item) && !booking(item)) || item.error || (booking(item) && !item.slots.length)" class="tw:grid tw:min-w-0 tw:content-start tw:gap-3">
-              <p v-if="!closed(item) && !booking(item)" class="tw:m-0 tw:rounded-2xl tw:bg-muted tw:p-4 tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">{{ item.message }}</p>
+            <div v-if="waiting(item) || item.error || (booking(item) && !item.slots.length)" class="tw:grid tw:min-w-0 tw:content-start tw:gap-3">
+              <p v-if="waiting(item) && !item.slots.length" class="tw:m-0 tw:font-semibold">這些時間都被排走了</p>
+              <p v-else-if="waiting(item)" class="tw:m-0 tw:rounded-2xl tw:bg-muted tw:p-4 tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">{{ item.message }}</p>
               <p v-if="item.error" role="alert" class="tw:m-0 tw:font-semibold tw:text-[var(--ds-danger-text)]">{{ item.error }}</p>
               <div class="tw:flex tw:flex-wrap tw:gap-2">
                 <template v-if="!item.decision">
-                  <Button :class="BUTTON" :disabled="item.saving" @click="act($event, item, 'approved')">核准</Button>
+                  <Button v-if="item.slots.length" :class="BUTTON" :disabled="item.saving" @click="act($event, item, 'approved')">核准</Button>
                   <Button variant="outline" :class="OUTLINE" :disabled="item.saving" @click="act($event, item, 'skipped')">略過</Button>
                 </template>
-                <template v-else-if="item.decision === 'approved' && !item.parent_answer">
-                  <Button :class="[BUTTON, 'tw:max-sm:w-full']" @click="copy(item)">{{ copied === keyOf(item) ? '已複製' : '複製訊息' }}</Button>
+                <template v-else-if="waiting(item) && item.slots.length">
+                  <Button :class="[BUTTON, 'tw:max-sm:w-full']" :disabled="item.saving" @click="copy(item)">{{ copied === item.message ? '已複製' : '複製訊息' }}</Button>
                   <Button variant="outline" :class="[OUTLINE, 'tw:max-sm:flex-1']" :disabled="item.saving" @click="act($event, item, 'approved', 'yes')">家長答應</Button>
                   <Button variant="outline" :class="[OUTLINE, 'tw:max-sm:flex-1']" :disabled="item.saving" @click="act($event, item, 'approved', 'no')">家長不要</Button>
                 </template>
@@ -79,7 +80,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { FilterChip, PageHeader, PageShell, SectionCard, StatusBadge } from '../components/ui/page';
@@ -91,12 +92,14 @@ const props = defineProps({ branchId: { type: [Number, String], default: null } 
 const emit = defineEmits(['navigate']);
 const { plan, loading, failed, counts, load, decide } = useSeasonPlan(() => props.branchId);
 
-const VIEWS = [['open', '要看'], ['approved', '已核准'], ['skipped', '略過']];
+const VIEWS = [['open', '要看'], ['approved', '已核准'], ['skipped', '略過'], ['closure_only', '過年停課']];
+const views = computed(() => VIEWS.filter(([key]) => key !== 'closure_only' || counts.value[key] || view.value === key));
 const BUTTON = 'tw:min-h-11 tw:px-5 tw:text-tpl-body tw:font-semibold';
 const OUTLINE = `${BUTTON} tw:text-foreground`;
 const keyOf = (item) => `${item.student_id}-${item.course_id}`;
 const booking = (item) => item.parent_answer === 'yes';
 const closed = (item) => item.decision === 'skipped' || item.parent_answer === 'no'; // nothing left to do: one short row
+const waiting = (item) => !closed(item) && !booking(item); // for the director, or for the parent's answer
 const stateOf = (item) => ({ yes: ['家長答應', 'success'], no: ['家長不要', 'neutral'] }[item.parent_answer]
   ?? { approved: ['已核准', 'success'], skipped: ['已略過', 'neutral'] }[item.decision]);
 const md = (ymd) => String(ymd).slice(5, 10).split('-').map(Number).join('/');
@@ -104,13 +107,12 @@ const weekday = (ymd) => '日一二三四五六'[new Date(`${ymd}T00:00:00Z`).ge
 
 // The rows picked when the chip was pressed: a row that was just decided stays put, because its next step is right there.
 const view = ref('open');
-const picked = ref(new Set());
-const rows = computed(() => plan.value.items.filter((item) => picked.value.has(keyOf(item))));
+const rows = shallowRef([]);
 function show(key) {
   view.value = key;
-  picked.value = new Set(plan.value.items.filter((item) => viewOf(item) === key).map(keyOf));
+  rows.value = plan.value.items.filter((item) => viewOf(item) === key);
 }
-watch(plan, (now) => { if (now) show(!counts.value.open && counts.value.approved ? 'approved' : 'open'); });
+watch(plan, (now) => { if (now) show(['open', 'approved', 'closure_only'].find((key) => counts.value[key]) ?? 'open'); });
 
 async function act(event, item, decision, parentAnswer) {
   const row = event.currentTarget.closest('li');
@@ -123,7 +125,7 @@ const copied = ref('');
 async function copy(item) {
   const done = await copyTextExclusive(item.message);
   if (done === null) return;
-  copied.value = done ? keyOf(item) : '';
+  copied.value = done ? item.message : '';
   item.error = done ? '' : '沒有複製到，請選取上面的文字複製。';
 }
 
