@@ -142,6 +142,9 @@
             <StatusBadge v-if="value === 'all' && unreadCount > 0" tone="danger">
               {{ unreadCount }}<span class="tw:sr-only"> 則未讀</span>
             </StatusBadge>
+            <StatusBadge v-if="value === 'awaiting_approval' && awaitingApprovalCount > 0" tone="warning" class="tw:tabular-nums">
+              {{ awaitingApprovalCount }}<span class="tw:sr-only"> 筆待核准</span>
+            </StatusBadge>
           </Button>
         </div>
       </div>
@@ -155,7 +158,7 @@
               ref="keywordInput"
               v-model="filterKeyword"
               :class="reportFieldControl"
-              placeholder="標題、描述、頁面"
+              placeholder="標題、描述、頁面、編號"
               @input="onKeywordInput"
             />
             <Button
@@ -217,6 +220,7 @@
                 <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
                   <option value="">全部狀態</option>
                   <option value="pending">待處理（全部）</option>
+                  <option v-if="isSuperAdmin" value="awaiting_approval">待我核准</option>
                   <option value="logged">已記錄未做</option>
                   <option value="new">新提交</option>
                   <option value="triaged">已分類</option>
@@ -294,10 +298,10 @@
           <div role="status" class="tw:grid tw:justify-items-center tw:gap-2">
             <ClipboardList aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
             <p class="tw:text-tpl-body tw:font-semibold">
-              {{ hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議' }}
+              {{ hasActiveFilters ? '沒有符合篩選條件的意見與建議' : filterStatus === 'awaiting_approval' ? '目前沒有等你核准的回報' : '目前沒有意見與建議' }}
             </p>
             <p class="tw:text-tpl-caption tw:text-tpl-secondary">
-              {{ hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。' }}
+              {{ hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : filterStatus === 'awaiting_approval' ? '有申請等你核准時，會列在這裡。' : '新的意見與建議會顯示在這裡。' }}
             </p>
           </div>
           <Button v-if="hasActiveFilters" type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="clearAllFilters">
@@ -322,9 +326,11 @@
                   {{ title }}
                 </span>
                 <span class="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <span class="tw:tabular-nums"><span class="tw:sr-only">回報編號 </span>#{{ bug.id }}</span>
                   <StatusBadge :tone="reportStatusTones[bug.logged_not_done ? 'logged' : bug.status]">
                     {{ reportLabel(bug.status, bug.logged_not_done, bug.answered) }}
                   </StatusBadge>
+                  <StatusBadge v-if="isSuperAdmin && bug.awaiting_approval" tone="warning">待我核准</StatusBadge>
                   <StatusBadge v-if="isUnread(bug)" tone="danger">新動態</StatusBadge>
                   <span v-if="bug.severity">嚴重度 <strong>{{ severityLabel(bug.severity) }}</strong></span>
                   <span v-if="pageLabel" class="tw:[overflow-wrap:anywhere]">{{ pageLabel }}</span>
@@ -387,7 +393,7 @@
       <!-- Bug detail -->
       <div v-if="activeBug" ref="detailCardEl" :class="surface.card" class="detail-card tw:mb-4 tw:min-w-0 tw:p-4">
         <div class="tw:flex tw:items-start tw:justify-between tw:gap-3">
-          <h3 ref="detailTitleEl" tabindex="-1" class="tw:m-0 tw:min-w-0 tw:text-tpl-unit tw:leading-tight tw:[overflow-wrap:anywhere]">{{ detail?.title || activeBug.title }}</h3>
+          <h3 ref="detailTitleEl" tabindex="-1" class="tw:m-0 tw:min-w-0 tw:text-tpl-unit tw:leading-tight tw:[overflow-wrap:anywhere]"><span class="tw:tabular-nums tw:text-tpl-secondary">#{{ activeBug.id }}</span> {{ detail?.title || activeBug.title }}</h3>
           <Button type="button" variant="ghost" :class="reportIconControl" aria-label="關閉意見與建議詳情" @click="closeDetail">
             <X aria-hidden="true" />
           </Button>
@@ -485,7 +491,7 @@
 
           <BugReportLoggedReview
             v-if="isSuperAdmin && (productLoop?.logged_not_done || detail.status !== 'closed') && !detail.safety_hold"
-            :key="detail.id" :bug-id="detail.id" :self-filed="isReporter"
+            :key="detail.id" :bug-id="detail.id" :self-filed="isReporter" @approved="loadBugs"
           />
 
           <div v-if="isSuperAdmin && triageContext" class="triage-context-card" :class="reportContext">
@@ -719,6 +725,10 @@ const perPage = ref(20);
 const currentPage = ref(1);
 const lastPage = ref(1);
 const total = ref(0);
+// Reports with a request waiting for this head-office approver, across every campus and status.
+const awaitingApprovalCount = ref(0);
+// "687" or "#687": a report quoted by its number is looked up whatever its status.
+const REPORT_NUMBER = /^#?\d{1,9}$/;
 
 const newStatus = ref('');
 const statusNote = ref('');
@@ -804,7 +814,7 @@ let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
 const quickFilters = computed(() => isSuperAdmin.value
-  ? [['pending', '待處理'], ['all', '全部'], ['logged', '已記錄未做'], ['closed', '已關閉']]
+  ? [['pending', '待處理'], ['awaiting_approval', '待我核准'], ['all', '全部'], ['logged', '已記錄未做'], ['closed', '已關閉']]
   : [['all', '全部'], ['pending', '處理中'], ['resolved', statusLabel('resolved')], ['logged', '已記錄未做'], ['closed', '已關閉']]);
 
 const currentUserId = computed(() => {
@@ -1111,7 +1121,7 @@ async function loadBugs() {
   try {
     const filters = {};
     const st = filterStatus.value === 'pending' ? 'new,triaged,in_progress' : filterStatus.value;
-    if (st) filters.status = st;
+    if (st && !REPORT_NUMBER.test(filterKeyword.value.trim())) filters.status = st;
     if (filterSeverity.value) filters.severity = filterSeverity.value;
     if (filterReporter.value) filters.reporter = filterReporter.value;
     if (filterKeyword.value) filters.keyword = filterKeyword.value;
@@ -1132,6 +1142,7 @@ async function loadBugs() {
     currentPage.value = data.current_page || 1;
     lastPage.value = data.last_page || 1;
     total.value = data.total ?? data.data.length;
+    awaitingApprovalCount.value = Number.isSafeInteger(data.awaiting_approval_count) ? data.awaiting_approval_count : 0;
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     const requestedId = String(props.focusBugId || '');
     if (requestedId && requestedId !== lastFocusedBugId) {

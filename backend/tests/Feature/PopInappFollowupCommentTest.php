@@ -735,6 +735,46 @@ class PopInappFollowupCommentTest extends TestCase
         return $this->withToken($raw)->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id);
     }
 
+    /** The report inbox as one account sees it (#6933). */
+    private function inbox(string $query = '', ?int $viewer = null): \Illuminate\Testing\TestResponse
+    {
+        $this->app->instance(PopOperationService::class, $this->service);
+        $raw = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $viewer ?? $this->admin, 'token' => $raw, 'expires_at' => now()->addYear()]);
+
+        return $this->withToken($raw)->getJson('/api/v1/bugs?branch_id='.$this->campus.'&'.$query);
+    }
+
+    public function test_the_inbox_lists_a_waiting_reply_for_its_approver_only_while_it_can_be_approved(): void
+    {
+        $idle = BugReport::create(['CampusID' => $this->campus, 'reporter_user_id' => $this->bug->reporter_user_id,
+            'title' => 'synthetic idle report', 'description' => 'synthetic', 'status' => 'in_progress', 'severity' => 'low']);
+        $waiting = fn (\Illuminate\Testing\TestResponse $list): array => array_column($list->json('data'), 'awaiting_approval', 'id');
+        $none = $this->inbox()->assertOk()->assertJsonPath('awaiting_approval_count', 0);
+        self::assertEquals([(int) $this->bug->id => false, (int) $idle->id => false], $waiting($none));
+
+        $id = $this->draft($this->reissueParams());
+        $drafted = now();
+        $all = $this->inbox('status=resolved,in_progress')->assertOk()->assertJsonPath('awaiting_approval_count', 1)->assertJsonPath('total', 2);
+        self::assertEquals([(int) $this->bug->id => true, (int) $idle->id => false], $waiting($all));
+        $this->inbox('status=awaiting_approval')->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', (int) $this->bug->id)
+            ->assertJsonPath('data.0.awaiting_approval', true)->assertJsonPath('awaiting_approval_count', 1);
+
+        // Another head-office account cannot approve this reply, and a campus account is never asked.
+        $this->inbox('status=awaiting_approval', $this->staff('S'))->assertOk()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        $campus = $this->inbox('status=awaiting_approval', $this->staff('D'))->assertOk()->json();
+        self::assertArrayNotHasKey('awaiting_approval_count', $campus);
+        self::assertSame([], array_filter(array_column($campus['data'], 'awaiting_approval')));
+
+        Carbon::setTestNow($drafted->copy()->addMinutes(13));
+        $this->inbox('status=awaiting_approval')->assertOk()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        Carbon::setTestNow($drafted->copy()->addMinute());
+        $this->inbox('status=awaiting_approval')->assertOk()->assertJsonPath('total', 1);
+        $this->postJson('/api/v1/pop/operations/requests/'.$id.'/approvals',
+            ['approval_reference' => 'founder-go-case-test', 'commit_sha' => str_repeat('d', 40)])->assertOk();
+        $this->inbox('status=awaiting_approval')->assertOk()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+    }
+
     private function staff(string $type): int
     {
         $id = (int) User::create(['LoginName' => 'case-'.uniqid(), 'Name' => 'Synthetic staff', 'PSW' => 'test-only', 'type' => $type, 'phone' => '0900000002'])->id;

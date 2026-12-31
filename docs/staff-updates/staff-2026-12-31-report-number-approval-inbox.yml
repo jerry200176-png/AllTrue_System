@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-31-report-number-approval-inbox
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 意見與建議看得到回報編號
+    summary: 每一筆回報都顯示編號，用編號就能搜尋；總部另有「待我核准」清單。
+    items:
+      - category: added
+        text: 回報清單和詳情標題都會顯示編號，在搜尋框輸入編號就能直接找到那一筆。
+      - category: added
+        text: 總部管理員可用「待我核准」一次看到所有等自己核准的回報，點開就能核對與核准。
+    source_refs:
+      - "changelog:2026-12-31:report-number-approval-inbox"

@@ -295,6 +295,23 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(1, BugReportComment::where('body', $params['public_reply'])->count());
     }
 
+    /** #6933: a closed report whose decline waits for review is named on the inbox list, and leaves it once approved. */
+    public function test_the_inbox_lists_a_closed_report_whose_decline_waits_for_review(): void
+    {
+        $list = fn () => $this->getJson('/api/v1/bugs?branch_id='.$this->campus.'&status=awaiting_approval', $this->human())->assertOk();
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        $id = $this->draft($this->params());
+        $list()->assertJsonPath('total', 1)->assertJsonPath('awaiting_approval_count', 1)->assertJsonPath('data.0.id', (int) $this->bug->id)
+            ->assertJsonPath('data.0.awaiting_approval', true)->assertJsonPath('data.0.logged_not_done', true);
+        // The account that filed the report is not asked to approve the answer to itself.
+        User::whereKey($this->reporter)->update(['type' => 'S']);
+        $this->getJson('/api/v1/bugs?branch_id='.$this->campus.'&status=awaiting_approval', ['X-User-Id' => (string) $this->reporter])
+            ->assertOk()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        User::whereKey($this->reporter)->update(['type' => 'T']);
+        $this->postJson($this->reviewPath().'/approvals', $this->confirm($id), $this->human())->assertOk();
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+    }
+
     public function test_review_requires_a_different_human_super_admin_and_a_real_reference(): void
     {
         $url = $this->reviewPath();

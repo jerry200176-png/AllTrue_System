@@ -145,7 +145,14 @@ class BugReportController extends Controller
         }
 
         if ($seesAllBranchBugs) {
-            return response()->json(BugReportService::listForAdmin($campusIds, $filters, $perPage));
+            // super_admin reads every campus here. The requests waiting for this person are marked on the same list (#6933).
+            $awaiting = app(\App\Operations\PendingCaseApproval::class)->waitingReportIds((int) $userId, (string) $role, $campusIds);
+            if ($request->input('status') === 'awaiting_approval') {
+                unset($filters['status']);
+                $filters['ids'] = $awaiting;
+            }
+
+            return response()->json(BugReportService::listForAdmin($campusIds, $filters, $perPage, $awaiting));
         }
 
         return response()->json(BugReportService::listForUser($userId, $reporterCampusIds, $filters, $perPage));
