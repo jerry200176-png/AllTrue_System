@@ -68,6 +68,7 @@ const pageModules = {
   'parent-bind': () => import('../../../src/pages/ParentBindPage.vue'),
   announcements: () => import('../../../src/pages/AnnouncementsPage.vue'),
   'exam-grades': () => import('../../../src/pages/ExamGradesPage.vue'),
+  'season-plan': () => import('../../../src/pages/SeasonPlanPage.vue'),
 };
 const loadPage = pageModules[page] || pageModules.inbox;
 const PageComponent = (await loadPage()).default;

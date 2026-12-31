@@ -577,6 +577,24 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    // 假期加課: the long names stay on one line, every decision is a 44px target, and the page never scrolls sideways.
+    key: 'season-plan',
+    url: '/pilot-mount.html?page=season-plan',
+    names: NAMES.slice(14),
+    allNames: true,
+    rows: ['[data-testid="season-row"] h3'],
+    touch: ['[data-testid="season-row"] button', '[data-slot="filter-chip"]'],
+    mock: (page) => page.route('**/api/v1/season-plan**', (r) => json(r, {
+      enabled: true, season: { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: [] }, counts: {},
+      items: NAMES.slice(14).map((student_name, i) => ({
+        student_id: 7000 + i, student_name, grade_label: '國三', course_id: 7100 + i, subject: SUBJECTS[i % SUBJECTS.length], teacher_name: '張老師', class_type_label: '一對三',
+        reasons: [{ kind: 'stuck', text: '文字題看不出要假設哪個未知數，列式還要老師提示', on: '2026-12-19' }],
+        slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: true }], message: '您好，寒假想幫孩子加課：\n1/22（五）14:00–16:00', decision: null, parent_answer: null,
+      })),
+    })),
+    setup: (page) => page.locator('[data-testid="season-row"] button', { hasText: '核准' }).first().click(),
+  },
+  {
     key: 'line-setup-guide',
     url: '/pilot-mount.html?page=line-integration',
     names: ['Webhook 網址', '設定步驟', '家長綁定說明'],
