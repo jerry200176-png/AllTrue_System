@@ -37,19 +37,19 @@ final class SeasonPlanSlots
     /** @var array<string,true> student|date that already got an added lesson */
     private array $added = [];
 
-    /** @var array<string,true> contract|date|start|end of the lessons already on the calendar */
+    /** @var array<string,bool> contract|date|start => on the calendar (true), or cancelled or on leave (false) */
     private array $booked = [];
 
     public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
 
     /**
      * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first; `keep` = approved dates (null = pick), `known` = those saved before
-     * @return array<int,list<array{date:string,start_time:string,end_time:string,shared:bool}>> by the candidate's index
+     * @return array<int,list<array{date:string,start_time:string,end_time:string,shared:bool,booked:bool}>> by the candidate's index
      */
     public function allocate(array $candidates, int $branch): array
     {
         $dates = SeasonPlanSettings::openDates();
-        if ($candidates !== [] && $dates !== []) {
+        if ($candidates !== []) {
             $this->load($candidates, $branch, $dates);
         }
 
@@ -67,8 +67,8 @@ final class SeasonPlanSlots
         $time = fn (array $x): string => "{$x['date']}|{$x['start_time']}|{$x['end_time']}";
         foreach ($c['keep'] as $old) {
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
-            $isBooked = array_filter($c['course_ids'], fn ($id) => isset($this->booked["$id|" . $time($slot)])) !== [];
-            $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($isBooked || $slot['date'] <= SeasonPlanSettings::today());
+            $slot['booked'] = array_filter($c['course_ids'], fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? false) !== [];
+            $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($slot['booked'] || $slot['date'] <= SeasonPlanSettings::today());
             if (!$isDone) {
                 [$s, $e] = [self::minutes($slot['start_time']), self::minutes($slot['end_time'])];
                 $shared = $this->isOpenDay($c, $slot['date'], $dates) && $e - $s === ManualSessionBookingService::durationForDate($c['course'], $slot['date'])
@@ -88,7 +88,15 @@ final class SeasonPlanSlots
     private function isOpenDay(array $c, string $date, array $dates): bool
     {
         return $c['teacher_active'] && in_array($date, $dates, true) && !isset($this->added[$c['student_id'] . '|' . $date])
-            && !SeasonPlanSettings::isExamDay($c['grade'], $date);
+            && self::isInContract($c['course'], $date) && !SeasonPlanSettings::isExamDay($c['grade'], $date);
+    }
+
+    /** Booking refuses a day before the contract starts, or outside a monthly period. */
+    public static function isInContract(StudentClass $course, string $date): bool
+    {
+        [$from, $to] = [substr((string) $course->StartDate, 0, 10), substr((string) $course->EndDate, 0, 10)];
+
+        return $date >= $from && ($course->ScheduleMode !== 'date' || ($from !== '' && $date <= $to));
     }
 
     private function pick(array $c, array $dates): array
@@ -114,7 +122,7 @@ final class SeasonPlanSlots
         return array_values(array_map(function (array $slot) use ($c) {
             $this->take($c, $slot);
 
-            return ['date' => $slot['date'], 'start_time' => $slot['start_time'], 'end_time' => $slot['end_time'], 'shared' => $slot['shared']];
+            return ['date' => $slot['date'], 'start_time' => $slot['start_time'], 'end_time' => $slot['end_time'], 'shared' => $slot['shared'], 'booked' => false];
         }, $picked));
     }
 
@@ -139,6 +147,10 @@ final class SeasonPlanSlots
         foreach (array_keys($order) as $s) {
             if ($free !== null && !isset($classStarts[$s])) {
                 continue; // a free hour is found; only a seat in a class can still be better
+            }
+            // Booking sends the director back to a lesson of this contract that was cancelled or on leave at the same time.
+            if (isset($this->booked["{$c['course']->ID}|$date|" . self::clock($s)])) {
+                continue;
             }
             $shared = $this->fits($c, $date, $s, $s + $length);
             if ($shared === null || (!$shared && $free !== null)) {
@@ -264,13 +276,18 @@ final class SeasonPlanSlots
             }
         }
 
+        $season = SeasonPlanSettings::season(); // the whole season: a booked date that is past still shows as booked
         $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->whereIn('sc.StudentID', $students)->whereBetween('cs.SessionDate', [$dates[0], end($dates)])
-            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->get(['sc.ID', 'sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime']);
+            ->whereIn('sc.StudentID', $students)->whereBetween('cs.SessionDate', [$season['starts_on'], $season['ends_on']])
+            ->get(['sc.ID', 'sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status']);
         foreach ($lessons as $l) {
             $date = substr((string) $l->SessionDate, 0, 10);
-            $this->booked["{$l->ID}|{$date}|" . substr($l->StartTime, 0, 5) . '|' . substr($l->EndTime, 0, 5)] = true;
+            $key = "{$l->ID}|{$date}|" . substr($l->StartTime, 0, 5);
+            $on = !in_array($l->Status, SessionStatus::futureReservationExclusionStatuses(), true);
+            $this->booked[$key] = $on || ($this->booked[$key] ?? false);
+            if (!$on) {
+                continue;
+            }
             $this->studentBusy($date, (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
         }
         $this->loadWeeklyLessons($teachers, $students->all(), $dates);

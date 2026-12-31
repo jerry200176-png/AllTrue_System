@@ -1,0 +1,369 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\CoursePackage;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Services\ManualSessionBookingService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\AssertsQueryBudget;
+use Tests\Concerns\BuildsSeasonPlan;
+use Tests\TestCase;
+
+/** 寒假加課 and 排課 must agree: what the page says can still be booked is what the booking check allows. */
+final class SeasonPlanBookingTest extends TestCase
+{
+    use AssertsQueryBudget;
+    use BuildsSeasonPlan;
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootSeasonPlan();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_open_lessons_is_what_booking_still_allows(): void
+    {
+        $own = fn (array $with = []) => $with + ['TeacherID' => $this->makeStaff('T', $this->campus)->id];
+        $full = $this->makeStuckCourse(7, $own(['RemainingSessions' => 3]));
+        $this->planLessons($full, 3);
+        $some = $this->makeStuckCourse(7, $own(['RemainingSessions' => 5]));
+        $this->planLessons($some, 3);
+        $monthly = $this->makeStuckCourse(7, $own(['ScheduleMode' => 'date', 'EndDate' => '2027-01-31', 'RemainingSessions' => 0]));
+        [$poolFull, $poolMate] = $this->makePackage(4);
+        $this->planLessons($poolFull, 2);
+        $this->planLessons($poolMate, 2, 1);
+        [$poolOpen] = $this->makePackage(6);
+        $this->planLessons($poolOpen, 2);
+        [$single] = $this->makePackage(5, 1);
+        $this->planLessons($single, 1);
+
+        $items = array_column($this->plan()->assertOk()->json('items'), null, 'course_id');
+        $expected = [$full->ID => 0, $some->ID => 2, $monthly->ID => null, $poolFull->ID => 0, $poolOpen->ID => 4, $single->ID => 4];
+        foreach ($expected as $id => $open) {
+            $item = $items[$id];
+            $this->assertSame($open, $item['open_lessons'], "contract $id");
+            $slot = $item['slots'][0];
+            $check = app(ManualSessionBookingService::class)->check(StudentClass::findOrFail($id), $slot['date'], $slot['start_time'], $this->campus);
+            $this->assertSame($open, $check['available_sessions'], "booking says something else about contract $id");
+            // A full shared package may still book, but only by giving up its farthest lesson: nothing extra is held.
+            $this->assertSame($open !== 0, $check['can_add'] && empty($check['gives_up_slots']), json_encode($check, JSON_UNESCAPED_UNICODE));
+            $this->assertStringContainsString('堂數怎麼算，我們再跟您說明。', $item['message']);
+            $this->assertDoesNotMatchRegularExpression('/加購|平常課程以外|續課/u', $item['message']);
+        }
+        $this->assertSame('RESERVATION_LIMIT', app(ManualSessionBookingService::class)->check($full, $items[$full->ID]['slots'][0]['date'], '14:00', $this->campus)['error_code']);
+        foreach ($items[$monthly->ID]['slots'] as $slot) {
+            $this->assertLessThanOrEqual('2027-01-31', $slot['date'], 'booking refuses a day after the monthly contract ends');
+        }
+    }
+
+    public function test_open_lessons_are_read_for_all_rows_at_once(): void
+    {
+        $add = function (int $n): void {
+            for ($i = 0; $i < $n; $i++) {
+                [$pool, $mate] = $this->makePackage(6); // open
+                $this->planLessons($pool, 1);
+                $this->planLessons($mate, 1, 1);
+                [$pool, $mate] = $this->makePackage(8); // full: swaps a lesson of the other subject
+                $this->planLessons($mate, 8, 1);
+                DB::table('StudentClass')->where('ID', $mate->ID)->update(['week' => 4, 'time' => '18:00:00']);
+                $this->planLessons($this->makeStuckCourse(7, ['RemainingSessions' => 8, 'SessionCount' => 10]), 8); // full
+            }
+        };
+        $add(2);
+        $this->as($this->director);
+        $url = '/api/v1/season-plan?branch_id=' . $this->campus;
+        $few = $this->assertQueryCountAtMost(250, fn () => $this->getJson($url)->assertOk());
+        $add(5);
+        $this->assertQueryCountAtMost($few + 3, function () use ($url): void {
+            $ways = array_count_values(array_column($this->getJson($url)->assertOk()->json('items'), 'book_via'));
+            $this->assertSame([7, 14], [$ways['add-session'] ?? 0, $ways['manual-sessions'] ?? 0]);
+        });
+    }
+
+    public function test_after_a_purchase_that_settles_the_old_contract_the_decision_is_on_the_new_one_and_can_be_booked(): void
+    {
+        $old = $this->makeStuckCourse(7, ['RemainingSessions' => 0, 'SessionCount' => 2, 'Rate' => 1000, 'Charge' => 20000, 'Paid' => 1, 'week' => 3, 'time' => '18:00:00']);
+        $item = $this->onlyItem();
+        $this->assertSame([0, 'renew', []], [$item['open_lessons'], $item['book'], $item['pulls']]);
+        $slots = $this->approve($old)->json('slots');
+        $new = $this->purchase($old, 8);
+        $this->assertSame(1, (int) $old->fresh()->Stop);
+
+        $item = $this->onlyItem();
+        $this->assertSame([$new, 'approved', $slots], [$item['course_id'], $item['decision'], $item['slots']]);
+        // Buying plans every bought lesson on the weekly day at once, so there is still nothing left to book ...
+        $this->assertSame([0, 'pull', 'add-session'], [$item['open_lessons'], $item['book'], $item['book_via']]);
+        $this->assertSame('RESERVATION_LIMIT', $this->check($item)['error_code']);
+
+        // ... until one planned lesson is taken off the calendar.
+        DB::table('ClassSession')->where('StudentClassID', $new)->orderByDesc('SessionDate')->limit(1)->update(['Status' => 'cancelled']);
+        $item = $this->onlyItem();
+        $this->assertSame([$new, 1, $slots], [$item['course_id'], $item['open_lessons'], $item['slots']]);
+        $booked = app(ManualSessionBookingService::class)->create(StudentClass::findOrFail($new), $slots[0]['date'], $slots[0]['start_time'], $this->campus);
+        $this->assertTrue($booked['created'] ?? false, json_encode($booked, JSON_UNESCAPED_UNICODE));
+        $slots[0]['booked'] = true;
+        $item = $this->onlyItem();
+        $this->assertSame([$new, 'approved', 0, $slots], [$item['course_id'], $item['decision'], $item['open_lessons'], $item['slots']]);
+    }
+
+    public function test_a_purchase_that_starts_after_the_season_leaves_the_row_on_the_running_contract(): void
+    {
+        $old = $this->makeStuckCourse(7, ['RemainingSessions' => 8, 'SessionCount' => 10, 'Rate' => 1000, 'Charge' => 20000, 'week' => 3, 'time' => '18:00:00']);
+        $this->planLessons($old, 8);
+        $slots = $this->approve($old)->json('slots');
+        $new = $this->purchase($old, 6);
+        $this->assertGreaterThan('2027-02-10', substr((string) StudentClass::findOrFail($new)->StartDate, 0, 10));
+
+        $item = $this->onlyItem();
+        $this->assertSame([$old->ID, 'approved', 0, $slots], [$item['course_id'], $item['decision'], $item['open_lessons'], $item['slots']]);
+        $this->assertSame('BEFORE_COURSE_START', $this->check(['course_id' => $new] + $item)['error_code']);
+    }
+
+    public function test_the_row_goes_to_the_contract_that_has_open_lessons(): void
+    {
+        $old = $this->makeStuckCourse(7, ['RemainingSessions' => 2, 'SessionCount' => 4]);
+        $this->planLessons($old, 2);
+        $slots = $this->approve($old)->json('slots');
+        $student = Student::findOrFail($old->StudentID);
+        $this->makeCourse($student, ['TeacherID' => $this->makeStaff('T', $this->campus)->id], '數學', false); // another teacher: not what was approved
+        $this->makeCourse($student, ['StartDate' => '2027-02-02'], '數學', false); // starts after the first approved date
+        $this->assertSame($old->ID, $this->onlyItem()['course_id']);
+        $open = $this->makeCourse($student, ['RemainingSessions' => 4], '數學', false);
+
+        $item = $this->onlyItem();
+        $this->assertSame([$open->ID, 'approved', 4, $slots], [$item['course_id'], $item['decision'], $item['open_lessons'], $item['slots']]);
+        $this->assertTrue($this->check($item)['can_add']);
+        $this->approve($open, 'yes')->assertJsonPath('slots', $slots);
+        $this->assertDatabaseCount('season_plan_decisions', 1);
+        $this->as($this->director)->putJson('/api/v1/season-plan/decision', $this->body($open, null))->assertOk();
+        $this->assertNull($this->onlyItem()['decision']);
+    }
+
+    public function test_a_full_ordinary_course_uses_its_farthest_planned_lessons_through_the_calendar(): void
+    {
+        $course = $this->makeStuckCourse(7, ['RemainingSessions' => 9, 'SessionCount' => 11]);
+        $this->planLessons($course, 9); // weekly to 3/3; 2/17, 2/24 and 3/3 come after the season
+        $farthest = (int) DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2027-03-03')->value('id');
+        $this->makeRecord($course, '2026-12-15', []); // the farthest lesson has an approved record: locked
+        DB::table('LearningRecord')->where('SessionDate', '2026-12-15')->update(['ClassSessionID' => $farthest]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-12-15')->delete();
+
+        $item = $this->onlyItem();
+        $this->assertSame(['pull', 'add-session', 0], [$item['book'], $item['book_via'], $item['open_lessons']]);
+        $this->assertSame([['date' => '2027-02-24', 'start_time' => '18:00'], ['date' => '2027-02-17', 'start_time' => '18:00']], $item['pulls']);
+        $this->assertCount(4, $item['slots']);
+        $approved = $this->approve($course)->json('slots');
+        $this->assertSame([false, false, false, false], array_column($approved, 'booked'));
+
+        foreach ($item['pulls'] as $n => $pull) {
+            $before = $this->totals($course);
+            $this->assertSame($pull, $this->onlyItem()['pulls'][0]);
+            $this->addSession($course, $approved[$n])->assertCreated()->assertJsonPath('moved_from_date', $pull['date'])
+                ->assertJsonPath('end_time', $approved[$n]['end_time']);
+            $this->assertSame($before, $this->totals($course));
+            $this->assertSame(range(0, $n), array_keys(array_filter(array_column($this->onlyItem()['slots'], 'booked'))));
+        }
+        $this->assertNoClash($course);
+        // The rest is planned in or before the season, or already placed by hand: nothing left to use.
+        $item = $this->onlyItem();
+        $this->assertSame(['renew', null, []], [$item['book'], $item['book_via'], $item['pulls']]);
+        $this->assertSame(array_column($approved, 'date'), array_column($item['slots'], 'date'));
+        // An answer from the parent keeps the marks.
+        $this->assertSame([true, true, false, false], array_column($this->approve($course, 'yes')->json('slots'), 'booked'));
+    }
+
+    public function test_a_full_shared_package_uses_the_farthest_lesson_of_the_same_subject_through_the_calendar(): void
+    {
+        [$course, $mate] = $this->makePackage(12);
+        $this->planLessons($course, 8);
+        $this->planLessons($mate, 4, 1);
+
+        $item = $this->onlyItem();
+        $this->assertSame(['pull', 'add-session', 0], [$item['book'], $item['book_via'], $item['open_lessons']]);
+        $this->assertSame(['2027-02-24', '2027-02-17'], array_column($item['pulls'], 'date'));
+        $slots = $this->approve($course)->json('slots');
+        $before = $this->totals($course, $mate);
+        $this->addSession($course, $slots[0])->assertCreated()->assertJsonPath('moved_from_date', '2027-02-24');
+        $this->assertSame($before, $this->totals($course, $mate));
+        $this->assertTrue($this->onlyItem()['slots'][0]['booked']);
+        $this->assertNoClash($course, $mate);
+    }
+
+    public function test_a_full_shared_package_swaps_a_lesson_of_another_subject_through_manual_booking(): void
+    {
+        [$course, $mate] = $this->makePackage(10);
+        $this->planLessons($course, 2);
+        $this->planLessons($mate, 8, 1); // weekly on Thursday to 2/25
+        DB::table('StudentClass')->where('ID', $mate->ID)->update(['week' => 4, 'time' => '18:00:00']);
+
+        $item = $this->onlyItem();
+        $this->assertSame(['pull', 'manual-sessions'], [$item['book'], $item['book_via']]);
+        $this->assertSame(['2027-02-25', '2027-02-18', '2027-02-11'], array_column($item['pulls'], 'date'));
+        // Not through the calendar: it only knows this subject, whose planned lessons are all before the season.
+        $before = $this->totals($course, $mate);
+        $check = $this->manual($course, $item['slots'][0], '/check')->assertOk();
+        $this->assertSame('2027-02-25', $check->json('gives_up_slots.0.session_date'));
+        $this->manual($course, $item['slots'][0], '', ['expected_gives_up' => $check->json('gives_up_slots')])->assertCreated();
+        $this->assertSame($before, $this->totals($course, $mate));
+        $this->assertNoClash($course, $mate);
+    }
+
+    public function test_a_group_lesson_that_two_subjects_share_is_swapped_as_one(): void
+    {
+        [$course, $mate] = $this->makePackage(8);
+        DB::table('course_packages')->update(['class_type' => 'one_on_three']);
+        DB::table('StudentClass')->whereIn('ID', [$course->ID, $mate->ID])->update(['week' => 3, 'time' => '18:00:00', 'ClassType' => 'one_on_three']);
+        $this->planLessons($course, 8);
+        $this->planLessons($mate, 8);
+
+        $item = $this->onlyItem();
+        $this->assertSame([0, 'pull', 'manual-sessions', ['2027-02-24', '2027-02-17']],
+            [$item['open_lessons'], $item['book'], $item['book_via'], array_column($item['pulls'], 'date')]);
+        $this->addSession($course, $item['slots'][0])->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
+        $check = $this->manual($course, $item['slots'][0], '/check')->assertOk();
+        $this->assertSame(['2027-02-24', '2027-02-24'], array_column($check->json('gives_up_slots'), 'session_date'));
+    }
+
+    public function test_an_open_course_gets_a_lesson_more(): void
+    {
+        $course = $this->makeStuckCourse(7, ['RemainingSessions' => 9, 'SessionCount' => 11]);
+        $this->planLessons($course, 7); // to 2/17
+        $item = $this->onlyItem();
+        $this->assertSame(['open', 'manual-sessions', 2, []], [$item['book'], $item['book_via'], $item['open_lessons'], $item['pulls']]);
+        $slots = $this->approve($course)->json('slots');
+        [$bought, $lessons] = $this->totals($course);
+        // An ordinary course may use either entry.
+        $this->addSession($course, $slots[0])->assertCreated()->assertJsonPath('moved_from_date', null);
+        $this->manual($course, $slots[1])->assertCreated();
+        $this->assertSame([$bought, $lessons + 2], $this->totals($course));
+        $item = $this->onlyItem();
+        $this->assertSame([true, true, false, false], array_column($item['slots'], 'booked'));
+        $this->assertSame(['pull', 'add-session', 0, ['2027-02-17']], [$item['book'], $item['book_via'], $item['open_lessons'], array_column($item['pulls'], 'date')]);
+        $this->assertNoClash($course);
+    }
+
+    public function test_an_open_shared_package_books_through_manual_booking_because_the_calendar_entry_would_move_a_lesson(): void
+    {
+        [$course] = $this->makePackage(10);
+        $this->planLessons($course, 7);
+        $item = $this->onlyItem();
+        $this->assertSame(['open', 'manual-sessions', 3], [$item['book'], $item['book_via'], $item['open_lessons']]);
+        [$bought, $lessons] = $this->totals($course);
+        $this->manual($course, $item['slots'][0])->assertCreated();
+        $this->assertSame([$bought, $lessons + 1], $this->totals($course));
+        $this->addSession($course, $item['slots'][1])->assertCreated()->assertJsonPath('moved_from_date', '2027-02-17');
+        $this->assertSame([$bought, $lessons + 1], $this->totals($course));
+    }
+
+    public function test_a_time_the_same_course_had_on_leave_is_not_offered(): void
+    {
+        $course = $this->makeStuckCourse();
+        $slot = $this->onlyItem()['slots'][0];
+        $this->makeLesson($course, $slot['date'], $slot['start_time'], $slot['end_time'], 'leave');
+        foreach ($this->onlyItem()['slots'] as $other) {
+            $this->assertNotSame([$slot['date'], $slot['start_time']], [$other['date'], $other['start_time']]);
+            $this->addSession($course, $other)->assertCreated();
+        }
+    }
+
+    private function addSession(StudentClass $course, array $slot)
+    {
+        return $this->as($this->director)->postJson("/api/v1/student-classes/{$course->ID}/add-session", ['session_date' => $slot['date'], 'start_time' => $slot['start_time']]);
+    }
+
+    private function manual(StudentClass $course, array $slot, string $path = '', array $with = [])
+    {
+        return $this->as($this->director)->postJson("/api/v1/student-classes/{$course->ID}/manual-sessions$path", $with + ['session_date' => $slot['date'], 'start_time' => $slot['start_time']]);
+    }
+
+    /** @return array{list<int>,int} lessons bought, and lessons on the calendar */
+    private function totals(StudentClass ...$courses): array
+    {
+        $ids = array_column($courses, 'ID');
+
+        return [DB::table('StudentClass')->whereIn('ID', $ids)->orderBy('ID')->pluck('SessionCount')->all(),
+            DB::table('ClassSession')->whereIn('StudentClassID', $ids)->where('Status', '!=', 'cancelled')->count()];
+    }
+
+    private function assertNoClash(StudentClass ...$courses): void
+    {
+        $rows = DB::table('ClassSession')->whereIn('StudentClassID', array_column($courses, 'ID'))->where('Status', '!=', 'cancelled')
+            ->orderBy('SessionDate')->orderBy('StartTime')->get();
+        foreach ($rows->groupBy('SessionDate') as $day) {
+            foreach ($day->sliding(2) as $pair) {
+                $this->assertLessThanOrEqual($pair->last()->StartTime, $pair->first()->EndTime);
+            }
+        }
+    }
+
+    private function onlyItem(): array
+    {
+        return $this->plan()->assertOk()->assertJsonCount(1, 'items')->json('items.0');
+    }
+
+    private function check(array $item): array
+    {
+        return app(ManualSessionBookingService::class)->check(StudentClass::findOrFail($item['course_id']), $item['slots'][0]['date'], $item['slots'][0]['start_time'], $this->campus);
+    }
+
+    private function body(StudentClass $course, ?string $decision, ?string $answer = null): array
+    {
+        return ['branch_id' => $this->campus, 'season_key' => 'winter-2027', 'student_id' => $course->StudentID, 'course_id' => $course->ID,
+            'decision' => $decision, 'parent_answer' => $answer];
+    }
+
+    private function approve(StudentClass $course, ?string $answer = null)
+    {
+        $slots = $this->onlyItem()['slots'];
+
+        return $this->as($this->director)->putJson('/api/v1/season-plan/decision', $this->body($course, 'approved', $answer) + ['slots' => $slots])->assertOk();
+    }
+
+    private function purchase(StudentClass $course, int $sessions): int
+    {
+        return (int) $this->as($this->director)->postJson("/api/v1/student-classes/{$course->ID}/purchase-batch",
+            ['sessions' => $sessions, 'start_date' => '2027-01-06', 'mode' => 'new_purchase'])->assertCreated()->json('new_course.id');
+    }
+
+    /** Weekly lessons from 1/6 (a Wednesday) at 18:00. */
+    private function planLessons(StudentClass $course, int $count, int $dayOffset = 0): void
+    {
+        for ($i = 0; $i < $count; $i++) {
+            $this->makeLesson($course, Carbon::parse('2027-01-06')->addDays($dayOffset + 7 * $i)->toDateString(), '18:00', '19:30');
+        }
+    }
+
+    /** @return list<StudentClass> the first one has a reason, the others are the other subjects of the package */
+    private function makePackage(int $total, int $members = 2): array
+    {
+        $teacher = $this->makeStaff('T', $this->campus)->id;
+        $first = $this->makeStuckCourse(7, ['TeacherID' => $teacher, 'RemainingSessions' => 0]);
+        $courses = [$first];
+        if ($members > 1) {
+            $courses[] = $this->makeCourse(Student::findOrFail($first->StudentID), ['TeacherID' => $teacher, 'RemainingSessions' => 0], '英文', false);
+        }
+        $package = CoursePackage::create(['student_id' => $first->StudentID, 'campus_id' => $this->campus, 'name' => '範例方案', 'total_sessions' => $total,
+            'remaining_sessions' => $total, 'used_sessions' => 0, 'class_type' => 'one_on_one', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'enabled' => 1]);
+        foreach ($courses as $course) {
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['PackageID' => $package->id]);
+        }
+        // The two lessons already held are on the package's account.
+        foreach (DB::table('ClassSession')->whereIn('StudentClassID', array_column($courses, 'ID'))->pluck('StudentClassID', 'id') as $session => $course) {
+            DB::table('package_session_ledger')->insert(['package_id' => $package->id, 'student_class_id' => $course, 'class_session_id' => $session, 'delta' => -1]);
+        }
+        DB::table('course_packages')->where('id', $package->id)->update(['total_sessions' => $total + 2]);
+
+        return array_map(fn ($c) => $c->fresh(), $courses);
+    }
+}

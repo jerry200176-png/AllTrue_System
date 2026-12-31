@@ -6,6 +6,7 @@ use App\Models\LearningRecord;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
+use App\Services\Scheduling\ExtraLessonRoom;
 use App\Services\TeacherScopeService;
 use App\Support\AttendanceStatus;
 use App\Support\SessionStatus;
@@ -20,13 +21,15 @@ use Illuminate\Support\Facades\DB;
  */
 final class SeasonPlanCandidates
 {
+    public function __construct(private readonly ExtraLessonRoom $room) {}
+
     /** Not regular lessons: a trial student is not enrolled yet, 輔導 is not a course. */
     private const OTHER_TYPES = ['trial', 'tutoring'];
 
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
-     * @param  list<int>  $pinned  Contracts with a saved decision, newest last: used as long as they run, whatever was taught last.
-     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
+     * @param  array<int,?string>  $pinned  Contracts with a saved decision, newest last, with their first approved date to come.
+     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,room:array{open_lessons:?int,book:string,via:?string,pulls:list<array{date:string,start_time:string}>},decided_id:int,course_ids:list<int>}>
      */
     public function at(int $branch, string $before, array $pinned = []): array
     {
@@ -51,12 +54,29 @@ final class SeasonPlanCandidates
         $students = Student::query()->whereIn('id', $studentIds)->get(['id', 'name', 'ClassID'])->keyBy('id');
         $teachers = User::query()->whereIn('id', $courses->pluck('TeacherID')->unique())->get(['id', 'Name', 'status'])->keyBy('id');
 
-        $pinned = array_flip($pinned);
+        $room = $this->room->ways($courses->filter(fn (StudentClass $c) => !$c->Stop), SeasonPlanSettings::season()['ends_on']);
+        $order = array_flip(array_keys($pinned));
+        $openDates = SeasonPlanSettings::openDates();
         $out = [];
         foreach ($courses->groupBy(fn (StudentClass $c) => $keyOf[$c->ID]) as $key => $group) {
             $held = $group->filter(fn ($c) => isset($lastHeld[$c->ID]));
-            $course = $group->filter(fn ($c) => !$c->Stop)
-                ->sortBy([fn ($a, $b) => ($pinned[$b->ID] ?? -1) <=> ($pinned[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID])->first();
+            // A contract with a decision is used as long as it runs, whatever was taught last.
+            $running = $group->filter(fn ($c) => !$c->Stop)
+                ->sortBy([fn ($a, $b) => ($order[$b->ID] ?? -1) <=> ($order[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID]);
+            $course = $decided = $running->first();
+            // Fully planned: another contract may have room, or at least a lesson to use. Same teacher, and begun by the date.
+            foreach (['open', 'pull'] as $way) {
+                if ($course === null || $room[$course->ID]['book'] === $way) {
+                    break;
+                }
+                $from = $pinned[$course->ID] ?? (end($openDates) ?: '');
+                $other = $running->first(fn (StudentClass $c) => $room[$c->ID]['book'] === $way && $c->TeacherID === $decided->TeacherID
+                    && !isset($order[$c->ID]) && SeasonPlanSlots::isInContract($c, $from));
+                if ($other !== null) {
+                    $course = $other;
+                    break;
+                }
+            }
             $student = $students->get($course->StudentID ?? 0);
             if ($held->isEmpty() || $course === null || $student === null) {
                 continue;
@@ -80,6 +100,7 @@ final class SeasonPlanCandidates
                 'teacher_active' => $teacher !== null && !in_array(strtolower((string) $teacher->status), ['inactive', 'suspended'], true),
                 'recent_lessons' => $recentLessons[$student->id] ?? 0,
                 'reasons' => $reasons, 'units' => array_column($units, 'title'), 'closed' => $days, 'next_exam' => $next,
+                'room' => $room[$course->ID], 'decided_id' => (int) $decided->ID,
                 'course_ids' => $group->pluck('ID')->map(fn ($id) => (int) $id)->values()->all(),
             ];
         }

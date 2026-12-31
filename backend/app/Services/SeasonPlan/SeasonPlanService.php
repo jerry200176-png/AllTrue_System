@@ -73,7 +73,8 @@ final class SeasonPlanService
             }
             $row['saved']->fill(['decided_by' => $userId])->save();
             Cache::forget(self::summaryKey($branch));
-            $slots = $approved && $change['slots'] !== [] ? $change['slots'] : $row['slots'];
+            // The dates as the director saw them, with today's `booked` mark.
+            $slots = $approved && $change['slots'] !== [] ? array_map(fn (array $seen, array $now) => $seen + $now, $change['slots'], $row['slots']) : $row['slots'];
 
             return [200, ['decision' => $change['decision'], 'parent_answer' => $change['parent_answer'], 'slots' => $slots, 'message' => $this->message($row, $slots)]];
         });
@@ -88,8 +89,9 @@ final class SeasonPlanService
      * Lessons held inside the season: suggested against held back. The groups are all students who were active before it
      * started, with or without a reason, so nothing done during the season moves a student in or out.
      *
-     * A prepaid course that is fully planned gives up its farthest lesson when one is booked in the break, so a season lesson
-     * can be one pulled forward. The long window (some weeks more, up to yesterday) shows whether lessons were really added.
+     * A contract that is fully planned uses its farthest planned lesson when one is added in the break (加課, or the swap of a
+     * shared package), so a season lesson can be one pulled forward. The long window (some weeks more, up to yesterday) shows whether
+     * lessons were really added.
      *
      * @return array<string,mixed>
      */
@@ -119,10 +121,11 @@ final class SeasonPlanService
     {
         $key = ['campus_id' => $branch, 'season_key' => SeasonPlanSettings::season()['key']];
         $decisions = SeasonPlanDecision::query()->where($key)->orderBy('updated_at')->orderBy('id')->get()->toBase()->keyBy('student_class_id');
-        $rows = $this->candidates->at($branch, $this->tomorrow(), $decisions->keys()->all());
+        $pinned = $decisions->map(fn (SeasonPlanDecision $d) => collect($d->slots)->pluck('date')->filter(fn ($on) => $on > SeasonPlanSettings::today())->min())->all();
+        $rows = $this->candidates->at($branch, $this->tomorrow(), $pinned);
         $all = collect($rows)->map(function (array $c) use ($decisions, $change, $key) {
-            // The contract's own decision; a renewed contract takes over the one of the contract before it.
-            $saved = $decisions->get($c['course']->ID) ?? $decisions->only($c['course_ids'])->last();
+            // The contract's own decision; a contract that took its place (renewed, or bought since) takes it over.
+            $saved = $decisions->get($c['decided_id']) ?? $decisions->only($c['course_ids'])->last();
             $keep = $known = $saved->slots ?? [];
             if ($changed = $change && $this->isChanged($change)($c)) {
                 $keep = $change['slots'] ?: $known;
@@ -190,11 +193,15 @@ final class SeasonPlanService
 
     private function item(array $c): array
     {
+        $toBook = count(array_filter($c['slots'], fn (array $s) => !$s['booked']));
+
         return [
             'student_id' => $c['student_id'], 'student_name' => $c['student_name'], 'grade_label' => self::GRADES[$c['grade']] ?? '',
             'course_id' => (int) $c['course']->ID, 'subject' => $c['subject'], 'teacher_name' => $c['teacher_name'],
             'class_type_label' => AccountingCourseClarity::classTypeLabel($c['course']->ClassType),
-            'reasons' => $c['reasons'], 'only_closure' => $this->onlyClosure($c), 'slots' => $c['slots'], 'message' => $this->message($c, $c['slots']),
+            'reasons' => $c['reasons'], 'only_closure' => $this->onlyClosure($c),
+            'open_lessons' => $c['room']['open_lessons'], 'book' => $c['room']['book'], 'book_via' => $c['room']['via'], 'pulls' => array_slice($c['room']['pulls'], 0, $toBook),
+            'slots' => $c['slots'], 'message' => $this->message($c, $c['slots']),
             'decision' => $c['saved']?->decision, 'parent_answer' => $c['saved']?->parent_answer,
         ];
     }
@@ -218,9 +225,8 @@ final class SeasonPlanService
             default => "想利用{$season}，幫{$name}多複習{$subject}。",
         };
         $dates = array_map(fn (array $s) => '・' . SeasonPlanSettings::dayLabel($s['date']) . "{$s['start_time']}–{$s['end_time']}", $slots);
-        $extra = $c['closed'] !== [] && $c['units'] === [] ? '' : '這是平常課程以外的加課，';
 
-        return implode("\n", ["{$name}的家長您好：", $why, "{$extra}課表上目前可以安排的時間是：", ...$dates,
+        return implode("\n", ["{$name}的家長您好：", $why, '堂數怎麼算，我們再跟您說明。課表上目前可以安排的時間是：', ...$dates,
             '如果有合適的時間，請回覆我們，我們再和老師確認。不方便也沒關係，平常的課照常上。']);
     }
 }

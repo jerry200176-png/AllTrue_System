@@ -266,7 +266,7 @@ final class SeasonPlanTest extends TestCase
 
         $items = array_column($this->plan()->assertOk()->json('items'), null, 'course_id');
         $shared = fn (StudentClass $c) => array_values(array_filter($items[$c->ID]['slots'], fn ($s) => $s['shared']));
-        $this->assertSame([['date' => '2027-01-26', 'start_time' => '18:30', 'end_time' => '20:00', 'shared' => true]],
+        $this->assertSame([['date' => '2027-01-26', 'start_time' => '18:30', 'end_time' => '20:00', 'shared' => true, 'booked' => false]],
             array_merge($shared($a), $shared($b)));
         $this->assertSame([], $shared($one));
         $this->assertNoTeacherHourTwice($items);
@@ -346,7 +346,7 @@ final class SeasonPlanTest extends TestCase
             $this->assertPassesTheGuard($course, $items[$course->ID]);
             $met = array_values(array_filter($items[$course->ID], fn ($s) => $s['shared']
                 || (in_array($s['date'], ['2027-01-26', '2027-01-27'], true) && $s['start_time'] < '18:30' && $s['end_time'] > '17:00')));
-            $seat = ['date' => '2027-01-26', 'start_time' => '17:00', 'end_time' => '18:30', 'shared' => true];
+            $seat = ['date' => '2027-01-26', 'start_time' => '17:00', 'end_time' => '18:30', 'shared' => true, 'booked' => false];
             $this->assertSame($type === 'one_on_three' ? [$seat] : [], $met, $type);
         }
         $book = fn (StudentClass $c) => $this->as($this->director)->postJson("/api/v1/student-classes/{$c->ID}/manual-sessions", ['session_date' => '2027-01-26', 'start_time' => '17:00']);
