@@ -75,41 +75,46 @@ describe('SeasonPlanPage', () => {
     await press('家長答應', student(1));
     expect(calls[1][2]).toMatchObject({ decision: 'approved', parent_answer: 'yes' });
     await student(1).findAll('button').filter((b) => b.text() === '排課')[1].trigger('click');
-    expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'manual-session', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00' }]]);
+    expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'quick-add', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00', endTime: '12:00' }]]);
   });
 
-  describe('after 家長答應, by how many lessons the course can still take', () => {
+  describe('after 家長答應', () => {
     const [first, second] = row(1).slots;
+    const done = (slot) => ({ ...slot, booked: true });
+    const PULL = '堂數已排滿，會先用最後面的課：3/24、3/31';
+    const pull = { book: 'pull', pulls: [{ date: '2027-03-24', start_time: '18:00' }, { date: '2027-03-31', start_time: '18:00' }] };
     const answered = async (over) => {
-      read = () => reply(plan([row(1, { decision: 'approved', parent_answer: 'yes', ...over })]));
+      read = () => reply(plan([row(1, { decision: 'approved', parent_answer: 'yes', book: 'open', pulls: [], ...over })]));
       await open();
     };
     it.each([
-      ['monthly: no limit', { open_lessons: null }, ['復原', '排課', '排課'], null],
-      ['enough for every date', { open_lessons: 2 }, ['復原', '排課', '排課'], null],
-      ['fewer than the dates', { open_lessons: 1 }, ['復原', '排課', '排課', '續課'], '還能排 1 堂'],
-      ['none', { open_lessons: 0 }, ['復原', '續課'], '還能排 0 堂'],
-      ['none, and the dates are gone', { open_lessons: 0, slots: [] }, ['復原', '續課'], '還能排 0 堂'],
-      ['one left for the one date not booked yet', { open_lessons: 1, slots: [{ ...first, booked: true }, second] }, ['復原', '排課'], null],
-      ['none left because every date is booked', { open_lessons: 0, slots: [{ ...first, booked: true }, { ...second, booked: true }] }, ['復原'], null],
-    ])('%s', async (_, over, expected, left) => {
+      ['room left', {}, ['復原', '排課', '排課']],
+      ['one date booked', { slots: [done(first), second] }, ['復原', '排課']],
+      ['full, the last lessons move', pull, ['復原', '排課', '排課']],
+      ['nothing left to use', { book: 'renew' }, ['復原', '續課']],
+      ['nothing left to use, one date booked', { book: 'renew', slots: [done(first), second] }, ['復原', '續課']],
+      ['every date booked', { book: 'renew', slots: [done(first), done(second)] }, ['復原']],
+      ['every date booked on a full course', { ...pull, slots: [done(first), done(second)] }, ['復原']],
+      ['the dates are gone', { slots: [] }, ['復原', '排課']],
+      ['the dates are gone and nothing is left', { book: 'renew', slots: [] }, ['復原', '續課']],
+    ])('%s', async (_, over, expected) => {
       await answered(over);
       expect(buttons(student(1))).toEqual(expected);
-      if (left) expect(student(1).text()).toContain(left);
-      else expect(student(1).text()).not.toContain('還能排');
+      expect(student(1).text().includes(PULL)).toBe(over.book === 'pull' && expected.includes('排課'));
       expect(student(1).text().match(/已排課/g)?.length ?? 0).toBe((over.slots ?? []).filter((slot) => slot.booked).length);
     });
 
-    it('opens the purchase window of that student and course, and saves nothing by itself', async () => {
-      await answered({ open_lessons: 0 });
+    it('opens the existing 續課 window of that student and course, and saves nothing by itself', async () => {
+      await answered({ book: 'renew' });
       await press('續課', student(1));
       expect(view.emitted('navigate')).toEqual([[{ target: 'students', intent: 'purchase', studentId: 1, courseId: 10 }]]);
       expect(calls).toEqual([]);
     });
 
-    it('does not ask for more lessons before the parent has answered', async () => {
-      await answered({ open_lessons: 0, parent_answer: null });
+    it('offers no booking before the parent has answered', async () => {
+      await answered({ ...pull, parent_answer: null });
       expect(buttons(student(1))).toEqual(['復原', '複製訊息', '家長答應', '家長不要']);
+      expect(student(1).text()).not.toContain('堂數已排滿');
     });
   });
 
