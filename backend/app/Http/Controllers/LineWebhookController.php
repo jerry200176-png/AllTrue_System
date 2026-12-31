@@ -122,7 +122,7 @@ class LineWebhookController extends Controller
                 $text        = $event['message']['text'] ?? '';
                 $replyToken  = $event['replyToken'] ?? null;
                 try {
-                    $this->handleMessage($lineUserId, $text, $replyToken, $campus);
+                    $this->handleMessage($lineUserId, $text, $replyToken, $campus, (int) ($event['timestamp'] ?? now()->getTimestampMs()));
                 } catch (\Throwable $e) {
                     if (is_string($text) && (str_starts_with(trim($text), '綁定') || BindingAttempt::nearMiss($text) || BindingAttempt::containsCode($text))) {
                         BindingReply::interrupted((int) $campus->id);
@@ -181,7 +181,7 @@ class LineWebhookController extends Controller
         );
     }
 
-    private function handleMessage(string $lineUserId, string $text, ?string $replyToken, object $campus): void
+    private function handleMessage(string $lineUserId, string $text, ?string $replyToken, object $campus, int $sentAtMs): void
     {
         $trimmed = trim($text);
         // 貼圖、圖片等非文字事件沒有 text，不應自動回覆（避免洗版）
@@ -197,7 +197,7 @@ class LineWebhookController extends Controller
 
         // PB-06 (#1442): the filled-in form arrives as this message, so LINE itself says who is asking.
         if (str_starts_with($trimmed, '綁定申請') && BindingRequestService::enabled((int) $campus->id)) {
-            $this->handleBindingRequest($lineUserId, $trimmed, $replyToken, $campus);
+            $this->handleBindingRequest($lineUserId, $trimmed, $replyToken, $campus, $sentAtMs);
             return;
         }
         if (($trimmed === '綁定' || $trimmed === self::BIND_LABEL) && BindingRequestService::enabled((int) $campus->id)) {
@@ -442,7 +442,7 @@ class LineWebhookController extends Controller
     }
 
     /** The answer is the same whether or not such a student exists. */
-    private function handleBindingRequest(string $lineUserId, string $text, ?string $replyToken, object $campus): void
+    private function handleBindingRequest(string $lineUserId, string $text, ?string $replyToken, object $campus, int $sentAtMs): void
     {
         $relationships = ['媽媽' => 'mother', '爸爸' => 'father', '其他家人' => 'other'];
         if (!preg_match('/^綁定申請\s+(\S.{0,31}?)\s+(媽媽|爸爸|其他家人)\s+(09\d{8})$/u', $text, $m)) {
@@ -450,7 +450,7 @@ class LineWebhookController extends Controller
                 $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
             return;
         }
-        $kept = app(BindingRequestService::class)->submit((int) $campus->id, $lineUserId, $m[1], $relationships[$m[2]], $m[3]);
+        $kept = app(BindingRequestService::class)->submit((int) $campus->id, $lineUserId, $m[1], $relationships[$m[2]], $m[3], $sentAtMs);
         $this->replyMessage($replyToken, $kept
             ? "已收到「{$m[1]}」的綁定申請。{$campus->name} 確認後，會在這裡通知您。"
             : '您已經送出好幾筆申請，請等分校確認完再送。', $campus);

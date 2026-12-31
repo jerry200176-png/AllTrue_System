@@ -5,20 +5,29 @@ asks:
   - "家長綁不上 LINE"
   - "綁定 QR code 在哪"
   - "家長 LINE 怎麼連"
+  - "家長沒登記手機怎麼綁定"
+  - "家長還沒綁定過，主任要先把手機號碼輸入系統嗎"
 audiences: [director]
 screen: binding-management
 evidence:
-  - "frontend/src/pages/BindingManagementPage.vue:60-70"
-  - "frontend/src/pages/StudentsList.vue:683-695"
+  - "frontend/src/pages/LineIntegration.vue:184-211"
+  - "frontend/src/pages/LineIntegration.vue:503-567"
+  - "frontend/src/pages/BindingManagementPage.vue:61-70"
+  - "frontend/src/pages/StudentsList.vue:663-721"
+  - "frontend/src/pages/StudentsList.vue:2611-2625"
+  - "backend/app/Http/Controllers/StudentController.php:795-827"
+  - "backend/config/feature_flags.php:16-22"
   - "frontend/src/components/LinePairingDialog.vue:1-26"
-  - "backend/app/Http/Controllers/LineWebhookController.php:162-250"
-  - "backend/app/Http/Controllers/LineWebhookController.php:285-333"
-  - "backend/app/Http/Controllers/StudentController.php:772-805"
-verified_at: "2026-12-27"
+  - "backend/app/Http/Controllers/LineWebhookController.php:181-245"
+  - "backend/app/Http/Controllers/LineWebhookController.php:247-275"
+  - "backend/app/Http/Controllers/LineWebhookController.php:331-390"
+verified_at: "2026-12-31"
 status: ready
 ---
-家長先加入分校的 LINE 官方帳號，再傳「綁定 學生姓名 家長手機」，例如：綁定 王小明 0912345678。手機要和學生資料裡登記的家長手機一樣。
+家長加了好友後還要綁定孩子，請在各分校的 LINE 官方帳號分別操作。
 
-更簡單的是掃 QR：到「學生管理」編輯那位學生，在「LINE 綁定家長」按「產生綁定 QR」，家長用 LINE 掃描後按送出。一組只能用一次，只綁這一位學生，兄弟姊妹要各產生一組。看不到這個按鈕，代表分校還沒開放，請先用傳文字的方式。
+若歡迎訊息有「綁定孩子」，點開填孩子姓名、關係和家長手機，回 LINE 按「傳送」，等分校確認。
 
-綁不上：到「設定」→「家長 LINE 綁定」，打開「家長綁不上怎麼辦」照著核對。每個分校的 LINE 要分開綁。
+未登記手機？到「學生管理」編輯學生，看「LINE 綁定家長」。有「產生綁定 QR」才可用專屬碼，不用先輸入手機。家長用 LINE 掃碼後送出。兩個孩子分別產生，一碼限用一次。兩種入口都沒有，請私下核對並登記家長手機。
+
+已登記手機可私訊「綁定 學生姓名 家長手機」，各空一格。收到「綁定成功」後核對姓名和分校。綁不上請到「設定」→「家長 LINE 綁定」看「家長綁不上怎麼辦」。
