@@ -1032,6 +1032,9 @@
 | GET | `api/v1/teacher-attendance/monthly` | `TeacherAttendanceController@monthly` | role+campus |
 | GET | `api/v1/teacher-attendance/today` | `TeacherAttendanceController@today` | role+campus |
 | GET | `api/v1/teacher-attendance/unclosed` | `TeacherAttendanceController@unclosed` | role+campus |
+| GET | `api/v1/teacher-attendance/work-sheets` | `TeacherWorkSheetController@show` | role+campus |
+| POST | `api/v1/teacher-attendance/work-sheets` | `TeacherWorkSheetController@store` | role+campus |
+| GET | `api/v1/teacher-attendance/work-sheets/staff` | `TeacherWorkSheetController@staff` | role+campus |
 | POST | `api/v1/teacher-attendance/{id}/adjust` | `TeacherAttendanceController@adjust` | role+campus |
 | POST | `api/v1/teacher-attendance/{id}/correction-request` | `TeacherAttendanceController@requestCorrection` | role+campus |
 
