@@ -123,9 +123,9 @@ final class BindingRequestService
             // Judged again on the locked rows, never on what the screen showed.
             $same = $this->sameName($campusId, $request->claimed_name);
             // The reviewer may have searched for another student: the warning follows the student being bound.
-            $verdict = $this->removedBefore($campusId, [(int) $student->id], $request->line_user_id) ? 'removed_before' : $this->verdict($request, $same);
+            $verdict = $this->removal($campusId, [(int) $student->id], $request->line_user_id) ?? $this->verdict($request, $same);
             if ($verdict !== $seen) {
-                return ['result' => $verdict === 'removed_before' ? 'removed_before' : 'changed'];
+                return ['result' => in_array($verdict, ['removed_before', 'confirm_person'], true) ? $verdict : 'changed'];
             }
             if (!$confirmed && (!in_array($verdict, self::READY, true) || (int) $same->first()?->id !== (int) $student->id)) {
                 return ['result' => 'needs_check'];
@@ -175,8 +175,9 @@ final class BindingRequestService
     /** @param Collection<int, Student> $same */
     private function verdict(BindingRequest $request, Collection $same): string
     {
-        if ($this->removedBefore((int) $request->campus_id, $same->pluck('id')->map(fn ($id) => (int) $id)->all(), $request->line_user_id)) {
-            return 'removed_before';
+        $removal = $this->removal((int) $request->campus_id, $same->pluck('id')->map(fn ($id) => (int) $id)->all(), $request->line_user_id);
+        if ($removal !== null) {
+            return $removal;
         }
         if ($same->count() !== 1) {
             return $same->isEmpty() ? 'not_found' : 'same_name';
@@ -189,24 +190,27 @@ final class BindingRequestService
         if (StudentContactPhone::hasUsableContactPhone($student)) {
             return 'phone_differs';
         }
-        if (StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('campus_id', $request->campus_id)->where('line_user_id', '!=', $request->line_user_id)->exists()) {
-            return 'has_parent';
+        $parents = StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->pluck('campus_id');
+        if ($parents->isNotEmpty()) {
+            return $parents->contains((int) $request->campus_id) ? 'has_parent' : 'confirm_person';
         }
 
         return $this->phoneInUse((int) $request->campus_id, $request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
     }
 
     /**
-     * This campus took this LINE account off one of these children earlier, or limited it. A link keeps the campus that made
-     * it when the child transfers, so what the old campus did is not told here.
+     * This LINE account was taken off one of these children earlier, or limited. A link keeps the campus that made it when the
+     * child transfers: what another campus did still stops a batch, but as 'confirm_person', which does not say why.
      *
      * @param array<int, int> $studentIds
      */
-    private function removedBefore(int $campusId, array $studentIds, string $lineUserId): bool
+    private function removal(int $campusId, array $studentIds, string $lineUserId): ?string
     {
-        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->whereIn('student_id', $studentIds)->where('campus_id', $campusId)
+        $campuses = GuardianSyncService::dualWriteEnabled() ? StudentGuardian::query()->whereIn('student_id', $studentIds)
             ->where('status', '!=', StudentGuardian::STATUS_ACTIVE)
-            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->exists();
+            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->pluck('campus_id') : collect();
+
+        return $campuses->isEmpty() ? null : ($campuses->contains($campusId) ? 'removed_before' : 'confirm_person');
     }
 
     /** This campus only: the verdict is shown to its reviewers, so it must not depend on another campus's families. */

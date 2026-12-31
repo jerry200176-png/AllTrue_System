@@ -236,30 +236,43 @@ class BindingRequestTest extends TestCase
         $this->review([$pick + ['check' => 'removed_before']], ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
     }
 
-    public function test_what_the_old_campus_did_with_a_transferred_child_does_not_show_at_the_new_one(): void
+    /** The reviewer learns that a person must check, never that another campus is the reason. */
+    public function test_what_the_old_campus_did_with_a_transferred_child_stops_a_batch_without_saying_why(): void
     {
         $other = $this->campusWithLine();
-        $moved = $this->student('轉學生', null, $other);
-        $sibling = $this->student('轉學手足', null, $other);
+        [$removed, $hasDad, $clear] = array_map(fn ($n) => $this->student($n, null, $other), ['轉學甲', '轉學乙', '轉學丙']);
         $writer = app(LineBindingWriter::class);
-        $writer->bind($moved, 'U-dad', 'pairing_code');
-        $writer->bind($moved, 'U-mom', 'pairing_code');
-        $writer->bind($sibling, 'U-aunt', 'pairing_code');
-        StudentGuardian::query()->whereHas('guardian', fn ($g) => $g->where('line_user_id', 'U-mom'))->update(['status' => StudentGuardian::STATUS_REVOKED]);
+        $writer->bind($removed, 'U-mom', 'pairing_code');
+        $writer->bind($hasDad, 'U-dad', 'pairing_code');
+        $mom = fn () => StudentGuardian::query()->where('student_id', $removed->id);
+        $mom()->update(['status' => StudentGuardian::STATUS_REVOKED]);
         StudentLineBinding::query()->where('line_user_id', 'U-mom')->delete();
-        Guardian::query()->where('line_user_id', 'U-aunt')->update(['phone_normalized' => '0911000111']);
-        Student::query()->whereIn('id', [$moved->id, $sibling->id])->update(['CampusID' => $this->campus->id]);
+        Student::query()->whereIn('id', [$removed->id, $hasDad->id, $clear->id])->update(['CampusID' => $this->campus->id]);
+        foreach (['轉學甲' => '0911000111', '轉學乙' => '0911000222', '轉學丙' => '0911000333'] as $name => $phone) {
+            $this->ask('U-mom', $name, $phone);
+        }
+        $checks = fn () => array_column($this->pending(), 'check');
 
-        $this->ask('U-mom', '轉學生', '0911000111');
-        $this->assertSame(['phone_new', true], [$this->pending()[0]['check'], $this->pending()[0]['ready']]);
+        $this->assertSame(['confirm_person', 'confirm_person', 'phone_new'], $checks());
+        $this->assertSame([false, false, true], array_column($this->pending(), 'ready'));
+        Student::query()->whereKey($removed->id)->update(['parent_phone' => '0911000111']);
+        $this->assertSame('confirm_person', $checks()[0], 'a matching phone does not hide it');
+        $mom()->update(['campus_id' => null]);
+        $this->assertSame('confirm_person', $checks()[0], 'nor does a link without a campus');
 
-        // The same three facts recorded by this campus do count.
-        StudentGuardian::query()->whereHas('guardian', fn ($g) => $g->where('line_user_id', 'U-aunt'))->update(['campus_id' => $this->campus->id]);
-        $this->assertSame('phone_shared', $this->pending()[0]['check']);
+        $items = array_map(fn ($r) => ['id' => $r['id'], 'student_id' => $r['candidates'][0]['id']], $this->pending());
+        $this->assertSame(['needs_check', 'needs_check', 'approved'], array_column($this->review($items)->json('results'), 'result'));
+        // Found by searching after a wrong name: told once, then confirmed by hand.
+        $this->ask('U-mom', '打錯名字');
+        $pick = ['id' => array_column($this->pending(), 'id', 'claimed_name')['打錯名字'], 'student_id' => $removed->id];
+        $this->review([$pick], ['confirmed' => true])->assertJsonPath('results.0.result', 'confirm_person');
+        $this->review([$pick + ['check' => 'confirm_person']], ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
+
+        // The same facts recorded by this campus are named.
         StudentLineBinding::query()->where('line_user_id', 'U-dad')->update(['campus_id' => $this->campus->id]);
-        $this->assertSame('has_parent', $this->pending()[0]['check']);
-        StudentGuardian::query()->where('status', StudentGuardian::STATUS_REVOKED)->update(['campus_id' => $this->campus->id]);
-        $this->assertSame('removed_before', $this->pending()[0]['check']);
+        $this->assertSame('has_parent', $checks()[1]);
+        $mom()->update(['status' => StudentGuardian::STATUS_REVOKED, 'campus_id' => $this->campus->id]);
+        $this->assertSame('removed_before', $checks()[0]);
     }
 
     public function test_an_approval_that_cannot_open_the_portal_is_undone_and_stays_waiting(): void
