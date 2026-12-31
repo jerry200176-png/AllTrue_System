@@ -38,6 +38,7 @@
 
         <DirectorAssistant :branch-id="branchId" :get-token="getToken" @navigate="emit('navigate', $event)" @show-leaves="openDashboardTask({ target: { section: 'exception-workflows' } })" />
         <ParentMessagesCard :branch-id="branchId" :get-token="getToken" :refreshing="dashboardChecking" />
+        <SeasonPlanCard :branch-id="branchId" :refreshing="dashboardChecking" @open="emit('navigate', { target: 'season-plan' })" />
         <AiConnectEntry :get-token="getToken" @open="emit('navigate', { target: 'profile', section: 'ai' })" />
 
         <TabsList aria-label="總覽檢視模式" class="tw:h-auto tw:max-w-full">
@@ -447,6 +448,7 @@ import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEv
 import AiConnectEntry from '../components/AiConnectEntry.vue';
 import DirectorAssistant from '../components/DirectorAssistant.vue';
 import ParentMessagesCard from '../components/ParentMessagesCard.vue';
+import SeasonPlanCard from '../components/SeasonPlanCard.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
 import RecentSubstitutesCard from '../components/substitute/RecentSubstitutesCard.vue';
 import TeacherAssessmentFillRateCard from '../components/TeacherAssessmentFillRateCard.vue';
