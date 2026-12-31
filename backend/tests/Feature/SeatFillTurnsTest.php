@@ -111,6 +111,20 @@ class SeatFillTurnsTest extends TestCase
         $this->assertSame(['a', 'b', 'c'], $order(5, 'after_trial'));
     }
 
+    public function test_a_seat_of_one_weekday_puts_everybody_in_front_however_many_wait(): void
+    {
+        config(['seat_fill.repeat_days' => 16]);
+        foreach (range(1, 15) as $waiting) {
+            $first = [];
+            // The same turn day meets the same weekday once in seven turns.
+            for ($night = 0; $night < 7 * 16 * $waiting; $night += 7 * 16) {
+                $turns = new SeatFillTurns(Carbon::parse(self::FROM)->addDays($night)->toDateString(), []);
+                $first[] = $turns->rotate(range(1, $waiting), 'add_subject')[0];
+            }
+            $this->assertCount($waiting, array_unique($first), "$waiting students wait for one seat");
+        }
+    }
+
     /** @return list<int> the days from FROM on which this student has a turn */
     private function days(int $student, string $kind, int $howMany): array
     {

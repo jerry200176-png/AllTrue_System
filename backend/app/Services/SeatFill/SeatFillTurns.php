@@ -91,7 +91,10 @@ final class SeatFillTurns
     public function rotate(array $people, string $kind): array
     {
         $every = $kind === 'after_trial' ? min(2, $this->cycle) : $this->cycle;
-        $first = $every === 0 ? 0 : intdiv($this->today, $every) % max(1, count($people));
+        $turn = $every === 0 ? 0 : intdiv($this->today, $every);
+        $count = max(1, count($people));
+        // A seat of one weekday meets the same turn day every seventh turn, so seven people need a step that is not seven.
+        $first = ($count % 7 === 0 ? $turn % 7 + intdiv($turn, 7) : $turn) % $count;
 
         return [...array_slice($people, $first), ...array_slice($people, 0, $first)];
     }
