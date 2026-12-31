@@ -9,13 +9,14 @@ use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentPlanUnit;
 use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
+use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionMismatches;
 use App\Services\SharedPackagePlanningService;
 use App\Support\DeadlockRetry;
-use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Closure;
@@ -66,7 +67,10 @@ final class LessonNotHeld
     private const RESTORED_SUFFIX = '; recovered-cancelled';
     public const SOURCE = 'not_held';
     /** Tables whose rows on a lesson the preview's version covers => their lesson column. */
-    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'LearningRecord' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    /** All an automatic form ever has filled in, plus what voiding it adds. */
+    private const AUTOMATIC_FORM_COLUMNS = ['id', 'StudentID', 'StudentClassID', 'ClassSessionID', 'TeacherID', 'Subject', 'SessionDate', 'StartTime', 'EndTime',
+        'Status', 'SessionDeducted', 'ExcludeFromSubjectCount', 'VoidedAt', 'VoidedByUserID', 'VoidReason', 'created_at', 'updated_at'];
 
     public const BASIS_CONTRACT_CLOSED = 'contract_closed_before_lesson';
     /** Who or what says the lesson was not held. The first two need a note; the last is checked here. */
@@ -206,7 +210,6 @@ final class LessonNotHeld
         }
         $packageId = (int) $course->PackageID;
         $plan = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->when($lock, static fn ($q) => $q->sharedLock())->first() : null;
-        $records = LearningRecord::query()->where('ClassSessionID', $id)->when($lock, static fn ($q) => $q->lockForUpdate())->get();
         $refusal = match (true) {
             isset(SessionDeductionMismatches::foreignEvidence(null, $id)['lessons'][$id]) => self::LINKED,
             $packageId > 0 && ($plan === null || !$plan->isOwnedBy((int) $course->StudentID, (int) $campus)) => self::FOREIGN_PLAN,
@@ -215,15 +218,16 @@ final class LessonNotHeld
             $course->isUsageSettlementLocked() => self::LOCKED,
             StudentSignIn::query()->where('ClassSessionID', $id)->whereNull('VoidedAt')->exists() => self::SIGN_IN,
             // A voided one counts too when someone once wrote about this lesson; a voided form nobody filled in does not.
-            $records->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
+            LearningRecord::query()->where('ClassSessionID', $id)->get()
+                ->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
             $linkedSchedule($session) => self::LINKED_SCHEDULE,
             default => null,
         };
-        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too) and
-        // debit row, and the answer. A refusal that went away since is a change as well, never a silent yes.
+        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too),
+        // debit row and learning record, and the answer. A refusal that went away since is a change as well, never a silent yes.
         $evidence = array_map(static fn (string $column, string $table) => DB::table($table)->where($column, $id)->orderBy('id')->get(),
             self::EVIDENCE, array_keys(self::EVIDENCE));
         $version = sha1((string) json_encode([$session->getAttributes(), (int) $course->StudentID, (int) $course->Stop, (int) $campus,
@@ -234,15 +238,19 @@ final class LessonNotHeld
 
     /**
      * Until 2026-08-28 every past lesson got an empty pending form by itself, held or not, and the integrity sweep then voided
-     * those on lessons without attendance. Such a form says nothing about the lesson. Any text, author or approval still counts.
+     * those on lessons without attendance. Only a row that still looks exactly like that passes: any other filled column
+     * (one added later too), any other void reason and anything a person hung on it count as evidence.
      */
     private static function isVoidedBlankForm(LearningRecord $record): bool
     {
-        return $record->isVoided()
-            && strtolower(trim((string) $record->Status)) === 'pending'
-            && $record->CreatedByUserID === null && $record->ApprovedBy === null && $record->ApprovedAt === null
-            && trim((string) $record->ReviewNote) === ''
-            && !LearningRecordMutableOwnership::hasSubstantiveTeacherContent($record);
+        $filled = array_filter($record->getAttributes(), static fn ($value): bool => $value !== null && $value !== '');
+
+        return $record->isVoided() && $record->Status === 'pending'
+            && $record->VoidReason === LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST
+            && !$record->SessionDeducted && !$record->ExcludeFromSubjectCount
+            && array_diff(array_keys($filled), self::AUTOMATIC_FORM_COLUMNS) === []
+            && $record->authorSnapshots()->doesntExist() && $record->feedback()->doesntExist() && $record->teacherComment()->doesntExist()
+            && StudentPlanUnit::query()->where('completed_session_id', $record->ClassSessionID)->doesntExist();
     }
 
     /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */
