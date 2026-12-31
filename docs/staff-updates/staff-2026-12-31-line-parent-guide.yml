@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-31-line-parent-guide
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 給家長的 LINE 綁定說明已更新
+    summary: 在「家長 LINE 通知設定」複製家長簡版或管理員長版，依分校可用方式提供步驟。
+    items:
+      - category: fixed
+        text: 開放自助申請的分校，請家長填表後回 LINE 按「傳送」，再等分校確認。
+      - category: fixed
+        text: 從「綁定成功」訊息點「查看學習狀況」。一般聊天不會自動收到連結。
+    source_refs:
+      - "changelog:2026-12-31:line-parent-guide"
