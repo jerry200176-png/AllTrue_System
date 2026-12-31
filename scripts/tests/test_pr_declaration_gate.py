@@ -89,6 +89,9 @@ INTENDED_LOWERINGS = frozenset((*_LOWERED_BASELINES, *_LOWERED_OTHER))
 
 
 def _is_intended_lowering(path: str, new: int, old: int) -> bool:
+    # #6900 (Founder Option A GO 2026-12-31): PR-only fullstack acceptance specs under frontend/e2e-fullstack/
+    if path.startswith("frontend/e2e-fullstack/") and new == 0 and old in (1, 3):
+        return True
     return (old, new) == (3, 0) and path in INTENDED_LOWERINGS
 
 
@@ -711,6 +714,10 @@ class ClassifierSelfProtectionTest(unittest.TestCase):
             if path.startswith("backend/routes/") and path != "backend/routes/api.php":
                 # #6617 (Founder Option A GO 2026-12-25): expanded route protection from api.php to all backend/routes/.
                 self.assertEqual(classify_activation_scope([path], "")["activation_class"], "founder-required", path)
+            elif path.startswith("frontend/e2e-fullstack/"):
+                # #6900 (Founder Option A GO 2026-12-31): PR-only fullstack acceptance tests are non-deployable.
+                act = classify_activation_scope([path], "")
+                self.assertEqual((act["activation_class"], act["machine_minimum_tier"], act["auto_activation_holds"]), ("routine", 0, []), path)
             else:
                 self.assertEqual(classify_activation_scope([path], ""), base.classify_activation_scope([path], ""), path)
 
@@ -907,6 +914,47 @@ class ProductionE2eFailClosedTest(unittest.TestCase):
             root = self._checkout(tmp, extra={"frontend/e2e/local.spec.js": "await expect(page).toHaveScreenshot();\n"})
             self.assertFalse(is_production_e2e_path("frontend/e2e/__screenshots__/home-390.png", root))
 
+    def test_e2e_fullstack_pr_only_is_lowered_and_production_reference_fails_closed(self):
+        # Issue #6900: PR-only fullstack acceptance specs + seed stay non-runtime (R0/T0) with no activation hold,
+        # unless a production workflow/config references e2e-fullstack or the PR also edits a runtime path.
+        fullstack_files = [
+            "backend/tests/Acceptance/fullstack_seed.php",
+            "frontend/e2e-fullstack/in-app-acceptance.fullstack.js",
+            "frontend/e2e-fullstack/in-app-teacher-card.fullstack.js",
+            "frontend/playwright.fullstack-acceptance.config.js",
+        ]
+        synthetic_patch = (
+            "diff --git a/backend/tests/Acceptance/fullstack_seed.php b/backend/tests/Acceptance/fullstack_seed.php\n"
+            "+$password = 'secret';\n"
+            "diff --git a/frontend/e2e-fullstack/in-app-acceptance.fullstack.js b/frontend/e2e-fullstack/in-app-acceptance.fullstack.js\n"
+            "+await login('demo', 'secret');\n"
+        )
+        res = classify_scope(fullstack_files, synthetic_patch)
+        act = classify_activation_scope(fullstack_files, synthetic_patch)
+        self.assertEqual(res["machine_minimum_tier"], 0)
+        self.assertEqual(act["auto_activation_holds"], [])
+        self.assertFalse(act["founder_required"])
+        self.assertFalse(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js"))
+
+        # Mixing in a real auth runtime file still escalates to T3 (no relaxation).
+        mixed = classify_scope([*fullstack_files, "backend/app/Http/Controllers/AuthController.php"], synthetic_patch)
+        self.assertEqual(mixed["machine_minimum_tier"], 3)
+
+        # If a production workflow references the fullstack config or directory, fail closed back to production (T3).
+        with self.subTest("prod workflow uses fullstack config"), tempfile.TemporaryDirectory() as tmp:
+            wf = self.WORKFLOW + "      - run: npx playwright test -c playwright.fullstack-acceptance.config.js\n"
+            fs_cfg = "import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './e2e-fullstack' });\n"
+            root = self._checkout(tmp, workflow=wf, extra={"frontend/playwright.fullstack-acceptance.config.js": fs_cfg})
+            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+        with self.subTest("prod workflow runs fullstack dir"), tempfile.TemporaryDirectory() as tmp:
+            wf = self.WORKFLOW + "      - run: npx playwright test e2e-fullstack\n"
+            root = self._checkout(tmp, workflow=wf)
+            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+        with self.subTest("prod workflow names fullstack spec"), tempfile.TemporaryDirectory() as tmp:
+            wf = self.WORKFLOW + "      - run: npx playwright test e2e-fullstack/in-app-acceptance.fullstack.js\n"
+            root = self._checkout(tmp, workflow=wf)
+            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+
     def test_a_derived_production_path_wins_over_the_ui_foundation_carve_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._checkout(tmp, extra={
@@ -1087,6 +1135,9 @@ class AgentInstructionAndContentPathTest(unittest.TestCase):
                 self.assertGreaterEqual(new["machine_minimum_tier"], old["machine_minimum_tier"], path)
             if path.startswith("backend/routes/") and path != "backend/routes/api.php":
                 self.assertEqual(classify_activation_scope([path], "")["activation_class"], "founder-required", path)
+            elif path.startswith("frontend/e2e-fullstack/"):
+                act = classify_activation_scope([path], "")
+                self.assertEqual((act["activation_class"], act["machine_minimum_tier"], act["auto_activation_holds"]), ("routine", 0, []), path)
             else:
                 self.assertEqual(classify_activation_scope([path], ""), previous.classify_activation_scope([path], ""), path)
             if new["machine_minimum_tier"] != old["machine_minimum_tier"]:
@@ -1095,8 +1146,9 @@ class AgentInstructionAndContentPathTest(unittest.TestCase):
         # (0, 3): the Playwright config the director acceptance job runs against production, and the fake-data
         # mock module that production spec ui-foundation-overlay-gallery imports (both were T0);
         # (2, 3): backend/routes/* tightened from T2 to T3 per #6617 (Founder Option A GO 2026-12-25);
+        # (1, 0): frontend/e2e-fullstack/* lowered to T0 per #6900 (Founder Option A GO 2026-12-31);
         # (3, 0) are the intended lowerings above, nothing else.
-        self.assertLessEqual(set(raised), {(0, 1), (0, 2), (1, 3), (2, 3), (0, 3), (3, 0)})
+        self.assertLessEqual(set(raised), {(0, 1), (0, 2), (1, 3), (2, 3), (0, 3), (3, 0), (1, 0)})
 
 
 class DeclarationHelperPathListTest(unittest.TestCase):
