@@ -7,7 +7,7 @@ The [December 19 decision, item 9](../governance/FOUNDER_STANDING_DECISIONS.md#b
 ## Semantics
 
 | Path | Days | Minimum for `--days` | Limit per run or request | Regular reporter replies publicly | Self-filing `super_admin` replies publicly |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | `auto` | 3 | fixed | 20 | `in_progress` | `in_progress` |
 | `manual` | 7 | 3 | reviewed IDs | `in_progress` | `in_progress` |
 | `awaiting_reporter` | 14 | fixed | reviewed IDs | `triaged` | `closed` |

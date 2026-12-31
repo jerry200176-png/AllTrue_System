@@ -91,15 +91,30 @@ def check_sop(sop: str, sources: dict[str, str], pop: str) -> list[str]:
         "inapp-report-reporter-timeout": [operation["DAYS"], "fixed", operation["MAX_IDS"], "in_progress", "in_progress"],
     }
     rows = [line.split("|")[1:-1] for line in sop.splitlines() if line.startswith("|") and line.endswith("|")]
+    # GitHub renders the six fields together only with a matching delimiter row.
+    problems = []
+    columns = 1 + len(expected["auto"])
+    if (len(rows) < 2 or len(rows[0]) != columns or len(rows[1]) != columns
+            or any(not re.fullmatch(r":?-+:?", cell.strip()) for cell in rows[1])):
+        problems.append("timeout SOP: header and delimiter must cover both reporter columns")
     table = [[cell.strip().strip("`") for cell in row] for row in rows if row]
-    return [f"timeout SOP: missing, duplicate or stale {path} row" for path, values in expected.items()
-            if [row[1:] for row in table if row[0] == path] != [list(map(str, values))]]
+    for path, values in expected.items():
+        if [row[1:] for row in table if row[0] == path] != [list(map(str, values))]:
+            problems.append(f"timeout SOP: missing, duplicate or stale {path} row")
+    return problems
 
 
 class EvidenceContractTimeoutsTest(unittest.TestCase):
     def test_operational_paths_match_their_own_sources(self):
         _, sources = read_all()
         self.assertEqual(check_sop(SOP.read_text(encoding="utf-8"), sources, POP.read_text(encoding="utf-8")), [])
+
+    def test_sop_rejects_a_missing_reporter_column_in_the_delimiter(self):
+        _, sources = read_all()
+        sop = SOP.read_text(encoding="utf-8")
+        divider = next(line for line in sop.splitlines() if line.startswith("| ---"))
+        short = sop.replace(divider, "|".join(divider.split("|")[:-2]) + "|")
+        self.assertTrue(any("delimiter" in problem for problem in check_sop(short, sources, POP.read_text(encoding="utf-8"))))
 
     def test_sop_rejects_old_minimum_wrong_reopen_and_pop_using_auto_window(self):
         _, sources = read_all()
