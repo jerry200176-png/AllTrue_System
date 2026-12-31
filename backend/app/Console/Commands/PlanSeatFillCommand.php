@@ -48,12 +48,18 @@ class PlanSeatFillCommand extends Command
         }
 
         $reports = $planner->planCampuses($campuses, $date, $days);
+        $exit = in_array(true, array_column($reports, 'failed'), true) ? self::FAILURE : self::SUCCESS;
         if ($this->option('json')) {
             $this->line((string) json_encode($reports, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
-            return self::SUCCESS;
+            return $exit;
         }
         foreach ($reports as $report) {
+            if ($report['failed']) {
+                $this->error("分校 {$report['campus_id']}：這次沒有排出名單（系統錯誤，已記錄），其他分校不受影響。");
+
+                continue;
+            }
             $this->info("分校 {$report['campus_id']}：空位 {$report['open_seats']} 個，建議 ".count($report['suggestions'])." 筆，被衝堂檢查擋下 {$report['refused']} 筆");
             foreach ($report['suggestions'] as $s) {
                 $first = $s['ask_first_student_id'] !== null ? "先問學生 #{$s['ask_first_student_id']} 續課，不續再問 " : '';
@@ -62,6 +68,6 @@ class PlanSeatFillCommand extends Command
             }
         }
 
-        return self::SUCCESS;
+        return $exit;
     }
 }

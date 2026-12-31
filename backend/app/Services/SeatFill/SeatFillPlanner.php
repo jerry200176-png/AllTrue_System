@@ -7,6 +7,8 @@ use App\Services\ScheduleGuardService;
 use App\Services\TeacherClassCalendar;
 use App\Support\ClassTypeCapacity;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * ABOUTME: Pairs open shared seats with the students who suit them best and keeps only what the schedule guard accepts.
@@ -15,13 +17,14 @@ use Carbon\Carbon;
  * Who comes first: students who tried a subject in the last after_trial_days and have not enrolled, newest trial first. Then
  * families asking for a trial, one more subject, and lessons already agreed on take turns; of the last kind at most
  * agreed_per_day. Seats a former regular may still renew come last, and there that regular is the one to ask first.
- * Nobody is named twice within repeat_days, except after a trial: SeatFillTurns explains how that works without writing anything.
+ * One call per family a morning. Nobody is named twice within repeat_days, except after a trial or when lessons ran out:
+ * SeatFillTurns explains how that works without writing anything.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-import-type Seat from SeatFillOpenSeats
  * @phpstan-import-type SeatNeed from SeatFillNeedsLoader
  * @phpstan-type Suggestion array{campus_id:int,date:string,weekday:int,start_time:string,end_time:string,teacher_id:int,room_id:int|null,room_checked:bool,seats_left:int,freed_by_leave:bool,held_for_renewal:bool,renewal_student_ids:list<int>,ask_first_student_id:int|null,class_type:string,subject_id:int,kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,score:float,reasons:list<string>}
- * @phpstan-type Report array{campus_id:int,as_of:string,enabled:bool,lesson_days:list<string>,open_seats:int,needs:array<string,int>,checked:int,refused:int,refused_by:array<string,int>,suggestions:list<Suggestion>}
+ * @phpstan-type Report array{campus_id:int,as_of:string,enabled:bool,failed:bool,lesson_days:list<string>,open_seats:int,needs:array<string,int>,checked:int,refused:int,refused_by:array<string,int>,suggestions:list<Suggestion>}
  */
 final class SeatFillPlanner
 {
@@ -48,6 +51,7 @@ final class SeatFillPlanner
 
     /**
      * Campuses of one site share students and teachers, so whoever is offered at one is not offered again at the next.
+     * A campus that fails gets an empty report marked `failed`; the others keep their lists.
      *
      * @param list<int> $campusIds
      * @return list<Report>
@@ -56,7 +60,14 @@ final class SeatFillPlanner
     {
         $reports = $earlier = [];
         foreach ($campusIds as $campusId) {
-            $reports[] = $report = $this->plan($campusId, $asOf, $earlier, $lessonDays);
+            try {
+                $report = $this->plan($campusId, $asOf, $earlier, $lessonDays);
+            } catch (Throwable $error) {
+                // Not the message: a database error quotes the values it was given.
+                Log::error('seat-fill: no list for this campus', ['campus_id' => $campusId, 'error' => $error::class, 'at' => basename($error->getFile()).':'.$error->getLine()]);
+                $report = array_replace(self::report($campusId, $asOf), ['failed' => true]);
+            }
+            $reports[] = $report;
             $earlier = array_merge($earlier, $report['suggestions']);
         }
 
@@ -81,10 +92,11 @@ final class SeatFillPlanner
         $turns = new SeatFillTurns($asOf, $snapshot['lessons']);
         // Whoever may still renew, or has renewed and waits for a time, is called about that first, not about one more subject.
         $lapsed = array_merge([], ...array_column($seats, 'renewing'), ...array_column($seats, 'kept'));
+        $families = self::families(array_merge($earlier, $needs), $lapsed);
         $needs = array_values(array_filter($needs, fn (array $need): bool => $turns->due($need) && !($need['kind'] === 'add_subject' && in_array($need['student_id'], $lapsed, true))));
-        $taken = array_fill_keys(array_merge([], ...array_map(self::people(...), $earlier)), true);
+        $taken = array_fill_keys(array_merge([], ...array_map(fn (array $row): array => self::people($row, $families), $earlier)), true);
         $used = array_map(fn (array $s): array => $s + ['start_min' => (int) SeatFillTime::minutes($s['start_time']), 'end_min' => (int) SeatFillTime::minutes($s['end_time'])], $earlier);
-        $suggestions = $refusedBy = [];
+        $suggestions = $refusedBy = $closed = [];
         $room = array_fill_keys($days, (int) config('seat_fill.suggestions_per_day'));
         $agreed = array_fill_keys($days, (int) config('seat_fill.agreed_per_day'));
         $checked = $refused = 0;
@@ -95,15 +107,19 @@ final class SeatFillPlanner
             $isAgreed = in_array($need['kind'], SeatFillNeedsLoader::AGREED_KINDS, true);
             $held = self::heldForRenewal($seat, $need);
             // The regular who may renew is the one to call, so this seat waits for the morning that student is to be asked.
-            $askFirst = $held ? array_values(array_filter(array_diff($seat['renewing'], [$need['student_id']]), fn (int $student): bool => $turns->renewalDue($seat['last_here'][$student]) && !isset($taken['student:'.$student])))[0] ?? null : null;
-            $people = self::people(['ask_first_student_id' => $askFirst] + $need);
-            if ($room[$seat['date']] === 0 || ($isAgreed && $agreed[$seat['date']] === 0) || ($held && $askFirst === null)
+            $askFirst = $held ? array_values(array_filter(array_diff($seat['renewing'], [$need['student_id']]), fn (int $student): bool => $turns->renewalDue($seat['last_here'][$student]) && !isset($taken[$families->of('student:'.$student)])))[0] ?? null : null;
+            $people = self::people(['ask_first_student_id' => $askFirst] + $need, $families);
+            // The guard judges the seat and the class type, not the student, so one refusal is enough.
+            $asked = implode('|', [$seat['date'], $seat['teacher_id'], $seat['start_min'], $seat['end_min'], $need['class_type'], $need['weekly'] ? 'weekly' : 'once']);
+            if (isset($closed[$asked]) || $room[$seat['date']] === 0 || ($isAgreed && $agreed[$seat['date']] === 0) || ($held && $askFirst === null)
                 || array_intersect_key($taken, array_flip($people)) !== [] || self::collides($seat, $used)) {
                 continue;
             }
             $checked++;
-            if ($types = $this->refusals($seat, $need)) {
+            $types = $this->refusals($seat, $need);
+            if ($types !== []) {
                 $refused++;
+                $closed += $types === ['student_overlap'] ? [] : [$asked => true];
                 foreach ($types as $type) {
                     $refusedBy[$type] = ($refusedBy[$type] ?? 0) + 1;
                 }
@@ -125,9 +141,16 @@ final class SeatFillPlanner
 
         usort($suggestions, fn (array $a, array $b): int => $a['date'] <=> $b['date']); // stable: within a day the order of calling stays
 
-        return ['campus_id' => $campusId, 'as_of' => $asOf, 'enabled' => $enabled, 'lesson_days' => $days, 'open_seats' => count($seats),
+        return array_replace(self::report($campusId, $asOf), ['enabled' => $enabled, 'lesson_days' => $days, 'open_seats' => count($seats),
             'needs' => array_merge(array_fill_keys(SeatFillNeedsLoader::KINDS, 0), array_count_values(array_column($needs, 'kind'))),
-            'checked' => $checked, 'refused' => $refused, 'refused_by' => $refusedBy, 'suggestions' => $suggestions];
+            'checked' => $checked, 'refused' => $refused, 'refused_by' => $refusedBy, 'suggestions' => $suggestions]);
+    }
+
+    /** @return Report with nothing on the list */
+    private static function report(int $campusId, string $asOf): array
+    {
+        return ['campus_id' => $campusId, 'as_of' => $asOf, 'enabled' => true, 'failed' => false, 'lesson_days' => [], 'open_seats' => 0,
+            'needs' => array_fill_keys(SeatFillNeedsLoader::KINDS, 0), 'checked' => 0, 'refused' => 0, 'refused_by' => [], 'suggestions' => []];
     }
 
     /**
@@ -444,12 +467,25 @@ final class SeatFillPlanner
     }
 
     /**
-     * @param array<string, mixed> $row a suggestion, or a need with the student to ask first
-     * @return list<string> everybody this row would have the director call
+     * @param list<array<string, mixed>> $rows suggestions and needs, also of those who have no turn: a number that very many
+     *                                         students share is only recognised among all of them
+     * @param list<int> $lapsed
      */
-    private static function people(array $row): array
+    private static function families(array $rows, array $lapsed): SeatFillFamilies
     {
-        return [$row['student_id'] !== null ? 'student:'.$row['student_id'] : 'inquiry:'.$row['source_id'],
-            ...($row['ask_first_student_id'] !== null ? ['student:'.$row['ask_first_student_id']] : [])];
+        $students = array_filter([...array_column($rows, 'student_id'), ...array_column($rows, 'ask_first_student_id'), ...$lapsed]);
+        $inquiries = array_column(array_filter($rows, fn (array $row): bool => $row['student_id'] === null), 'source_id');
+
+        return new SeatFillFamilies(array_values(array_unique($students)), $inquiries);
+    }
+
+    /**
+     * @param array<string, mixed> $row a suggestion, or a need with the student to ask first
+     * @return list<string> the families this row would have the director call
+     */
+    private static function people(array $row, SeatFillFamilies $families): array
+    {
+        return array_map($families->of(...), [$row['student_id'] !== null ? 'student:'.$row['student_id'] : 'inquiry:'.$row['source_id'],
+            ...($row['ask_first_student_id'] !== null ? ['student:'.$row['ask_first_student_id']] : [])]);
     }
 }
