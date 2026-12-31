@@ -50,7 +50,7 @@ final class HourlyContractHours
     /**
      * @param iterable<StudentClass> $courses
      * @return array<int, array{stored_hours:int, actual_minutes:int, adjustment:int, stored_adjustment:int, excluded_editor_delta:int, locked:bool, review:bool, differs:bool}>
-     *         by contract id, governed contracts only. adjustment = what Charge should carry; locked = money is recorded
+     *         by contract id, governed contracts only. adjustment = what Charge should carry; locked = billed, paid or terminal
      *         (never changed here); review = a person must decide (never changed here either): more lessons than bought,
      *         a lesson without a readable length, a fee that is not rate x stored hours (discount, typed amount), or
      *         unscheduled lessons whose length is unknown. differs = the fee does not stand on the lessons' hours:
@@ -92,7 +92,8 @@ final class HourlyContractHours
         return DB::transaction(function () use ($courseId): ?array {
             $course = StudentClass::query()->where('ID', $courseId)->lockForUpdate()->first();
             // Left hourly pricing: chargeAfterChange() already took the adjustment out of the fee; forget it here.
-            if ($course instanceof StudentClass && (string) $course->rate_unit !== 'hour' && $course->actual_hours_adjustment !== null) {
+            if ($course instanceof StudentClass && (string) $course->rate_unit !== 'hour'
+                && $course->actual_hours_adjustment !== null && !$course->isTerminalMoneyClosure()) {
                 $course->forceFill(['actual_hours_adjustment' => null])->save();
             }
             $state = $course instanceof StudentClass ? ($this->forCourses([$course])[$courseId] ?? null) : null;
@@ -233,7 +234,8 @@ final class HourlyContractHours
             'adjustment' => $adjustment,
             'stored_adjustment' => $stored,
             'excluded_editor_delta' => $pairedDelta,
-            'locked' => $billed || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
+            'locked' => $course->isTerminalMoneyClosure() || $billed
+                || (int) $course->Paid === 1 || (int) $course->Pay > 0 || trim((string) $course->PayDate) !== '',
             'review' => $review = $unreadable || $counted > $bought || !$explained || !$knownLength,
             'differs' => $adjustment !== $stored
                 || ($review && (int) round($all + $unscheduled) !== (int) $course->TotalHours * 60),

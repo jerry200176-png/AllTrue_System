@@ -557,6 +557,36 @@ final class HourlyContractActualHoursTest extends TestCase
         $this->assertStringContainsString('實際上課時數與合約金額不同', $row['money_note']);
     }
 
+    public static function terminalClosures(): array
+    {
+        return [['waived'], ['refunded']];
+    }
+
+    #[DataProvider('terminalClosures')]
+    public function test_a_memo_edit_cannot_reprice_a_terminal_course_without_payment_records(string $reason): void
+    {
+        [$token, $course] = $this->contract(['Stop' => 1, 'closed_reason' => $reason]);
+        $this->fifteenHours($course);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/student-classes/{$course->ID}", ['memo' => '更新備註'])->assertOk();
+
+        $course->refresh();
+        $this->assertSame(['更新備註', $reason, 1, 13200, null],
+            [$course->Memo, $course->closed_reason, (int) $course->Stop, (int) $course->Charge, $course->actual_hours_adjustment]);
+        $state = app(HourlyContractHours::class)->forCourses([$course])[$course->ID];
+        $this->assertSame([true, true], [$state['locked'], $state['differs']]);
+    }
+
+    public function test_settlement_preserves_the_historical_adjustment_on_a_waived_per_lesson_course(): void
+    {
+        [, $course] = $this->contract(['rate_unit' => 'session', 'Stop' => 1, 'closed_reason' => 'waived']);
+        $course->forceFill(['actual_hours_adjustment' => -825])->save();
+
+        $this->assertNull(app(HourlyContractHours::class)->settle((int) $course->ID));
+        $this->assertSame(-825, (int) $course->refresh()->actual_hours_adjustment);
+    }
+
     public static function moneyOnIt(): array
     {
         return [['open_invoice'], ['void_invoice'], ['paid_flag'], ['pending_report']];
