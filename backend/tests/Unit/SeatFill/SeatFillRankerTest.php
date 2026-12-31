@@ -210,6 +210,16 @@ class SeatFillRankerTest extends TestCase
         $this->assertNotEmpty($ranked[0]['reasons']);
     }
 
+    public function test_the_reason_names_the_seats_the_lesson_itself_has_left(): void
+    {
+        $snapshot = ['as_of' => self::AS_OF, 'lessons' => $this->busyCampus()];
+        // A trial may be the third student for the teacher, but this one-on-two lesson has one place.
+        $trial = [$this->need(['class_type' => 'trial'])];
+        $told = (new SeatFillRanker())->rankNeedsForSeat($this->seat() + ['seats_left' => 1], $trial, $snapshot);
+        $this->assertContains('老師這堂共班課還有 1 個位子', $told[0]['reasons']);
+        $this->assertSame((new SeatFillRanker())->rankNeedsForSeat($this->seat(), $trial, $snapshot)[0]['score'], $told[0]['score']);
+    }
+
     /** @return array{teacher_id:int,campus_id:int,weekday:int,start_min:int,end_min:int} */
     private function seat(): array
     {

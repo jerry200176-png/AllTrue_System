@@ -104,7 +104,7 @@ final class SeatFillRanker
      * Which of these needs suits this open seat best? Same scoring, read the other way:
      * how much of each need's own likelihood sits on the seat's time.
      *
-     * @param array{teacher_id:int,campus_id:int,weekday:int,start_min:int,end_min:int} $seat
+     * @param array{teacher_id:int,campus_id:int,weekday:int,start_min:int,end_min:int,seats_left?:int,...} $seat `seats_left` only words the reason
      * @param list<Need> $needs
      * @param Snapshot $snapshot
      * @return list<array{need_index:int, score:float, reasons:list<string>}>
@@ -123,6 +123,7 @@ final class SeatFillRanker
             if ($pick === null) {
                 continue;
             }
+            $pick['seats'] = $seat['seats_left'] ?? $pick['seats'];
             $demand = $model->distribution($need);
             $likely = self::massNear($demand['all'], $seat['weekday'], $seat['start_min'], (int) $this->weights['tolerance']);
             $slot = $this->slot($need, $pick, $seat['weekday'], $seat['start_min'], $likely * $pick['fit'], $demand, $index);
