@@ -135,6 +135,7 @@ export function buildDirectorDashboardTasks({
   unreadFeedbackCount = 0,
   scheduleDiscrepancyCount = 0,
   duplicateReviewCount = 0,
+  bindingRequestCount = 0,
   inboxCount = 0,
   adoptionTasks = [],
 } = {}) {
@@ -179,6 +180,13 @@ export function buildDirectorDashboardTasks({
       id: 'schedule-discrepancy', type: 'schedule-discrepancy', severity: 'warning',
       title: '課表回報待確認', summary: '老師回報的課表差異需要主任判斷並留下處理結果。',
       count: scheduleDiscrepancyCount, actionLabel: '查看回報', target: { page: 'schedule-discrepancy' },
+    }));
+  }
+  if (numericCount(bindingRequestCount)) {
+    tasks.push(task({
+      id: 'binding-requests', type: 'binding-requests', severity: 'warning',
+      title: '家長綁定待審核', summary: '家長送出了 LINE 綁定申請，核准後才看得到孩子的資料。',
+      count: bindingRequestCount, actionLabel: '前往審核', target: { page: 'binding-management' },
     }));
   }
   if (numericCount(duplicateReviewCount)) {

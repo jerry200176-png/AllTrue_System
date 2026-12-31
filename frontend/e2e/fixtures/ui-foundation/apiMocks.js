@@ -161,6 +161,7 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       }
     }
 
+    if (p.endsWith('/binding-requests/pending-count')) return route.fulfill({ json: { pending: 0 } });
     if (p.includes('/parent/dashboard')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PARENT_DASHBOARD) });
     }

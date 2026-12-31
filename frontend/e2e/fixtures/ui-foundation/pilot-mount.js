@@ -64,6 +64,8 @@ const pageModules = {
   'branch-health': () => import('../../../src/pages/BranchHealthBoard.vue'),
   'binding-conflicts': () => import('../../../src/pages/BindingConflictReviewPage.vue'),
   'binding-health': () => import('../../../src/pages/BindingHealthDashboard.vue'),
+  'binding-management': () => import('../../../src/pages/BindingManagementPage.vue'),
+  'parent-bind': () => import('../../../src/pages/ParentBindPage.vue'),
   announcements: () => import('../../../src/pages/AnnouncementsPage.vue'),
   'exam-grades': () => import('../../../src/pages/ExamGradesPage.vue'),
 };

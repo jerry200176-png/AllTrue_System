@@ -55,6 +55,18 @@ class BindingRequestController extends Controller
             ? response()->json(['pending' => $this->requests->pendingCount($campusId)]) : $this->forbidden();
     }
 
+    /** POST so the child's name stays out of the address and the access log. Changes nothing. */
+    public function students(Request $request): JsonResponse
+    {
+        $in = $request->validate(['campus_id' => ['required', 'integer', 'min:1'], 'name' => ['required', 'string', 'max:50']]);
+        $campusId = (int) $in['campus_id'];
+        if (!$this->campusAllowed($request, $campusId)) {
+            return $this->forbidden();
+        }
+
+        return response()->json(['data' => BindingRequestService::enabled($campusId) ? $this->requests->searchStudents($campusId, $in['name']) : []]);
+    }
+
     public function review(Request $request): JsonResponse
     {
         $in = $request->validate([

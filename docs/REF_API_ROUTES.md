@@ -199,6 +199,7 @@
 | GET | `api/v1/binding-requests` | `BindingRequestController@index` | role+campus |
 | GET | `api/v1/binding-requests/pending-count` | `BindingRequestController@pendingCount` | role+campus |
 | POST | `api/v1/binding-requests/review` | `BindingRequestController@review` | role+campus |
+| POST | `api/v1/binding-requests/students` | `BindingRequestController@students` | role+campus |
 
 ## /api/v1/bindings
 

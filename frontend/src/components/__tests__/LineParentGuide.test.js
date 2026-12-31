@@ -70,7 +70,7 @@ it('explains the actual submission step and campus review on screen and in both 
   expect(new Headers(read.mock.calls[0][1].headers).has('Authorization')).toBe(false);
   const all = await texts();
   for (const text of all) {
-    expect(text).toMatch(/綁定孩子.*姓名.*關係.*手機.*下一步.*LINE.*傳送.*分校.*確認.*綁定成功.*查看學習狀況/s);
+    expect(text).toMatch(/綁定孩子.*姓名.*關係.*手機.*複製申請.*LINE.*貼上.*傳送.*分校.*確認.*綁定成功.*查看學習狀況/s);
     expect(text).not.toMatch(/任意訊息|任何訊息|@test/);
   }
   expect(all[1]).not.toContain('0912345678');

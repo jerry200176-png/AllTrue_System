@@ -432,6 +432,7 @@ import { getBranchName } from '../lib/useBranches';
 import { getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchDiscrepancySummary } from '../lib/scheduleDiscrepanciesApi';
 import { fetchP2ReviewGroups } from '../lib/duplicateReviewApi';
+import { fetchBindingRequestCount } from '../lib/bindingsApi';
 import { authedFetchRetry401 } from '../lib/authedFetch';
 import logoUrl from '../assets/logo.png';
 import { Clock, Wallet, RefreshCw, ClipboardCheck, Bell, UserRound, CalendarDays, ChevronRight, RotateCcw, Copy, MessageCircle, ListChecks, ShieldCheck } from 'lucide-vue-next';
@@ -578,6 +579,7 @@ const workflowDecisionDescription = computed(() => {
 
 // Schedule-discrepancy summary card
 const duplicateReviewPending = ref(0);
+const bindingRequestPending = ref(0);
 const sdSummary = ref({ pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 });
 const sdLoading = ref(true);
 
@@ -832,6 +834,7 @@ const dashboardTasks = computed(() => buildDirectorDashboardTasks({
   unreadFeedbackCount: props.unreadFeedbackCount,
   scheduleDiscrepancyCount: sdSummary.value.pending,
   duplicateReviewCount: duplicateReviewPending.value,
+  bindingRequestCount: bindingRequestPending.value,
   inboxCount: unreadNotificationCount.value,
   adoptionTasks: directorTodoCards.value.map((item) => ({
     ...item,
@@ -1409,6 +1412,9 @@ const loadData = async ({ quiet = false } = {}) => {
       duplicates: load('重疊課程', () => fetchP2ReviewGroups({ campusId: branch, signal }), (list) => {
         duplicateReviewPending.value = list.total;
       }, () => { duplicateReviewPending.value = 0; }),
+      bindingRequests: load('家長綁定申請', () => fetchBindingRequestCount(branch, signal), (summary) => {
+        bindingRequestPending.value = directorTaskCount(summary?.pending);
+      }, () => { bindingRequestPending.value = 0; }),
     });
     if (!current()) return;
     const finished = new Date();
@@ -1523,7 +1529,7 @@ const openDashboardTask = async (task) => {
   if (task.target?.page === 'attendance') return goToAttendance();
   if (task.target?.page === 'tuition-collect') return goToTuitionCollect();
   if (task.target?.page === 'schedule-discrepancy') return goToScheduleDiscrepancy();
-  if (task.target?.page === 'duplicate-review') return emit('navigate', { target: 'duplicate-review' });
+  if (['duplicate-review', 'binding-management'].includes(task.target?.page)) return emit('navigate', { target: task.target.page });
   if (task.target?.page === 'notifications') return goToNotifications();
   if (task.target?.section) {
     if (dashboardViewMode.value !== 'full') setDashboardViewMode('full');
@@ -1761,6 +1767,7 @@ watch(() => props.branchId, () => {
   notificationSummary.value = [];
   unreadNotificationCount.value = 0;
   duplicateReviewPending.value = 0;
+  bindingRequestPending.value = 0;
   sdSummary.value = { pending: 0 };
   exceptionWorkflows.value = [];
   exceptionWorkflowError.value = '';
