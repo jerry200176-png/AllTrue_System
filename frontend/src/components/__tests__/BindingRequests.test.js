@@ -44,6 +44,21 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     expect(wrapper.emitted('approved')).toHaveLength(1);
   });
 
+  it('never sends more than the 50 the server takes at once', async () => {
+    await open(Array.from({ length: 51 }, (_, i) => row(i + 1, 'phone_match')));
+    const boxes = () => [...document.querySelectorAll('[role=checkbox]')];
+    const press = async (el) => { el.click(); await flushPromises(); };
+    await press(button('選取手機相符的 50 筆'));
+    expect(boxes()[50].disabled).toBe(true);
+    await press(boxes()[50]);
+    expect(wrapper.text()).toContain('已選 50 筆，一次最多 50 筆');
+    await press(boxes()[0]);
+    await press(boxes()[50]);
+    await press(button('核准 50 筆'));
+    await press(button('核准'));
+    expect(posted()[0].items.map((i) => i.id)).toEqual(Array.from({ length: 50 }, (_, i) => i + 2));
+  });
+
   it('needs a chosen student before a doubtful one can be approved', async () => {
     await open([row(4, 'not_found', { candidates: [] })], [{ id: 4, result: 'approved', notified: false }]);
     button('審核').click();

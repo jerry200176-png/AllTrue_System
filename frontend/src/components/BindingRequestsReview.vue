@@ -15,6 +15,7 @@ import { control, SectionCard, SelectionBar, StatusBadge } from './ui/page';
 const props = defineProps({ campusId: { type: Number, default: null } });
 const emit = defineEmits(['approved']);
 
+const BATCH_MAX = 50; // the server's own limit (BindingRequestService::REVIEW_CAP)
 const RELATION = { mother: '媽媽', father: '爸爸', other: '其他家人' };
 const CHECK = {
   phone_match: ['手機相符', 'success'],
@@ -45,6 +46,7 @@ onBeforeUnmount(() => { seq += 1; });
 const ready = computed(() => rows.value.filter((r) => r.ready));
 const clear = computed(() => ready.value.filter((r) => r.check === 'phone_match'));
 const chosen = computed(() => ready.value.filter((r) => picked.value.has(r.id)));
+const full = computed(() => chosen.value.length >= BATCH_MAX);
 const options = computed(() => found.value ?? dialog.value?.row?.candidates ?? []);
 const phone = (p) => String(p || '').replace(/^(\d{4})(\d{3})(\d{3})$/, '$1-$2-$3');
 const about = (s) => [s.school, s.grade_id ? GRADES[s.grade_id - 1]?.label.replace(/ \(.*/, '') : ''].filter(Boolean).join('｜');
@@ -70,10 +72,11 @@ async function load() {
 
 function toggle(id, on) {
   const next = new Set(picked.value);
-  if (on) next.add(id); else next.delete(id);
+  if (!on) next.delete(id);
+  else if (!full.value) next.add(id);
   picked.value = next;
 }
-const pickAll = () => { picked.value = new Set(clear.value.slice(0, 50).map((r) => r.id)); };
+const pickAll = () => { picked.value = new Set(clear.value.slice(0, BATCH_MAX).map((r) => r.id)); };
 
 function open(row) {
   found.value = null;
@@ -159,10 +162,10 @@ defineExpose({ load });
     <SectionCard v-if="rows.length" aria-labelledby="binding-requests-title">
       <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
         <h3 id="binding-requests-title" class="tw:m-0 tw:text-tpl-list tw:font-bold">等您審核 <span class="tw:tabular-nums">{{ rows.length }}</span> 筆</h3>
-        <Button v-if="clear.length > 1 && !chosen.length" type="button" variant="outline" :class="control.row" @click="pickAll">選取手機相符的 {{ Math.min(clear.length, 50) }} 筆</Button>
+        <Button v-if="clear.length > 1 && !chosen.length" type="button" variant="outline" :class="control.row" @click="pickAll">選取手機相符的 {{ Math.min(clear.length, BATCH_MAX) }} 筆</Button>
       </div>
       <SelectionBar v-if="chosen.length" label="核准綁定申請" :announce="`已選 ${chosen.length} 筆`">
-        已選 {{ chosen.length }} 筆
+        已選 {{ chosen.length }} 筆{{ full ? `，一次最多 ${BATCH_MAX} 筆` : '' }}
         <template #actions>
           <Button type="button" variant="outline" :class="control.row" @click="picked = new Set()">取消</Button>
           <Button type="button" :class="control.row" @click="dialog = { batch: chosen }">核准 {{ chosen.length }} 筆</Button>
@@ -172,7 +175,7 @@ defineExpose({ load });
       <ul class="tw:m-0 tw:list-none tw:p-0">
         <li v-for="row in rows" :key="row.id" class="tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:border-t tw:border-border tw:px-4 tw:py-3">
           <label v-if="row.ready" class="tw:-ml-3 tw:grid tw:size-11 tw:shrink-0 tw:cursor-pointer tw:place-items-center">
-            <Checkbox class="tw:size-5" :model-value="picked.has(row.id)" :aria-label="`選取 ${row.claimed_name} 的申請`" @update:model-value="(on) => toggle(row.id, on === true)" />
+            <Checkbox class="tw:size-5" :model-value="picked.has(row.id)" :disabled="full && !picked.has(row.id)" :aria-label="`選取 ${row.claimed_name} 的申請`" @update:model-value="(on) => toggle(row.id, on === true)" />
           </label>
           <span v-else class="tw:-ml-3 tw:w-11 tw:shrink-0" aria-hidden="true" />
           <div class="tw:grid tw:min-w-0 tw:flex-1 tw:gap-1 tw:md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_12rem] tw:md:items-center tw:md:gap-4">
