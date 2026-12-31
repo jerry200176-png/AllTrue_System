@@ -589,7 +589,7 @@ const PAGES = [
       items: NAMES.slice(14).map((student_name, i) => ({
         student_id: 7000 + i, student_name, grade_label: '國三', course_id: 7100 + i, subject: SUBJECTS[i % SUBJECTS.length], teacher_name: '張老師', class_type_label: '一對三',
         reasons: [{ kind: 'stuck', text: '文字題看不出要假設哪個未知數，列式還要老師提示', on: '2026-12-19' }],
-        slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: true }], message: '您好，寒假想幫孩子加課：\n1/22（五）14:00–16:00', only_closure: false, decision: null, parent_answer: null,
+        slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: true, booked: false }], open_lessons: 4, book: 'open', book_via: 'manual-sessions', pulls: [], message: '您好，寒假想幫孩子加課：\n1/22（五）14:00–16:00', only_closure: false, decision: null, parent_answer: null,
       })),
     })),
     setup: (page) => page.locator('[data-testid="season-row"] button', { hasText: '核准' }).first().click(),

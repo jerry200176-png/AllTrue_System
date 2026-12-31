@@ -1558,7 +1558,7 @@ const courseMgmtFocusCourseId = ref(null);
 const courseMgmtFocusSessionId = ref(null);
 const courseMgmtFocusStudentName = ref('');
 const courseMgmtFocusIntent = ref('');
-const courseMgmtFocusSlot = ref(null); // 補課 opens on this { date, startTime, endTime }
+const courseMgmtFocusSlot = ref(null); // 排課 or 補課 opens on this { date, startTime, endTime }
 const bindingMgmtFocusStudentName = ref('');
 const unreadNotificationCount = ref(0);
 const urgentNotificationCount = ref(0);
@@ -1964,7 +1964,7 @@ function onNavigateFromNotifications(payload = {}) {
     courseMgmtFocusSessionId.value = intent === 'lessons' ? normalizeNavigationId(payload.sessionId) : null;
     courseMgmtFocusStudentName.value = typeof studentName === 'string' ? studentName.trim() : '';
     courseMgmtFocusIntent.value = typeof intent === 'string' ? intent : '';
-    courseMgmtFocusSlot.value = intent === 'quick-add' && date ? { date, startTime: payload.startTime, endTime: payload.endTime } : null;
+    courseMgmtFocusSlot.value = ['manual-session', 'quick-add'].includes(intent) && date ? { date, startTime: payload.startTime, endTime: payload.endTime } : null;
     if (teacherId != null && teacherId !== '') {
       initialTeacherIdForNav.value = normalizeNavigationId(teacherId);
     }

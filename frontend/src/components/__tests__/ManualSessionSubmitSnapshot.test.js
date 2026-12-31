@@ -120,8 +120,8 @@ describe('寒假加課 hands over an approved date', () => {
     expect(posts()).toEqual([]);
   });
 
-  it('opens 排課 for a monthly course, whose 補登 is for lessons already taught', async () => {
-    await handOver({ payment_type: 'monthly', ScheduleMode: 'date' });
+  it.each([['session', 'count'], ['monthly', 'date']])('opens 排課 when the server says so (%s course)', async (payment_type, ScheduleMode) => {
+    await handOver({ payment_type, ScheduleMode }, 'manual-session');
     expect(state.showQuickAddSessionModal).toBe(false);
     expect(state.showManualSessionModal).toBe(true);
     expect(state.manualSessionForm).toEqual({ session_date: '2030-01-22', start_time: '14:00' });

@@ -9,7 +9,8 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
 const row = (id, over = {}) => ({
   student_id: id, student_name: `測試${id}號`, grade_label: '國二', course_id: id * 10, subject: '數學', teacher_name: '測試老師', class_type_label: '一對一',
   reasons: [{ kind: 'stuck', text: '應用題列式還要提示', on: '2026-12-19' }, { kind: 'exam', text: '五月會考', on: null }],
-  slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: false }, { date: '2027-01-26', start_time: '10:00', end_time: '12:00', shared: true }],
+  slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: false, booked: false }, { date: '2027-01-26', start_time: '10:00', end_time: '12:00', shared: true, booked: false }],
+  open_lessons: 5, book: 'open', book_via: 'manual-sessions', pulls: [],
   message: `您好，測試${id}號的寒假加課時間`, only_closure: false, decision: null, parent_answer: null, ...over,
 });
 const season = { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: ['2027-02-04'] };
@@ -75,28 +76,29 @@ describe('SeasonPlanPage', () => {
     await press('家長答應', student(1));
     expect(calls[1][2]).toMatchObject({ decision: 'approved', parent_answer: 'yes' });
     await student(1).findAll('button').filter((b) => b.text() === '排課')[1].trigger('click');
-    expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'quick-add', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00', endTime: '12:00' }]]);
+    expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'manual-session', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00', endTime: '12:00' }]]);
   });
 
   describe('after 家長答應', () => {
     const [first, second] = row(1).slots;
     const done = (slot) => ({ ...slot, booked: true });
-    const PULL = '堂數已排滿，會先用最後面的課：3/24、3/31';
-    const pull = { book: 'pull', pulls: [{ date: '2027-03-24', start_time: '18:00' }, { date: '2027-03-31', start_time: '18:00' }] };
+    const PULL = '堂數已排滿，會先用最後面的課：3/31、3/24';
+    const pull = { open_lessons: 0, book: 'pull', book_via: 'add-session', pulls: [{ date: '2027-03-31', start_time: '18:00' }, { date: '2027-03-24', start_time: '18:00' }] }; // farthest first
+    const renew = { open_lessons: 0, book: 'renew', book_via: null };
     const answered = async (over) => {
-      read = () => reply(plan([row(1, { decision: 'approved', parent_answer: 'yes', book: 'open', pulls: [], ...over })]));
+      read = () => reply(plan([row(1, { decision: 'approved', parent_answer: 'yes', ...over })]));
       await open();
     };
     it.each([
       ['room left', {}, ['復原', '排課', '排課']],
       ['one date booked', { slots: [done(first), second] }, ['復原', '排課']],
       ['full, the last lessons move', pull, ['復原', '排課', '排課']],
-      ['nothing left to use', { book: 'renew' }, ['復原', '續課']],
-      ['nothing left to use, one date booked', { book: 'renew', slots: [done(first), second] }, ['復原', '續課']],
-      ['every date booked', { book: 'renew', slots: [done(first), done(second)] }, ['復原']],
+      ['nothing left to use', renew, ['復原', '續課']],
+      ['nothing left to use, one date booked', { ...renew, slots: [done(first), second] }, ['復原', '續課']],
+      ['every date booked', { ...renew, slots: [done(first), done(second)] }, ['復原']],
       ['every date booked on a full course', { ...pull, slots: [done(first), done(second)] }, ['復原']],
       ['the dates are gone', { slots: [] }, ['復原', '排課']],
-      ['the dates are gone and nothing is left', { book: 'renew', slots: [] }, ['復原', '續課']],
+      ['the dates are gone and nothing is left', { ...renew, slots: [] }, ['復原', '續課']],
     ])('%s', async (_, over, expected) => {
       await answered(over);
       expect(buttons(student(1))).toEqual(expected);
@@ -104,8 +106,28 @@ describe('SeasonPlanPage', () => {
       expect(student(1).text().match(/已排課/g)?.length ?? 0).toBe((over.slots ?? []).filter((slot) => slot.booked).length);
     });
 
+    it.each([['add-session', 'quick-add'], ['manual-sessions', 'manual-session']])('books through the window the server names: %s', async (book_via, intent) => {
+      await answered({ ...pull, book_via });
+      await student(1).findAll('button').filter((b) => b.text() === '排課')[1].trigger('click');
+      expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent, studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00', endTime: '12:00' }]]);
+    });
+
+    it('never opens a booking window for a course with nothing left, whatever it is sent', async () => {
+      await answered({ ...renew, book_via: 'add-session' });
+      expect(buttons(student(1))).toEqual(['復原', '續課']);
+    });
+
+    it('reads the list again on the way back from a booking', async () => {
+      await answered(pull);
+      view.unmount();
+      await answered({ ...pull, pulls: pull.pulls.slice(1), slots: [done(first), second] });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(buttons(student(1))).toEqual(['復原', '排課']);
+      expect(student(1).text()).toContain('會先用最後面的課：3/24');
+    });
+
     it('opens the existing 續課 window of that student and course, and saves nothing by itself', async () => {
-      await answered({ book: 'renew' });
+      await answered(renew);
       await press('續課', student(1));
       expect(view.emitted('navigate')).toEqual([[{ target: 'students', intent: 'purchase', studentId: 1, courseId: 10 }]]);
       expect(calls).toEqual([]);
@@ -148,13 +170,21 @@ describe('SeasonPlanPage', () => {
     expect(student(1).get('[role="alert"]').text()).toBe('沒有存到，請再按一次。');
   });
 
+  it.each([[422, '沒有日期，不能核准。'], [503, '其他人正在儲存，請再試一次。']])('shows the server\'s words on %s', async (status, message) => {
+    save = () => reply({ message }, status);
+    await open();
+    await press('核准', student(1));
+    expect(student(1).get('[role="alert"]').text()).toBe(message);
+    expect(buttons(student(1))).toEqual(['核准', '略過']);
+  });
+
   it('puts the fresh dates and message on the row, still undecided, when the shown ones were taken', async () => {
-    const fresh = row(1, { slots: [{ date: '2027-01-28', start_time: '18:00', end_time: '20:00', shared: false }], message: '新的訊息' });
-    save = () => reply({ message: '時間剛被排走，已換成新的時間。', item: fresh }, 409);
+    const fresh = row(1, { slots: [{ date: '2027-01-28', start_time: '18:00', end_time: '20:00', shared: false, booked: false }], message: '新的訊息' });
+    save = () => reply({ message: '有時段剛被排走，沒有儲存。請看新的日期再決定。', item: fresh }, 409);
     await open();
     await press('核准', student(1));
     expect(chips()[0]).toBe('要看 2');
-    expect(student(1).get('[role="alert"]').text()).toBe('時間剛被排走，已換成新的時間。');
+    expect(student(1).get('[role="alert"]').text()).toBe('有時段剛被排走，沒有儲存。請看新的日期再決定。');
     expect(student(1).text()).toContain('1/28（四）18:00–20:00');
     expect(student(1).text()).toContain('新的訊息');
     expect(student(1).text()).not.toContain('1/22');

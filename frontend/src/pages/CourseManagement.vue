@@ -1813,7 +1813,7 @@ const courseListOutcome = createListLoadOutcome(listRefreshFailed);
 const pendingConvertTrialId = ref(0);
 // in-app #382: calendar sends a just-created manual course here to schedule its first lesson.
 const pendingManualSessionId = ref(0);
-let pendingQuickAddSlot = null; // 寒假加課: the date and time the director already chose
+let pendingLesson = null; // 寒假加課: { quickAdd, slot }, the window and the date and time already chosen
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
@@ -6318,14 +6318,13 @@ watch(coursesLoading, (loading) => {
 watch(coursesLoading, (loading) => {
   if (loading || !pendingManualSessionId.value) return;
   const course = courses.value.find((c) => c.id === pendingManualSessionId.value);
-  const slot = pendingQuickAddSlot;
+  const { quickAdd = false, slot = null } = pendingLesson ?? {};
   pendingManualSessionId.value = 0;
-  pendingQuickAddSlot = null;
+  pendingLesson = null;
   convertTrialStudentId.value = null;
   if (course) {
     handoffNarrowedList.value = true;
-    // 補課 may move the last planned lesson of a full course; 月結 has no such limit, and its 補登 is for lessons already taught.
-    if (slot && canQuickAddSession(course)) openQuickAddSessionModal(course, slot);
+    if (quickAdd) openQuickAddSessionModal(course, slot);
     else openManualSessionModal(course, slot);
     return;
   }
@@ -6362,7 +6361,7 @@ watch(
       convertTrialStudentId.value = sid ?? null;
     } else if (['manual-session', 'quick-add'].includes(props.initialCourseIntent)) {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;
-      pendingQuickAddSlot = props.initialCourseIntent === 'quick-add' ? props.initialLessonSlot ?? {} : null;
+      pendingLesson = { quickAdd: props.initialCourseIntent === 'quick-add', slot: props.initialLessonSlot };
       convertTrialStudentId.value = sid ?? null;
     }
     loadCourses(1);

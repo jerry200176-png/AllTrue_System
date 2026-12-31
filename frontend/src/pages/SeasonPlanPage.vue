@@ -46,11 +46,11 @@
                   </li>
                 </ul>
                 <ul class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
-                  <li v-for="slot in item.slots" :key="`${slot.date} ${slot.start_time}`" class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:font-semibold tw:tabular-nums" :class="{ 'tw:min-h-11': toBook(item) && item.book !== 'renew' }">
+                  <li v-for="slot in item.slots" :key="`${slot.date} ${slot.start_time}`" class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:font-semibold tw:tabular-nums" :class="{ 'tw:min-h-11': windowOf(item) }">
                     <span class="tw:whitespace-nowrap">{{ md(slot.date) }}（{{ weekday(slot.date) }}）{{ slot.start_time }}–{{ slot.end_time }}</span>
                     <span v-if="slot.shared" class="tw:font-normal tw:text-tpl-secondary">加入現有班</span>
                     <span v-if="slot.booked" class="tw:ml-auto tw:font-normal tw:text-tpl-secondary">已排課</span>
-                    <Button v-else-if="toBook(item) && item.book !== 'renew'" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
+                    <Button v-else-if="windowOf(item)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
                   </li>
                 </ul>
                 <p v-if="toBook(item) && item.book === 'pull'" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ item.pulls.map((lesson) => md(lesson.date)).join('、') }}</p>
@@ -72,7 +72,7 @@
                   <Button variant="outline" :class="[OUTLINE, 'tw:max-sm:flex-1']" :disabled="item.saving" @click="act($event, item, 'approved', 'no')">家長不要</Button>
                 </template>
                 <Button v-else-if="toBook(item) && item.book === 'renew'" :class="BUTTON" @click="renew(item)">{{ RENEW_LESSONS_LABEL }}</Button>
-                <Button v-else-if="toBook(item) && !item.slots.length" variant="outline" :class="OUTLINE" @click="book(item)">排課</Button>
+                <Button v-else-if="windowOf(item) && !item.slots.length" variant="outline" :class="OUTLINE" @click="book(item)">排課</Button>
               </div>
             </div>
           </li>
@@ -104,8 +104,9 @@ const OUTLINE = `${BUTTON} tw:text-foreground`;
 const keyOf = (item) => `${item.student_id}-${item.course_id}`;
 const booking = (item) => item.parent_answer === 'yes';
 const closed = (item) => item.decision === 'skipped' || item.parent_answer === 'no'; // nothing left to do: one short row
+const windowOf = (item) => toBook(item) && item.book !== 'renew' && { 'add-session': 'quick-add', 'manual-sessions': 'manual-session' }[item.book_via];
 const waiting = (item) => !closed(item) && !booking(item); // for the director, or for the parent's answer
-// item.book: 'open' = room for the dates, 'pull' = full, so booking moves the last planned lessons (item.pulls), 'renew' = nothing left to use.
+// item.book: 'open' = room for the dates, 'pull' = full, so booking uses the last planned lessons (item.pulls), 'renew' = nothing left to use.
 const toBook = (item) => booking(item) && !(item.slots.length && item.slots.every((slot) => slot.booked));
 const stateOf = (item) => ({ yes: ['家長答應', 'success'], no: ['家長不要', 'neutral'] }[item.parent_answer]
   ?? { approved: ['已核准', 'success'], skipped: ['已略過', 'neutral'] }[item.decision]);
@@ -136,6 +137,6 @@ async function copy(item) {
   item.error = done ? '' : '沒有複製到，請選取上面的文字複製。';
 }
 
-const book = (item, slot) => emit('navigate', { target: 'course-mgmt', intent: 'quick-add', studentId: item.student_id, courseId: item.course_id, date: slot?.date, startTime: slot?.start_time, endTime: slot?.end_time });
+const book = (item, slot) => emit('navigate', { target: 'course-mgmt', intent: windowOf(item), studentId: item.student_id, courseId: item.course_id, date: slot?.date, startTime: slot?.start_time, endTime: slot?.end_time });
 const renew = (item) => emit('navigate', buildStudentsCommercialNav(item, { intent: 'purchase' }));
 </script>
