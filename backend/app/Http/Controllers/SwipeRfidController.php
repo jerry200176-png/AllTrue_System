@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Campus;
-use App\Services\Line\ParentLinePush;
+use App\Services\Line\SwipeTelegramDelivery;
 use App\Services\Line\SwipePhotoDelivery;
 use App\Services\RfidReaderHeartbeat;
 use App\Services\RecordStudentSwipe;
@@ -11,7 +11,6 @@ use App\Models\ClassSession;
 use App\Models\Student;
 use App\Models\TempRfid;
 use App\Models\StudentClass;
-use App\Support\LineNotifySettings;
 use App\Support\TeachingCampus;
 use App\Models\StudentSignIn;
 use App\Models\TeacherSignIn;
@@ -339,7 +338,7 @@ class SwipeRfidController extends Controller
                 'type'    => 'student',
                 'action'  => $result['action'],
                 'record'  => $result['record'],
-                'student' => $this->studentPayload($student, (int) $campus->getKey()),
+                'student' => $this->studentPayload($student, $campus, $result['record'], $result['action']),
             ];
             if ($result['action'] === 'sign_in') {
                 $body['class'] = $result['class']; // null = 自習（沒有符合的課堂）
@@ -354,7 +353,7 @@ class SwipeRfidController extends Controller
      * 刷卡回應的學生資訊。LineIDs = 已驗證綁定的家長 LINE userId，供讀卡機用 LINE Bot 推播。
      * 分校關掉刷卡 LINE 通知時回空陣列，讀卡機就沒有對象可推。
      */
-    private function studentPayload(Student $student, int $swipeCampusId): array
+    private function studentPayload(Student $student, Campus $campus, StudentSignIn $record, string $action): array
     {
         return [
             'id'          => $student->id,
@@ -363,9 +362,7 @@ class SwipeRfidController extends Controller
             'TelegramID'  => null,
             'TelegramID1' => null,
             'TelegramID2' => null,
-            'LineIDs'     => !LineNotifySettings::enabled($swipeCampusId, 'swipe') ? [] : app(ParentLinePush::class)
-                // 只給刷卡分校頻道的綁定：跨校刷卡時不將他校 LINE 頻道的 userId 交給這台讀卡機。
-                ->bindings((int) $student->id, $swipeCampusId)
+            'LineIDs'     => app(SwipeTelegramDelivery::class)->route($student, $campus, $record, $action)
                 ->pluck('line_user_id')
                 ->values()
                 ->all(),

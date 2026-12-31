@@ -47,12 +47,33 @@ class LineNotifySettingsTest extends TestCase
         $this->getJson('/api/v1/line/notify-settings', $h)->assertOk()
             ->assertJson(['campus_id' => $this->mine->id, 'settings' => LineNotifySettings::DEFAULTS]);
 
-        $off = array_map(fn (bool $v) => !$v, LineNotifySettings::DEFAULTS);
+        $off = ['swipe' => false] + LineNotifySettings::DEFAULTS;
         $this->putJson('/api/v1/line/notify-settings', ['settings' => $off], $h)
             ->assertOk()->assertJson(['settings' => $off]);
 
         $this->assertSame($off, LineNotifySettings::get($this->mine->id));
         $this->assertSame(LineNotifySettings::DEFAULTS, LineNotifySettings::get($this->other->id));
+    }
+
+    public function test_telegram_requires_local_setup_and_can_be_disabled_after_setup_is_removed(): void
+    {
+        $url = '/api/v1/line/notify-settings';
+        $h = ['Authorization' => 'Bearer ' . $this->token('A', $this->mine->id)];
+        $on = ['settings' => ['swipe_telegram' => true]];
+        $this->getJson($url, $h)->assertOk()->assertJsonPath('telegram_ready', false)
+            ->assertJsonPath('settings.swipe_telegram', false);
+        $this->putJson($url, $on, $h)->assertUnprocessable();
+        $this->mine->update(['TelegramToken' => 'fake-bot']);
+        $this->putJson($url, $on, $h)->assertUnprocessable();
+        $this->mine->update(['TelegramWebhookSecret' => 'fake-hook']);
+        $this->getJson($url, $h)->assertJsonPath('telegram_ready', true)->assertDontSee('fake-bot')->assertDontSee('fake-hook');
+        $this->putJson($url, ['branch_id' => $this->other->id] + $on, $h)->assertForbidden();
+        $this->putJson($url, $on, $h)->assertOk()->assertJsonPath('settings.swipe_telegram', true)
+            ->assertJsonPath('settings.swipe', true);
+        $this->assertFalse(LineNotifySettings::enabled($this->other->id, 'swipe_telegram'));
+        $this->mine->update(['TelegramToken' => null]);
+        $this->putJson($url, ['settings' => ['swipe_telegram' => false]], $h)->assertOk()
+            ->assertJsonPath('settings.swipe_telegram', false);
     }
 
     public function test_rejects_other_campus_unknown_type_and_teacher(): void

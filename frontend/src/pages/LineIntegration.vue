@@ -109,22 +109,23 @@
 
     <SectionCard v-if="notify" title="刷卡通知家長">
       <div :class="sectionBody">
-        <label class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
+        <label v-for="item in notifyOptions" :key="item.key" class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
           <input
             type="checkbox"
             class="tw:peer tw:absolute tw:inset-0 tw:z-10 tw:m-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"
-            aria-describedby="line-notify-description"
-            aria-labelledby="line-notify-label"
-            :checked="notify.settings.swipe"
-            :disabled="notifySaving"
-            @change="toggleNotify('swipe', $event.target)"
+            :data-testid="`notify-${item.key}`"
+            :aria-describedby="`notify-${item.key}-description`"
+            :aria-labelledby="`notify-${item.key}-label`"
+            :checked="notify.settings[item.key]"
+            :disabled="notifySaving || item.disabled"
+            @change="toggleNotify(item.key, $event.target)"
           />
           <span aria-hidden="true" class="tw:mt-0.5 tw:grid tw:size-5 tw:shrink-0 tw:place-items-center tw:rounded tw:border tw:border-input tw:text-transparent tw:peer-checked:border-primary tw:peer-checked:bg-primary tw:peer-checked:text-primary-foreground tw:peer-disabled:opacity-50">
             <Check class="tw:size-4" />
           </span>
           <span class="tw:min-w-0">
-            <strong id="line-notify-label">學生刷卡時，用 LINE 通知家長（到班／離班＋照片）</strong>
-            <span id="line-notify-description" :class="hint" class="tw:mt-1 tw:block">關閉通知後，刷卡仍會記錄出勤。</span>
+            <strong :id="`notify-${item.key}-label`">{{ item.label }}</strong>
+            <span :id="`notify-${item.key}-description`" :class="hint" class="tw:mt-1 tw:block">{{ item.description }}</span>
           </span>
         </label>
         <p v-if="notifyMsg" role="status" :class="notifyOk ? toneText.success : toneText.danger">{{ notifyMsg }}</p>
@@ -255,6 +256,25 @@ const notify = ref(null);
 const notifySaving = ref(false);
 const notifyMsg = ref('');
 const notifyOk = ref(true);
+const notifyOptions = computed(() => {
+  const options = [{
+    key: 'swipe',
+    label: '學生刷卡時，用 LINE 通知家長（到班／離班＋照片）',
+    description: '關閉 LINE 後，刷卡仍會記錄出勤。',
+  }];
+  const data = notify.value;
+  if (typeof data?.settings.swipe_telegram === 'boolean') {
+    options.push({
+      key: 'swipe_telegram',
+      label: '優先用 Telegram 通知到班、離班',
+      disabled: !data.telegram_ready && !data.settings.swipe_telegram,
+      description: data.telegram_ready
+        ? '已驗證私聊的家長只收 Telegram 文字，不另傳 LINE 或照片。其他家長依上方設定通知。'
+        : '請先聯絡管理員完成本分校的 Telegram 機器人與私聊驗證設定。目前依 LINE 設定通知。',
+    });
+  }
+  return options;
+});
 
 const emptySettings = () => ({ messaging_channel_token: '', messaging_channel_secret: '', liff_id: '' });
 const form = ref(emptySettings());
@@ -498,7 +518,10 @@ async function loadNotify() {
   } catch (e) {
     console.error('Failed to load LINE notify settings:', e);
   }
-  if (seq === notifySeq) notify.value = data?.settings ? data : null;
+  if (seq === notifySeq) {
+    const sameCampus = !props.branchId || Number(data?.campus_id) === props.branchId;
+    notify.value = sameCampus && data?.settings ? data : null;
+  }
 }
 
 async function toggleNotify(key, input) {

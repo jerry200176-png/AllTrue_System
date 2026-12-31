@@ -14,10 +14,15 @@ class VerifiedTelegramRecipients
     public const SLOTS = ['TelegramID', 'TelegramID1', 'TelegramID2'];
     private const TABLE = 'student_telegram_binding_proofs';
 
+    public static function available(): bool
+    {
+        return config('app.key') && Schema::hasTable(self::TABLE);
+    }
+
     /** @return list<array{chat_id:string,line_user_id:string,guardian_id:int,link_id:int}> */
     public function forStudent(int $studentId, int $campusId): array
     {
-        if ($studentId <= 0 || $campusId <= 0 || !Schema::hasTable(self::TABLE) || !config('app.key')) {
+        if ($studentId <= 0 || $campusId <= 0 || !self::available()) {
             return [];
         }
 
