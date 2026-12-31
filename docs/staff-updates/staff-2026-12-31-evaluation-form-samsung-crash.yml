@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-31-evaluation-form-samsung-crash
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 三星手機可以正常開評量表了
+    summary: 有些三星手機一打開評量表，畫面就顯示「分頁已故障」，已修好。
+    items:
+      - category: fixed
+        text: 用三星手機內建的瀏覽器開評量表，不會再整頁故障；打字和手機鍵盤的麥克風都可以照常填寫。
+    source_refs:
+      - "changelog:2026-12-31:evaluation-form-samsung-crash"

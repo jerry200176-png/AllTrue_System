@@ -95,6 +95,7 @@ describe('DirectorAssistant (#6468)', () => {
     };
     OnDevice.prototype.processLocally = false;
     vi.stubGlobal('SpeechRecognition', OnDevice);
+    vi.stubGlobal('navigator', { userAgentData: { mobile: false, platform: 'Windows', brands: [{ brand: 'Google Chrome' }] } });
     const say = (words) => made.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: words }], { isFinal: true })] });
     await open();
     const speak = view.get('[data-testid="director-assistant-speak"]');
