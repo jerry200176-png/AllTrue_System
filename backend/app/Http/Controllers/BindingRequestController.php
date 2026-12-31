@@ -63,6 +63,7 @@ class BindingRequestController extends Controller
             'items' => ['required', 'array', 'min:1', 'max:' . BindingRequestService::REVIEW_CAP],
             'items.*.id' => ['required', 'integer', 'min:1', 'distinct'],
             'items.*.student_id' => ['required_if:action,approve', 'nullable', 'integer', 'min:1'],
+            'items.*.check' => ['required_if:action,approve', 'nullable', 'string', 'max:32'],
             'confirmed' => ['sometimes', 'boolean'],
         ]);
         $campusId = (int) $in['campus_id'];
@@ -86,7 +87,7 @@ class BindingRequestController extends Controller
             $id = (int) $item['id'];
             try {
                 $done = $in['action'] === 'approve'
-                    ? $this->requests->approve($campusId, $id, (int) $item['student_id'], $confirmed, $actorId)
+                    ? $this->requests->approve($campusId, $id, (int) $item['student_id'], (string) $item['check'], $confirmed, $actorId)
                     : $this->requests->reject($campusId, $id, $actorId);
             } catch (\Throwable $e) {
                 // One failed row must not hide what already happened to the others.
