@@ -90,6 +90,7 @@ final class SeasonPlanDecisionTest extends TestCase
 
         $this->decide($first, 'skipped')->assertOk();
         $this->assertSame([$first->ID => [], $second->ID => $only], $slots(), 'the seat goes on; the skipped student stays visible to undo');
+        $this->plan()->assertJsonPath('items.0.message', '');
         $this->decide($second, 'approved')->assertOk();
         $this->decide($first, null)->assertOk();
         $this->assertSame([$second->ID => $only], $slots(), 'the approved date is not given away again');

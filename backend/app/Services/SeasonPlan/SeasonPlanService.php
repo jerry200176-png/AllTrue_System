@@ -19,7 +19,7 @@ final class SeasonPlanService
     /** @return array{enabled:bool,season:array<string,mixed>,counts:array<string,int>,items:list<array<string,mixed>>} */
     public function plan(int $branch): array
     {
-        $counts = ['students' => 0, 'suggested' => 0, 'held_back' => 0, 'no_reason' => 0, 'no_slot' => 0, 'approved' => 0, 'skipped' => 0];
+        $counts = ['students' => 0, 'suggested' => 0, 'held_back' => 0, 'no_reason' => 0, 'no_slot' => 0, 'open' => 0, 'closure_only' => 0, 'approved' => 0, 'skipped' => 0];
         $enabled = SeasonPlanSettings::enabledFor($branch);
         $rows = $enabled ? $this->rows($branch, $counts) : [];
 
@@ -91,10 +91,7 @@ final class SeasonPlanService
         // A decided student stays listed when the reason is solved.
         $listed = $all->filter(fn (array $c) => $c['reasons'] !== [] || $c['saved']?->decision !== null);
         [$held, $open] = $listed->partition(fn (array $c) => SeasonPlanSettings::heldBack($c['student_id']));
-        // 高三, then 國三, then students with fewer lessons lately, then more kinds of records.
-        $open = $open->sortBy(fn (array $c) => [
-            [12 => 0, 9 => 1][$c['grade']] ?? 2, $c['recent_lessons'], -collect($c['reasons'])->pluck('kind')->unique()->count(), $c['student_id'], $c['course']->ID,
-        ])->values();
+        $open = $open->sortBy($this->order(...))->values();
         // Seats go to approved suggestions first, and last to the ones the director or the parent turned down.
         $slots = $this->slots->allocate($open->sortBy(fn (array $c) => match (true) {
             $c['saved']?->decision === SeasonPlanDecision::SKIPPED, $c['saved']?->parent_answer === 'no' => 2,
@@ -109,10 +106,33 @@ final class SeasonPlanService
         $counts['no_reason'] = $counts['students'] - $students($listed);
         $counts['suggested'] = $students($rows);
         $counts['no_slot'] = $students($open) - $counts['suggested'];
+        [$closureOnly, $undecided] = $rows->filter(fn (array $c) => $c['saved']?->decision === null)->partition($this->onlyClosure(...));
+        $counts['open'] = $undecided->count();
+        $counts['closure_only'] = $closureOnly->count();
         $counts['approved'] = $rows->where('saved.decision', SeasonPlanDecision::APPROVED)->count();
         $counts['skipped'] = $rows->where('saved.decision', SeasonPlanDecision::SKIPPED)->count();
 
         return $rows->all();
+    }
+
+    /** 高三, 國三, a stuck point, overdue unit or lower score, the rest, and a closed day alone last; then fewer lessons lately. */
+    private function order(array $c): array
+    {
+        $kinds = array_unique(array_column($c['reasons'], 'kind'));
+        $group = match (true) {
+            $this->onlyClosure($c) => 4,
+            $c['grade'] === 12 => 0,
+            $c['grade'] === 9 => 1,
+            array_intersect($kinds, ['stuck', 'overdue', 'score']) !== [] => 2,
+            default => 3,
+        };
+
+        return [$group, $c['recent_lessons'], -count($kinds), $c['student_id'], $c['course']->ID];
+    }
+
+    private function onlyClosure(array $c): bool
+    {
+        return array_unique(array_column($c['reasons'], 'kind')) === ['closure'];
     }
 
     private function tomorrow(): string
@@ -126,17 +146,20 @@ final class SeasonPlanService
             'student_id' => $c['student_id'], 'student_name' => $c['student_name'], 'grade_label' => self::GRADES[$c['grade']] ?? '',
             'course_id' => (int) $c['course']->ID, 'subject' => $c['subject'], 'teacher_name' => $c['teacher_name'],
             'class_type_label' => AccountingCourseClarity::classTypeLabel($c['course']->ClassType),
-            'reasons' => $c['reasons'], 'slots' => $c['slots'], 'message' => $this->message($c, $c['slots']),
+            'reasons' => $c['reasons'], 'only_closure' => $this->onlyClosure($c), 'slots' => $c['slots'], 'message' => $this->message($c, $c['slots']),
             'decision' => $c['saved']?->decision, 'parent_answer' => $c['saved']?->parent_answer,
         ];
     }
 
     /**
-     * For the parent. Only the subject, the unit titles of the plan and the dates: stuck points and the other loop fields are
+     * For the parent; empty when there is no date to offer. Only the subject, the unit titles of the plan and the dates: stuck points and the other loop fields are
      * teacher-internal (LearningRecord::LOOP_FIELDS), and scores and notes stay out too.
      */
     private function message(array $c, array $slots): string
     {
+        if ($slots === []) {
+            return '';
+        }
         ['name' => $season, 'closure' => $closure] = SeasonPlanSettings::season();
         [$name, $subject] = [$c['student_name'], $c['subject']];
         $why = match (true) {

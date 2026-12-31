@@ -193,18 +193,39 @@ final class SeasonPlanTest extends TestCase
         $this->assertSame(3, $body['counts']['no_reason']);
     }
 
-    public function test_exam_grades_come_first_then_students_with_fewer_lessons_then_more_reasons(): void
+    public function test_a_slot_is_as_long_as_the_lesson_that_booking_would_make(): void
     {
-        $own = fn () => ['TeacherID' => $this->makeStaff('T', $this->campus)->id];
+        // Usually 90 minutes on the calendar, but the contract says 120, and 60 on Tuesdays.
+        $course = $this->makeStuckCourse(7, ['SessionDuration' => 120, 'week1' => 2, 'time1' => '18:00:00', 'duration1' => 60]);
+        $item = $this->plan()->assertOk()->json('items.0');
+        $this->assertNotSame([], $item['slots']);
+        $booking = app(\App\Services\ManualSessionBookingService::class);
+        foreach ($item['slots'] as $slot) {
+            $minutes = (strtotime($slot['end_time']) - strtotime($slot['start_time'])) / 60;
+            $this->assertSame(Carbon::parse($slot['date'])->dayOfWeekIso === 2 ? 60 : 120, $minutes);
+            $check = $booking->check($course, $slot['date'], $slot['start_time'], $this->campus);
+            $this->assertSame($slot['end_time'], $check['end_time']);
+        }
+    }
+
+    public function test_exam_grades_come_first_then_records_then_fewer_lessons_and_a_closed_day_alone_comes_last(): void
+    {
+        $own = fn (array $with = []) => $with + ['TeacherID' => $this->makeStaff('T', $this->campus)->id];
+        $closure = $this->makeCourse($this->makeStudent(), $own(['week' => 5, 'time' => '18:00:00']));
+        $alsoMany = $this->makeStuckCourse(7, $own());
+        $this->makeLesson($alsoMany, '2026-11-20', '18:00', '19:30', 'attended'); // inside eight weeks, outside the active days
         $many = $this->makeStuckCourse(7, $own());
-        $this->makeLesson($many, '2026-11-20', '18:00', '19:30', 'attended'); // inside eight weeks, outside the active days
+        $this->makeLesson($many, '2026-11-20', '18:00', '19:30', 'attended');
         $few = $this->makeStuckCourse(8, $own());
         $fewButMoreReasons = $this->makeStuckCourse(8, $own());
         $this->makeUnit($fewButMoreReasons, '二次函數', '2026-12-15');
         $ninth = $this->makeStuckCourse(9, $own());
-        $twelfth = $this->makeCourse($this->makeStudent(12), $own());
+        $twelfth = $this->makeCourse($this->makeStudent(12), $own(['week' => 5, 'time' => '18:00:00']));
 
-        $this->assertSame([$twelfth->ID, $ninth->ID, $fewButMoreReasons->ID, $few->ID, $many->ID], array_column($this->plan()->assertOk()->json('items'), 'course_id'));
+        $body = $this->plan()->assertOk()->json();
+        $this->assertSame([$twelfth->ID, $ninth->ID, $fewButMoreReasons->ID, $few->ID, $alsoMany->ID, $many->ID, $closure->ID], array_column($body['items'], 'course_id'));
+        $this->assertSame([$closure->ID], array_column(array_filter($body['items'], fn ($i) => $i['only_closure']), 'course_id'));
+        $this->assertSame([6, 1], [$body['counts']['open'], $body['counts']['closure_only']]);
     }
 
     public function test_slots_stay_inside_the_open_season_days_and_keep_the_usual_length(): void

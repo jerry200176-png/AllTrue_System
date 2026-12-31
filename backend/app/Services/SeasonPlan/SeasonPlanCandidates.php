@@ -26,15 +26,15 @@ final class SeasonPlanCandidates
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
      * @param  bool  $bookable  Only enrolled students and running contracts; false = everyone who had lessons then.
-     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,minutes:int,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
+     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
      */
     public function at(int $branch, string $before, bool $bookable = true): array
     {
-        $lengths = $this->recentLessons($branch, $before, $bookable);
-        $lastHeld = $lengths->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'))
+        $recent = $this->recentLessons($branch, $before, $bookable);
+        $lastHeld = $recent->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'))
             ->filter(fn ($on) => $on >= $this->daysBefore($before, 'active_days'));
-        $studentIds = $lengths->whereIn('StudentClassID', $lastHeld->keys())->pluck('StudentID')->unique()->values()->all();
-        $recentLessons = $lengths->groupBy('StudentID')->map(fn ($rows) => (int) $rows->sum('held'));
+        $studentIds = $recent->whereIn('StudentClassID', $lastHeld->keys())->pluck('StudentID')->unique()->values()->all();
+        $recentLessons = $recent->groupBy('StudentID')->map(fn ($rows) => (int) $rows->sum('held'));
         if ($studentIds === []) {
             return [];
         }
@@ -77,8 +77,6 @@ final class SeasonPlanCandidates
                 'student_id' => (int) $student->id, 'student_name' => (string) $student->name, 'grade' => $grade,
                 'course' => $course, 'subject' => $subjectOf[$course->ID], 'teacher_name' => (string) ($teacher->Name ?? ''),
                 'teacher_active' => $teacher !== null && !in_array(strtolower((string) $teacher->status), ['inactive', 'suspended'], true),
-                'minutes' => (int) ($lengths->whereIn('StudentClassID', $held->pluck('ID'))->sortByDesc('held')->first()->minutes ?? 0)
-                    ?: (int) ($course->SessionDuration ?: 120),
                 'recent_lessons' => $recentLessons[$student->id] ?? 0,
                 'reasons' => $reasons, 'units' => array_column($units, 'title'), 'closed' => $days, 'next_exam' => $next,
                 'course_ids' => $group->pluck('ID')->map(fn ($id) => (int) $id)->values()->all(),
@@ -88,7 +86,7 @@ final class SeasonPlanCandidates
         return $out;
     }
 
-    /** Lessons held in the last weeks, per contract and length. */
+    /** Lessons held in the last weeks, per contract. */
     private function recentLessons(int $branch, string $before, bool $enrolledOnly): Collection
     {
         return DB::table('Student as st')->join('StudentClass as sc', 'sc.StudentID', '=', 'st.id')
@@ -97,8 +95,8 @@ final class SeasonPlanCandidates
             ->whereNotIn('sc.ClassType', self::OTHER_TYPES)
             ->where('cs.SessionDate', '>=', $this->daysBefore($before, 'order_days'))->where('cs.SessionDate', '<', $before)
             ->whereIn('cs.Status', AttendanceStatus::attendedSessionStatuses())
-            ->groupBy('cs.StudentClassID', 'sc.StudentID', 'minutes')
-            ->selectRaw('cs.StudentClassID, sc.StudentID, TIME_TO_SEC(TIMEDIFF(cs.EndTime, cs.StartTime)) DIV 60 as minutes, COUNT(*) as held, MAX(cs.SessionDate) as last_on')
+            ->groupBy('cs.StudentClassID', 'sc.StudentID')
+            ->selectRaw('cs.StudentClassID, sc.StudentID, COUNT(*) as held, MAX(cs.SessionDate) as last_on')
             ->get();
     }
 
