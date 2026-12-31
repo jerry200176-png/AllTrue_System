@@ -314,6 +314,67 @@ class BindingRequestTest extends TestCase
         $this->review($item, ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
     }
 
+    public function test_a_phone_only_another_campus_vouches_for_always_needs_a_person(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $here = (int) $this->campus->id;
+        $there = (int) $this->campusWithLine()->id;
+        [$a, $b] = ['0911000001', '0911000002'];
+        $child = $this->student('王小明');
+        $this->ask('U-new', '王小明', $b);
+        $links = function (array $rows, string $status) use ($child): void {
+            StudentGuardian::query()->delete();
+            foreach ($rows as $i => [$campusId, $phone]) {
+                $guardian = Guardian::query()->firstOrCreate(['phone_normalized' => $phone, 'display_name' => "家長{$i}"], ['phone' => $phone]);
+                StudentGuardian::query()->create(['student_id' => $child->id, 'guardian_id' => $guardian->id, 'campus_id' => $campusId,
+                    'is_primary' => $i === 0, 'status' => $status, 'source' => StudentGuardian::SOURCE_LEGACY_PHONE]);
+            }
+        };
+        // Written past the model, which would mirror the number into a guardian link of this campus.
+        $registered = fn (?string $phone) => DB::table('Student')->where('id', $child->id)->update(['parent_phone' => $phone]);
+        // number on the student, guardians recorded as [campus, phone] => verdict for a parent who typed $b
+        $cases = [
+            [$b, [], 'phone_match'],
+            [$b, [[$there, $b]], 'phone_match'],
+            [$a, [[$here, $a], [$here, $b]], 'phone_match'],
+            [null, [], 'phone_new'],
+            [$a, [[$here, $a]], 'phone_differs'],
+            [$b, [[$here, $a]], 'phone_differs'],
+            [$a, [[$here, $a], [$there, $b]], 'confirm_person'],
+            [$a, [[$here, $a], [null, $b]], 'confirm_person'],
+            [$a, [[$there, $b], [$here, $a]], 'confirm_person'],
+            [$a, [[$there, $b]], 'confirm_person'],
+            [null, [[$there, $b]], 'confirm_person'],
+            [null, [[$there, $a]], 'confirm_person'],
+            [$b, [[$there, $a]], 'confirm_person'],
+            [$b, [[$here, $a], [$there, $b]], 'confirm_person'],
+        ];
+        foreach ([StudentGuardian::STATUS_ACTIVE, StudentGuardian::STATUS_READ_ONLY] as $status) {
+            foreach ($cases as $case) {
+                [$phone, $rows, $expected] = $case;
+                $registered($phone);
+                $links($rows, $status);
+                $row = $this->pending()[0];
+                $this->assertSame([$expected, in_array($expected, ['phone_match', 'phone_new'], true)], [$row['check'], $row['ready']], json_encode([$status, $case]));
+            }
+        }
+
+        // The link moves to the old campus between the list and the press.
+        $registered($a);
+        $links([[$here, $a], [$here, $b]], StudentGuardian::STATUS_ACTIVE);
+        $item = ['id' => $this->pending()[0]['id'], 'student_id' => $child->id];
+        $links([[$here, $a], [$there, $b]], StudentGuardian::STATUS_ACTIVE);
+        $told = Http::recorded()->count();
+        foreach ([false, true] as $confirmed) {
+            $this->review([$item + ['check' => 'phone_match']], ['confirmed' => $confirmed])->assertJsonPath('results.0.result', 'confirm_person');
+        }
+        $this->review([$item])->assertJsonPath('results.0.result', 'needs_check');
+        $this->assertSame([0, 1, $told], [StudentLineBinding::query()->count(), count($this->pending()), Http::recorded()->count()]);
+
+        config(['perfflags.multi_guardian_enabled' => false]);
+        $this->assertSame('phone_differs', $this->pending()[0]['check'], 'without the guardian rule only the number on the student counts');
+    }
+
     public function test_an_approval_that_cannot_open_the_portal_is_undone_and_stays_waiting(): void
     {
         $child = $this->student('王小明');
