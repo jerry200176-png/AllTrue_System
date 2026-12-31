@@ -1101,7 +1101,7 @@
 | 優先級 | P3 |
 | 發現日期 | 2026-12-19 |
 | 發現來源 | #6442（in-app #679）修正的獨立審查 |
-| 影響模組 | `StudentClassController::systemMayMoveSession`（`detectAddSessionConflict`）、`RescheduleSessionService` |
+| 影響模組 | `ExtraLessonRoom::systemMayMove`（`detectAddSessionConflict`）、`RescheduleSessionService` |
 | 描述 | 補排沒有空堂時會挪最後一堂「沒人排過」的未上課。#6442 只認得補排自己留下的備註標記（系統加課／系統調整堂次）和固定時段外的堂（`IsContractException`）。主任用行事曆調課把一堂挪到另一個固定時段時，這堂沒有標記，下次補排仍可能把它挪走。這是 #6442 之前就有的行為，不是退步。用 `OriginalSessionDate` 判斷會把改上課星期／加減星期後系統重排的堂次誤當成人排過（審查兩次退回），所以沒採用。 |
 | 建議做法 | 人為調課在堂次上留一個不靠備註的標記（例如調課寫入時記來源），補排的挑選規則改讀它；系統重排（`ContractSessionSchedule` remap／`ClassSessionContractReflowService`）不寫。 |
 | 清償成本估計 | 中（需 additive migration 或共用標記欄位，含測試約 1 天） |

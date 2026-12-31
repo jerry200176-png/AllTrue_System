@@ -38,6 +38,7 @@ use App\Services\Scheduling\BillingContractLockGuard;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\ExtraLessonRoom;
 use App\Services\Scheduling\FixedWeekdayHistory;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
@@ -4684,7 +4685,7 @@ class StudentClassController extends Controller
         ?StudentClass $studentClass = null,
         ?\Illuminate\Database\Eloquent\Collection $lockedSlots = null
     ): array {
-        [$lockedSessionIdMap, $approved, $attendance] = $this->addSessionLocks($classId);
+        [$lockedSessionIdMap, $approved, $attendance] = ExtraLessonRoom::locks([$classId]);
         // 月結 bills only the lessons inside the contract dates (MonthlyBillingService), so a lesson added outside
         // them would be saved as taught on this contract and never billed. Same rule as ManualSessionBookingService.
         if ($studentClass && (string) ($studentClass->ScheduleMode ?? 'count') === 'date'
@@ -4759,24 +4760,9 @@ class StudentClassController extends Controller
 
         $movableSession = null;
         if (!$existing) {
-            $movableQuery = ClassSession::where('StudentClassID', $classId)
-                ->where('Status', 'scheduled')
-                ->where(function ($q) use ($todayYmd, $nowTime) {
-                    $q->whereDate('SessionDate', '>', $todayYmd)
-                        ->orWhere(function ($q2) use ($todayYmd, $nowTime) {
-                            $q2->whereDate('SessionDate', $todayYmd)
-                                ->where('EndTime', '>', $nowTime);
-                        });
-                });
-            if (!empty($lockedSessionIdMap)) {
-                $movableQuery->whereNotIn('id', array_keys($lockedSessionIdMap));
-            }
-            // #6442: only a lesson nobody placed by hand may be pulled here. One a person already placed
-            // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
             // #6686: while a cancelled lesson waits to be booked again, 補排 adds that lesson instead of pulling another one here.
             $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);
-            $movable = $movableQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->get()
-                ->filter(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+            $movable = ExtraLessonRoom::movable([$classId], $lockedSessionIdMap);
             $movableSession = $awaitsBooking ? null : $movable->first();
 
             $packageHasCapacity = true;
@@ -4871,62 +4857,6 @@ class StudentClassController extends Controller
             '_existing_session' => $existing,
             '_movable_session' => $movableSession,
         ];
-    }
-
-    /**
-     * A lesson nobody has placed by hand: on the fixed schedule and not added or moved by this endpoint (its note
-     * markers survive a typed note). A lesson moved with calendar 調課 onto a fixed slot carries no marker (TD).
-     */
-    private function systemMayMoveSession(ClassSession $row): bool
-    {
-        $note = (string) $row->Note;
-
-        return !$row->IsContractException && !in_array($note, ['逐堂手動排課', 'auto-materialized-from-schedule'], true)
-            && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
-    }
-
-    /**
-     * @return array{array<int, true>, array<int, true>, array<int, true>} All locks, active approvals and attendance by session ID.
-     */
-    private function addSessionLocks(int $classId): array
-    {
-        $locked = [];
-        $activeApproved = [];
-        $records = LearningRecord::where('StudentClassID', $classId)
-            ->whereNotNull('ClassSessionID')
-            ->get(['ClassSessionID', 'Status', 'VoidedAt', 'VoidReason']);
-
-        foreach ($records as $record) {
-            $sessionId = (int) $record->ClassSessionID;
-            if ($sessionId <= 0) {
-                continue;
-            }
-
-            if (!$record->isVoided()) {
-                if ((string) $record->Status === 'approved') {
-                    $locked[$sessionId] = true;
-                    $activeApproved[$sessionId] = true;
-                }
-                continue;
-            }
-
-            if (!LearningRecordResurrectionPolicy::isEligibleForResurrect(
-                $record->VoidReason,
-                'completed'
-            )) {
-                // Preserve a manual/non-cascade void decision and avoid the
-                // ClassSessionID unique key turning it into an internal error.
-                $locked[$sessionId] = true;
-            }
-        }
-
-        $attendance = [];
-        $ids = StudentSignIn::where('StudentClassID', $classId)->active()->whereNotNull('ClassSessionID')->pluck('ClassSessionID');
-        foreach ($ids as $id) {
-            if ((int) $id > 0) $attendance[(int) $id] = true;
-        }
-
-        return [$locked + $attendance, $activeApproved, $attendance];
     }
 
     /**

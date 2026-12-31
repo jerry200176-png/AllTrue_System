@@ -265,7 +265,7 @@ final class SeasonPlanTest extends TestCase
 
         $items = array_column($this->plan()->assertOk()->json('items'), null, 'course_id');
         $shared = fn (StudentClass $c) => array_values(array_filter($items[$c->ID]['slots'], fn ($s) => $s['shared']));
-        $this->assertSame([['date' => '2027-01-26', 'start_time' => '18:30', 'end_time' => '20:00', 'shared' => true]],
+        $this->assertSame([['date' => '2027-01-26', 'start_time' => '18:30', 'end_time' => '20:00', 'shared' => true, 'booked' => false]],
             array_merge($shared($a), $shared($b)));
         $this->assertSame([], $shared($one));
         $this->assertNoTeacherHourTwice($items);
