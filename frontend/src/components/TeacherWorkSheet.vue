@@ -28,8 +28,8 @@
       </p>
       <div v-if="error || (conflict && !preview)" ref="warning" role="alert" tabindex="-1" class="tw:grid tw:justify-items-start tw:gap-2 tw:text-[var(--ds-danger-text)]">
         <p v-if="error">{{ error }}</p>
-        <template v-if="conflict && !preview">
-          <p>已有其他人儲存第 {{ conflict }} 版。您的內容還在，請先核對新版，關閉後重新開啟再編輯。</p>
+        <template v-if="conflict && !preview && !selectionExpired">
+          <p>已有其他人儲存第 {{ conflict }} 版。草稿只保留在這個視窗。請先核對新版並記下需要的內容，再關閉重開。</p>
           <Button type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(conflict)">查看新版</Button>
         </template>
         <Button v-if="error && !ready" type="button" variant="outline" :class="control.row" :disabled="busy" @click="retry">重新載入</Button>
@@ -42,7 +42,7 @@
             <span class="tw:text-tpl-secondary"> · {{ shown.saved_by || '經辦人員' }} · {{ shown.saved_at }}</span>
           </p>
           <p v-else class="tw:text-tpl-secondary">填寫缺卡當天的實際時間。一天有兩段班，可新增時段。</p>
-          <p v-if="shown?.withdrawn" class="tw:text-tpl-secondary">{{ preview ? '此版本沒有時段。' : '本月核對表已撤回。可查看前一版，或重新填寫後儲存。' }}</p>
+          <p v-if="shown?.withdrawn && (preview || (!conflict && !selectionExpired))" class="tw:text-tpl-secondary">{{ preview ? '此版本沒有時段。' : '本月核對表已撤回。可查看前一版，或重新填寫後儲存。' }}</p>
           <div v-if="!selectionExpired && (preview || shown?.version > 1 || hasHistory)" class="tw:flex tw:flex-wrap tw:gap-2">
             <Button v-if="!preview && hasHistory" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(null, true)">查看主任帳號舊表</Button>
             <Button v-if="shown?.version > 1" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version - 1, preview?.directorHistory)">查看前一版</Button>
@@ -163,6 +163,14 @@ function close() {
 }
 onBeforeUnmount(close);
 
+function loginExpired() {
+  selectionExpired.value = ready.value;
+  preview.value = null;
+  error.value = dirty.value
+    ? '登入已失效。草稿只保留在這個視窗，請先記下內容再重新登入。'
+    : '登入已失效。請重新登入後再開啟核對表。';
+}
+
 // The parent keys this component by campus, account, role and month. Also
 // check the tab's session before sending and again after each async read.
 async function request(path, payload, accept) {
@@ -175,13 +183,14 @@ async function request(path, payload, accept) {
   try {
     const token = await getAccessToken();
     if (!current()) return;
-    if (!token) throw new Error();
+    if (!token) return loginExpired();
     const response = await authedFetch(url + path, {
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
     }, token, current);
     if (!current()) return;
+    if (response.status === 401) return loginExpired();
     if (payload && (response.status === 403 || response.status === 404)) {
       selectionExpired.value = true;
       error.value = '這次沒有儲存。請先記下畫面上的內容，關閉核對表後確認分校，再重新選擇員工。';
@@ -190,6 +199,7 @@ async function request(path, payload, accept) {
     const data = await response.json();
     if (!current()) return;
     if (payload && response.status === 409 && Number.isInteger(data.latest_version) && data.latest_version > 0) {
+      selected.value.version = data.latest_version;
       conflict.value = data.latest_version;
       return;
     }

@@ -105,10 +105,52 @@ it('rejects overlapping intervals, keeps a failed save, and never retries a conf
   await press('儲存新版');
   expect(writes).toHaveLength(2);
   expect(button('儲存新版').disabled).toBe(true);
+  expect(find('#work-sheet-staff').selectedOptions[0].textContent).toContain('共 2 版');
   await press('查看新版');
   expect(find('#work-note-0').value).toBe('另一位已儲存');
   await press('回到編輯');
   expect(find('#work-start-1').value).toBe('13:00');
+  expect(button('儲存新版').disabled).toBe(true);
+});
+
+it('keeps the withdrawn base distinct from a newer submission in another tab', async () => {
+  await open((url, opts) => opts.method === 'POST' ? result({ latest_version: 3 }, 409)
+    : url.includes('version=3') ? sheet(3) : result({
+      ...scope, latest_version: 2, sheet: { version: 2, entries: [], withdrawn: true },
+    }));
+  for (const [field, value] of Object.entries(row)) await input('#work-' + field + '-0', value);
+  await press('儲存新版');
+  expect(find('#work-sheet-staff').selectedOptions[0].textContent).toContain('共 3 版');
+  expect(find('[role="alert"]').textContent).toContain('已有其他人儲存第 3 版');
+  expect(find('[role="dialog"]').textContent).not.toContain('本月核對表已撤回');
+  await press('查看新版');
+  expect(find('[role="dialog"]').textContent).toContain('唯讀 · 第 3 版');
+  await press('回到編輯');
+  expect(find('#work-reason-0').value).toBe(row.reason);
+  expect(button('儲存新版').disabled).toBe(true);
+});
+
+it.each(['signed out', 'expired'])('preserves a draft and stops submission when the login is %s', async state => {
+  await open((url, opts) => opts.method === 'POST' ? result({}, 401) : sheet(1));
+  await input('#work-note-0', '剛核對的時間');
+  if (state === 'signed out') getSession.mockResolvedValueOnce({ data: { session: null } });
+  await press('儲存新版');
+  expect(find('#work-note-0').value).toBe('剛核對的時間');
+  expect(find('[role="alert"]').textContent).toContain('重新登入');
+  expect(button('儲存新版').disabled).toBe(true);
+  await press('儲存新版');
+  expect(writes).toHaveLength(state === 'signed out' ? 0 : 1);
+});
+
+it('returns to the local draft if login expires while comparing a newer version', async () => {
+  await open((url, opts) => opts.method === 'POST' ? result({ latest_version: 3 }, 409)
+    : url.includes('version=3') ? result({}, 401) : sheet(2));
+  await input('#work-note-0', '還沒送出的內容');
+  await press('儲存新版');
+  await press('查看新版');
+  expect(find('#work-note-0').value).toBe('還沒送出的內容');
+  expect(find('[role="alert"]').textContent).toContain('重新登入');
+  expect(button('查看新版')).toBeUndefined();
   expect(button('儲存新版').disabled).toBe(true);
 });
 
