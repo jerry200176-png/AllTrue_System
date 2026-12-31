@@ -69,9 +69,37 @@ final class DirectorWorkflowHelpTest extends TestCase
         ], ['開新段考', '國語、數學', '國文、英文、數學', '加科目', '發布', '登分', '儲存', '既有場次', '主任能改']);
     }
 
+    public function test_swipe_notifications_and_parent_chat_setup_are_not_bill_instructions(): void
+    {
+        $this->checkFirst([
+            '到離班通知怎麼用 Telegram', 'Telegram 通知家長到班', '怎麼用 Telegram 通知家長離班',
+            '可以用Telegram通知家長到班嗎', '用 TG 傳到離班通知', '家長怎麼綁 Telegram',
+            '刷卡通知怎麼改用 Telegram', '家長沒收到 Telegram 到班通知', '到班通知還會發 LINE 嗎',
+        ], [
+            '家長通知管道', '優先用 Telegram 通知到班、離班', '預設關閉', '綁定 Telegram 通知',
+            '10 分鐘', '/start 綁定碼', '私訊', '照片', 'LINE',
+        ]);
+    }
+
+    public function test_sibling_question_explains_the_preview_and_one_transfer_limit(): void
+    {
+        $this->checkFirst([
+            '轉給手足的功能現在如何使用', '轉給手足在哪裡', '剩下的堂數可以給妹妹嗎',
+            '手足轉讓怎麼操作', '哥哥剩下的課可以轉給弟弟嗎', '轉給手足可以只轉幾堂嗎',
+            '合約調整怎麼轉給手足', '轉給手足找不到按鈕',
+        ], [
+            '課程查找', '合約／堂次調整', '同分校', '已繳清', '留空', '一次',
+            '下一步：看金額', '確認轉給手足', '排課',
+        ]);
+        $this->checkFirst(['數學剩的堂數想轉英文'], ['同一學生', '跨科轉用']);
+    }
+
     public function test_cached_director_answers_are_not_returned_to_other_roles(): void
     {
-        foreach (['收完錢怎麼傳收據', 'Telegram 帳單通知怎麼開', '家長沒登記手機怎麼綁定', '段考科目怎麼選'] as $query) {
+        foreach ([
+            '收完錢怎麼傳收據', 'Telegram 帳單通知怎麼開', '家長沒登記手機怎麼綁定', '段考科目怎麼選',
+            '到離班通知怎麼用 Telegram', '轉給手足的功能現在如何使用',
+        ] as $query) {
             $answer = $this->lookup($query)[0] ?? null;
             self::assertNotNull($answer, $query);
             foreach (['teacher', 'parent', 'super_admin', 'director'] as $role) {
