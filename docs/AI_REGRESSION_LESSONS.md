@@ -1353,6 +1353,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 任何讀取端**不可**用 count-based observed 值覆寫 fractional 餘額；精確值用 `remaining_minutes`。
 - 新的讀取端要顯示剩餘／已用堂數，一律讀 `LessonBalance::forCourses()`（共用方案回方案餘額，加總時同 `package_id` 只算一次）；自己讀欄位或相減會被 FIT-23 擋下（#6612）。
 - `LessonBalance` 的 `remaining` 是 null＝不明，**不可** `?? 0` 或 `(int)` 當成剩 0 堂；低堂數提醒對同一 `package_id` 只發一次、冷卻期跟著方案算（#6612，`ReminderLessonBalanceTest`）。
+- 共用方案成員的 `RemainingSessions` 是方案剩餘，`UsedSessions` 是該科已用：拿「購買 − 已用 ≠ 剩餘」當對帳條件，正常方案也會被列為異常。對帳前先用 `LessonBalance::forCourses()` 的 `package_id` 排除成員（#6612，`DormantPlanBalanceTest`）。
 - `reverseForSession` 必須沖回對應 deduct 的 `minutes`。
 - ⚠️ `PackageDeductionService` 尚未分鐘感知（TD-059）。預付包堂加長補課扣 entitlement 分鐘 ≠ 自動加收現金（Charge 見 §R76）。
 
@@ -2048,3 +2049,14 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
 - `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
 - 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。
+
+### R170. 復原不分「取消前是預排或已點名」，都要先核對名額（#6911，2026-12-30，F1）
+- 取消會釋出名額。之後另一科點名或補排到別天，名額就用掉了；復原已點名的課會再扣一次。只在 `previousStatus === 'scheduled'` 核對，就會讓買 1 堂的方案扣 2 堂。
+- 任何把取消的堂次變回有效的入口，都先過 `CancelledLessonCapacity::guard`（先學生鎖，再課程、方案），不可依先前狀態跳過。
+- 測試要含「名額被別人用掉」：同方案另一科、同科補排，並驗證拒絕後堂次、點名與餘額都沒變。`CancelledLessonCapacityTest` 鎖住。
+
+### R171. 回滾重建前端，要和正式 build 用同一份設定，並比對產物（#6912、in-app #704，2026-12-30）
+- 前端旗標只在 build 當下寫進產物，讀不到就是關。12/29 一次 build 失敗後的回滾沒重寫設定，三個前端旗標跟著掉，「管理課程」按鈕消失約 23 小時；health 和版本號都正常，所以沒人發現。
+- 正式 build 與回滾重建都只走 `write_frontend_build_env`。回滾先還原後端旗標再重建；只改旗標的那班失敗也要重建。
+- 「版本對」不等於「功能在」：`post-deploy-verify.py frontend-flags` 比對產物與後端設定。回滾不符就標未完成；smoke 只在這班有重建前端時擋下。
+- 新增前端旗標時，部署腳本、`FRONTEND_FLAGS`、`perfFlags.js` 要一起改，`test_frontend_flag_lists_stay_in_step` 鎖住。

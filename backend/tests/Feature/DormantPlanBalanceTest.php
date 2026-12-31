@@ -243,6 +243,35 @@ final class DormantPlanBalanceTest extends TestCase
         $this->assertSame(1, $reads);
     }
 
+    /** #6612: a shared-plan course holds the plan's remaining, so its own bought minus used never matches and says nothing. */
+    public function test_a_shared_plan_member_is_not_a_balance_mismatch_but_a_course_on_its_own_still_is(): void
+    {
+        // 8 bought, 5 used (2 + 3): both columns correctly hold the plan's 3, while each course alone reads 8-2 and 8-3.
+        [, $math, $english] = $this->sharedPlan(8, 5, 3);
+        $math->forceFill(['UsedSessions' => 2])->save();
+        $english->forceFill(['UsedSessions' => 3])->save();
+        $stopped = $this->course(['PackageID' => $math->PackageID, 'RemainingSessions' => 3, 'Stop' => 1]);
+        $this->assertDivergent([], 0);
+
+        $alone = $this->course(['UsedSessions' => 2, 'RemainingSessions' => 5]);
+        $this->assertDivergent([(int) $alone->ID], 1);
+
+        // A link to another student's plan is not followed: the course is on its own, so it is still checked.
+        $math->forceFill(['StudentID' => $this->newStudent()->id])->save();
+        $this->assertDivergent([(int) $math->ID, (int) $alone->ID], 2);
+        $this->assertSame(3, (int) $stopped->fresh()->RemainingSessions);
+    }
+
+    /** @param list<int> $ids */
+    private function assertDivergent(array $ids, int $total): void
+    {
+        $m = $this->digest->metrics($this->campus->id, false);
+        $this->assertSame([$total, count($ids)], [$m['data_quality']['remaining_divergent'], $m['data_quality']['remaining_divergent_reviewable']]);
+        $this->assertEqualsCanonicalizing($ids, array_column($this->digest->divergentPeople($this->campus->id), 'student_class_id'));
+        $card = collect($m['decision_center']['decisions'])->firstWhere('key', 'ledger_divergent');
+        $this->assertSame($ids === [] ? null : count($ids), $card['people_total'] ?? null);
+    }
+
     /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
     private function sharedPlan(int $total, int $debits, int $stored): array
     {

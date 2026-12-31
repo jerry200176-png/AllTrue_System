@@ -3,9 +3,11 @@
 namespace Tests\Support;
 
 use App\Models\{AuthToken, Campus, ClassSession, CoursePackage, ScheduleAuditLog, Student, StudentClass, User, UserCampus};
+use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
+use Illuminate\Testing\TestResponse;
 
-/** Courses, sign-ins and named cancellations for attendance and scheduling tests. */
+/** Courses, sign-ins and cancellations shared by the attendance, scheduling and two-connection capacity tests. */
 trait CancelledLessonFixtures
 {
     private Campus $campus;
@@ -38,6 +40,11 @@ trait CancelledLessonFixtures
         ]);
     }
 
+    private function cancel(ClassSession $lesson): TestResponse
+    {
+        return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled']);
+    }
+
     private function http(?string $token = null): static
     {
         return $this->flushHeaders()->withToken($token ?? $this->director);
@@ -47,7 +54,6 @@ trait CancelledLessonFixtures
     private function weekly(int $count): array
     {
         $course = $this->course(['SessionCount' => $count, 'RemainingSessions' => $count]);
-
         return [$course, ...array_map(fn (int $i): ClassSession => $this->lesson($course, Carbon::parse('2027-01-01')->addWeeks($i)->toDateString()), range(0, $count - 1))];
     }
 
@@ -72,8 +78,72 @@ trait CancelledLessonFixtures
         UserCampus::create(['CampusID' => $this->campus->id, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
         $raw = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addYear()]);
-
         return [$user, $raw];
+    }
+
+    private function submitRequest(array $request): TestResponse
+    {
+        return $this->http()->postJson(...$request);
+    }
+
+    private function attendanceRequest(StudentClass $course, string $date = '2026-12-24'): array
+    {
+        return ['/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'SessionDate' => $date, 'StartTime' => '15:00', 'EndTime' => '16:00', 'Status' => 'present',
+        ]];
+    }
+
+    private function scheduleRequest(StudentClass $course, string $date, string $type = 'extra'): array
+    {
+        return ['/api/v1/schedules', [
+            'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
+            'subject' => 'Math', 'day_of_week' => Carbon::parse($date)->dayOfWeekIso, 'start_time' => '15:00', 'end_time' => '16:00',
+            'duration_hours' => 1, 'class_type' => $course->ClassType, 'status' => 'scheduled', 'type' => $type, 'deduction' => 0,
+            'branch_id' => $this->campus->id, 'schedule_date' => $date,
+        ]];
+    }
+
+    private function convert(int $signId, StudentClass $course): TestResponse
+    {
+        return $this->http()->postJson("/api/v1/attendance/{$signId}/convert-to-attended", ['student_class_id' => $course->ID]);
+    }
+
+    /** @return list<string> Distinct slots across subjects. */
+    private function groupSlots(array $members): array
+    {
+        return array_values(ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->where('Status', 'scheduled')->get()
+            ->map(static fn (ClassSession $row): string => $row->SessionDate . ' ' . $row->StartTime)->unique()->all());
+    }
+
+    /** @return list<int> the lessons automatic planning holds back */
+    private function held(StudentClass $course): array
+    {
+        return LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all();
+    }
+
+    /** The teacher's roll-call page, twice, and the director's list: the reads that refill a contract. */
+    private function reload(): void
+    {
+        foreach ([$this->teacherToken, $this->teacherToken, $this->director] as $token) {
+            $this->http($token)->getJson('/api/v1/class-sessions?start=2026-12-25&end=2026-12-25&per_page=100')->assertOk();
+        }
+    }
+
+    private function auditId(ClassSession $lesson): int
+    {
+        $id = $this->http()->getJson("/api/v1/class-sessions/{$lesson->id}/recovery")->assertOk()->json('audit_id');
+        $this->assertGreaterThan(0, $id);
+        return (int) $id;
+    }
+
+    private function restore(ClassSession $lesson, ?int $audit = null, bool $patchStatus = false, array $times = []): TestResponse
+    {
+        if ($patchStatus) return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'scheduled'] + $times);
+        return $this->http()->postJson("/api/v1/class-sessions/{$lesson->id}/restore", [
+            'expected_audit_id' => $audit ?? $this->auditId($lesson),
+            'reason' => '恢復誤取消的原時段',
+        ]);
     }
 
     /** Existing, audited cancellation. Do not depend on the policy for automatically booking a replacement. */
@@ -106,5 +176,19 @@ trait CancelledLessonFixtures
         }
 
         return [$plan, $members, $rows];
+    }
+
+    /** @return list<string> the scheduled lessons, "m-d" */
+    private function planned(StudentClass $course, bool $reload = false): array
+    {
+        if ($reload) $this->reload();
+        return ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->orderBy('SessionDate')->pluck('SessionDate')
+            ->map(static fn ($date): string => substr((string) $date, 5, 5))->all();
+    }
+
+    /** @return array<string, mixed> */
+    private function numbers(StudentClass $course): array
+    {
+        return $course->refresh()->only(['UsedSessions', 'RemainingSessions', 'SessionCount', 'Charge', 'Paid', 'Stop', 'EndDate']);
     }
 }

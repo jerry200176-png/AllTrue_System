@@ -18,7 +18,7 @@ describe('in-app #561/#562 date/time intent', () => {
     expect(fixed.exists()).toBe(true);
     await fixed.trigger('click');
     expect(wrapper.emitted('choose')).toEqual([['schedule-settings']]);
-    expect(wrapper.findAll('.choice-card')).toHaveLength(3);
+    expect(wrapper.findAll('.choice-card')).toHaveLength(4);
   });
   it('does not offer a schedule-only save where the existing backend is unsupported', () => {
     const wrapper = mount(ContractAdjustmentChoiceModal, { props: { show: true, paymentStatus: 'paid', fixedScheduleAvailable: false } });

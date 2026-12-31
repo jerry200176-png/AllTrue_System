@@ -60,7 +60,8 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertSame(0, $data['awaiting_confirmation_bills']);
         // A connection may keep the pre-#6680 tools/list. Its required integer must still validate.
         $this->assertSame($data['unpaid_bills'], $data['unpaid_active_courses']);
-        $this->assertStringContainsString('帳單筆數', $data['billing_count_note']);
+        $this->assertStringContainsString('清單的列數', $data['billing_count_note']);
+        $this->assertStringNotContainsString('帳單筆數', $data['billing_count_note']);
         $this->assertStringEndsWith('/?app_page=attendance', $data['links']['attendance']);
         $this->assertStringEndsWith('/?app_page=calendar', $data['links']['calendar']);
         $this->assertStringEndsWith('/?app_page=tuition-collect', $data['links']['billing']);

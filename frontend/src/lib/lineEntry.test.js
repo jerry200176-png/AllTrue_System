@@ -12,6 +12,10 @@ test('#6584: a bare visit inside LINE, and any LIFF visit, goes to the parent po
   assert.equal(shouldForceParent({ userAgent: line, search: '?staff=1&liff.state=%2F' }), true);
 });
 
+test('#1442: the binding request page is left alone inside LINE', () => {
+  assert.equal(shouldForceParent({ userAgent: line, hash: '#/bind?campus=3' }), false);
+});
+
 test('#6584: the public admissions form is left alone inside LINE', () => {
   assert.equal(shouldForceParent({ userAgent: line, hash: '#/admissions?branch=16' }), false);
   assert.equal(shouldForceParent({ userAgent: line, hash: '#/admissions' }), false);

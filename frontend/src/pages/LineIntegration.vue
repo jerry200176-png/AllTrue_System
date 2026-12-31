@@ -2,7 +2,7 @@
   <div class="tw:mx-auto tw:grid tw:w-full tw:min-w-0 tw:max-w-3xl tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-tpl-body tw:text-foreground tw:md:px-0 tw:md:pb-10" data-testid="line-integration">
     <PageHeader
       title="家長 LINE 通知設定"
-      context="設定完成後，家長加入官方帳號即可收到學習報告連結。"
+      context="家長加入分校官方帳號並完成綁定後，即可查看學習狀況。"
       data-guide="line-header"
     >
       <template #actions>
@@ -107,24 +107,25 @@
       </div>
     </SectionCard>
 
-    <SectionCard v-if="notify" title="刷卡通知家長">
+    <SectionCard v-if="notify" title="家長通知管道">
       <div :class="sectionBody">
-        <label class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
+        <label v-for="item in notifyOptions" :key="item.key" class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
           <input
             type="checkbox"
             class="tw:peer tw:absolute tw:inset-0 tw:z-10 tw:m-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"
-            aria-describedby="line-notify-description"
-            aria-labelledby="line-notify-label"
-            :checked="notify.settings.swipe"
-            :disabled="notifySaving"
-            @change="toggleNotify('swipe', $event.target)"
+            :data-testid="`notify-${item.key}`"
+            :aria-describedby="`notify-${item.key}-description`"
+            :aria-labelledby="`notify-${item.key}-label`"
+            :checked="notify.settings[item.key]"
+            :disabled="notifySaving || item.disabled"
+            @change="toggleNotify(item.key, $event.target)"
           />
           <span aria-hidden="true" class="tw:mt-0.5 tw:grid tw:size-5 tw:shrink-0 tw:place-items-center tw:rounded tw:border tw:border-input tw:text-transparent tw:peer-checked:border-primary tw:peer-checked:bg-primary tw:peer-checked:text-primary-foreground tw:peer-disabled:opacity-50">
             <Check class="tw:size-4" />
           </span>
           <span class="tw:min-w-0">
-            <strong id="line-notify-label">學生刷卡時，用 LINE 通知家長（到班／離班＋照片）</strong>
-            <span id="line-notify-description" :class="hint" class="tw:mt-1 tw:block">關閉通知後，刷卡仍會記錄出勤。</span>
+            <strong :id="`notify-${item.key}-label`">{{ item.label }}</strong>
+            <span :id="`notify-${item.key}-description`" :class="hint" class="tw:mt-1 tw:block">{{ item.description }}</span>
           </span>
         </label>
         <p v-if="notifyMsg" role="status" :class="notifyOk ? toneText.success : toneText.danger">{{ notifyMsg }}</p>
@@ -182,16 +183,27 @@
 
     <SectionCard title="家長綁定說明" data-guide="line-parent-guide">
       <div :class="sectionBody">
-        <p>家長加入補習班 LINE 官方帳號後，可傳送以下指令完成綁定。</p>
-        <div class="tw:rounded-xl tw:bg-muted tw:p-3">
-          <code>綁定 學生姓名 家長手機<br />例：綁定 王小明 0912345678</code>
-        </div>
-        <p :class="hint">綁定成功後，家長傳送任意訊息即可取得查看連結。手機要和學生資料裡登記的家長手機相同；對不上時系統會請家長再確認。</p>
+        <p v-if="checkingGuide" aria-live="polite" :class="hint">正在確認分校的綁定方式…</p>
+        <template v-else>
+          <p>{{ guide.start }}</p>
+          <ol v-if="selfService" class="tw:grid tw:list-decimal tw:gap-2 tw:pl-5">
+            <li v-for="step in guide.steps" :key="step">{{ step }}</li>
+          </ol>
+          <template v-else>
+            <p>{{ guide.qr }}</p>
+            <p>{{ guide.phone }}</p>
+            <div class="tw:min-w-0 tw:rounded-xl tw:bg-muted tw:p-3 tw:[overflow-wrap:anywhere]">
+              <code>{{ guide.command }}<br />{{ guide.example }}</code>
+            </div>
+          </template>
+          <p :class="hint">{{ guide.success }}</p>
+          <p :class="hint">{{ selfService ? guide.contact : guide.help }}</p>
+        </template>
         <div class="tw:flex tw:flex-wrap tw:gap-2">
-          <Button type="button" variant="outline" :class="control.row" @click="copyParentGuide('short')">
+          <Button type="button" variant="outline" :class="control.row" :disabled="checkingGuide" @click="copyParentGuide('short')">
             {{ copied === 'guide-short' ? '已複製家長簡版' : '複製家長簡版' }}
           </Button>
-          <Button type="button" variant="outline" :class="control.row" @click="copyParentGuide('full')">
+          <Button type="button" variant="outline" :class="control.row" :disabled="checkingGuide" @click="copyParentGuide('full')">
             {{ copied === 'guide-full' ? '已複製管理員長版' : '複製管理員長版' }}
           </Button>
         </div>
@@ -255,6 +267,35 @@ const notify = ref(null);
 const notifySaving = ref(false);
 const notifyMsg = ref('');
 const notifyOk = ref(true);
+const notifyOptions = computed(() => {
+  const options = [{
+    key: 'swipe',
+    label: '學生刷卡時，用 LINE 通知家長（到班／離班＋照片）',
+    description: '關閉 LINE 後，刷卡仍會記錄出勤。',
+  }];
+  const data = notify.value;
+  if (typeof data?.settings.swipe_telegram === 'boolean') {
+    options.push({
+      key: 'swipe_telegram',
+      label: '優先用 Telegram 通知到班、離班',
+      disabled: !data.telegram_ready && !data.settings.swipe_telegram,
+      description: data.telegram_ready
+        ? '已驗證私聊的家長只收 Telegram 文字，不另傳 LINE 或照片。其他家長依上方設定通知。'
+        : '請先聯絡管理員完成本分校的 Telegram 機器人與私聊驗證設定。目前依 LINE 設定通知。',
+    });
+  }
+  if (typeof data?.settings.billing_telegram === 'boolean') {
+    options.push({
+      key: 'billing_telegram',
+      label: '繳費單與收據優先用 Telegram',
+      disabled: !data.telegram_ready && !data.settings.billing_telegram,
+      description: data.telegram_ready
+        ? '只在你按下傳送時通知，不會自動催繳。已驗證私聊的家長只收 Telegram，其他符合資格的家長收 LINE。關閉後仍可手動傳 LINE。'
+        : '請先完成本分校的 Telegram 機器人與私聊驗證設定。關閉後仍可手動傳 LINE。',
+    });
+  }
+  return options;
+});
 
 const emptySettings = () => ({ messaging_channel_token: '', messaging_channel_secret: '', liff_id: '' });
 const form = ref(emptySettings());
@@ -459,20 +500,70 @@ async function copy(text, key) {
   copyResetTimer = setTimeout(() => { copied.value = ''; }, 2000);
 }
 
-function copyParentGuide(mode = 'short') {
-  const shortText = '加入補習班 LINE 官方帳號後，請傳送以下訊息完成綁定：\n\n綁定 學生姓名 家長手機\n例：綁定 王小明 0912345678\n\n綁定成功後，傳任何訊息都可以收到查看學習狀況的連結。';
-  const fullText = [
-    '【LINE 綁定操作（給家長）】',
-    '1) 請先加入補習班 LINE 官方帳號',
-    '2) 傳送：綁定 學生姓名 家長手機（例：綁定 王小明 0912345678）',
-    '3) 收到確認訊息後，日後只要傳任意訊息即可收到查看連結',
-    '※ 手機要和學生資料裡登記的家長手機相同',
-  ].join('\n');
-  if (mode === 'full') {
-    copy(fullText, 'guide-full');
-    return;
+// Use the same public availability check as the parent form. A missing route on
+// an older release, a closed campus or a slow response keeps the existing paths.
+const formState = ref('unavailable');
+const checkingGuide = computed(() => loading.value || saving.value || formState.value === 'checking');
+const selfService = computed(() => formState.value === 'available');
+watch([status, loading, loadError, saving], async ([campus, busy, error, writing], _, onCleanup) => {
+  formState.value = 'unavailable';
+  if (busy || error || writing || !campus?.channel_configured || !campus.campus_name) return;
+  const controller = new AbortController();
+  formState.value = 'checking';
+  const timer = setTimeout(() => {
+    controller.abort();
+    formState.value = 'unavailable';
+  }, 5000);
+  onCleanup(() => {
+    clearTimeout(timer);
+    controller.abort();
+  });
+  let available = false;
+  try {
+    const res = await fetch('/api/v1/parent/binding-form?campus_id=' + Number(campus.campus_id), {
+      headers: { Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', signal: controller.signal,
+    });
+    const data = res.ok && await res.json();
+    available = data?.campus_name === campus.campus_name && typeof data.line_id === 'string' && !!data.line_id.trim();
+  } catch {
+    // The QR and registered-phone instructions work without the form.
+  } finally {
+    clearTimeout(timer);
+    if (!controller.signal.aborted) formState.value = available ? 'available' : 'unavailable';
   }
-  copy(shortText, 'guide-short');
+}, { flush: 'sync' });
+
+const guide = {
+  start: '請先加入分校 LINE 官方帳號。',
+  steps: [
+    '在歡迎訊息點「綁定孩子」，或私訊「綁定孩子」取得連結。',
+    '填寫孩子姓名、您和孩子的關係及您的手機，點「複製申請，打開 LINE」。',
+    '在 LINE 核對分校，貼上文字後按「傳送」才算送出申請。',
+    '等分校確認，請留意 LINE 通知。',
+  ],
+  qr: '收到專屬 QR Code 或連結？請用 LINE 掃碼或開啟連結，直接送出畫面上的綁定碼。請勿轉傳。',
+  phone: '已登記手機但沒有綁定碼？請用登記的號碼，依下列格式私訊分校。',
+  command: '綁定 學生姓名 家長手機',
+  example: '例：綁定 王小明 0912345678',
+  exampleHint: '請換成孩子的姓名和您登記的手機號碼。「綁定」、姓名和手機之間各空一格。',
+  success: '收到「綁定成功」後，請核對孩子姓名和分校，再點「查看學習狀況」。',
+  help: '還沒登記手機或不確定？請先私訊分校，勿在群組提供個人資料。',
+  contact: '如果沒收到回覆，請私訊分校，勿在群組提供個人資料。',
+};
+
+function copyParentGuide(mode = 'short') {
+  if (checkingGuide.value) return;
+  const full = mode === 'full';
+  const lines = [guide.start];
+  if (full) lines.unshift('【家長 LINE 綁定說明】');
+  if (selfService.value) lines.push(...guide.steps.map((step, i) => (i + 1) + '. ' + step));
+  if (!selfService.value || full) {
+    if (selfService.value) lines.push('', '已有綁定碼或已登記手機？也可以選以下一種方式，無須重複申請。');
+    lines.push(guide.qr, guide.phone, guide.command, guide.example);
+    if (full) lines.push(guide.exampleHint);
+  }
+  lines.push(guide.success, selfService.value ? guide.contact : guide.help);
+  copy(lines.join('\n'), 'guide-' + mode);
 }
 
 function notifyUrl() {
@@ -498,7 +589,10 @@ async function loadNotify() {
   } catch (e) {
     console.error('Failed to load LINE notify settings:', e);
   }
-  if (seq === notifySeq) notify.value = data?.settings ? data : null;
+  if (seq === notifySeq) {
+    const sameCampus = !props.branchId || Number(data?.campus_id) === props.branchId;
+    notify.value = sameCampus && data?.settings ? data : null;
+  }
 }
 
 async function toggleNotify(key, input) {

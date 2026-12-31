@@ -2165,6 +2165,8 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         script = REMOTE_DEPLOY.read_text(encoding="utf-8")
         functions = ("refresh_web_workers() {" + script.split("refresh_web_workers() {", 1)[1].split("abort_deploy() {", 1)[0]
                      + "abort_deploy() {" + script.split("abort_deploy() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n")
+        # The rebuild itself runs in _run_frontend_rollback; these cases are about the backend flag lines.
+        functions += "rebuild_previous_frontend() { :; }\n"
         harness = textwrap.dedent(r"""
             set -u
             PREV_COMMIT=old; TARGET_SHA=new; FRONTEND_CHANGED=0; PDV=/tmp/pdv; MIG_HARD=hard; MIGRATION_RAN=0
@@ -2404,6 +2406,154 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         # optimize, then the FPM refresh (CLI opcache:reset + 16 web-process requests), then health.
         self.assertEqual(["git", "composer", "manifest", "cache", "php"] + ["curl"] * 17, calls)
         self.assertIn("Rollback 成功", result.stdout)
+
+    FRONTEND_FLAGS = ("ADMISSIONS_FUNNEL_V1", "COURSE_SESSION_CALENDAR_V1", "COURSE_MANAGER_V1")
+
+    def _run_frontend_rollback(self, env_text, state, *, frontend_changed=1, build_drops_flags=False, build_exit=0):
+        """The committed rollback against a sandbox tree of synthetic files. The fake frontend build reads
+        frontend/.env.production.local like Vite does (a missing key builds as off) and writes a bundle."""
+        import shlex
+        script = REMOTE_DEPLOY.read_text(encoding="utf-8")
+        functions = "refresh_web_workers() {" + script.split("refresh_web_workers() {", 1)[1].split("abort_deploy() {", 1)[0]
+        with tempfile.TemporaryDirectory(prefix="alltrue-rollback-flags-") as tmp:
+            home = Path(tmp) / "home"
+            assets = home / "backend" / "public" / "assets"
+            assets.mkdir(parents=True)
+            (home / "frontend").mkdir()
+            (home / "backend" / ".env").write_text("DEPLOY_SECRET=synthetic\n" + env_text)
+            harness = textwrap.dedent(r"""
+                set -u
+                PREV_COMMIT=old; PDV="$VERIFIER"
+                git() { :; }; composer() { :; }; write_deployment_manifest() { :; }; php() { :; }
+                rebuild_laravel_caches() { :; }
+                curl() { printf '{"status":"ok","opcache_cleared":true}'; }
+                python3() {
+                  if [ "${3:-}" = verify ]; then echo "VERIFY $*"; return 0; fi
+                  command python3 "$@"
+                }
+                npm() {
+                  local env_file=.env.production.local key value bundle=""
+                  if [ -f "$env_file" ]; then cp "$env_file" "$SEEN"; else : > "$SEEN"; fi
+                  [ "$BUILD_EXIT" -eq 0 ] || return "$BUILD_EXIT"
+                  for key in ADMISSIONS_FUNNEL_V1 COURSE_SESSION_CALENDAR_V1 COURSE_MANAGER_V1; do
+                    value='!1'
+                    if [ "$DROP_FLAGS" -eq 0 ] && command grep -qx "VITE_$key=true" "$SEEN"; then value='!0'; fi
+                    bundle="$bundle$key:$value,"
+                  done
+                  echo "const f={$bundle};" > ../backend/public/assets/index-new.js
+                }
+            """)
+            harness += f"FRONTEND_CHANGED={frontend_changed}\n"
+            harness += "".join(f"{k}={shlex.quote(v)}\n" for k, v in state.items())
+            seen = Path(tmp) / "seen"
+            result = subprocess.run(
+                ["bash", "-c", harness + functions.replace("/home/admin", str(home)) + "\nrollback_deploy\n"],
+                text=True, capture_output=True, cwd=tmp,
+                env={"PATH": os.environ["PATH"], "SEEN": str(seen), "BUILD_EXIT": str(build_exit),
+                     "DROP_FLAGS": str(int(build_drops_flags)),
+                     "VERIFIER": str(ROOT / "scripts" / "post-deploy-verify.py")})
+            built = seen.read_text().splitlines() if seen.exists() else None
+            leftover = (home / "frontend" / ".env.production.local").exists()
+            return result, built, leftover
+
+    ROLLBACK_FLAG_STATE = {
+        **{f"{name}_FLAG_{part}": value for name in ("ADMISSIONS", "CALENDAR", "MANAGER", "STANDING_POLICY")
+           for part, value in (("MODE", "unchanged"), ("CHANGED", "0"), ("WAS_PRESENT", "0"), ("BACKUP", ""))},
+    }
+
+    def test_rollback_rebuilds_the_frontend_with_the_backend_flag_values(self):
+        # in-app #704 / #6912: a failed frontend build removed the temporary Vite settings, the rollback
+        # rebuilt without them, and three production features were off for 23 hours.
+        env_text = "X=1\nADMISSIONS_FUNNEL_V1=true\nCOURSE_SESSION_CALENDAR_V1=false\nCOURSE_MANAGER_V1=true\n"
+        result, built, leftover = self._run_frontend_rollback(env_text, self.ROLLBACK_FLAG_STATE)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIsNotNone(built)
+        for line in ("VITE_ADMISSIONS_FUNNEL_V1=true", "VITE_COURSE_SESSION_CALENDAR_V1=false", "VITE_COURSE_MANAGER_V1=true"):
+            self.assertEqual(1, built.count(line), line)
+        self.assertEqual(1, len([line for line in built if line.startswith("VITE_SENTRY_DSN=")]))
+        self.assertFalse(leftover, "the temporary settings must not stay behind")
+        self.assertIn("Rollback 成功", result.stdout)
+
+    def test_flag_only_deploy_rollback_rebuilds_with_the_restored_value(self):
+        # The failed run only changed a flag: no frontend file differs, but the bundle carries the requested value.
+        state = {**self.ROLLBACK_FLAG_STATE, "MANAGER_FLAG_MODE": "off", "MANAGER_FLAG_CHANGED": "1",
+                 "MANAGER_FLAG_WAS_PRESENT": "1", "MANAGER_FLAG_BACKUP": "COURSE_MANAGER_V1=true"}
+        env_text = "ADMISSIONS_FUNNEL_V1=true\nCOURSE_SESSION_CALENDAR_V1=true\nCOURSE_MANAGER_V1=false\n"
+        result, built, _ = self._run_frontend_rollback(env_text, state, frontend_changed=0)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIsNotNone(built, "a changed flag must rebuild the frontend")
+        self.assertIn("VITE_COURSE_MANAGER_V1=true", built)
+        self.assertIn("--expect-frontend-sha old", result.stdout)
+        # Nothing that reaches the bundle changed: the live frontend is left alone.
+        _, untouched, _ = self._run_frontend_rollback(env_text, self.ROLLBACK_FLAG_STATE, frontend_changed=0)
+        self.assertIsNone(untouched)
+
+    def test_rollback_is_incomplete_when_the_bundle_flags_differ_from_the_backend(self):
+        env_text = "ADMISSIONS_FUNNEL_V1=true\nCOURSE_SESSION_CALENDAR_V1=true\nCOURSE_MANAGER_V1=true\nSECRET_X=hidden-value\n"
+        result, _, leftover = self._run_frontend_rollback(env_text, self.ROLLBACK_FLAG_STATE, build_drops_flags=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("COURSE_MANAGER_V1: frontend bundle=false, backend=true", result.stdout)
+        self.assertIn("Rollback 未完成", result.stdout)
+        self.assertNotIn("Rollback 成功", result.stdout)
+        self.assertNotIn("hidden-value", result.stdout + result.stderr)
+        self.assertFalse(leftover)
+        failed, _, leftover = self._run_frontend_rollback(env_text, self.ROLLBACK_FLAG_STATE, build_exit=1)
+        self.assertEqual(1, failed.returncode)
+        self.assertFalse(leftover, "a failed rebuild must not leave the temporary settings either")
+
+    def test_frontend_flags_check_reads_the_bundle_and_only_the_flag_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file, public = Path(tmp) / "backend.env", Path(tmp) / "public"
+            (public / "assets").mkdir(parents=True)
+            bundle = public / "assets" / "index-x.js"
+
+            def check(env_text, js):
+                env_file.write_text(env_text)
+                bundle.write_text(js)
+                return subprocess.run(
+                    [sys.executable, "-I", str(ROOT / "scripts" / "post-deploy-verify.py"), "frontend-flags",
+                     "--backend-env", str(env_file), "--public-dir", str(public)], text=True, capture_output=True)
+
+            on = "x={ADMISSIONS_FUNNEL_V1:!0,COURSE_SESSION_CALENDAR_V1:!0,COURSE_MANAGER_V1:!0}"
+            all_true = "".join(f"{key}=true\n" for key in self.FRONTEND_FLAGS)
+            self.assertEqual(0, check(all_true, on).returncode)
+            # The deploy script's own reading: last line wins, case and spaces ignored, anything else is off.
+            self.assertEqual(0, check("COURSE_MANAGER_V1=false\n" + all_true.replace("true", " TRUE "), on).returncode)
+            self.assertEqual(1, check(all_true + "COURSE_MANAGER_V1=1\n", on).returncode)
+            self.assertEqual(0, check("", on.replace("!0", "!1")).returncode)
+            missing = check(all_true, on.replace("COURSE_MANAGER_V1:!0", ""))
+            self.assertEqual(1, missing.returncode)
+            self.assertIn("COURSE_MANAGER_V1: not found in the frontend bundle", missing.stdout)
+            mixed = check(all_true, on + ";y={COURSE_MANAGER_V1:!1}")
+            self.assertEqual(1, mixed.returncode)
+            env_file.unlink()
+            unreadable = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts" / "post-deploy-verify.py"), "frontend-flags",
+                 "--backend-env", str(env_file), "--public-dir", str(public)], text=True, capture_output=True)
+            self.assertEqual(1, unreadable.returncode)
+
+    def test_frontend_flag_lists_stay_in_step(self):
+        script = REMOTE_DEPLOY.read_text(encoding="utf-8")
+        applied = re.findall(r'^\s*apply_bool_feature_flag "\$\w+" (\w+) VITE_(\w+) ', script, re.M)
+        self.assertEqual([(key, key) for key in self.FRONTEND_FLAGS], applied)
+        self.assertEqual(self.FRONTEND_FLAGS, _load_post_deploy_verify().FRONTEND_FLAGS)
+        flags_js = (ROOT / "frontend" / "src" / "lib" / "perfFlags.js").read_text(encoding="utf-8")
+        for key in self.FRONTEND_FLAGS:
+            self.assertRegex(flags_js, rf"\b{key}: import\.meta\.env\.VITE_{key} === 'true'")
+
+    def test_smoke_compares_the_bundle_flags_and_blocks_only_a_fresh_build(self):
+        # A backend-only deploy cannot repair an older bundle, so there the difference warns instead of failing.
+        smoke = ROOT / "scripts" / "post-merge-smoke.sh"
+        self.assertIn('\n  check_frontend_flags "$ver_hash" "$pi_commit"\n', smoke.read_text(encoding="utf-8"))
+        for rc, built, expected in ((0, "abcdef12", "0 ✅"), (1, "abcdef12", "1 ❌"), (1, "1234567a", "0 ⚠️")):
+            result = subprocess.run(
+                ["bash", "-c", f'source "{smoke}"; pi_sh() {{ echo "CMD $1" >&2; echo detail; return {rc}; }}\n'
+                               f'out="$(mktemp)"; check_frontend_flags {built} abcdef12 > "$out"; echo "$failures $(cat "$out")"; rm -f "$out"'],
+                text=True, capture_output=True,
+                env={**os.environ, "SMOKE_SOURCE_ONLY": "1", "SMOKE_PI_BACKEND": "/srv/x/backend"})
+            self.assertTrue(result.stdout.startswith(expected), result.stdout + result.stderr)
+            self.assertIn("/srv/x/scripts/post-deploy-verify.py frontend-flags --backend-env /srv/x/backend/.env "
+                          "--public-dir /srv/x/backend/public", result.stderr)
 
     def test_expression_bearing_run_scripts_stay_under_the_github_limit(self):
         # GitHub evaluates a run script that contains ${{ }} as one expression and rejects the whole
@@ -3916,7 +4066,7 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         # A frontend-changing rollback must also prove the previous frontend identity.
         frontend = harness.replace("FRONTEND_CHANGED=0", "FRONTEND_CHANGED=3")
-        result = subprocess.run(["bash", "-c", frontend + function + "\nrollback_deploy\n"], text=True,
+        result = subprocess.run(["bash", "-c", frontend + function + "\nrebuild_previous_frontend() { :; }\nrollback_deploy\n"], text=True,
                                 capture_output=True, env={"PATH": os.environ["PATH"], "VERIFY_RC": "0"})
         self.assertIn("--expect-backend-sha old --expect-frontend-sha old", result.stdout)
         # After a gate-requested rollback (smoke context exported), the same smoke must pass on the old commit.

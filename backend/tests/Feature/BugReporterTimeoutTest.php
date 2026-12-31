@@ -1124,6 +1124,115 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    /** The wording the feedback center sends: an invitation that names both reporter buttons. */
+    private const QUALIFIED = '已修好並上線。請再試一次，沒問題請按「確認已修好」，還有問題請按「問題仍存在」。';
+
+    /** #6886: the account that filed the report also resolved it. $resolveReply is what it posted with the resolve. */
+    private function selfFiled(int $admin, Carbon $resolvedAt, string $resolveReply = '修正已上線。', bool $evidence = true): BugReport
+    {
+        return $this->makeResolvedBug($admin, $admin, $resolvedAt, $evidence, $resolveReply);
+    }
+
+    private function runAuto(int $actor, Carbon $at): void
+    {
+        Carbon::setTestNow($at);
+        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $actor])->assertSuccessful();
+    }
+
+    /** #6886, Founder 2026-12-30. */
+    public function test_6886_auto_closes_a_self_filed_report_three_days_after_its_qualified_invitation(): void
+    {
+        [$admin] = $this->seedUsers();
+        $resolvedAt = Carbon::parse('2026-12-25 10:00:00');
+        $withResolve = $this->selfFiled($admin->id, $resolvedAt, self::QUALIFIED);
+        $later = $this->selfFiled($admin->id, $resolvedAt); // its resolve reply was not an invitation
+        $this->comment($later, $admin->id, $resolvedAt->copy()->addDays(2), false, self::QUALIFIED);
+        $this->comment($later, $admin->id, $resolvedAt->copy()->addDays(2)->addHour(), true, '內部備註不是回覆');
+
+        $this->runAuto($admin->id, $resolvedAt->copy()->addDays(3)->subSecond());
+        $this->assertSame(['resolved', 'resolved'], [$withResolve->fresh()->status, $later->fresh()->status]);
+        $this->runAuto($admin->id, $resolvedAt->copy()->addDays(3));
+        $this->assertSame(['closed', 'resolved'], [$withResolve->fresh()->status, $later->fresh()->status]);
+        $this->runAuto($admin->id, $resolvedAt->copy()->addDays(5)->subSecond());
+        $this->assertSame('resolved', $later->fresh()->status, 'the wait starts at the invitation, not at the resolve');
+        $this->runAuto($admin->id, $resolvedAt->copy()->addDays(5));
+        $this->assertSame('closed', $later->fresh()->status);
+        $this->assertSame(1, $later->comments()->where('body', '超過 3 天沒收到回覆，先結案。直接在這裡回覆就會重開。')->count());
+    }
+
+    public static function selfFiledRefusals(): array
+    {
+        return array_combine($names = ['reply_same_second', 'reply_later', 'one_button', 'complaint_like_invitation', 'no_evidence',
+            'no_receipt', 'two_receipts', 'edited_after_posting', 'moved_campus', 'resolved_by_another_admin'],
+            array_map(fn (string $name): array => [$name], $names));
+    }
+
+    /** @dataProvider selfFiledRefusals */
+    public function test_6886_auto_keeps_a_self_filed_report_open_without_a_provable_invitation_and_silence(string $case): void
+    {
+        [$admin] = $this->seedUsers();
+        $at = Carbon::parse('2026-12-20 10:00:00');
+        $body = match ($case) {
+            'one_button' => '已修好。請再試一次，沒問題請按「確認已修好」。',
+            'complaint_like_invitation' => '還是不行，請再確認',
+            'no_receipt' => '修正已上線。',
+            default => self::QUALIFIED,
+        };
+        $bug = $this->selfFiled($admin->id, $at, $body, $case !== 'no_evidence');
+        $invitation = $bug->comments()->latest('id')->firstOrFail();
+        match ($case) {
+            'reply_same_second' => $this->comment($bug, $admin->id, $at, false, '還是不行'),
+            'reply_later' => $this->comment($bug, $admin->id, $at->copy()->addDays(2), false, '還是不行'),
+            'no_receipt' => $bug->comments()->create(['author_user_id' => $admin->id, 'body' => self::QUALIFIED,
+                'is_internal_note' => false, 'created_at' => $at->copy()->addMinute()]),
+            // Each copy is valid by itself, so only the count can refuse it.
+            'two_receipts' => tap($bug->evidence()->where('evidence_type', 'comment_publication')->firstOrFail(),
+                fn ($receipt) => $receipt->replicate()->forceFill(['created_at' => $receipt->created_at])->save()),
+            'edited_after_posting' => $invitation->update(['body' => '補充。'.self::QUALIFIED]),
+            'moved_campus' => $bug->forceFill(['CampusID' => 2])->save(),
+            'resolved_by_another_admin' => $bug->statusLogs()->update(['changed_by' => $admin->id + 1000]),
+            default => null,
+        };
+        $this->runAuto($admin->id, $at->copy()->addDays(10));
+        $this->assertSame('resolved', $bug->fresh()->status);
+        $this->assertSame(0, $bug->statusLogs()->where('to_status', 'closed')->count());
+    }
+
+    public function test_6886_an_ordinary_reporter_quoting_the_invitation_still_blocks_auto_close(): void
+    {
+        [$admin, $reporter] = $this->seedUsers();
+        $at = Carbon::parse('2026-12-20 10:00:00');
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, $at, true, self::QUALIFIED);
+        $this->comment($bug, $reporter->id, $at->copy()->addHour(), false, self::QUALIFIED);
+        $this->runAuto($admin->id, $at->copy()->addDays(10));
+        $this->assertSame('resolved', $bug->fresh()->status);
+    }
+
+    public function test_6886_after_the_timeout_only_the_self_filing_accounts_public_reply_reopens(): void
+    {
+        [$admin] = $this->seedUsers();
+        $other = User::create(['LoginName' => 'otherAdmin@test.com', 'Name' => 'Other', 'PSW' => 'x', 'type' => 'S', 'phone' => '0900000009']);
+        $at = Carbon::parse('2026-12-20 10:00:00');
+        $bug = $this->selfFiled($admin->id, $at, self::QUALIFIED);
+        $confirmed = $this->selfFiled($admin->id, $at, self::QUALIFIED);
+        $this->runAuto($admin->id, $at->copy()->addDays(3));
+        $confirmed->statusLogs()->where('to_status', 'closed')->update(['note' => 'closed_by_reporter']);
+        $post = fn (User $user, BugReport $report, array $body) => $this
+            ->withHeaders(['Authorization' => 'Bearer '.$this->tokenFor($user), 'Accept' => 'application/json'])
+            ->postJson("/api/v1/bugs/{$report->id}/comments", $body)->assertStatus(201);
+
+        $post($admin, $bug, ['body' => '內部紀錄', 'is_internal_note' => true]);
+        $this->assertSame('closed', $bug->fresh()->status, 'an internal note is not a reply');
+        $post($other, $bug, ['body' => '補充說明']);
+        $this->assertSame('closed', $bug->fresh()->status, 'another administrator is staff here');
+        $post($admin, $confirmed, ['body' => '謝謝']);
+        $this->assertSame('closed', $confirmed->fresh()->status, 'only a system timeout reopens');
+
+        $post($admin, $bug, ['body' => '還是不行']);
+        $this->assertSame('in_progress', $bug->fresh()->status);
+        $this->assertSame(1, $bug->statusLogs()->where('note', 'reopened_by_reporter_reply')->count());
+    }
+
     private function comment(BugReport $bug, int $authorId, Carbon $at, bool $internal = false, string $body = '訊息'): void
     {
         Carbon::withTestNow($at, fn () => BugReportService::addComment($bug->id, $authorId, $body, $internal));

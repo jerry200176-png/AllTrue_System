@@ -75,6 +75,37 @@ export async function unbindBinding(id) {
   return receipt;
 }
 
+/* ── PB-06（#1442）：家長自己送出的綁定申請 ───────────────────── */
+
+export async function fetchBindingRequests(campusId) {
+  const body = await parse(await fetch(`${API}/binding-requests?campus_id=${campusId}`, { headers: headers() }));
+  if (!Array.isArray(body?.data)) throw new Error('Invalid binding requests');
+  return body;
+}
+
+/** 首頁待辦用的筆數。 */
+export async function fetchBindingRequestCount(campusId, signal) {
+  return parse(await fetch(`${API}/binding-requests/pending-count?campus_id=${campusId}`, { headers: headers(), signal }));
+}
+
+/** confirmed＝這一筆已由人確認過，只能一次一筆。 */
+export async function reviewBindingRequests({ campusId, action, items, confirmed = false }) {
+  const body = await parse(await fetch(`${API}/binding-requests/review`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ campus_id: campusId, action, items, confirmed }),
+  }));
+  if (!Array.isArray(body?.results)) throw new Error('Invalid review receipt');
+  return body;
+}
+
+/** 姓名放在內文，不進網址。 */
+export async function findStudentsByName(campusId, name) {
+  const body = await parse(await fetch(`${API}/binding-requests/students`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ campus_id: campusId, name }),
+  }));
+  if (!Array.isArray(body?.data)) throw new Error('Invalid student list');
+  return body.data;
+}
+
 /* ── P2-2：衝突審查 ───────────────────────────────────────────── */
 
 /** 衝突清單。@returns {Promise<{ conflicts: Array }>} */

@@ -214,7 +214,7 @@ final class InappStandingPolicy
                 $q->where('e.approver_role', 'policy');
                 if ($request->operation_id === InappReportFollowupCommentStrategy::OPERATION) {
                     $q->orWhere(fn ($manual) => $manual->where('e.approver_role', 'super_admin')
-                        ->where('r.parameters->expected_status', 'new'));
+                        ->whereIn('r.parameters->expected_status', ['new', 'resolved']));
                 }
             })
             ->where('e.created_at', '>=', now('Asia/Taipei')->startOfDay()->setTimezone(config('app.timezone')))->pluck('r.parameters')->sum($units);

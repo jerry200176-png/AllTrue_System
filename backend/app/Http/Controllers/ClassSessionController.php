@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceSubjectGuard;
 use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
@@ -32,6 +33,7 @@ use App\Services\ScheduleGuardService;
 use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\PoolLessonAttendance;
@@ -1047,7 +1049,7 @@ class ClassSessionController extends Controller
         $allowed = self::STATUS_TRANSITIONS[$currentStatus] ?? [];
         if (!in_array($newStatus, $allowed, true)) {
             return response()->json([
-                'message' => "狀態轉移不允許：{$currentStatus} → {$newStatus}",
+                'message' => $newStatus === 'cancelled' ? '這堂課目前的狀態不能取消，請重新整理後再確認。' : "狀態轉移不允許：{$currentStatus} → {$newStatus}",
                 'allowed' => $allowed,
             ], 422);
         }
@@ -1093,7 +1095,10 @@ class ClassSessionController extends Controller
         }
 
         try {
-            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $request) {
+            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $campusIds, $request) {
+                // Both subjects may be cancelled together. Only the last one frees a group slot.
+                $changesCapacity = $newStatus === 'cancelled' || $currentStatus === 'cancelled';
+                if ($changesCapacity) StudentScheduleLock::acquire((int) $studentClass->StudentID);
                 if ($currentStatus === 'cancelled') {
                     [$session, $studentClass] = $this->lockSessionForRecovery($request, $session);
                     $this->assertNotContractReduction($studentClass, $session);
@@ -1109,6 +1114,22 @@ class ClassSessionController extends Controller
                         response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409));
                 }
                 $reason = trim((string) ($data['reason'] ?? ''));
+
+                if ($changesCapacity) {
+                    if ((int) $session->StudentClassID !== (int) $studentClass->getKey()) {
+                        return response()->json(['message' => '堂次已改掛，請重新整理後再確認。'], 409);
+                    }
+                    $studentClass = StudentClass::query()->whereKey($studentClass->getKey())->where('StudentID', $studentClass->StudentID)->lockForUpdate()->firstOrFail();
+                    $currentCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
+                    abort_if($role !== 'super_admin' && !in_array($currentCampus, $campusIds, true), 403, 'Forbidden');
+                    if ($studentClass->isUsageSettlementLocked()) return response()->json(['message' => '課程已結算，無法變更。'], 409);
+                }
+                if ($currentStatus === 'cancelled') {
+                    $target = clone $session;
+                    $target->StartTime = $data['start_time'] ?? $session->StartTime;
+                    $target->EndTime = $data['end_time'] ?? $session->EndTime;
+                    CancelledLessonCapacity::guard($studentClass, $target, CancelledLessonCapacity::lockPlan($studentClass));
+                }
 
                 // A direct status change must not bypass the attendance form, even if it does not debit.
                 if ($currentStatus === 'scheduled' && in_array($newStatus, ['absent', 'leave'], true)
@@ -1203,10 +1224,8 @@ class ClassSessionController extends Controller
 
                     $msg = '已更新為' . $newStatus . '，並完成堂數沖回';
                     if ($newStatus === 'cancelled') {
-                        $extended = $this->tryExtendOnLeave($studentClass, $session);
-                        if ($extended) {
-                            $msg .= '，已自動補建一堂至 ' . substr((string) $extended->SessionDate, 0, 10);
-                        }
+                        $this->tryExtendOnLeave($studentClass, $session);
+                        $msg = '已取消這堂課，並完成堂數沖回。系統不會自動補排。';
                     }
                     return $this->sessionUpdateResponse($session, $msg);
                 }
@@ -1241,10 +1260,8 @@ class ClassSessionController extends Controller
 
                 $msg = '狀態已更新為' . $newStatus;
                 if ($newStatus === 'cancelled') {
-                    $extended = $this->tryExtendOnLeave($studentClass, $session);
-                    if ($extended) {
-                        $msg .= '，已自動補建一堂至 ' . substr((string) $extended->SessionDate, 0, 10);
-                    }
+                    $this->tryExtendOnLeave($studentClass, $session);
+                    $msg = '已取消這堂課。系統不會自動補排。';
                 }
                 return $this->sessionUpdateResponse($session, $msg);
             };
@@ -1354,12 +1371,17 @@ class ClassSessionController extends Controller
             return $found;
         }
         [$seen] = $found;
-        return DB::transaction(function () use ($seen, $data, $reason, $request) {
+        $owner = (int) $found[1]->StudentID;
+        return DB::transaction(function () use ($seen, $data, $reason, $request, $owner) {
+            StudentScheduleLock::acquire($owner);
             [$session, $studentClass, $billingCampus] = $this->lockSessionForRecovery($request, $seen);
+            abort_if((int) $studentClass->StudentID !== $owner, 404, '找不到對應課程');
             $this->assertNotContractReduction($studentClass, $session);
             if ($studentClass->isUsageSettlementLocked()) {
                 return response()->json(['message' => '此課程已結算鎖定，請先由帳務流程解除鎖定後再復原。'], 422);
             }
+            // Lock the common pool before the first snapshot read. Another subject may have filled the last slot.
+            $plan = CancelledLessonCapacity::lockPlan($studentClass);
             $audit = $this->latestCancellationAudit($session);
             if (!$audit || (int) $audit->getKey() !== (int) $data['expected_audit_id']) {
                 return response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409);
@@ -1378,7 +1400,16 @@ class ClassSessionController extends Controller
                 return response()->json(['message' => '取消期間同一日期／時段已有其他有效堂次，為避免重複排課，未復原。'], 422);
             }
 
+            // A taught lesson takes its place back too: another booking or subject may have used it since (#6911).
+            if (in_array($previousStatus, self::ATTENDED_STATUSES, true)) {
+                CancelledLessonCapacity::guard($studentClass, $session, $plan);
+            }
             if ($previousStatus === 'scheduled') {
+                // Undoing an audited past "not held" restores its existing reservation, not a new booking.
+                if (data_get($audit->getAttribute('new_data'), 'source') !== 'not_held'
+                    || !Carbon::parse($session->SessionDate)->isBefore(Carbon::today())) {
+                    CancelledLessonCapacity::guard($studentClass, $session, $plan);
+                }
                 app(ScheduleGuardService::class)->checkBookingChange($studentClass, $session, 'teacher_schedule_conflict',
                     partnerCapacityOnly: !$studentClass->teaching_campus_id);
             }
@@ -1933,7 +1964,7 @@ class ClassSessionController extends Controller
 
     /**
      * Delegates to CourseLeaveCascadeService::appendTailAfterLeave() — the single
-     * authoritative "auto-extend after leave/cancel" writer. This method used to
+     * authoritative writer of what follows a leave or a cancel (#6686: a cancel books nothing). This method used to
      * reimplement the same billable-vs-purchased check independently; since that
      * copy didn't know about the other one (used by /schedules/leave-by-session and
      * /schedules/retro-leave), a course could accumulate more non-cancelled dated

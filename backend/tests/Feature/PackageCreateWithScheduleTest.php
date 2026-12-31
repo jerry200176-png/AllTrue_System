@@ -122,6 +122,55 @@ class PackageCreateWithScheduleTest extends TestCase
         return [(int) $res->json('package_id'), StudentClass::where('PackageID', $res->json('package_id'))->orderBy('ID')->get()];
     }
 
+    /** #6884 Q6: the create form always sends an empty payment date; the package and its members must be unpaid. */
+    public function test_a_lesson_count_package_created_with_an_empty_payment_date_is_unpaid(): void
+    {
+        $student = $this->makeStudent(1);
+        $this->seedSubjects();
+        $start = now()->addDay()->toDateString();
+        $res = $this->postCreate($this->createDirectorToken([1]), [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => '共用方案', 'payment_type' => 'session',
+            'total_sessions' => 8, 'rate' => 500, 'class_type' => 'one_on_one', 'paid_at' => null,
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $this->makeTeacher()->id, 'duration_hours' => 2, 'days_of_week' => [1], 'start_time' => '16:00', 'start_date' => $start],
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher()->id, 'duration_hours' => 2, 'days_of_week' => [3], 'start_time' => '14:00', 'start_date' => $start],
+            ],
+        ])->assertStatus(201);
+
+        $this->assertUnpaidPackage((int) $res->json('package_id'), 500);
+    }
+
+    /** #6884 Q6, monthly billing: same rule. */
+    public function test_a_monthly_package_created_with_an_empty_payment_date_is_unpaid(): void
+    {
+        $this->seedSubjects();
+        $day = Carbon::today()->addWeek();
+        $subject = ['teacher_id' => $this->makeTeacher()->id, 'days_of_week' => [$day->dayOfWeekIso],
+            'duration_hours' => 2, 'start_date' => $day->toDateString()];
+        $res = $this->postCreate($this->createDirectorToken([1]), [
+            'student_id' => $this->makeStudent(1)->id, 'branch_id' => 1, 'name' => '月結兩科',
+            'payment_type' => 'monthly', 'end_date' => $day->copy()->addWeeks(4)->toDateString(), 'settlement_day' => 1,
+            'rate' => 500, 'paid_at' => null,
+            'subjects' => [['subject_id' => 1, 'start_time' => '16:00'] + $subject, ['subject_id' => 2, 'start_time' => '18:00'] + $subject],
+        ])->assertCreated();
+
+        $this->assertUnpaidPackage((int) $res->json('package_id'), 500);
+    }
+
+    private function assertUnpaidPackage(int $packageId, int $rate): void
+    {
+        $package = CoursePackage::findOrFail($packageId);
+        $this->assertFalse((bool) $package->paid, 'an empty payment date must not mark the package paid');
+        $this->assertNull($package->paid_at);
+        $members = StudentClass::where('PackageID', $packageId)->get();
+        $this->assertCount(2, $members);
+        foreach ($members as $member) {
+            $this->assertSame(0, (int) $member->Paid, 'an empty payment date must not mark a member course paid');
+            $this->assertNull($member->PayDate);
+            $this->assertSame($rate, (int) $member->Rate);
+        }
+    }
+
     public function test_raising_the_pool_total_adds_only_the_new_lessons_across_subjects(): void
     {
         $token = $this->createDirectorToken([1]);

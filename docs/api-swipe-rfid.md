@@ -120,7 +120,7 @@ flowchart TD
 | `type` | `"student"` |
 | `action` | `"sign_in"` |
 | `record` | 新建的 `StudentSignIn` 模型序列化 |
-| `student` | `id`, `name`, `TelegramID`, `TelegramID1`, `TelegramID2`（#6491 起保留欄位名稱但一律 `null`）, `LineIDs`（本分校啟用刷卡通知時回傳該分校已驗證綁定的家長 LINE userId 陣列，否則為 `[]`） |
+| `student` | `id`, `name`, `TelegramID`, `TelegramID1`, `TelegramID2`（#6491 起保留欄位名稱但一律 `null`）, `LineIDs`（本分校啟用 LINE 刷卡通知時回傳本校已驗證且本次由 LINE 通知的家長 userId 陣列，否則為 `[]`） |
 | `class` | 若有對應課程：`id`（`StudentClass.ID`）、`teacher_id`；否則 `null` |
 | `campus` | `TelegramToken`（#6491 起一律 `null`，不再傳送 Bot Token 給讀卡機） |
 
@@ -199,9 +199,18 @@ flowchart TD
 2. **`rfid` 格式一致**：讀卡程式輸出的字串（例如大寫十六進位、長度）須與後台為學生／老師綁定的 `RFID` 欄位一致。
 3. **`branch_code` 建議**：優先使用分校的 **`code`**（如 `daan`），避免依賴名稱模糊比對造成誤判。
 4. **HTTP 狀態**：客戶端應同時判斷 **status code** 與 body 的 `ok` / `error`；成功到班為 **201**、離班為 **200**。
-5. **通知憑證邊界（#6491）**：API 不再回傳 Telegram Bot Token、ChatID 或學生 Telegram 收件人（對應欄位僅為舊讀卡機相容保留並固定為 `null`）。家長刷卡通知改由分校官方 LINE 帳號處理，老師出缺勤則直接以系統紀錄為準。
+5. **通知憑證邊界（#6491）**：API 不再回傳 Telegram Bot Token、ChatID 或學生 Telegram 收件人（對應欄位僅為舊讀卡機相容保留並固定為 `null`）。家長刷卡通知由分校設定，老師出缺勤以系統紀錄為準。
 
 ---
+
+### 8.1 超級管理員產碼與測試設備連線（#6941）
+
+1. 在「分校管理」新增或編輯分校，按「產生新授權碼」。瀏覽器以安全亂數產生 64 位十六進位字元，只有按「複製」才會寫入剪貼簿。請存入受管的密碼管理工具，避免將新碼留在剪貼簿。取消不換碼。新增留白由系統自動產生，編輯留白沿用舊碼，兩者都不能回看。
+2. 同一分校共用一個授權碼。事先備妥更新所有設備的安排，確認後儲存。以新碼更新每台設備的受保護設定並重啟讀卡程式。單純測試連線不用產碼。回退程式不會還原已換掉的授權碼。
+3. 先上線伺服器，再更新並重啟 [GetRFID.py](../scripts/raspberry-pi/GetRFID.py)。編輯該校時按「測試設備連線」，最多等 45 秒，只在本次檢查後收到新回報才顯示成功。逾時請先核對版本、網路、分校代碼及現行授權碼。舊版仍能正常刷卡，但不會回報。
+4. 成功表示該分校至少一個讀卡程式剛完成連線驗證，不保證每台裝置、感應器或通知服務正常。多台設備請個別核對讀卡程式的連線回報結果。
+
+讀卡程式初始化後約每 30 秒向同一 HTTPS 站點查詢一次 `GET /api/v1/swipe-rfid/health`，分校代碼用 `branch_code` 查詢參數，授權碼只放在第 3 節的 Authorization 標頭。成功回 200 和 `{"service":"swipe-rfid","status":"ready"}`，授權失敗回 401。只有通過驗證的 GET 才會更新短暫連線紀錄，HEAD 不計入。獨立限流，每 IP 每分鐘 60 次。不刷卡、不扣堂、不推播。快取只放一個隨機回報識別，60 秒後到期。超級管理員的 `GET /api/v1/admin/campuses/{id}/reader-status` 回傳分校 ID 與回報識別或 null。舊授權回報不能用於新碼。伺服器若有多個節點，需共用快取。
 
 ## 9. 請求範例（cURL）
 
@@ -284,3 +293,11 @@ curl -sS -i -X POST "https://pi.lifenet.com.tw/api/v1/swipe-rfid" \
 - `CAMPUS_TOKEN` → 對應 `Authorization: Bearer`
 
 若你使用樹莓派上的自訂讀卡腳本（檔名不限），請自行核對變數是否與上述一致；本專案維護的範例為 `scripts/raspberry-pi/GetRFID.py`。
+
+## 到離班通知（#6948）
+
+- 「家長 LINE 通知」的「家長通知管道」可按分校獨立啟用 LINE 和 Telegram。Telegram 預設關閉。須備妥分校機器人、Webhook 密鑰與 #6821 的驗證表，並先驗證 Webhook 可正常接收私人訊息。頁面僅檢查本機設定，沒有呼叫 Telegram 測試連線。
+- 家長從家長入口「設定」按「綁定 Telegram 通知」，在十分鐘內私訊本校機器人 `/start 綁定碼`。舊對話可原位重驗。只採用本校仍有效的監護人私聊證明，沿用 #6821 的家長通知資格。匯入的聊天室、群組和未驗證的收件欄位不會收到學生資料。
+- 本校學生成功 `sign_in`、`sign_out` 後由伺服器傳文字。對同一位已驗證家長只選一個 Telegram 私聊，讀卡機的 `student.LineIDs` 和 `swipe-photo` 都會略過這位家長。讀卡程式每次都要讀本次名單，不可沿用上次名單。其餘家長依分校 LINE 設定處理。照片請在刷卡後立即上傳。
+- 重刷、測試連線、跨校、教師、單獨上傳照片及回滾都不會觸發 Telegram。提交後、回應結束時才送，逐人複核。網路失敗或結果不明時不自動補送，出勤仍然有效。可在 `notification.delivery` 以 `telegram_push` 和 `swipe_sign_in`／`swipe_sign_out` 查詢服務商回應，無法證明已讀。
+- 關閉 Telegram 開關即可讓後續刷卡沿用原 LINE 設定。這個開關不影響帳單、收據或其他通知。

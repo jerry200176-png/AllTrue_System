@@ -16,6 +16,7 @@ class Recognition {
 }
 Recognition.prototype.processLocally = false;
 const said = (...pieces) => ({ resultIndex: 0, results: pieces.map(([transcript, isFinal = true]) => Object.assign([{ transcript }], { isFinal })) });
+const CHROME = { userAgentData: { mobile: false, platform: 'Windows', brands: [{ brand: 'Google Chrome' }] } }; // the one kind of browser that is asked
 async function use() {
   let speech;
   view = mount({ setup() { speech = useSpeechInput((words) => heard.push(words)); return () => null; } });
@@ -24,7 +25,7 @@ async function use() {
 }
 
 describe('useSpeechInput', () => {
-  beforeEach(() => { made = []; heard = []; answer = 'available'; vi.clearAllMocks(); });
+  beforeEach(() => { made = []; heard = []; answer = 'available'; vi.clearAllMocks(); vi.stubGlobal('navigator', CHROME); });
   afterEach(() => { view?.unmount(); vi.unstubAllGlobals(); });
 
   it('does nothing in a browser that cannot listen', async () => {
@@ -54,7 +55,7 @@ describe('useSpeechInput', () => {
     for (answer of ['downloadable', 'downloading', 'unavailable', undefined]) expect((await use()).supported.value).toBe(false);
     expect(Recognition.install).not.toHaveBeenCalled();
     Recognition.available.mockClear();
-    vi.stubGlobal('navigator', { webdriver: true }); // a test browser is not even asked: the headless one would crash
+    vi.stubGlobal('navigator', { ...CHROME, webdriver: true }); // a test browser is not even asked: the headless one would crash
     expect((await use()).supported.value).toBe(false);
     expect(Recognition.available).not.toHaveBeenCalled();
     vi.unstubAllGlobals();

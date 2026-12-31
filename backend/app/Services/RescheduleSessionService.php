@@ -299,6 +299,26 @@ class RescheduleSessionService
         }
     }
 
+    /** Every timetable row of the contract, locked: what an undo of a move compares and puts back. @return array<int, array<string, mixed>> keyed by id */
+    public static function timetable(int $classId): array
+    {
+        return Schedule::query()->where('student_course_id', $classId)->orderBy('id')->lockForUpdate()->toBase()->get()
+            ->mapWithKeys(static fn (object $row): array => [(int) $row->id => (array) $row])->all();
+    }
+
+    /**
+     * Take out the rows a move added and write back the ones it changed. The caller has checked that nothing changed since.
+     * @param list<int> $added
+     * @param array<int, array<string, mixed>> $before
+     */
+    public static function restoreTimetable(int $classId, array $added, array $before): void
+    {
+        Schedule::query()->where('student_course_id', $classId)->whereIn('id', $added)->toBase()->delete();
+        foreach ($before as $row) {
+            Schedule::query()->toBase()->updateOrInsert(['id' => $row['id']], $row);
+        }
+    }
+
     private function assertWithinCourseDateBoundary(StudentClass $course, string $newDate): void
     {
         if (strtolower((string) ($course->ScheduleMode ?? 'count')) !== 'date') {

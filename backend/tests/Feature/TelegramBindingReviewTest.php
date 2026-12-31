@@ -4,10 +4,15 @@ namespace Tests\Feature;
 
 use App\Models\AuthToken;
 use App\Models\Campus;
+use App\Models\Guardian;
+use App\Models\ParentSession;
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentIdentityAuditLog;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\ParentBinding\TelegramBindCodeService;
+use App\Services\ParentBinding\VerifiedTelegramRecipients;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -100,6 +105,43 @@ class TelegramBindingReviewTest extends TestCase
         $s->forceFill(['TelegramID2' => '4'])->save();
         $this->withHeaders($h)->postJson('/api/v1/telegram/bindings/unbind', ['student_id' => $s->id, 'slot' => 2, 'fp' => $this->fp('3')])->assertStatus(409);
         $this->assertSame('4', (string) $s->refresh()->TelegramID2);
+    }
+
+    public function test_unbind_retires_the_slot_proof_and_an_outstanding_code_cannot_restore_it(): void
+    {
+        $c = $this->campus();
+        $s = $this->student($c->id, 'Reverify', ['TelegramID' => '123', 'TelegramID2' => '456']);
+        $g = Guardian::create(['line_user_id' => 'U' . str_repeat('a', 32)]);
+        StudentGuardian::create(['student_id' => $s->id, 'campus_id' => $c->id, 'guardian_id' => $g->id]);
+        $session = ParentSession::create([
+            'StudentID' => $s->id, 'line_user_id' => $g->line_user_id, 'ExpiresAt' => now()->addHour(),
+            'TokenHash' => hash('sha256', 'synthetic-telegram-parent'),
+        ]);
+        $codes = app(TelegramBindCodeService::class);
+        $recipients = app(VerifiedTelegramRecipients::class);
+        $issue = fn () => $codes->issueForSession($session)['code'];
+        $current = fn () => array_column($recipients->forStudent($s->id, $c->id), 'chat_id');
+        foreach (['123', '456'] as $chat) {
+            $codes->redeemAndBind($issue(), $c->id, $chat);
+        }
+        $this->assertSame(['123', '456'], $current());
+        $this->assertNull($s->fresh()->TelegramID1);
+        $pending = $issue();
+        [, $headers] = $this->login('D', $c->id);
+        $unbind = fn ($fp) => $this->withHeaders($headers)->postJson('/api/v1/telegram/bindings/unbind', [
+            'student_id' => $s->id, 'slot' => 0, 'fp' => $this->fp($fp),
+        ]);
+        $unbind('999')->assertStatus(409);
+        $this->assertSame(['123', '456'], $current());
+        $unbind('123')->assertOk();
+        $this->assertSame(['456'], $current());
+        $this->assertNull($codes->redeemAndBind($pending, $c->id, '123'));
+
+        // Even a legacy write of the same chat into the same slot is no longer proof.
+        $s->refresh()->update(['TelegramID' => '123']);
+        $this->assertSame(['456'], $current());
+        $codes->redeemAndBind($issue(), $c->id, '123');
+        $this->assertSame(['123', '456'], $current());
     }
 
     private function fp(string $chat): string

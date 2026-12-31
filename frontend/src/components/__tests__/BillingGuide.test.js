@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 
-vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(() => Promise.resolve(true)) }));
+vi.mock('../../composables/useConfirmDialog', () => ({
+  askConfirm: vi.fn(() => Promise.resolve(true)), useScopedConfirm: () => () => ({ ask: askConfirm }),
+}));
+vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn(async () => new Blob(['test'], { type: 'image/jpeg' })) }));
 vi.mock('../../lib/receiptImage.js', () => ({ receiptImageBlob: vi.fn(() => Promise.resolve(new Blob(['x'], { type: 'image/png' }))) }));
 
+import { portalMount } from './portalMount.js';
 import BillingGuide from '../tuition/BillingGuide.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { receiptImageBlob } from '../../lib/receiptImage.js';
@@ -42,10 +46,10 @@ beforeEach(() => {
   });
 });
 
-async function mountGuide(rows, extra = {}) {
-  const w = mount(BillingGuide, {
+async function mountGuide(rows, extra = {}, mountComponent = mount) {
+  const w = mountComponent(BillingGuide, {
     props: { bills: billRows(rows, T), branchId: 1, canDocs: true, ...extra },
-    global: { stubs: { PaymentEntryModal: EntryStub, BillingDocument: { template: '<div data-testid="doc-stub" />' }, teleport: true } },
+    global: { stubs: { PaymentEntryModal: EntryStub, BillingDocument: { template: '<div data-testid="doc-stub" />' }, teleport: mountComponent === mount } },
   });
   await flushPromises();
   return w;
@@ -114,6 +118,25 @@ describe('BillingGuide', () => {
     expect(w.find('[data-testid="bg-doc"]').exists()).toBe(true);
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
     expect(writes()).toEqual([]);
+  });
+
+  it('previews the current invoice without sending, then sends once from the guide', async () => {
+    const w = await mountGuide(TWO, {}, portalMount);
+    const slip = { ...SLIP, recipient_count: 1, send_snapshot: 'bill', recipient_snapshot: 'parent', delivery_channels: { telegram: 1, line: 0 } };
+    fetch.mockResolvedValueOnce(json(slip));
+    await w.get('[data-testid="bg-slip-send"]').trigger('click');
+    await flushPromises();
+    expect(fetch.mock.calls.at(-1)[0]).toBe('/api/v1/invoices/9/slip-data');
+    expect(w.get('[data-testid="slip-send-summary"]').text()).toContain('Telegram 1 位');
+    expect(writes()).toEqual([]);
+    fetch.mockResolvedValueOnce(json(slip));
+    await w.get('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(writes()).toEqual([['/api/v1/invoices/9/send-to-parents', 'POST']]);
+    await w.get('[data-testid="bg-next"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="slip-send-line"]').exists()).toBe(false);
+    w.unmount();
   });
 
   it('gives no slip while the amount needs checking; it says why and points at the existing entry', async () => {
@@ -194,6 +217,7 @@ describe('BillingGuide', () => {
     await flushPromises();
     expect(navigator.clipboard.writeText.mock.calls[0][0]).toContain('R-000055');
     expect(hits('/payment-reports/55/receipt')).toHaveLength(1);
+    expect(w.find('[data-testid="bg-doc"]').exists()).toBe(true);
     expect(writes()).toHaveLength(1);
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
   });

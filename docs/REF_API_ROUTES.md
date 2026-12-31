@@ -60,6 +60,7 @@
 | POST | `api/v1/admin/campuses` | `AdminCampusController@store` | role |
 | PUT | `api/v1/admin/campuses/{id}` | `AdminCampusController@update` | role |
 | DELETE | `api/v1/admin/campuses/{id}` | `AdminCampusController@destroy` | role |
+| GET | `api/v1/admin/campuses/{id}/reader-status` | `AdminCampusController@readerStatus` | role |
 | GET | `api/v1/admin/data-checks` | `DataChecksController@index` | role+campus |
 | GET | `api/v1/admin/duplicate-sessions/p2-review` | `AdminDuplicateSessionController@p2Review` | role+campus |
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
@@ -190,6 +191,15 @@
 | POST | `api/v1/bank-reconciliation/import` | `BankReconciliationController@importCsv` | role+campus |
 | POST | `api/v1/bank-reconciliation/{id}/reconcile` | `BankReconciliationController@reconcile` | role+campus |
 | GET | `api/v1/bank-reconciliation/{id}/suggest` | `BankReconciliationController@suggestMatches` | role+campus |
+
+## /api/v1/binding-requests
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/binding-requests` | `BindingRequestController@index` | role+campus |
+| GET | `api/v1/binding-requests/pending-count` | `BindingRequestController@pendingCount` | role+campus |
+| POST | `api/v1/binding-requests/review` | `BindingRequestController@review` | role+campus |
+| POST | `api/v1/binding-requests/students` | `BindingRequestController@students` | role+campus |
 
 ## /api/v1/bindings
 
@@ -655,6 +665,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/parent/billing-history` | `ParentPortalController@billingHistory` | public |
+| GET | `api/v1/parent/binding-form` | `BindingRequestController@form` | public |
 | GET | `api/v1/parent/dashboard` | `ParentPortalController@dashboard` | public |
 | POST | `api/v1/parent/events` | `ParentPortalController@recordParentEvent` | public |
 | GET | `api/v1/parent/exam-reportable` | `ParentExamResultController@reportable` | public |
@@ -994,6 +1005,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | POST | `api/v1/swipe-rfid` | `SwipeRfidController@swipe` | public |
+| GET | `api/v1/swipe-rfid/health` | `SwipeRfidController@health` | public |
 
 ## /api/v1/system
 

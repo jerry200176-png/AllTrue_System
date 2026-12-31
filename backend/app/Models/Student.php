@@ -69,6 +69,25 @@ class Student extends Model
     }
 
     /** @return \Illuminate\Database\Eloquent\Relations\HasMany<StudentGuardian, $this> */
+    /**
+     * #6951: other students of the same campus with the same parent: a shared phone-proven guardian or the same parent phone.
+     * Same rule as SiblingContractTransferService::hasFamilyLink(), which decides on its own (a test keeps the two in step).
+     */
+    public function scopeSiblingsOf($query, int $studentId)
+    {
+        $source = self::query()->whereKey($studentId)->first(['id', 'CampusID', 'parent_phone']);
+        if (!$source) {
+            return $query->whereRaw('1 = 0');
+        }
+        $phone = trim((string) ($source->parent_phone ?? ''));
+        $links = fn () => StudentGuardian::notRevoked()->contactProven();
+
+        return $query->where('CampusID', $source->CampusID)->where('id', '!=', $source->id)
+            ->where(fn ($q) => $q
+                ->whereIn('id', $links()->select('student_id')->whereIn('guardian_id', $links()->select('guardian_id')->where('student_id', $source->id)))
+                ->when($phone !== '', fn ($q) => $q->orWhereRaw('TRIM(parent_phone) = ?', [$phone])));
+    }
+
     public function studentGuardians()
     {
         return $this->hasMany(StudentGuardian::class, 'student_id');

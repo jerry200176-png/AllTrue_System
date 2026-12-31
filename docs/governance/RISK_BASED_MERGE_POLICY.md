@@ -127,6 +127,7 @@ T0-docs .github/pull_request_template.md
 T0-docs .github/ISSUE_TEMPLATE/**
 T0-tests backend/tests/**
 T0-tests frontend/e2e/**
+T0-tests frontend/e2e-fullstack/**
 T0-tests frontend/playwright*.config.js
 T0-tests frontend/**/__tests__/**
 T0-tests frontend/**/*.test.js
@@ -136,6 +137,7 @@ T0-tests scripts/tests/**
 T0-tests scripts/ci/**
 unmatched T1
 T3-e2e-production frontend/e2e/**
+T3-e2e-production frontend/e2e-fullstack/**
 e2e-pr-only-workflow ci.yml
 e2e-pr-only-workflow presubmit.yml
 e2e-pr-only-workflow ui-preview.yml

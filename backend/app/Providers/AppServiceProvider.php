@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\ClassSession;
 use App\Observers\ClassSessionObserver;
+use App\Services\Billing\TelegramBillingRoute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -15,6 +16,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        $this->app->bind('billing.telegram', fn () => TelegramBillingRoute::forStudent(...));
+
         // #6165: the committed reference exam-date table; tests swap in their own rows.
         $this->app->bind(\App\Services\SchoolExamPeriodReference::class, fn () => \App\Services\SchoolExamPeriodReference::load());
     }

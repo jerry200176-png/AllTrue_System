@@ -55,6 +55,16 @@
           </span>
           <span class="choice-card__arrow" aria-hidden="true">›</span>
         </button>
+
+        <button type="button" class="choice-card" :class="{ 'choice-card--disabled': !siblingTransferAvailable }" :disabled="!siblingTransferAvailable" data-testid="contract-adjust-sibling" @click="onChoose('sibling-transfer')">
+          <span class="choice-card__icon" aria-hidden="true">⇄</span>
+          <span class="choice-card__copy">
+            <strong>轉給手足</strong>
+            <small>把剩餘堂數和對應的錢，轉到兄弟姊妹名下的新合約。</small>
+            <small v-if="!siblingTransferAvailable" class="choice-card__blocked">已繳清、還沒結案的合約才能轉給手足。</small>
+          </span>
+          <span class="choice-card__arrow" aria-hidden="true">›</span>
+        </button>
       </div>
 
       <p class="choice-footnote">提前結束會保留原合約、已上課紀錄與稽核軌跡；帳務不在此流程自動改動。不要用「編輯」直接改已發生的扣堂資料。</p>
@@ -80,6 +90,7 @@ const props = defineProps({
   paymentStatus: { type: String, default: '' },
   billingAvailable: { type: Boolean, default: true },
   fixedScheduleAvailable: { type: Boolean, default: false },
+  siblingTransferAvailable: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close', 'choose']);
