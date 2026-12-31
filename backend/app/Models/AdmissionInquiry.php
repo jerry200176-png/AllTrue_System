@@ -89,10 +89,11 @@ class AdmissionInquiry extends Model
     /**
      * #6951: a closed inquiry goes back to the step it was closed from (its own dates tell) and is due today.
      * A trial nobody attended goes back to 已聯絡; its link stays until the next booking replaces it (scheduleTrial).
+     * $otherSubject: a trial attended in the old subject must not be turned into a course in the new one, so a new trial is booked.
      */
-    public function reopen(): void
+    public function reopen(bool $otherSubject = false): void
     {
-        if ($this->trial_result === 'attended') {
+        if ($this->trial_result === 'attended' && !$otherSubject) {
             $this->status = self::STATUS_TRIAL_COMPLETED;
         } else {
             $this->fill([

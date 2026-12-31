@@ -95,7 +95,8 @@ final class AdmissionInquiryService
                     // #6951: the parent is told 已收到, so a closed inquiry must come back to the staff list.
                     $closed = $inquiry->status === AdmissionInquiry::STATUS_LOST;
                     if ($closed) {
-                        $inquiry->fill(array_filter($request))->reopen(); // what the parent asks for now; a blank keeps the old answer
+                        $inquiry->fill(array_filter($request)); // what the parent asks for now; a blank keeps the old answer
+                        $inquiry->reopen($inquiry->isDirty('subject'));
                     }
 
                     return ['inquiry' => $inquiry, 'duplicate' => true, 'reopened' => $closed];

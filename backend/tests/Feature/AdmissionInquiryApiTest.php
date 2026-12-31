@@ -444,7 +444,15 @@ class AdmissionInquiryApiTest extends TestCase
         $after = $inquiry->fresh();
         $this->assertSame(['new', 'English', 'P6', ['週日下午'], '測試國小'], [$after->status, $after->subject, $after->grade, $after->preferred_slots, $after->school_name]);
 
-        $inquiry->update(['status' => 'enrolled', 'enrolled_at' => now()]);
+        // After an attended trial: the same subject may enrol, another subject needs its own trial.
+        $attended = ['status' => 'lost', 'contacted_at' => now(), 'trial_result' => 'attended', 'trial_student_class_id' => 77];
+        foreach ([['English', 'trial_completed', 'attended'], ['Math', 'contacted', null]] as [$subject, $status, $result]) {
+            $inquiry->fresh()->update($attended);
+            $this->postJson('/api/v1/admission-inquiries', ['subject' => $subject] + $this->payload($campus->id))->assertStatus(202);
+            $this->assertSame([$status, $result, $subject], [$inquiry->fresh()->status, $inquiry->fresh()->trial_result, $inquiry->fresh()->subject]);
+        }
+
+        $inquiry->fresh()->update(['status' => 'enrolled', 'enrolled_at' => now()]);
         $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202);
         $this->assertSame('enrolled', $inquiry->fresh()->status);
     }
