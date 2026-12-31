@@ -14,8 +14,8 @@ namespace App\Services\SeatFill;
  *
  * @phpstan-import-type Habit from SeatFillRankerSnapshot
  * @phpstan-type Grid array<int, array<int, float>>
- * @phpstan-type Demand array{crowd:Grid, all:Grid}
- * @phpstan-type Need array{student_id?:int|null,campus_id:int,home_campus_id?:int|null,grade?:int|null,subject_id:int,class_type:string,duration_min:int,unavailable?:list<array{weekday:int,start_min?:int|null,end_min?:int|null}>}
+ * @phpstan-type Demand array{crowd:Grid, all:Grid, learnt?:true}
+ * @phpstan-type Need array{kind?:string,student_id?:int|null,campus_id:int,home_campus_id?:int|null,grade?:int|null,subject_id:int,class_type:string,duration_min:int,unavailable?:list<array{weekday:int,start_min?:int|null,end_min?:int|null}>}
  */
 final class SeatFillRankerDemand
 {

@@ -30,10 +30,18 @@ final class SeatFillRanker
     /** @var array{snapshot:Snapshot, index:SeatFillRankerSnapshot, teachers:SeatFillRankerTeachers, model:SeatFillRankerDemand}|null */
     private ?array $prepared = null;
 
+    private ?SeatFillTimeModel $learned = null;
+
     /** @param array<string, float|int> $weights overrides for SeatFillRankerDemand::WEIGHTS (experiments only) */
     public function __construct(array $weights = [])
     {
         $this->weights = $weights + SeatFillRankerDemand::WEIGHTS;
+    }
+
+    /** From now on ask this model how likely the times are for the kinds of need it learnt; null = the lessons alone decide. */
+    public function useLearned(?SeatFillTimeModel $model): void
+    {
+        $this->learned = $model;
     }
 
     /**
@@ -44,7 +52,7 @@ final class SeatFillRanker
     public function rankSlots(array $need, array $snapshot, int $top = 5): array
     {
         ['index' => $index, 'teachers' => $teachers, 'model' => $model] = $this->prepare($snapshot);
-        $demand = $model->distribution($need);
+        $demand = $this->demand($need, $index, $model);
         $tolerance = (int) $this->weights['tolerance'];
 
         $candidates = [];
@@ -64,6 +72,8 @@ final class SeatFillRanker
         }
         $candidates = array_filter($candidates, static fn (array $c): bool => self::isUsualStart($possible, $c['weekday'], $c['start'], $tolerance));
 
+        // A learnt likelihood belongs to one exact start; the plain one is a crowd spread over nearby starts.
+        $tolerance = isset($demand['learnt']) ? 0 : $tolerance;
         $left = $demand['all'];
         $chosen = [];
         while (count($chosen) < $top && $candidates !== []) {
@@ -124,7 +134,7 @@ final class SeatFillRanker
                 continue;
             }
             $pick['seats'] = $seat['seats_left'] ?? $pick['seats'];
-            $demand = $model->distribution($need);
+            $demand = $this->demand($need, $index, $model);
             $likely = self::massNear($demand['all'], $seat['weekday'], $seat['start_min'], (int) $this->weights['tolerance']);
             $slot = $this->slot($need, $pick, $seat['weekday'], $seat['start_min'], $likely * $pick['fit'], $demand, $index);
             $ranked[] = ['need_index' => $i, 'score' => $slot['score'], 'reasons' => $slot['reasons']];
@@ -132,6 +142,17 @@ final class SeatFillRanker
         usort($ranked, static fn (array $a, array $b): int => [$b['score'], $a['need_index']] <=> [$a['score'], $b['need_index']]);
 
         return array_slice($ranked, 0, $top);
+    }
+
+    /**
+     * @param Need $need
+     * @return Demand
+     */
+    private function demand(array $need, SeatFillRankerSnapshot $index, SeatFillRankerDemand $model): array
+    {
+        $learnt = $this->learned?->likelihood($need, $index);
+
+        return ($learnt === null ? [] : ['all' => $learnt, 'learnt' => true]) + $model->distribution($need);
     }
 
     /**
