@@ -55,8 +55,14 @@ async function load() {
 async function send() {
   error.value = problem.value;
   if (error.value) return;
-  const copied = await copyTextExclusive(message.value);
+  const text = message.value;
+  const copied = await copyTextExclusive(text);
   if (copied === null) return;
+  // The phone may ask for permission first; what is on the clipboard now may name another child.
+  if (text !== message.value) {
+    error.value = '您剛剛改了內容，請再按一次「複製申請，打開 LINE」。';
+    return;
+  }
   step.value = copied ? 'copied' : 'manual';
   if (copied) window.open(chat.value, '_self');
 }

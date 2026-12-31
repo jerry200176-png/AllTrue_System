@@ -96,6 +96,32 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     expect(posted().map((p) => p.items[0].check)).toEqual(['same_name', 'removed_before']);
   });
 
+  it('takes a decided request and its phone off the screen before the list is read again, and keeps the rest', async () => {
+    let reads = 0;
+    const rows = [row(1, 'phone_match', { phone: '0911000001' }), row(2, 'phone_match', { phone: '0911000002' }), row(3, 'phone_differs', { phone: '0911000003' })];
+    let results = [{ id: 1, result: 'approved', notified: true }, { id: 2, result: 'changed', notified: false }];
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      if (o?.method === 'POST') return reply({ results });
+      return reads++ ? new Promise(() => {}) : reply({ enabled: true, data: rows });
+    }));
+    wrapper = mount(BindingRequestsReview, { props: { campusId: 3 }, attachTo: document.body });
+    await flushPromises();
+    const press = async (text) => { button(text).click(); await flushPromises(); };
+    await press('選取手機相符的 2 筆');
+    await press('核准 2 筆');
+    await press('核准');
+    expect(document.body.textContent).not.toContain('0911-000-001');
+    expect(document.body.textContent).toContain('0911-000-002');
+    expect(button('核准 1 筆')).toBeTruthy();
+
+    results = [{ id: 3, result: 'rejected', notified: true }];
+    [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '審核').at(-1).click();
+    await flushPromises();
+    await press('不核准');
+    expect(document.body.textContent).not.toContain('0911-000-003');
+    expect(document.body.textContent).toContain('0911-000-002');
+  });
+
   it('shows nothing when no one is waiting, and a campus switch drops the old list', async () => {
     await open([]);
     expect(wrapper.find('[data-testid=binding-requests]').exists()).toBe(false);
@@ -154,6 +180,24 @@ describe('家長填綁定申請 (#1442)', () => {
     expect(urls()).not.toMatch(/王小明|媽媽|0911/);
     await wrapper.find('#bind-phone').setValue('0911-000-222');
     expect(wrapper.find('[data-testid=bind-message]').exists()).toBe(false);
+  });
+
+  it('does not open LINE when the form changed while the phone was still copying', async () => {
+    let finish;
+    const writeText = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    await go(writeText);
+    await wrapper.find('#bind-name').setValue('王小華');
+    finish();
+    await flushPromises();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid=bind-message]').exists()).toBe(false);
+    expect(wrapper.find('[role=alert]').text()).toContain('請再按一次');
+
+    writeText.mockResolvedValue();
+    await send().trigger('click');
+    await flushPromises();
+    expect(writeText).toHaveBeenLastCalledWith('綁定申請 王小華 媽媽 0911000111');
+    expect(window.open).toHaveBeenCalledTimes(1);
   });
 
   it('lets the parent copy by hand when the phone refuses, without leaving the page', async () => {

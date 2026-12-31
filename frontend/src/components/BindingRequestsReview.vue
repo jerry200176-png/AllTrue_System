@@ -117,6 +117,10 @@ async function send(action) {
       keep = { row: { ...target.row, check: 'removed_before' } };
       return;
     }
+    // Decided rows (and their phone) leave the screen now, not when the list has been read again.
+    const done = new Set(results.filter((r) => ['approved', 'rejected', 'gone'].includes(r.result)).map((r) => r.id));
+    rows.value = rows.value.filter((r) => !done.has(r.id));
+    picked.value = new Set([...picked.value].filter((id) => !done.has(id)));
     notice.value = summarize(results);
     if (results.some((r) => r.result === 'approved')) emit('approved');
   } catch (e) {
