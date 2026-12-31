@@ -311,6 +311,37 @@ final class LessonDateCorrectionTest extends TestCase
         }
     }
 
+    /** Head office reads whose lesson moves where on the report itself, and reading changes nothing. */
+    public function test_head_office_reviews_the_waiting_correction_on_the_report_and_approves_it(): void
+    {
+        $manifest = (string) tempnam(sys_get_temp_dir(), 'date-deployed-');
+        try {
+            file_put_contents($manifest, json_encode(['backend_sha' => self::SHA]));
+            $local = new PopOperationService(app(PopOperationCatalog::class), null, $manifest);
+            $this->app->instance(PopOperationService::class, $local);
+            $id = $this->draft();
+            $before = $this->state();
+            $this->withHeaders(['Authorization' => 'Bearer ' . $this->token($this->hq)]);
+            $read = fn () => $this->getJson("/api/v1/pop/operations/inapp-logged-reviews/{$this->bugId}")->assertOk();
+            self::assertEquals(['kind' => 'lesson_date', 'state' => 'ready', 'request_id' => $id, 'commit_sha' => self::SHA, 'student' => '合成學生', 'subject' => '課程',
+                'before' => ['date' => self::WRONG, 'start' => '18:00', 'end' => '20:00', 'used' => 0, 'remaining' => 8],
+                'after' => ['date' => self::TAUGHT, 'start' => '18:00', 'end' => '20:00', 'used' => 0, 'remaining' => 8], 'evaluations' => 1], $read()->json('data'));
+            self::assertSame($before, $this->state());
+
+            DB::table('LearningRecord')->update(['Content' => '合成修改']);
+            $read()->assertExactJson(['data' => ['kind' => 'lesson_date', 'state' => 'stale']]);
+            DB::table('LearningRecord')->update(['Content' => '合成評量']);
+
+            $this->postJson("/api/v1/pop/operations/requests/{$id}/approvals", ['approval_reference' => 'founder-go-test', 'commit_sha' => self::SHA])->assertOk();
+            $read()->assertJsonPath('data', null);
+            self::assertSame($before, $this->state(), 'approval alone moves nothing');
+            self::assertSame('succeeded', $local->runApprovedLocally()['status']);
+            self::assertSame(self::TAUGHT, $this->slot()[0]);
+        } finally {
+            @unlink($manifest);
+        }
+    }
+
     public function test_sending_it_again_corrects_one_lesson_once(): void
     {
         $id = $this->draft();
