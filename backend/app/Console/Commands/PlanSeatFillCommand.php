@@ -1,0 +1,58 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Services\SeatFill\SeatFillPlanner;
+use Carbon\Carbon;
+use Illuminate\Console\Command;
+
+/**
+ * ABOUTME: Prints who could take the open shared seats of the switched-on campuses (always read-only, ids only).
+ * ABOUTME: Does nothing while config seat_fill is off or no campus is listed.
+ */
+class PlanSeatFillCommand extends Command
+{
+    protected $signature = 'seat-fill:plan
+                            {--campus= : Only this campus (it must be switched on)}
+                            {--date= : Plan as if on this day, YYYY-MM-DD, today or later}
+                            {--json : Machine-readable output}';
+
+    protected $description = 'Seat-fill proposals for open one-on-two / one-on-three seats (no writes, no messages).';
+
+    public function handle(SeatFillPlanner $planner): int
+    {
+        $campuses = SeatFillPlanner::campuses();
+        if ($this->option('campus') !== null) {
+            $campuses = array_values(array_intersect($campuses, [(int) $this->option('campus')]));
+        }
+        if ($campuses === []) {
+            $this->line($this->option('json') ? '[]' : '補位引擎沒有開啟，或這間分校沒有開啟。沒有查詢任何資料。');
+
+            return self::SUCCESS;
+        }
+        $today = Carbon::today()->toDateString();
+        $date = (string) ($this->option('date') ?? $today);
+        // The schedule guard judges from today on, so a past day would get an answer that was never checked.
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $d) !== 1 || !checkdate((int) $d[2], (int) $d[3], (int) $d[1]) || $date < $today) {
+            $this->error('--date 要是今天或以後的日期，格式 YYYY-MM-DD。');
+
+            return self::INVALID;
+        }
+
+        $reports = $planner->planCampuses($campuses, $date);
+        if ($this->option('json')) {
+            $this->line((string) json_encode($reports, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+            return self::SUCCESS;
+        }
+        foreach ($reports as $report) {
+            $this->info("分校 {$report['campus_id']}：空位 {$report['open_seats']} 個，建議 ".count($report['suggestions'])." 筆，被衝堂檢查擋下 {$report['refused']} 筆");
+            foreach ($report['suggestions'] as $s) {
+                $who = $s['student_id'] !== null ? "學生 #{$s['student_id']}" : "詢問單 #{$s['source_id']}";
+                $this->line("  {$s['date']} {$s['start_time']}-{$s['end_time']} 老師 #{$s['teacher_id']} ← {$who}（".($s['income'] === 'owed' ? '還課' : '新收入').'）'.implode('；', $s['reasons']));
+            }
+        }
+
+        return self::SUCCESS;
+    }
+}

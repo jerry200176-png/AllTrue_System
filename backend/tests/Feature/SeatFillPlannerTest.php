@@ -1,0 +1,527 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AdmissionInquiry;
+use App\Models\Campus;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Services\ScheduleGuardService;
+use App\Services\SeatFill\SeatFillPlanner;
+use Carbon\Carbon;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * ABOUTME: Invented timetables that check who the seat-fill engine offers for an open shared seat, and who it must not.
+ * ABOUTME: Every suggestion is checked again by a fresh schedule guard and by an overlap checker written only here.
+ */
+class SeatFillPlannerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const TODAY = '2026-06-08'; // Monday; the engine looks at 06-09 .. 06-22
+    private const MATH = 1;
+    private const ENGLISH = 2;
+
+    private int $campus;
+    private int $serial = 0;
+    /** @var list<array{course:int,student:int|null,teacher:int,campus:int,type:string,date:string,start:string,end:string}> every weekly lesson the test created */
+    private array $lessons = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse(self::TODAY.' 05:00:00', 'Asia/Taipei'));
+        $this->campus = $this->campus();
+        $this->turnOn($this->campus);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_open_seat_goes_to_a_student_who_does_not_take_the_subject_yet(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+
+        $report = $this->plan();
+        $offer = $this->offerFor($report, $newcomer);
+
+        $this->assertNotNull($offer);
+        $this->assertSame($teacher, $offer['teacher_id']);
+        $this->assertSame(['2026-06-10', 3, '18:00', '20:00'], [$offer['date'], $offer['weekday'], $offer['start_time'], $offer['end_time']]);
+        $this->assertSame(['add_subject', 'paid_new', true, self::MATH], [$offer['kind'], $offer['income'], $offer['weekly'], $offer['subject_id']]);
+        $this->assertNotEmpty($offer['reasons']);
+        $this->assertPassesGuard($report['suggestions']);
+    }
+
+    public function test_switched_off_or_campus_not_listed_returns_nothing_and_reads_nothing(): void
+    {
+        $this->openMathSeat();
+        foreach ([['seat_fill.enabled' => false], ['seat_fill.enabled' => true, 'seat_fill.campus_ids' => []]] as $settings) {
+            config($settings);
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $report = $this->plan();
+            $this->assertSame([], DB::getQueryLog());
+            DB::disableQueryLog();
+            $this->assertSame([false, [], 0], [$report['enabled'], $report['suggestions'], $report['refused']]);
+        }
+    }
+
+    public function test_defaults_are_off_with_no_campus(): void
+    {
+        $settings = require config_path('seat_fill.php');
+        $this->assertFalse($settings['enabled']);
+        $this->assertSame([], $settings['campus_ids']);
+    }
+
+    public function test_full_lesson_is_never_offered(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+
+        $report = $this->plan();
+        $this->assertNull($this->offerFor($report, $newcomer));
+        $this->assertNotContains($teacher, array_column($report['suggestions'], 'teacher_id'));
+    }
+
+    public function test_mixed_lesson_offers_the_third_seat_only_to_a_one_on_three_student(): void
+    {
+        [$teacher, , $two] = $this->openMathSeat();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $this->assertNull($this->offerFor($this->plan(), $two), 'a one-on-two newcomer would make three');
+
+        $three = $this->student();
+        $this->weekly($three, $this->teacher(), 5, '16:00', self::ENGLISH, 'one_on_three');
+        $offers = array_filter($this->plan()['suggestions'], fn ($s) => $s['teacher_id'] === $teacher);
+        $this->assertSame([$three], array_values(array_column($offers, 'student_id')));
+    }
+
+    public function test_student_with_another_lesson_then_is_not_offered(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $this->weekly($newcomer, $this->teacher(), 3, '19:00', self::ENGLISH);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+    }
+
+    public function test_lesson_known_only_as_a_dated_schedule_row_also_blocks_the_student(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        foreach (['2026-06-10', '2026-06-17'] as $date) {
+            DB::table('schedules')->insert([
+                'student_id' => $newcomer, 'day_of_week' => 3, 'branch_id' => $this->campus, 'teacher_id' => $this->teacher(),
+                'schedule_date' => $date, 'start_time' => '19:00', 'end_time' => '21:00', 'class_type' => 'one_on_two',
+                'status' => 'scheduled', 'type' => 'extra', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $report = $this->plan();
+        $this->assertNull($this->offerFor($report, $newcomer));
+        $this->assertGreaterThan(0, $report['refused_by']['student_overlap']);
+        $this->assertNotContains($teacher, array_column($report['suggestions'], 'teacher_id'));
+    }
+
+    public function test_teacher_due_at_another_campus_then_is_not_offered(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $elsewhere = $this->campus();
+        $this->weekly($this->student($elsewhere), $teacher, 3, '19:00', self::MATH, 'one_on_three', $elsewhere);
+
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+    }
+
+    public function test_one_on_one_is_never_shared(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_one');
+        $newcomer = $this->student();
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+
+        // A family that only ever bought one-on-one is not offered a shared seat either.
+        $this->openMathSeat();
+        $alone = $this->student();
+        $this->weekly($alone, $this->teacher(), 2, '18:00', self::ENGLISH, 'one_on_one');
+        $report = $this->plan();
+        $this->assertNull($this->offerFor($report, $alone));
+        $this->assertNotContains($teacher, array_column($report['suggestions'], 'teacher_id'));
+        $this->assertNotEmpty($report['suggestions'], 'the shared seat itself is still offered');
+    }
+
+    public function test_trial_hold_takes_the_seat(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        foreach (['2026-06-10', '2026-06-17'] as $date) {
+            DB::table('trial_holds')->insert(['campus_id' => $this->campus, 'teacher_id' => $teacher, 'hold_date' => $date,
+                'start_time' => '18:00', 'end_time' => '20:00', 'status' => 'held', 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+
+        DB::table('trial_holds')->update(['status' => 'cancelled']);
+        $this->assertNotNull($this->offerFor($this->plan(), $newcomer), 'a cancelled hold frees the seat');
+    }
+
+    public function test_director_notes_are_obeyed(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $note = ['campus_id' => $this->campus, 'student_id' => $newcomer];
+        $id = DB::table('scheduling_notes')->insertGetId($note + ['kind' => 'unavailable', 'weekday' => 3, 'start_time' => '19:30', 'end_time' => '21:00']);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+
+        DB::table('scheduling_notes')->where('id', $id)->update(['removed_at' => now()]);
+        $this->assertNotNull($this->offerFor($this->plan(), $newcomer), 'a removed note no longer counts');
+
+        DB::table('scheduling_notes')->insert($note + ['kind' => 'fixed']);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+    }
+
+    public function test_makeup_is_marked_as_owed_and_gone_once_the_lesson_was_replaced(): void
+    {
+        [$teacher] = $this->openMathSeat();
+        $student = $this->student();
+        $course = $this->weekly($student, $this->teacher(), 1, '16:00', self::MATH);
+        $leave = $this->lesson($course, '2026-06-05', '16:00', '18:00', 'leave');
+
+        $offer = $this->offerFor($this->plan(), $student);
+        $this->assertNotNull($offer);
+        $this->assertSame(['makeup', 'owed', false, $teacher, $leave], [$offer['kind'], $offer['income'], $offer['weekly'], $offer['teacher_id'], $offer['source_id']]);
+
+        // The system already added a lesson at the end of the course for this leave: nothing is owed.
+        DB::table('ClassSession')->insert(['StudentClassID' => $course, 'SessionDate' => '2026-08-03', 'StartTime' => '16:00', 'EndTime' => '18:00',
+            'Status' => 'scheduled', 'Note' => 'auto-extended-after-leave:ld=2026-06-05:ls='.$leave]);
+        $this->assertSame(0, $this->plan()['needs']['makeup']);
+    }
+
+    public function test_paid_but_unscheduled_lessons_are_owed_and_only_for_students_still_coming(): void
+    {
+        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH);
+        $coming = $this->student();
+        $this->weekly($coming, $this->teacher(), 5, '16:00', self::ENGLISH);
+        $this->course($coming, $this->teacher(), self::MATH);
+        $gone = $this->student();
+        $this->course($gone, $this->teacher(), self::MATH);
+
+        $report = $this->plan();
+        $offer = $this->offerFor($report, $coming);
+        $this->assertNotNull($offer);
+        $this->assertSame(['unscheduled', 'owed', false], [$offer['kind'], $offer['income'], $offer['weekly']]);
+        $this->assertNull($this->offerFor($report, $gone));
+        $this->assertSame(1, $report['needs']['unscheduled']);
+    }
+
+    public function test_inquiry_is_offered_a_trial_only_at_a_time_the_family_asked_for(): void
+    {
+        [$teacher] = $this->openMathSeat();
+        DB::table('Subject')->updateOrInsert(['id' => self::MATH], ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
+        $inquiry = AdmissionInquiry::create(['campus_id' => $this->campus, 'status' => 'new', 'parent_name' => '測試家長', 'parent_phone' => '0900000000',
+            'parent_phone_hash' => str_repeat('a', 64), 'student_name' => '測試新生', 'student_name_hash' => str_repeat('b', 64),
+            'grade' => 'J2', 'subject' => 'Math', 'preferred_slots' => ['平日晚上']]);
+
+        $trials = fn () => array_values(array_filter($this->plan()['suggestions'], fn ($s) => $s['kind'] === 'trial'));
+        $found = $trials();
+        $this->assertCount(1, $found);
+        $this->assertSame([$teacher, 'trial', 'paid_new', null, $inquiry->id], [$found[0]['teacher_id'], $found[0]['class_type'], $found[0]['income'], $found[0]['student_id'], $found[0]['source_id']]);
+
+        $inquiry->update(['preferred_slots' => ['週日上午']]);
+        $this->assertSame([], $trials());
+        $inquiry->update(['preferred_slots' => ['平日晚上'], 'status' => 'lost']);
+        $this->assertSame([], $trials());
+    }
+
+    public function test_student_who_tried_but_did_not_enrol_is_offered_a_weekly_seat(): void
+    {
+        [$teacher] = $this->openMathSeat();
+        $student = $this->student();
+        $trial = $this->course($student, $this->teacher(), self::MATH, 'trial', ['trial_target_class_type' => 'one_on_two']);
+        $this->lesson($trial, '2026-06-01', '18:00', '20:00', 'attended');
+
+        $offer = $this->offerFor($this->plan(), $student);
+        $this->assertNotNull($offer);
+        $this->assertSame([$teacher, 'trial', 'one_on_two', true, 'paid_new'], [$offer['teacher_id'], $offer['kind'], $offer['class_type'], $offer['weekly'], $offer['income']]);
+    }
+
+    public function test_other_campuses_and_stopped_students_are_never_offered(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $elsewhere = $this->campus();
+        $foreign = $this->student($elsewhere);
+        $this->weekly($foreign, $this->teacher($elsewhere), 5, '18:00', self::ENGLISH, 'one_on_two', $elsewhere);
+        $this->assertNull($this->offerFor($this->plan(), $foreign));
+
+        foreach ([['status' => 'inactive'], ['status' => 'active', 'enable' => 0]] as $stopped) {
+            $this->assertNotNull($this->offerFor($this->plan(), $newcomer));
+            Student::query()->whereKey($newcomer)->update($stopped);
+            $this->assertNull($this->offerFor($this->plan(), $newcomer));
+            Student::query()->whereKey($newcomer)->update(['status' => 'active', 'enable' => 1]);
+        }
+    }
+
+    public function test_campuses_of_one_site_share_students_and_no_student_is_offered_twice(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $twin = $this->campus();
+        config(['perfflags.clash_exempt_campus_pairs' => $this->campus.'-'.$twin, 'seat_fill.campus_ids' => [$this->campus, $twin]]);
+        $this->weekly($this->student($twin), $this->teacher($twin), 2, '18:00', self::MATH, 'one_on_two', $twin);
+
+        $reports = app(SeatFillPlanner::class)->planCampuses([$this->campus, $twin], self::TODAY);
+        $students = array_merge(...array_map(fn ($r) => array_column($r['suggestions'], 'student_id'), $reports));
+        $this->assertContains($newcomer, $students);
+        $this->assertSame(array_values(array_unique($students)), $students);
+    }
+
+    public function test_last_seat_of_a_teacher_shared_by_two_campuses_of_one_site_is_offered_once(): void
+    {
+        $twin = $this->campus();
+        config(['perfflags.clash_exempt_campus_pairs' => $this->campus.'-'.$twin, 'seat_fill.campus_ids' => [$this->campus, $twin]]);
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $this->weekly($this->student($twin), $teacher, 3, '18:00', self::MATH, 'one_on_three', $twin);
+        foreach (range(1, 4) as $ignored) {
+            $this->weekly($this->student(), $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+        }
+
+        $reports = app(SeatFillPlanner::class)->planCampuses([$this->campus, $twin], self::TODAY);
+        $offers = array_filter(array_merge(...array_column($reports, 'suggestions')), fn ($s) => $s['teacher_id'] === $teacher);
+        $this->assertCount(1, $offers);
+    }
+
+    public function test_refused_proposal_is_dropped_and_counted(): void
+    {
+        $room = (int) DB::table('rooms')->insertGetId(['campus_id' => $this->campus, 'name' => 'R1', 'capacity' => 4, 'created_at' => now(), 'updated_at' => now()]);
+        [$teacher, , $newcomer] = $this->openMathSeat($room);
+        // Another teacher with one student in the same room: two teachers and two students fill four places.
+        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH, 'one_on_one', null, $room);
+
+        $report = $this->plan();
+        $this->assertNull($this->offerFor($report, $newcomer));
+        $this->assertGreaterThan(0, $report['refused_by']['room_capacity']);
+        $this->assertGreaterThan(0, $report['refused']);
+
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 5]);
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertNotNull($offer);
+        $this->assertSame([$teacher, $room, true], [$offer['teacher_id'], $offer['room_id'], $offer['room_checked']]);
+    }
+
+    public function test_at_most_five_with_one_per_student_and_one_per_seat(): void
+    {
+        foreach (range(1, 4) as $weekday) {
+            foreach (['14:00', '16:00', '18:00'] as $start) {
+                $this->weekly($this->student(), $this->teacher(), $weekday, $start, $weekday % 2 ? self::MATH : self::ENGLISH, 'one_on_three');
+            }
+        }
+        $suggestions = $this->plan()['suggestions'];
+        $this->assertCount(5, $suggestions);
+        $this->assertCount(5, array_unique(array_column($suggestions, 'student_id')));
+        $this->assertCount(5, array_unique(array_map(fn ($s) => $s['teacher_id'].'|'.$s['weekday'].'|'.$s['start_time'], $suggestions)));
+        $this->assertPassesGuard($suggestions);
+    }
+
+    public function test_command_is_read_only_and_quiet_when_switched_off(): void
+    {
+        [, , $newcomer] = $this->openMathSeat();
+        $written = [];
+        DB::listen(function ($query) use (&$written): void {
+            if (preg_match('/^\s*\(?\s*(select|show|set)\b/i', $query->sql) !== 1) {
+                $written[] = $query->sql;
+            }
+        });
+        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--campus' => $this->campus, '--date' => self::TODAY, '--json' => true]));
+        $reports = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $reports);
+        $this->assertContains($newcomer, array_column($reports[0]['suggestions'], 'student_id'));
+        $this->assertSame([], $written);
+
+        $this->assertSame(2, Artisan::call('seat-fill:plan', ['--date' => '2026-06-01']));
+        config(['seat_fill.enabled' => false]);
+        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--json' => true]));
+        $this->assertSame([], json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_night_run_is_registered_only_when_switched_on(): void
+    {
+        $registered = function (): bool {
+            $schedule = new Schedule('Asia/Taipei');
+            $kernel = app(\App\Console\Kernel::class);
+            (new \ReflectionMethod($kernel, 'schedule'))->invoke($kernel, $schedule);
+
+            return collect($schedule->events())->contains(fn ($event) => str_contains((string) $event->command, 'seat-fill:plan'));
+        };
+        $this->assertTrue($registered());
+        config(['seat_fill.enabled' => false]);
+        $this->assertFalse($registered());
+    }
+
+    public function test_random_timetables_never_yield_a_clash(): void
+    {
+        $offered = 0;
+        foreach (range(1, 20) as $seed) {
+            mt_srand($seed);
+            $this->lessons = [];
+            $this->campus = $this->campus();
+            $elsewhere = $this->campus();
+            $this->turnOn($this->campus);
+            $teachers = array_map(fn () => $this->teacher(), range(1, 4));
+            $rooms = [null, (int) DB::table('rooms')->insertGetId(['campus_id' => $this->campus, 'name' => 'S'.$seed, 'capacity' => mt_rand(3, 6), 'created_at' => now(), 'updated_at' => now()])];
+            foreach (range(1, 14) as $ignored) {
+                $away = mt_rand(1, 10) === 1;
+                $student = $this->student($away ? $elsewhere : $this->campus, mt_rand(7, 9));
+                foreach (range(1, mt_rand(1, 2)) as $subject) {
+                    $type = ['one_on_one', 'one_on_two', 'one_on_two', 'one_on_three', 'one_on_three'][mt_rand(0, 4)];
+                    $start = sprintf('%02d:%s', mt_rand(13, 19), mt_rand(0, 1) ? '00' : '30');
+                    $this->weekly($student, $teachers[mt_rand(0, 3)], mt_rand(1, 6), $start, $subject, $type,
+                        $away ? $elsewhere : $this->campus, $away ? null : $rooms[mt_rand(0, 1)], [90, 120][mt_rand(0, 1)]);
+                }
+            }
+
+            $suggestions = $this->plan()['suggestions'];
+            $offered += count($suggestions);
+            $this->assertPassesGuard($suggestions);
+            $this->assertNoClash($suggestions, "seed $seed");
+        }
+        $this->assertGreaterThan(30, $offered, 'the run must really offer seats, or it proves nothing');
+    }
+
+    /** @param list<array<string, mixed>> $suggestions */
+    private function assertPassesGuard(array $suggestions): void
+    {
+        foreach ($suggestions as $s) {
+            $guard = new ScheduleGuardService();
+            $payload = ['teacher_id' => $s['teacher_id'], 'branch_id' => $s['campus_id'], 'class_type' => $s['class_type'], 'room_id' => $s['room_id']];
+            $time = ['start_time' => $s['start_time'], 'end_time' => $s['end_time']];
+            $this->assertSame([], $guard->validateScheduleOccurrence($payload + $time + ['schedule_date' => $s['date']]));
+            if ($s['weekly']) {
+                $this->assertSame([], $guard->validateRecurringCourse($payload + ['start_date' => $s['date'], 'slots' => [$time + ['day_of_week' => $s['weekday']]]]));
+            }
+            if ($s['student_id'] !== null) {
+                $course = new StudentClass(['StudentID' => $s['student_id']]);
+                $this->assertNull($guard->studentOverlapConflict($course, $s['date'], $s['start_time'], $s['end_time']));
+            }
+        }
+    }
+
+    /**
+     * Knows nothing of the guard: puts all suggestions into the invented timetable together and looks at who is present when.
+     *
+     * @param list<array<string, mixed>> $suggestions
+     */
+    private function assertNoClash(array $suggestions, string $label): void
+    {
+        $all = $this->lessons;
+        foreach ($suggestions as $s) {
+            foreach ($s['weekly'] ? range(0, 2) : [0] as $week) {
+                $all[] = ['course' => 0, 'student' => $s['student_id'], 'teacher' => $s['teacher_id'], 'campus' => $s['campus_id'], 'type' => $s['class_type'],
+                    'date' => Carbon::parse($s['date'])->addWeeks($week)->toDateString(), 'start' => $s['start_time'], 'end' => $s['end_time']];
+            }
+        }
+        $limits = ['one_on_one' => 1, 'one_on_two' => 2, 'one_on_three' => 3];
+        foreach (array_filter($all, fn ($l) => $l['course'] === 0) as $new) {
+            $sameTime = array_filter($all, fn ($l) => $l['date'] === $new['date'] && $l['start'] < $new['end'] && $l['end'] > $new['start']);
+            $this->assertCount(1, array_filter($sameTime, fn ($l) => $l['student'] === $new['student']), "$label: student in two places");
+            $beside = array_filter($sameTime, fn ($l) => $l['teacher'] === $new['teacher']);
+            $this->assertGreaterThan(1, count($beside), "$label: the newcomer sits alone, so this was no open seat");
+            $this->assertSame([$new['campus']], array_values(array_unique(array_column($beside, 'campus'))), "$label: teacher in two campuses");
+            $this->assertNotContains('one_on_one', array_column($beside, 'type'), "$label: one-on-one shared");
+            foreach (array_column($beside, 'start') as $begins) {
+                $moment = max($begins, $new['start']);
+                $present = array_filter($beside, fn ($l) => $l['start'] <= $moment && $l['end'] > $moment);
+                $this->assertLessThanOrEqual($limits[$new['type']], count(array_unique(array_column($present, 'student'))), "$label: too many students");
+            }
+        }
+    }
+
+    /**
+     * One student in a one-on-two maths lesson on Wednesday 18:00, and a classmate who only takes English.
+     *
+     * @return array{0:int,1:int,2:int} teacher, student in the lesson, classmate
+     */
+    private function openMathSeat(?int $room = null): array
+    {
+        $teacher = $this->teacher();
+        $regular = $this->student();
+        $this->weekly($regular, $teacher, 3, '18:00', self::MATH, 'one_on_two', null, $room);
+        $newcomer = $this->student();
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
+
+        return [$teacher, $regular, $newcomer];
+    }
+
+    /** @return array<string, mixed> */
+    private function plan(): array
+    {
+        return app(SeatFillPlanner::class)->plan($this->campus, self::TODAY);
+    }
+
+    /**
+     * @param array<string, mixed> $report
+     * @return array<string, mixed>|null
+     */
+    private function offerFor(array $report, int $student): ?array
+    {
+        return collect($report['suggestions'])->firstWhere('student_id', $student);
+    }
+
+    private function turnOn(int $campus): void
+    {
+        config(['seat_fill.enabled' => true, 'seat_fill.campus_ids' => [$campus]]);
+    }
+
+    private function campus(): int
+    {
+        return (int) Campus::factory()->create(['name' => '測試分校'.(++$this->serial), 'code' => 'sf'.$this->serial])->id;
+    }
+
+    private function teacher(?int $campus = null): int
+    {
+        $n = ++$this->serial;
+        $id = (int) User::create(['LoginName' => "seat-fill-$n@example.com", 'Name' => "測試老師$n", 'PSW' => 'secret', 'type' => 'T',
+            'phone' => sprintf('09%08d', $n), 'MustChangePassword' => false])->id;
+        DB::table('UserCampus')->insert(['CampusID' => $campus ?? $this->campus, 'UserID' => $id, 'Admin' => 0, 'Approved' => 1]);
+
+        return $id;
+    }
+
+    private function student(?int $campus = null, int $grade = 8): int
+    {
+        return (int) Student::factory()->create(['name' => '測試學生'.(++$this->serial), 'CampusID' => $campus ?? $this->campus, 'ClassID' => $grade])->id;
+    }
+
+    /** @param array<string, mixed> $extra */
+    private function course(int $student, int $teacher, int $subject, string $type = 'one_on_two', array $extra = []): int
+    {
+        return (int) StudentClass::query()->insertGetId($extra + [
+            'StudentID' => $student, 'TeacherID' => $teacher, 'SubjectID' => $subject, 'ClassType' => $type, 'GradeID' => 8, 'by1' => 1, 'Period' => 4,
+            'StartDate' => '2026-05-01', 'TotalHours' => 40, 'SessionCount' => 20, 'SessionDuration' => 120, 'RemainingSessions' => 20, 'UsedSessions' => 0,
+            'Charge' => 0, 'Pay' => 0, 'Paid' => 0, 'Rate' => 0, 'Stop' => 0, 'MDate' => now(), 'ScheduleMode' => 'count',
+        ]);
+    }
+
+    /** A weekly course with its lessons from four weeks ago to four weeks ahead. */
+    private function weekly(int $student, int $teacher, int $weekday, string $start, int $subject, string $type = 'one_on_two', ?int $campus = null, ?int $room = null, int $minutes = 120): int
+    {
+        $course = $this->course($student, $teacher, $subject, $type, ['week' => $weekday, 'time' => $start, 'SessionDuration' => $minutes, 'room_id' => $room]);
+        $end = Carbon::parse($start)->addMinutes($minutes)->format('H:i');
+        $first = Carbon::parse(self::TODAY)->startOfWeek()->addDays($weekday - 1)->subWeeks(4);
+        foreach (range(0, 8) as $week) {
+            $date = $first->copy()->addWeeks($week)->toDateString();
+            $this->lesson($course, $date, $start, $end, $date < self::TODAY ? 'attended' : 'scheduled');
+            $this->lessons[] = ['course' => $course, 'student' => $student, 'teacher' => $teacher, 'campus' => $campus ?? $this->campus,
+                'type' => $type, 'date' => $date, 'start' => $start, 'end' => $end];
+        }
+
+        return $course;
+    }
+
+    private function lesson(int $course, string $date, string $start, string $end, string $status): int
+    {
+        return (int) DB::table('ClassSession')->insertGetId(['StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
+    }
+}

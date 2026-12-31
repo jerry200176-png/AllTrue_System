@@ -90,6 +90,12 @@ class Kernel extends ConsoleKernel
         $this->scheduleObservedCommand($schedule, 'bugs-reporter-timeout')
             ->environments(['production'])
             ->withoutOverlapping(60);
+
+        // Seat-fill proposals: read-only, registered only once the owner switches it on (config/seat_fill.php).
+        if (config('seat_fill.enabled') === true) {
+            $schedule->command('seat-fill:plan --json')->dailyAt('05:00')->timezone(SchedulerEvidence::TIMEZONE)
+                ->withoutOverlapping(60)->sendOutputTo(storage_path('logs/seat-fill-plan.json'));
+        }
     }
 
     private function scheduleObservedCommand(Schedule $schedule, string $job): Event
