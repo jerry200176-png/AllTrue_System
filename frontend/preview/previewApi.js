@@ -103,7 +103,7 @@ const SEASON_ROWS = [
     student_id: 2100 + i, student_name, grade_label, course_id: 9500 + i, subject, teacher_name: '測試老師', class_type_label, slots: at,
     reasons: reasons.map(([kind, text, on]) => ({ kind, text, on })),
     message: `家長您好，${student_name}最近的${subject}：${reasons[0][1]}。\n寒假想幫孩子加課：\n${at.map((x) => `${x.date.slice(5).replace('-', '/')} ${x.start_time}–${x.end_time}`).join('\n')}\n請問這些時間可以嗎？`,
-    only_closure: reasons.every(([kind]) => kind === 'closure'), decision: ['approved', 'skipped'][i - 3] ?? null, parent_answer: null,
+    open_lessons: [1, 0, null, 0, 4, null][i], only_closure: reasons.every(([kind]) => kind === 'closure'), decision: ['approved', 'skipped'][i - 3] ?? null, parent_answer: null,
   };
 });
 /** @returns {Promise<{status:number, body:any}|null>} null = no mock (caller fails closed) */
