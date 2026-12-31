@@ -110,7 +110,7 @@ onMounted(load);
               到「{{ campus.campus_name }}」的 LINE 貼上，按「傳送」。分校收到後會馬上回覆您。
             </Alert>
             <textarea :value="message" readonly rows="2" aria-label="要傳給分校的文字" class="tw:w-full tw:resize-none tw:rounded-xl tw:border tw:border-input tw:bg-background tw:p-3 tw:text-tpl-body tw:text-foreground" data-testid="bind-message" @focus="$event.target.select()" />
-            <Button as="a" :href="chat" variant="outline" class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:no-underline tw:shadow-none" data-testid="bind-open">打開 LINE</Button>
+            <Button as="a" :href="chat" variant="outline" class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:text-foreground! tw:no-underline tw:shadow-none" data-testid="bind-open">打開 LINE</Button>
           </template>
         </div>
       </CardContent>
