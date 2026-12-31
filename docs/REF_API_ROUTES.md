@@ -192,6 +192,14 @@
 | POST | `api/v1/bank-reconciliation/{id}/reconcile` | `BankReconciliationController@reconcile` | role+campus |
 | GET | `api/v1/bank-reconciliation/{id}/suggest` | `BankReconciliationController@suggestMatches` | role+campus |
 
+## /api/v1/binding-requests
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/binding-requests` | `BindingRequestController@index` | role+campus |
+| POST | `api/v1/binding-requests/review` | `BindingRequestController@review` | role+campus |
+| GET | `api/v1/binding-requests/summary` | `BindingRequestController@summary` | role+campus |
+
 ## /api/v1/bindings
 
 | Method | URI | Action | Auth |
@@ -656,6 +664,8 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/parent/billing-history` | `ParentPortalController@billingHistory` | public |
+| GET | `api/v1/parent/binding-requests` | `BindingRequestController@parentShow` | public |
+| POST | `api/v1/parent/binding-requests` | `BindingRequestController@parentStore` | public |
 | GET | `api/v1/parent/dashboard` | `ParentPortalController@dashboard` | public |
 | POST | `api/v1/parent/events` | `ParentPortalController@recordParentEvent` | public |
 | GET | `api/v1/parent/exam-reportable` | `ParentExamResultController@reportable` | public |

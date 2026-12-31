@@ -3,6 +3,7 @@
 // Loaded inside Route::prefix('v1') from backend/routes/api.php (#6617 slice 3): leave-cases teacher stage, teacher profiles/branches, parent portal/feedback/study/exams, LINE/Telegram messaging, and staff chat.
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\BindingRequestController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\LearningRecordFeedbackController;
 use App\Http\Controllers\LineWebhookController;
@@ -46,6 +47,9 @@ Route::post('parent/login', [ParentPortalController::class, 'login'])
     ->middleware('throttle:5,10');
 Route::post('parent/telegram-bind-code', [TelegramBindCodeController::class, 'issue'])
     ->middleware('throttle:5,10');
+// PB-06 (#1442): authenticated in the controller by the encrypted ticket from the parent's own LINE chat.
+Route::get('parent/binding-requests', [BindingRequestController::class, 'parentShow'])->middleware('throttle:60,1');
+Route::post('parent/binding-requests', [BindingRequestController::class, 'parentStore'])->middleware('throttle:20,1');
 Route::get('parent/dashboard', [ParentPortalController::class, 'dashboard']);
 Route::post('parent/switch-student', [ParentPortalController::class, 'switchStudent']);
 Route::post('parent/sessions/{sessionId}/leave', [ParentPortalController::class, 'requestLeave']);
