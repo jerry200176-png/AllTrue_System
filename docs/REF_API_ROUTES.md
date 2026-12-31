@@ -863,6 +863,12 @@
 |--------|-----|--------|------|
 | GET | `api/v1/schools` | `SchoolDirectoryController@index` | role+campus |
 
+## /api/v1/season-plan
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/season-plan` | `SeasonPlanController@index` | role+campus |
+
 ## /api/v1/student-classes
 
 | Method | URI | Action | Auth |
