@@ -111,6 +111,89 @@ class SeatFillCallListTest extends TestCase
         $this->assertSame([3, 3, []], array_values(array_intersect_key($this->plan(), ['checked' => 0, 'refused' => 0, 'suggestions' => 0])));
     }
 
+    public function test_the_better_match_is_called_and_of_two_trials_on_one_day_too(): void
+    {
+        // Two free maths evenings and one place on the list: the student who comes at that hour anyway goes first.
+        config(['seat_fill.suggestions_per_day' => 1, 'seat_fill.repeat_days' => 0]);
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 2, '18:00', self::MATH);
+        [$far, $near] = [$this->student(), $this->student()];
+        foreach ([[$far, '10:00'], [$near, '18:00']] as [$student, $start]) {
+            foreach ([4, 5] as $weekday) {
+                $this->weekly($student, $this->teacher(), $weekday, $start, self::ENGLISH);
+            }
+        }
+        $this->onlyLookFor([$far, $near]);
+        $first = fn (): ?int => app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1)['suggestions'][0]['student_id'] ?? null;
+        $this->assertSame($near, $first());
+        foreach ([$far, $near] as $student) {
+            $this->tried($student, '2026-06-05');
+        }
+        $this->assertSame($near, $first());
+        $this->tried($far, '2026-06-06');
+        $this->assertSame($far, $first(), 'the later trial goes first, however well the other suits');
+    }
+
+    public function test_the_best_pair_of_the_evening_is_called_before_a_weaker_one_on_an_earlier_seat(): void
+    {
+        config(['seat_fill.suggestions_per_day' => 1]);
+        foreach (['14:00', '18:00'] as $start) {
+            $this->weekly($this->student(), $this->teacher(), 2, $start, self::MATH);
+        }
+        $student = $this->student();
+        $this->weekly($student, $this->teacher(), 5, '18:00', self::ENGLISH);
+        $this->onlyLookFor([$student]);
+        $this->assertSame(['18:00'], array_column(app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1)['suggestions'], 'start_time'));
+    }
+
+    public function test_a_seat_keeps_only_a_few_trial_students_in_reserve(): void
+    {
+        $this->weekly($this->student(), $this->teacher(), 3, '18:00', self::MATH);
+        foreach (range(1, 7) as $n) {
+            $busy = $this->student();
+            $this->tried($busy, '2026-06-05');
+            // The calendar knows a lesson of the student that the snapshot does not, so each is refused on the student's own account.
+            DB::table('schedules')->insert(['student_id' => $busy, 'teacher_id' => $this->teacher(), 'branch_id' => $this->campus, 'day_of_week' => 3, 'schedule_date' => '2026-06-10',
+                'start_time' => '18:00', 'end_time' => '20:00', 'class_type' => 'one_on_one', 'status' => 'scheduled', 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $report = $this->plan();
+        $this->assertSame([5, ['student_overlap' => 5]], [$report['checked'], $report['refused_by']]);
+    }
+
+    public function test_kinds_of_need_take_turns(): void
+    {
+        foreach (['13:00', '15:00', '17:00', '19:00'] as $start) {
+            foreach (range(1, 2) as $ignored) {
+                $this->weekly($this->student(null, 9), $this->teacher(), 2, $start, self::MATH, 'one_on_three');
+            }
+        }
+        foreach (range(1, 6) as $ignored) {
+            $this->weekly($this->student(null, 9), $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+        }
+        $owed = $this->student(null, 9);
+        $this->weekly($owed, $this->teacher(), 6, '18:00', self::MATH, 'one_on_one');
+        $this->lesson($this->course($owed, $this->teacher(), self::MATH, 'one_on_three', ['ScheduleMode' => 'count']), '2026-06-04', '10:00', '12:00', 'leave');
+        $kinds = array_column(app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1)['suggestions'], 'kind');
+        $this->assertSame(['add_subject', 'makeup', 'add_subject', 'add_subject', 'add_subject'], $kinds);
+    }
+
+    public function test_of_two_students_who_may_renew_the_one_not_called_yet_is_asked(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        [$called, $other] = [$this->student(), $this->student()];
+        foreach ([$called, $other] as $student) {
+            $this->runOut($this->weekly($student, $teacher, 3, '18:00', self::MATH, 'one_on_three'));
+        }
+        $newcomer = $this->student();
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+        $this->onlyLookFor([$newcomer, $called, $other]);
+        $asked = fn (array $earlier): ?int => collect(app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, $earlier)['suggestions'])->firstWhere('student_id', $newcomer)['ask_first_student_id'] ?? null;
+        $this->assertSame($called, $asked([]));
+        $earlier = ['student_id' => $called, 'source_id' => null, 'ask_first_student_id' => null, 'start_time' => '08:00', 'end_time' => '09:00', 'weekday' => 7, 'teacher_id' => 0, 'room_id' => null];
+        $this->assertSame($other, $asked([$earlier]));
+    }
+
     public function test_one_campus_that_fails_does_not_cost_the_others_their_lists(): void
     {
         [, , $newcomer] = $this->openMathSeat();
