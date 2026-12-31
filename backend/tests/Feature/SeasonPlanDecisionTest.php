@@ -6,9 +6,11 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Services\SeasonPlan\SeasonPlanSettings;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Tests\Concerns\BuildsSeasonPlan;
 use Tests\TestCase;
 
@@ -204,6 +206,49 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->plan()->assertJsonPath('items.0.course_id', $new->ID)->assertJsonPath('items.0.decision', 'approved')->assertJsonPath('items.0.parent_answer', 'yes');
         $this->decide($new, 'approved', 'no')->assertOk();
         $this->assertDatabaseCount('season_plan_decisions', 1);
+    }
+
+    public function test_the_summary_counts_the_rows_of_the_page_and_is_kept_until_a_decision(): void
+    {
+        $courses = array_map(fn () => $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id]), range(1, 4));
+        $this->makeCourse($this->makeStudent(), ['week' => 5, 'time' => '18:00:00', 'TeacherID' => $this->makeStaff('T', $this->campus)->id]); // only a closed day
+        $url = '/api/v1/season-plan?summary=1&branch_id=' . $this->campus;
+        $summary = fn () => $this->as($this->director)->getJson($url)->assertOk()->json();
+        $written = [];
+        Event::listen(KeyWritten::class, function (KeyWritten $e) use (&$written) {
+            if (str_contains($e->key, 'season-plan')) {
+                $written[] = [$e->key, $e->value, $e->seconds];
+            }
+        });
+
+        config(['season_plan.campus_ids' => '']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $off = $summary();
+        $this->assertSame([false, ['open' => 0, 'closure_only' => 0, 'approved' => 0, 'skipped' => 0], 'winter-2027'], [$off['enabled'], $off['counts'], $off['season']['key']]);
+        $this->assertSame([], preg_grep('/StudentClass|season_plan|ClassSession/', array_column(DB::getQueryLog(), 'query')));
+        $this->assertSame([], $written);
+
+        config(['season_plan.campus_ids' => (string) $this->campus]);
+        $first = $summary();
+        $this->assertSame(['enabled', 'season', 'counts'], array_keys($first));
+        $this->assertSame(['open' => 4, 'closure_only' => 1, 'approved' => 0, 'skipped' => 0], $first['counts']);
+        $this->assertSame([['season-plan:summary:winter-2027:' . $this->campus, $first['counts'], 600]], $written, 'numbers only, for ten minutes');
+        DB::flushQueryLog();
+        $this->assertSame($first, $summary());
+        $this->assertSame([], preg_grep('/StudentClass|season_plan|ClassSession/', array_column(DB::getQueryLog(), 'query')));
+        DB::disableQueryLog();
+
+        $this->decide($courses[0], 'approved')->assertOk();
+        $this->decide($courses[1], 'approved', 'no')->assertOk();
+        $this->assertSame(['open' => 2, 'closure_only' => 1, 'approved' => 2, 'skipped' => 0], $summary()['counts']);
+        $this->decide($courses[2], 'skipped')->assertOk();
+        $counts = $summary()['counts'];
+        $page = collect($this->plan()->json('items'));
+        $this->assertSame(['open' => $page->where('decision', null)->where('only_closure', false)->count(), 'closure_only' => $page->where('decision', null)->where('only_closure', true)->count(),
+            'approved' => $page->where('decision', 'approved')->count(), 'skipped' => $page->where('decision', 'skipped')->count()], $counts);
+        $this->assertSame(['open' => 1, 'closure_only' => 1, 'approved' => 2, 'skipped' => 1], $counts);
+        $this->as($this->teacher)->getJson($url)->assertForbidden();
     }
 
     public function test_the_result_compares_lessons_held_in_the_season_between_the_two_groups(): void

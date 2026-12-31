@@ -22,7 +22,11 @@ class SeasonPlanController extends Controller
     {
         $branch = $this->branch($request);
 
-        return $branch ? response()->json($plans->plan($branch)) : $this->forbidden();
+        if (!$branch) {
+            return $this->forbidden();
+        }
+
+        return response()->json($request->boolean('summary') ? $plans->summary($branch) : $plans->plan($branch));
     }
 
     /** Remembers the decision only: no lesson is booked and nothing is sent to the parent. */
