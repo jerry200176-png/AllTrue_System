@@ -2,11 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\AdmissionInquiry;
-use App\Models\Campus;
 use App\Models\Student;
 use App\Models\StudentClass;
-use App\Models\User;
 use App\Services\ScheduleGuardService;
 use App\Services\SeatFill\SeatFillPlanner;
 use Carbon\Carbon;
@@ -14,6 +11,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\InventedTimetable;
 use Tests\TestCase;
 
 /**
@@ -22,30 +20,7 @@ use Tests\TestCase;
  */
 class SeatFillPlannerTest extends TestCase
 {
-    use RefreshDatabase;
-
-    private const TODAY = '2026-06-08'; // Monday; the engine looks at 06-09 .. 06-22
-    private const MATH = 1;
-    private const ENGLISH = 2;
-
-    private int $campus;
-    private int $serial = 0;
-    /** @var list<array{course:int,student:int|null,teacher:int,campus:int,type:string,date:string,start:string,end:string}> every weekly lesson the test created */
-    private array $lessons = [];
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        Carbon::setTestNow(Carbon::parse(self::TODAY.' 05:00:00', 'Asia/Taipei'));
-        $this->campus = $this->campus();
-        $this->turnOn($this->campus);
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        parent::tearDown();
-    }
+    use InventedTimetable, RefreshDatabase;
 
     public function test_open_seat_goes_to_a_student_who_does_not_take_the_subject_yet(): void
     {
@@ -239,10 +214,7 @@ class SeatFillPlannerTest extends TestCase
     public function test_inquiry_is_offered_a_trial_only_at_a_time_the_family_asked_for(): void
     {
         [$teacher] = $this->openMathSeat();
-        DB::table('Subject')->updateOrInsert(['id' => self::MATH], ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
-        $inquiry = AdmissionInquiry::create(['campus_id' => $this->campus, 'status' => 'new', 'parent_name' => '測試家長', 'parent_phone' => '0900000000',
-            'parent_phone_hash' => str_repeat('a', 64), 'student_name' => '測試新生', 'student_name_hash' => str_repeat('b', 64),
-            'grade' => 'J2', 'subject' => 'Math', 'preferred_slots' => ['平日晚上']]);
+        $inquiry = $this->inquiry();
 
         $trials = fn () => array_values(array_filter($this->plan()['suggestions'], fn ($s) => $s['kind'] === 'trial'));
         $found = $trials();
@@ -587,22 +559,6 @@ class SeatFillPlannerTest extends TestCase
         }
     }
 
-    /**
-     * One student in a one-on-two maths lesson on Wednesday 18:00, and a classmate who only takes English.
-     *
-     * @return array{0:int,1:int,2:int} teacher, student in the lesson, classmate
-     */
-    private function openMathSeat(?int $room = null): array
-    {
-        $teacher = $this->teacher();
-        $regular = $this->student();
-        $this->weekly($regular, $teacher, 3, '18:00', self::MATH, 'one_on_two', null, $room);
-        $newcomer = $this->student();
-        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
-
-        return [$teacher, $regular, $newcomer];
-    }
-
     /** @return array<string, mixed> */
     private function plan(): array
     {
@@ -616,61 +572,5 @@ class SeatFillPlannerTest extends TestCase
     private function offerFor(array $report, int $student): ?array
     {
         return collect($report['suggestions'])->firstWhere('student_id', $student);
-    }
-
-    private function turnOn(int $campus): void
-    {
-        config(['seat_fill.enabled' => true, 'seat_fill.campus_ids' => [$campus]]);
-    }
-
-    private function campus(): int
-    {
-        return (int) Campus::factory()->create(['name' => '測試分校'.(++$this->serial), 'code' => 'sf'.$this->serial])->id;
-    }
-
-    private function teacher(?int $campus = null): int
-    {
-        $n = ++$this->serial;
-        $id = (int) User::create(['LoginName' => "seat-fill-$n@example.com", 'Name' => "測試老師$n", 'PSW' => 'secret', 'type' => 'T',
-            'phone' => sprintf('09%08d', $n), 'MustChangePassword' => false])->id;
-        DB::table('UserCampus')->insert(['CampusID' => $campus ?? $this->campus, 'UserID' => $id, 'Admin' => 0, 'Approved' => 1]);
-
-        return $id;
-    }
-
-    private function student(?int $campus = null, int $grade = 8): int
-    {
-        return (int) Student::factory()->create(['name' => '測試學生'.(++$this->serial), 'CampusID' => $campus ?? $this->campus, 'ClassID' => $grade])->id;
-    }
-
-    /** @param array<string, mixed> $extra */
-    private function course(int $student, int $teacher, int $subject, string $type = 'one_on_two', array $extra = []): int
-    {
-        return (int) StudentClass::query()->insertGetId($extra + [
-            'StudentID' => $student, 'TeacherID' => $teacher, 'SubjectID' => $subject, 'ClassType' => $type, 'GradeID' => 8, 'by1' => 1, 'Period' => 4,
-            'StartDate' => '2026-05-01', 'TotalHours' => 40, 'SessionCount' => 20, 'SessionDuration' => 120, 'RemainingSessions' => 20, 'UsedSessions' => 0,
-            'Charge' => 0, 'Pay' => 0, 'Paid' => 0, 'Rate' => 0, 'Stop' => 0, 'MDate' => now(), 'ScheduleMode' => 'count',
-        ]);
-    }
-
-    /** A weekly course with its lessons from four weeks ago to four weeks ahead. */
-    private function weekly(int $student, int $teacher, int $weekday, string $start, int $subject, string $type = 'one_on_two', ?int $campus = null, ?int $room = null, int $minutes = 120): int
-    {
-        $course = $this->course($student, $teacher, $subject, $type, ['week' => $weekday, 'time' => $start, 'SessionDuration' => $minutes, 'room_id' => $room]);
-        $end = Carbon::parse($start)->addMinutes($minutes)->format('H:i');
-        $first = Carbon::parse(self::TODAY)->startOfWeek()->addDays($weekday - 1)->subWeeks(4);
-        foreach (range(0, 8) as $week) {
-            $date = $first->copy()->addWeeks($week)->toDateString();
-            $this->lesson($course, $date, $start, $end, $date < self::TODAY ? 'attended' : 'scheduled');
-            $this->lessons[] = ['course' => $course, 'student' => $student, 'teacher' => $teacher, 'campus' => $campus ?? $this->campus,
-                'type' => $type, 'date' => $date, 'start' => $start, 'end' => $end];
-        }
-
-        return $course;
-    }
-
-    private function lesson(int $course, string $date, string $start, string $end, string $status): int
-    {
-        return (int) DB::table('ClassSession')->insertGetId(['StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
     }
 }
