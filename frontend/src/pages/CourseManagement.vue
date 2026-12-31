@@ -1748,6 +1748,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentName: { type: String, default: '' },
   initialCourseIntent: { type: String, default: '' },
+  initialLessonSlot: { type: Object, default: null },
   initialSessionId: { type: Number, default: null },
 });
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'navigate']);
@@ -1812,6 +1813,7 @@ const courseListOutcome = createListLoadOutcome(listRefreshFailed);
 const pendingConvertTrialId = ref(0);
 // in-app #382: calendar sends a just-created manual course here to schedule its first lesson.
 const pendingManualSessionId = ref(0);
+let pendingManualSessionSlot = null; // the date and time the director already chose
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
@@ -6312,11 +6314,13 @@ watch(coursesLoading, (loading) => {
 watch(coursesLoading, (loading) => {
   if (loading || !pendingManualSessionId.value) return;
   const course = courses.value.find((c) => c.id === pendingManualSessionId.value);
+  const slot = pendingManualSessionSlot;
   pendingManualSessionId.value = 0;
+  pendingManualSessionSlot = null;
   convertTrialStudentId.value = null;
   if (course) {
     handoffNarrowedList.value = true;
-    openManualSessionModal(course);
+    openManualSessionModal(course, slot);
     return;
   }
   alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
@@ -6352,6 +6356,7 @@ watch(
       convertTrialStudentId.value = sid ?? null;
     } else if (props.initialCourseIntent === 'manual-session') {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;
+      pendingManualSessionSlot = props.initialLessonSlot;
       convertTrialStudentId.value = sid ?? null;
     }
     loadCourses(1);
