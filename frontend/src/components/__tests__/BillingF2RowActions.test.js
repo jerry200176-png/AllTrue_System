@@ -241,7 +241,36 @@ describe('現在確認入帳 inside the side sheet (#4659 step 3)', () => {
     await flushPromises();
   };
 
-  it('save keeps the sheet on 已登記…待確認入帳; 現在確認入帳 uses the same confirm request, then the sheet closes and the list refreshes', async () => {
+  it('opens just the confirmed receipt from the right sheet, then returns to the list on close', async () => {
+    const receipts = [];
+    const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
+    await flushPromises();
+    receipts.push({ report_id: 8, student_class_id: 11, status: 'confirmed', amount: 4400 });
+    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 8, status: 'confirmed' });
+    await flushPromises();
+    expect(w.get('[data-testid="receipt-stub"]').text()).toBe('8');
+    expect(body('ledger-sheet-loading')).toBeNull();
+    expect(body('ledger-recorded-text')).toBeNull();
+    expect(confirmCalls(fetchMock)).toHaveLength(0);
+    expect(w.emitted('close')).toBeUndefined();
+    w.getComponent(ReceiptStub).vm.$emit('close');
+    await flushPromises();
+    expect(w.emitted('close')).toHaveLength(1);
+    w.unmount();
+  });
+
+  it.each(['voided', 'pending'])('does not offer a receipt if the ledger now says %s', async status => {
+    const receipts = [];
+    const { w } = mountLedger({ receipts, props: sheetProps });
+    await flushPromises();
+    receipts.push({ report_id: 8, student_class_id: 11, status, amount: 4400 });
+    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 8, status: 'confirmed' });
+    await flushPromises();
+    expect(w.find('[data-testid="receipt-stub"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('save keeps the sheet on 已登記…待確認入帳; 現在確認入帳 uses the same confirm request, then shows its receipt and refreshes the list', async () => {
     const receipts = [];
     const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
     await saved(w, receipts);
@@ -255,21 +284,29 @@ describe('現在確認入帳 inside the side sheet (#4659 step 3)', () => {
     const calls = confirmCalls(fetchMock);
     expect(calls).toHaveLength(1);
     expect(calls[0][0]).toContain('/payment-reports/8/confirm');
-    expect(w.emitted('close')).toHaveLength(1);
+    expect(w.emitted('close')).toBeUndefined();
+    expect(w.get('[data-testid="receipt-stub"]').text()).toBe('8');
+    expect(body('ledger-sheet-loading')).toBeNull();
     expect(w.emitted('changed').length).toBeGreaterThan(0);
     w.unmount();
   });
 
-  it('confirm closes the sheet even when the drawer moved on, and does not wait for a ledger reload', async () => {
+  it('keeps a late confirmation out of the next student and never submits twice', async () => {
     const receipts = [];
     const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
     await saved(w, receipts);
-    const loads = () => fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/accounting/ledger')).length;
-    const before = loads();
-    body('ledger-recorded-confirm').click();
+    let finish;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const submit = body('ledger-recorded-confirm');
+    submit.click();
+    submit.click();
     await flushPromises();
-    expect(w.emitted('close')).toHaveLength(1);
-    expect(loads()).toBe(before);
+    await w.setProps({ studentClassId: 21, studentId: 32 });
+    finish({ ok: true, status: 200, json: async () => ({}) });
+    await flushPromises();
+    expect(confirmCalls(fetchMock)).toHaveLength(1);
+    expect(w.emitted('close')).toBeUndefined();
+    expect(w.find('[data-testid="receipt-stub"]').exists()).toBe(false);
     w.unmount();
   });
 

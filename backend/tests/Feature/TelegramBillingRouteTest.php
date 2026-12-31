@@ -6,6 +6,7 @@ use App\Models\{Campus, Guardian, ParentSession, Student, StudentGuardian, Stude
 use App\Services\Billing\TelegramBillingRoute;
 use App\Services\Line\LinePush;
 use App\Services\ParentBinding\TelegramBindCodeService;
+use App\Support\LineNotifySettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
@@ -70,6 +71,25 @@ final class TelegramBillingRouteTest extends TestCase
         config([$flag . $id => false]);
         $this->assertNull($this->route());
         $this->assertSame(0, $route->deliver('receipt_manual', self::BILL)['attempted']);
+        Http::assertNothingSent();
+    }
+
+    public function test_manual_billing_switch_overrides_legacy_opt_in_and_invalidates_previews_without_sending(): void
+    {
+        Http::fake();
+        $id = $this->campus->id;
+        $previous = $this->bind();
+        LineNotifySettings::set($id, ['billing_telegram' => false, 'swipe_telegram' => true]);
+        $this->assertNull($this->route());
+        $this->assertSame(0, $previous->deliver('receipt_manual', self::BILL)['attempted']);
+        config(['feature_flags.values' => []]);
+        LineNotifySettings::set($id + 1, ['billing_telegram' => true]);
+        $this->assertNull($this->route());
+        LineNotifySettings::set($id, ['billing_telegram' => true, 'swipe_telegram' => false]);
+        $manual = $this->route();
+        $this->assertSame(['telegram' => 1, 'line' => 0], $manual->channels);
+        LineNotifySettings::set($id, ['billing_telegram' => false]);
+        $this->assertSame(0, $manual->deliver('receipt_manual', self::BILL)['attempted']);
         Http::assertNothingSent();
     }
 

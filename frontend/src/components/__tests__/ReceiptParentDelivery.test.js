@@ -10,7 +10,7 @@ const eligible = { eligible: true, recipient_count: 2, snapshot: 'test-snapshot'
 const ok = { sent: 2, total: 2, uncertain: 0 };
 const json = (body, status = 200) => ({ status, ok: status === 200, json: async () => body });
 const send = '[data-testid="receipt-send-line"]';
-const confirm = '[data-testid="confirm-dialog-confirm"]';
+const summary = '[data-testid="receipt-send-summary"]';
 const refresh = '[data-testid="receipt-send-refresh"]';
 const url = '/api/v1/payment-reports/51/receipt';
 const writes = () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -18,7 +18,6 @@ const click = async (w, selector) => { await w.get(selector).trigger('click'); a
 
 async function submitReceipt(w) {
   await click(w, send);
-  await click(w, confirm);
 }
 
 async function open(delivery = eligible) {
@@ -37,13 +36,13 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.removeItem('alltrue_sessio
 describe('confirmed receipt delivery to parents', () => {
   it('keeps receipts without delivery metadata read-only and clears a prior prompt', async () => {
     const w = await open();
-    await click(w, send);
+    expect(w.get(summary).text()).toContain('R-000051');
     fetch.mockResolvedValueOnce(json({ ...receipt, receipt_no: 'R-000052' }));
     await w.setProps({ reportId: 52 });
     await flushPromises();
     expect(w.text()).toContain('R-000052');
     expect(w.find(send).exists()).toBe(false);
-    expect(w.find(confirm).exists()).toBe(false);
+    expect(w.find(summary).exists()).toBe(false);
     expect(writes()).toHaveLength(0);
   });
 
@@ -51,24 +50,22 @@ describe('confirmed receipt delivery to parents', () => {
     [2, 0, 'Telegram 2 位'], [1, 1, 'Telegram 1 位、LINE 1 位'], [0, 2, 'LINE 2 位'],
   ])('confirms only the selected channels (%i Telegram, %i LINE)', async (telegram, line, label) => {
     const w = await open({ ...eligible, channels: { telegram, line } });
-    await click(w, send);
-    expect(w.get('[data-testid="confirm-dialog-message"]').text()).toContain(`2 位已驗證家長（${label}）`);
+    expect(w.get(summary).text()).toContain(`2 位已驗證家長（${label}）`);
     expect(writes()).toHaveLength(0);
   });
 
   it('confirms the amount and verified recipients, and sends just the snapshot once', async () => {
     const w = await open();
     expect(w.get(send).text()).toContain('傳收據給家長');
-    await click(w, send);
-    const text = w.get('[data-testid="confirm-dialog-message"]').text();
-    expect(document.activeElement).toBe(w.get('[data-testid="confirm-dialog-cancel"]').element);
+    const text = w.get(summary).text();
+    expect(document.activeElement).not.toBe(w.get(send).element);
+    expect(w.get(send).attributes('aria-describedby')).toBe(w.get(summary).attributes('id'));
+    expect(text).toContain('傳送後無法收回');
     for (const label of ['R-000051', 'NT$ 3,210', 'LINE', '2 位已驗證家長', '上課日期、時間']) expect(text).toContain(label);
     expect(text).not.toContain(receipt.note);
-    await click(w, '[data-testid="confirm-dialog-cancel"]');
-    await click(w, send);
     expect(writes()).toHaveLength(0);
     fetch.mockResolvedValueOnce(json(ok));
-    const submit = w.get(confirm).element;
+    const submit = w.get(send).element;
     submit.click(); submit.click();
     await flushPromises();
     expect(writes()).toHaveLength(1);
@@ -106,11 +103,10 @@ describe('confirmed receipt delivery to parents', () => {
     await submitReceipt(w);
     fetch.mockResolvedValueOnce(json({ ...receipt, amount: 1600, parent_delivery: { ...eligible, recipient_count: 1, snapshot: 'updated' } }));
     await click(w, refresh);
-    await click(w, send);
-    expect(w.get('[data-testid="confirm-dialog-message"]').text()).toContain('NT$ 1,600');
+    expect(w.get(summary).text()).toContain('NT$ 1,600');
     expect(writes()).toHaveLength(1);
     fetch.mockResolvedValueOnce(json({ sent: 1, total: 1, uncertain: 0 }));
-    await click(w, confirm);
+    await click(w, send);
     expect(writes().map(([, init]) => JSON.parse(init.body))).toEqual([{ snapshot: eligible.snapshot }, { snapshot: 'updated' }]);
   });
 
@@ -139,11 +135,33 @@ describe('confirmed receipt delivery to parents', () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it('removes the send action from an inactive cached page and renews the preview on return', async () => {
+    fetch.mockResolvedValueOnce(json({ ...receipt, parent_delivery: eligible }));
+    const w = portalMount({
+      components: { ReceiptModal },
+      data: () => ({ active: true }),
+      template: '<KeepAlive><ReceiptModal v-if="active" :show="true" :report-id="51" /></KeepAlive>',
+    });
+    await flushPromises();
+    expect(w.get(summary).text()).toContain('NT$ 3,210');
+    await w.setData({ active: false });
+    await flushPromises();
+    expect(w.find(send).exists()).toBe(false);
+    fetch.mockResolvedValueOnce(json({ ...receipt, amount: 2000, parent_delivery: { ...eligible, snapshot: 'new' } }));
+    await w.setData({ active: true });
+    await flushPromises();
+    expect(w.get(summary).text()).toContain('NT$ 2,000');
+    expect(writes()).toHaveLength(0);
+    fetch.mockResolvedValueOnce(json(ok));
+    await click(w, send);
+    expect(writes().map(([, init]) => JSON.parse(init.body))).toEqual([{ snapshot: 'new' }]);
+  });
+
   it('retires a confirmation when the campus changes', async () => {
     const w = await open();
-    await click(w, send);
+    expect(w.get(summary).exists()).toBe(true);
     invalidateRequestScope();
-    await click(w, confirm);
+    await click(w, send);
     expect(writes()).toHaveLength(0);
   });
 

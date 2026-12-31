@@ -5,6 +5,7 @@ namespace App\Services\Billing;
 use App\Models\{Campus, Guardian, SecurityAuditEvent};
 use App\Services\Line\{LinePush, ParentLinePush};
 use App\Services\ParentBinding\VerifiedTelegramRecipients;
+use App\Support\LineNotifySettings;
 use Closure;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
@@ -43,7 +44,7 @@ final readonly class TelegramBillingRoute
         $telegram = [];
         $seen = [];
         // Financial notices require an explicit campus opt-in. A global flag must never switch every school.
-        $enabled = $campusId > 0 && config('feature_flags.values.FEATURE_BILLING_TELEGRAM_CAMPUS_' . $campusId) === true;
+        $enabled = $campusId > 0 && LineNotifySettings::enabled($campusId, 'billing_telegram');
         $verified = $enabled ? app(VerifiedTelegramRecipients::class)->forStudent($studentId, $campusId) : [];
         foreach ($verified as $row) {
             $line = $row['line_user_id'];
