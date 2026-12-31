@@ -2,6 +2,8 @@
 
 namespace App\Services\SeatFill;
 
+use App\Models\SchedulingNote;
+use App\Models\StudentClass;
 use App\Services\SubstituteService;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
@@ -13,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-import-type SnapshotLesson from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,pair_becomes_three:array{once:bool,weekly:bool,if_renewed:bool},stages:array{once:list<int>,weekly:list<int>},on_leave:list<int>,renewing:list<int>,moved:list<int>}
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,pair_becomes_three:array{once:bool,weekly:bool,if_kept:bool,if_renewed:bool},stages:array{once:list<int>,weekly:list<int>},on_leave:list<int>,renewing:list<int>,last_here:array<int,string>,kept:list<int>,moved:list<int>}
  */
 final class SeatFillOpenSeats
 {
@@ -28,7 +30,8 @@ final class SeatFillOpenSeats
 
     /**
      * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
-     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now, `moved` those now booked at another time or no longer enrolled;
+     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now (`last_here` = when), `kept` those of them
+     * nobody needs to ask, `moved` those nobody waits for; see gone().
      * `stages` are the school stages of whoever sits here.
      *
      * @param Snapshot $snapshot
@@ -49,6 +52,7 @@ final class SeatFillOpenSeats
         }
 
         $enrolled = SeatFillNeedsLoader::enrolled()->whereIn('id', array_unique(array_column($snapshot['lessons'], 'student_id')))->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $settled = self::settled($enrolled);
         $lastBooked = self::lastBooked(array_merge($snapshot['lessons'], $snapshot['leaves']));
         $seats = [];
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
@@ -59,12 +63,13 @@ final class SeatFillOpenSeats
             if (array_filter($here, $onDate) === []) {
                 continue;
             }
-            $gone = self::gone($seat, array_merge($here, $leaves), $lastBooked, $enrolled, $snapshot['as_of']);
-            $back = array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $gone['renewing'], true)));
+            $gone = self::gone($seat, array_merge($here, $leaves), $lastBooked, $enrolled, $settled, $snapshot['as_of']);
+            $back = fn (array $students): array => array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $students, true)));
             $coming = array_filter(array_merge($here, $leaves), fn (array $lesson): bool => $lesson['date'] >= $seat['date']);
             $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + [
                 'repeats' => self::repeats($here, $seat['own_student_ids'], $seat['date']),
-                'pair_becomes_three' => ['once' => self::pairBecomesThree(array_filter($here, $onDate)), 'weekly' => self::pairBecomesThree($coming), 'if_renewed' => self::pairBecomesThree(array_merge($coming, $back))],
+                'pair_becomes_three' => ['once' => self::pairBecomesThree(array_filter($here, $onDate)), 'weekly' => self::pairBecomesThree($coming),
+                    'if_kept' => self::pairBecomesThree(array_merge($coming, $back($gone['kept']))), 'if_renewed' => self::pairBecomesThree(array_merge($coming, $back($gone['kept']), $back($gone['renewing'])))],
                 'stages' => ['once' => self::stages(array_filter($here, $onDate)), 'weekly' => self::stages($coming)],
                 'on_leave' => array_values(array_diff(array_unique(array_map('intval', array_column(array_filter($leaves, $onDate), 'student_id'))), $seat['student_ids'])),
             ] + $gone;
@@ -138,32 +143,58 @@ final class SeatFillOpenSeats
     }
 
     /**
-     * Regulars who came to this weekly place more than once, last time within RENEWAL_DAYS, and have nothing booked here from
-     * that day on. `moved`: the same subject is booked at another time, or the student left, so nobody waits for this seat; the
-     * others may still renew.
+     * Regulars who had this weekly place more than once, last time within RENEWAL_DAYS, and have nothing booked here from
+     * that day on. `moved`: the same subject is booked at another time, the student left, or did not really come, so nobody
+     * waits for this seat. `kept`: already renewed or marked as fixed; the place stays theirs. The others may still renew.
      * Past lessons count whether or not the contract was stopped: a used-up package often is.
      *
      * @param array{date:string,...} $seat
      * @param list<SnapshotLesson> $lessons at this weekly time, leaves included
      * @param array<string, string> $lastBooked
      * @param list<int> $enrolled
-     * @return array{renewing:list<int>,moved:list<int>}
+     * @param array<string, true> $settled
+     * @return array{renewing:list<int>,last_here:array<int,string>,kept:list<int>,moved:list<int>}
      */
-    private static function gone(array $seat, array $lessons, array $lastBooked, array $enrolled, string $asOf): array
+    private static function gone(array $seat, array $lessons, array $lastBooked, array $enrolled, array $settled, string $asOf): array
     {
         $since = Carbon::parse($asOf)->subDays(self::RENEWAL_DAYS)->toDateString();
-        $dates = $moved = [];
+        $dates = $came = $moved = $kept = [];
         foreach ($lessons as $lesson) {
             if ($lesson['student_id'] !== null && $lesson['class_type'] !== 'trial') {
                 $dates[$lesson['student_id']][] = $lesson['date'];
                 if (!in_array($lesson['student_id'], $enrolled, true) || $lastBooked[$lesson['student_id'].'|'.$lesson['subject_id']] >= $seat['date']) {
                     $moved[$lesson['student_id']] = true;
                 }
+                if (isset($settled[$lesson['student_id'].'|'.$lesson['subject_id']]) || isset($settled[$lesson['student_id'].'|fixed'])) {
+                    $kept[$lesson['student_id']] = true;
+                }
+                if ($lesson['held']) {
+                    $came[$lesson['student_id']][] = $lesson['date'];
+                }
             }
         }
         $gone = array_filter($dates, fn (array $on): bool => count($on) > 1 && max($on) >= $since && max($on) < $seat['date']);
+        $moved += array_diff_key($gone, $kept, array_filter($came, fn (array $on): bool => count($on) > 1 && max($on) >= $since));
+        $renewing = array_diff_key($gone, $moved, $kept);
 
-        return ['renewing' => array_keys(array_diff_key($gone, $moved)), 'moved' => array_keys(array_intersect_key($gone, $moved))];
+        return ['renewing' => array_keys($renewing), 'last_here' => array_map(max(...), $renewing),
+            'kept' => array_keys(array_diff_key(array_intersect_key($gone, $kept), $moved)), 'moved' => array_keys(array_intersect_key($gone, $moved))];
+    }
+
+    /**
+     * Whom nobody needs to ask about renewing: a contract for the subject is still running (perhaps not scheduled yet), or
+     * the director marked the student as fixed.
+     *
+     * @param list<int> $students
+     * @return array<string, true> "student|subject" and "student|fixed"
+     */
+    private static function settled(array $students): array
+    {
+        $running = StudentClass::applyHoldsTemplateSeat(DB::table('StudentClass'), 'StudentClass')->whereIn('StudentID', $students)->where('ClassType', '!=', 'trial')
+            ->distinct()->get(['StudentID', 'SubjectID'])->map(fn (\stdClass $course): string => $course->StudentID.'|'.$course->SubjectID)->all();
+        $fixed = SchedulingNote::query()->whereNull('removed_at')->where('kind', 'fixed')->whereIn('student_id', $students)->pluck('student_id')->map(fn ($id): string => $id.'|fixed')->all();
+
+        return array_fill_keys([...$running, ...$fixed], true);
     }
 
     /**

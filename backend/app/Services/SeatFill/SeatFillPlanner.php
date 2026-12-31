@@ -79,8 +79,8 @@ final class SeatFillPlanner
         $needs = $enabled ? $this->needs->load($campusId, $snapshot) : [];
 
         $turns = new SeatFillTurns($asOf, $snapshot['lessons']);
-        // Whoever may still renew is asked about that first, not about one more subject.
-        $lapsed = array_merge([], ...array_column($seats, 'renewing'));
+        // Whoever may still renew, or has renewed and waits for a time, is called about that first, not about one more subject.
+        $lapsed = array_merge([], ...array_column($seats, 'renewing'), ...array_column($seats, 'kept'));
         $needs = array_values(array_filter($needs, fn (array $need): bool => $turns->due($need) && !($need['kind'] === 'add_subject' && in_array($need['student_id'], $lapsed, true))));
         $taken = array_fill_keys(array_merge([], ...array_map(self::people(...), $earlier)), true);
         $used = array_map(fn (array $s): array => $s + ['start_min' => (int) SeatFillTime::minutes($s['start_time']), 'end_min' => (int) SeatFillTime::minutes($s['end_time'])], $earlier);
@@ -94,8 +94,8 @@ final class SeatFillPlanner
             }
             $isAgreed = in_array($need['kind'], SeatFillNeedsLoader::AGREED_KINDS, true);
             $held = self::heldForRenewal($seat, $need);
-            // The regular who may renew is the one to call, so this seat waits until that student has a turn.
-            $askFirst = $held ? array_values(array_filter(array_diff($seat['renewing'], [$need['student_id']]), fn (int $student): bool => $turns->studentDue($student) && !isset($taken['student:'.$student])))[0] ?? null : null;
+            // The regular who may renew is the one to call, so this seat waits for the morning that student is to be asked.
+            $askFirst = $held ? array_values(array_filter(array_diff($seat['renewing'], [$need['student_id']]), fn (int $student): bool => $turns->renewalDue($seat['last_here'][$student]) && !isset($taken['student:'.$student])))[0] ?? null : null;
             $people = self::people(['ask_first_student_id' => $askFirst] + $need);
             if ($room[$seat['date']] === 0 || ($isAgreed && $agreed[$seat['date']] === 0) || ($held && $askFirst === null)
                 || array_intersect_key($taken, array_flip($people)) !== [] || self::collides($seat, $used)) {
@@ -153,7 +153,7 @@ final class SeatFillPlanner
             $seenWeekly[$weekKey] = true;
             foreach ($needs as $need) {
                 if (($firstWeek || !$need['weekly']) && self::teaches($taught[$seat['teacher_id']][$need['subject_id']] ?? [], $need) && self::fits($seat, $need)) {
-                    if ($seat['moved'] !== [] || $seat['renewing'] !== [] || self::freedByLeave($seat, $need)) {
+                    if ($seat['moved'] !== [] || $seat['kept'] !== [] || $seat['renewing'] !== [] || self::freedByLeave($seat, $need)) {
                         $absence[$index][] = $need;
                     } else {
                         $ordinary[$index][] = $need;
@@ -229,7 +229,7 @@ final class SeatFillPlanner
     {
         $absent = [];
         foreach ($seats as $seat) {
-            foreach ([...$seat['on_leave'], ...$seat['renewing'], ...$seat['moved']] as $student) {
+            foreach ([...$seat['on_leave'], ...$seat['renewing'], ...$seat['kept'], ...$seat['moved']] as $student) {
                 $absent[$student.'|'.$seat['teacher_id']] = true;
             }
         }
@@ -275,7 +275,7 @@ final class SeatFillPlanner
      */
     private static function freedByLeave(array $seat, array $need): bool
     {
-        return $seat['on_leave'] !== [] && $seat['students_present'] + count($seat['on_leave']) >= self::places($need);
+        return $seat['on_leave'] !== [] && self::placesGone($seat, $need) + count($seat['on_leave']) >= self::places($need);
     }
 
     /**
@@ -288,14 +288,14 @@ final class SeatFillPlanner
     {
         $others = array_diff($seat['renewing'], [$need['student_id']]);
 
-        return $others !== [] && ($seat['students_present'] + count($seat['on_leave']) + count($others) >= self::places($need) || self::splitsPair($seat, 'if_renewed'));
+        return $others !== [] && (self::placesGone($seat, $need) + count($seat['on_leave']) + count($others) >= self::places($need) || self::splitsPair($seat, 'if_renewed'));
     }
 
     /**
      * Would a one-on-two student end up in a group of three, while the owner has not allowed that?
      *
      * @param Seat $seat
-     * @param 'once'|'weekly'|'if_renewed' $when
+     * @param 'once'|'weekly'|'if_kept'|'if_renewed' $when
      */
     private static function splitsPair(array $seat, string $when): bool
     {
@@ -329,6 +329,17 @@ final class SeatFillPlanner
         return $stage !== null && $beside !== [] && max($stage, ...$beside) - min($stage, ...$beside) > (int) config('seat_fill.max_stage_gap');
     }
 
+    /**
+     * Students present, plus those whose place is kept although they are not scheduled yet.
+     *
+     * @param Seat $seat
+     * @param SeatNeed $need
+     */
+    private static function placesGone(array $seat, array $need): int
+    {
+        return $seat['students_present'] + count(array_diff($seat['kept'], [$need['student_id']]));
+    }
+
     /** @param SeatNeed $need */
     private static function places(array $need): int
     {
@@ -350,7 +361,8 @@ final class SeatFillPlanner
             || self::tooFarApart($seat, $need)
             // The newcomer sits through the lesson that is already there; an owed lesson must have that same length.
             || ($need['duration_min'] !== null && $need['duration_min'] !== $seat['end_min'] - $seat['start_min'])
-            || self::places($need) <= $seat['students_present']) {
+            || self::places($need) <= self::placesGone($seat, $need)
+            || (array_diff($seat['kept'], [$need['student_id']]) !== [] && self::splitsPair($seat, 'if_kept'))) {
             return false;
         }
         foreach ($need['unavailable'] as $block) {

@@ -17,7 +17,8 @@ namespace App\Services\SeatFill;
  *   can never put the student on two lists in a row.
  * - After those days the student rests for 16 days before the ordinary turns start again.
  * - A family that filled in the inquiry form has its turn the day after, then every 16 days while the inquiry is open.
- * - A student who may renew is asked first about that seat, so that student has to have a turn too.
+ * - A student whose lessons ran out is asked about renewing once, the day before the first lesson that is missing. That one
+ *   call does not wait for the student's own turn, which could come after the seat has been given up.
  *
  * Whoever has a turn but no fitting seat that day waits for the next turn.
  *
@@ -72,6 +73,12 @@ final class SeatFillTurns
             || $this->today - $this->lastTrial[$student] > (int) config('seat_fill.after_trial_days') + $this->cycle;
 
         return $rested && ($this->today - self::offset($student)) % $this->cycle === 0;
+    }
+
+    /** Is this the morning to ask a student whose last lesson at a weekly place was on that day? */
+    public function renewalDue(string $lastLesson): bool
+    {
+        return $this->cycle === 0 || $this->today - self::day($lastLesson) === 6;
     }
 
     /**

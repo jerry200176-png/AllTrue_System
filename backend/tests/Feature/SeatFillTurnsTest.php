@@ -64,6 +64,14 @@ class SeatFillTurnsTest extends TestCase
         }
     }
 
+    public function test_a_student_whose_lessons_ran_out_is_asked_once_on_the_eve_of_the_first_missed_lesson(): void
+    {
+        $asked = array_values(array_filter(range(1, 30), fn (int $day): bool => $this->turns($day, 1, [])->renewalDue(self::FROM)));
+        $this->assertSame([6], $asked);
+        config(['seat_fill.repeat_days' => 0]);
+        $this->assertTrue($this->turns(3, 1, [])->renewalDue(self::FROM));
+    }
+
     public function test_an_inquiry_has_its_first_turn_the_day_after_it_came_in(): void
     {
         $due = fn (int $day): bool => $this->turns($day, 1, [])->due(['kind' => 'trial', 'student_id' => null, 'since' => self::FROM]);

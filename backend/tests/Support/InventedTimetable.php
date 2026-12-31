@@ -106,6 +106,13 @@ trait InventedTimetable
         return $course;
     }
 
+    /** Nothing planned from this day on, and no lessons left on the stopped contract. */
+    private function runOut(int $course, string $from = self::TODAY): void
+    {
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>=', $from)->delete();
+        DB::table('StudentClass')->where('ID', $course)->update(['Stop' => 1, 'RemainingSessions' => 0]);
+    }
+
     private function lesson(int $course, string $date, string $start, string $end, string $status): int
     {
         return (int) DB::table('ClassSession')->insertGetId(['StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
