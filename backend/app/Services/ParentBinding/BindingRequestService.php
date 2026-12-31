@@ -187,11 +187,17 @@ final class BindingRequestService
         $parents = StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->pluck('campus_id');
         // One is enough, also next to one of this campus, or without a campus.
         $boundElsewhere = $parents->contains(fn ($campusId) => (int) $campusId !== (int) $request->campus_id);
-        if (StudentContactPhone::matchesNormalizedInput($student, $request->phone)) {
+        // The shared login rule also accepts a guardian another campus recorded. Clear only when this campus's own records agree.
+        $phonesHere = $this->phonesHere($student, (int) $request->campus_id);
+        $matchesHere = $phonesHere->contains(Guardian::normalizePhone($request->phone));
+        if (StudentContactPhone::matchesNormalizedInput($student, $request->phone) !== $matchesHere) {
+            return 'confirm_person';
+        }
+        if ($matchesHere) {
             return $boundElsewhere ? 'confirm_person' : 'phone_match';
         }
         if (StudentContactPhone::hasUsableContactPhone($student)) {
-            return 'phone_differs';
+            return $phonesHere->isEmpty() ? 'confirm_person' : 'phone_differs';
         }
         if ($parents->isNotEmpty()) {
             return $boundElsewhere ? 'confirm_person' : 'has_parent';
@@ -213,6 +219,22 @@ final class BindingRequestService
             ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->pluck('campus_id') : collect();
 
         return $campuses->isEmpty() ? null : ($campuses->contains($campusId) ? 'removed_before' : 'confirm_person');
+    }
+
+    /**
+     * StudentContactPhone's rule on this campus's records only: the guardians it recorded, or else the number on the student.
+     *
+     * @return Collection<int, string>
+     */
+    private function phonesHere(Student $student, int $campusId): Collection
+    {
+        $guardians = GuardianSyncService::enabled() && GuardianSyncService::dualWriteEnabled()
+            ? StudentGuardian::query()->activeAccess()->contactProven()->with('guardian')->where('student_id', $student->id)->where('campus_id', $campusId)
+                ->get()->map(fn (StudentGuardian $l) => (string) $l->guardian?->phone_normalized)->filter()->values()
+            : collect();
+
+        return $guardians->isNotEmpty() ? $guardians
+            : collect([Guardian::normalizePhone(trim((string) $student->parent_phone) ?: (string) $student->Phone)])->filter()->values();
     }
 
     /** This campus only: the verdict is shown to its reviewers, so it must not depend on another campus's families. */
