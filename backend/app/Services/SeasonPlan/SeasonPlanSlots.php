@@ -36,21 +36,48 @@ final class SeasonPlanSlots
     /** @var array<string,true> student|date that already got an added lesson */
     private array $added = [];
 
+    /** @var array<string,true> contract|date|start|end of the lessons already on the calendar */
+    private array $booked = [];
+
     public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
 
     /**
-     * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first
+     * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first; `keep` = dates approved before
      * @return array<int,list<array{date:string,start_time:string,end_time:string,shared:bool}>> by the candidate's index
      */
     public function allocate(array $candidates, int $branch): array
     {
         $dates = SeasonPlanSettings::openDates();
-        if ($candidates === [] || $dates === []) {
-            return array_fill_keys(array_keys($candidates), []);
+        if ($candidates !== [] && $dates !== []) {
+            $this->load($candidates, $branch, $dates);
         }
-        $this->load($candidates, $branch, $dates);
 
-        return array_map(fn (array $c) => $c['teacher_active'] ? $this->pick($c + ['site' => $this->site($c['course'], $branch)], $dates) : [], $candidates);
+        return array_map(function (array $c) use ($branch, $dates) {
+            $c['site'] = $this->site($c['course'], $branch);
+
+            return $this->keep($c) ?: ($c['teacher_active'] ? $this->pick($c, $dates) : []);
+        }, $candidates);
+    }
+
+    /** The approved dates that are past, already booked for this course, or still possible. A date someone else took is dropped. */
+    private function keep(array $c): array
+    {
+        $kept = [];
+        foreach ($c['keep'] ?? [] as $old) {
+            $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
+            $isBooked = array_filter($c['course_ids'], fn ($id) => isset($this->booked["{$id}|{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}"])) !== [];
+            if ($slot['date'] > SeasonPlanSettings::today() && !$isBooked) {
+                $shared = $c['teacher_active'] ? $this->fits($c, $slot['date'], self::minutes($slot['start_time']), self::minutes($slot['end_time'])) : null;
+                if ($shared === null) {
+                    continue;
+                }
+                $slot['shared'] = $shared;
+                $this->take($c, $slot);
+            }
+            $kept[] = $slot;
+        }
+
+        return $kept;
     }
 
     private function pick(array $c, array $dates): array
@@ -190,7 +217,7 @@ final class SeasonPlanSlots
     /** @param  list<string>  $dates */
     private function load(array $candidates, int $branch, array $dates): void
     {
-        $this->teacherDay = $this->studentDay = $this->sameChild = $this->added = [];
+        $this->teacherDay = $this->studentDay = $this->sameChild = $this->added = $this->booked = [];
         $courses = collect($candidates)->pluck('course');
         $groups = DB::table('student_identity_members as m')->join('student_identity_members as o', 'o.identity_group_id', '=', 'm.identity_group_id')
             ->whereIn('m.student_id', $courses->pluck('StudentID'))->where('m.status', 'active')->where('o.status', 'active')
@@ -230,9 +257,11 @@ final class SeasonPlanSlots
         $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->whereIn('sc.StudentID', $students)->whereBetween('cs.SessionDate', [$dates[0], end($dates)])
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->get(['sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime']);
+            ->get(['sc.ID', 'sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime']);
         foreach ($lessons as $l) {
-            $this->studentBusy(substr((string) $l->SessionDate, 0, 10), (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
+            $date = substr((string) $l->SessionDate, 0, 10);
+            $this->booked["{$l->ID}|{$date}|" . substr($l->StartTime, 0, 5) . '|' . substr($l->EndTime, 0, 5)] = true;
+            $this->studentBusy($date, (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
         }
         $this->loadWeeklyLessons($teachers, $students->all(), $dates);
     }

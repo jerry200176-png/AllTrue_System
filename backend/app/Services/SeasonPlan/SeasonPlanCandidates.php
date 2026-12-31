@@ -26,7 +26,7 @@ final class SeasonPlanCandidates
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
      * @param  bool  $bookable  Only enrolled students and running contracts; false = everyone who had lessons then.
-     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,minutes:int,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null}>
+     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,minutes:int,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,course_ids:list<int>}>
      */
     public function at(int $branch, string $before, bool $bookable = true): array
     {
@@ -81,6 +81,7 @@ final class SeasonPlanCandidates
                     ?: (int) ($course->SessionDuration ?: 120),
                 'recent_lessons' => $recentLessons[$student->id] ?? 0,
                 'reasons' => $reasons, 'units' => array_column($units, 'title'), 'closed' => $days, 'next_exam' => $next,
+                'course_ids' => $group->pluck('ID')->map(fn ($id) => (int) $id)->values()->all(),
             ];
         }
 
@@ -99,6 +100,20 @@ final class SeasonPlanCandidates
             ->groupBy('cs.StudentClassID', 'sc.StudentID', 'minutes')
             ->selectRaw('cs.StudentClassID, sc.StudentID, TIME_TO_SEC(TIMEDIFF(cs.EndTime, cs.StartTime)) DIV 60 as minutes, COUNT(*) as held, MAX(cs.SessionDate) as last_on')
             ->get();
+    }
+
+    /**
+     * Lessons held per student between two days (inclusive).
+     *
+     * @param  list<int>  $studentIds
+     * @return Collection<int,int>
+     */
+    public function lessonsHeld(array $studentIds, string $from, string $to): Collection
+    {
+        return DB::table('StudentClass as sc')->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
+            ->whereIn('sc.StudentID', $studentIds)->whereNotIn('sc.ClassType', self::OTHER_TYPES)->whereBetween('cs.SessionDate', [$from, $to])
+            ->whereIn('cs.Status', AttendanceStatus::attendedSessionStatuses())
+            ->groupBy('sc.StudentID')->selectRaw('sc.StudentID, COUNT(*) as held')->pluck('held', 'StudentID');
     }
 
     /**

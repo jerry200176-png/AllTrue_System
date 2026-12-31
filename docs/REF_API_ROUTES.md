@@ -868,6 +868,8 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/season-plan` | `SeasonPlanController@index` | role+campus |
+| PUT | `api/v1/season-plan/decision` | `SeasonPlanController@decide` | role+campus |
+| GET | `api/v1/season-plan/result` | `SeasonPlanController@result` | role+campus |
 
 ## /api/v1/student-classes
 
