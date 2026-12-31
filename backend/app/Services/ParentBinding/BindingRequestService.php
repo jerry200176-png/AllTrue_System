@@ -27,8 +27,11 @@ final class BindingRequestService
     public const PENDING_CAP = 5;
     public const REVIEW_CAP = 50;
 
-    /** Verdicts a batch may approve. Everything else needs a person to confirm that one request. */
-    private const READY = ['phone_match', 'phone_new'];
+    /**
+     * Verdicts a batch may approve. Everything else needs a person to confirm that one request. 'phone_new' is one of
+     * those: the number may belong to a family at another campus, and saying so would tell this campus about them.
+     */
+    private const READY = ['phone_match'];
 
     public function __construct(private readonly LineSubjectAccessLock $lock, private readonly LineBindingWriter $writer) {}
 
@@ -142,15 +145,15 @@ final class BindingRequestService
     }
 
     /** @return array{result:string,request?:BindingRequest} */
-    public function reject(int $campusId, int $requestId, int $actorId): array
+    public function reject(int $campusId, int $requestId, bool $confirmed, int $actorId): array
     {
-        return DB::transaction(function () use ($campusId, $requestId, $actorId) {
+        return DB::transaction(function () use ($campusId, $requestId, $confirmed, $actorId) {
             $request = BindingRequest::query()->where('campus_id', $campusId)->whereKey($requestId)->lockForUpdate()->first();
             if (!$request || $request->status !== BindingRequest::PENDING) {
                 return ['result' => 'gone'];
             }
             $request->update(['status' => BindingRequest::REJECTED, 'phone' => null, 'reviewed_by' => $actorId, 'reviewed_at' => now()]);
-            $this->audit($request, 'rejected', $actorId, true);
+            $this->audit($request, 'rejected', $actorId, $confirmed);
 
             return ['result' => 'rejected', 'request' => $request];
         });
@@ -185,7 +188,7 @@ final class BindingRequestService
             return 'has_parent';
         }
 
-        return $this->phoneInUse($request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
+        return $this->phoneInUse((int) $request->campus_id, $request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
     }
 
     /**
@@ -200,15 +203,16 @@ final class BindingRequestService
             ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->exists();
     }
 
-    /** Any campus: a number that already identifies another family needs a person to look. */
-    private function phoneInUse(string $phone, int $exceptStudentId): bool
+    /** This campus only: the verdict is shown to its reviewers, so it must not depend on another campus's families. */
+    private function phoneInUse(int $campusId, string $phone, int $exceptStudentId): bool
     {
         $phone = Guardian::normalizePhone($phone);
 
-        return Student::query()->where('id', '!=', $exceptStudentId)
+        return Student::query()->where('CampusID', $campusId)->where('id', '!=', $exceptStudentId)
             ->where(fn ($q) => $q->whereRaw("REGEXP_REPLACE(COALESCE(parent_phone, ''), '[^0-9]', '') = ?", [$phone])
                 ->orWhereRaw("REGEXP_REPLACE(COALESCE(Phone, ''), '[^0-9]', '') = ?", [$phone]))->exists()
-            || (GuardianSyncService::dualWriteEnabled() && Guardian::query()->where('phone_normalized', $phone)->exists());
+            || (GuardianSyncService::dualWriteEnabled() && Guardian::query()->where('phone_normalized', $phone)
+                ->whereHas('studentGuardians.student', fn ($s) => $s->where('CampusID', $campusId))->exists());
     }
 
     private function audit(BindingRequest $request, string $outcome, int $actorId, bool $confirmed): void
