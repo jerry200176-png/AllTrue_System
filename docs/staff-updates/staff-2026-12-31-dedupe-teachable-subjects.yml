@@ -6,8 +6,8 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 老師申請與設定的可授課科目不再重複顯示
-    summary: 老師註冊頁只顯示共用科目，不再混入他校自建的重複科目；跨校與總部畫面若有同名自建科目會標註分校。
+    title: 可授課科目不再重複顯示
+    summary: 老師註冊頁只顯示共用科目；跨校與總部畫面若有同名科目會標註分校。
     items:
       - category: fixed
         text: 老師註冊頁「可授課科目」不再重複出現地科、自然或其他分校自建科目。
