@@ -88,7 +88,7 @@ final class SeatFillPlanner
         $room = array_fill_keys($days, (int) config('seat_fill.suggestions_per_day'));
         $agreed = array_fill_keys($days, (int) config('seat_fill.agreed_per_day'));
         $checked = $refused = 0;
-        foreach ($this->candidates($seats, $needs, $snapshot) as [$seat, $need, $score, $reasons]) {
+        foreach ($this->candidates($seats, $needs, $snapshot, $turns) as [$seat, $need, $score, $reasons]) {
             if (array_sum($room) === 0 || $checked >= (int) config('seat_fill.max_checks')) {
                 break;
             }
@@ -131,7 +131,7 @@ final class SeatFillPlanner
     }
 
     /**
-     * Recent trials first, newest first. Then best pairs first within a kind, kinds taking turns, so one large group cannot
+     * Recent trials first, newest first. Then for each kind the student in front for every seat, kinds taking turns, so one large group cannot
      * fill every place on the list. Seats a student may still renew come after all the others.
      *
      * @param list<Seat> $seats
@@ -139,7 +139,7 @@ final class SeatFillPlanner
      * @param Snapshot $snapshot
      * @return \Generator<int, array{0:Seat,1:SeatNeed,2:float,3:list<string>}>
      */
-    private function candidates(array $seats, array $needs, array $snapshot): \Generator
+    private function candidates(array $seats, array $needs, array $snapshot, SeatFillTurns $turns): \Generator
     {
         $taught = $seenWeekly = [];
         foreach ($snapshot['lessons'] as $lesson) {
@@ -166,11 +166,13 @@ final class SeatFillPlanner
         foreach ([[$ordinary, $snapshot], [$absence, $this->withoutAbsent($seats, $snapshot)]] as [$group, $view]) {
             foreach ($group as $index => $fitting) {
                 $seat = $seats[$index];
-                $kept = [];
+                $byKind = [];
                 foreach ($this->ranked($seat, $fitting, $view) as [$need, $score, $reasons]) {
-                    $kept[$need['kind']] = ($kept[$need['kind']] ?? 0) + 1;
-                    if ($need['kind'] === 'after_trial' || $kept[$need['kind']] <= self::PICKS_PER_SEAT) {
-                        $queues[(int) self::heldForRenewal($seat, $need)][$need['kind']][] = [$seat, $need, $score, $reasons];
+                    $byKind[$need['kind']][] = [$seat, $need, $score, $reasons];
+                }
+                foreach ($byKind as $kind => $picks) {
+                    foreach (array_slice(self::bestFirst($picks, $kind, $turns), 0, self::PICKS_PER_SEAT) as $pick) {
+                        $queues[(int) self::heldForRenewal($seat, $pick[1])][$kind][] = $pick;
                     }
                 }
             }
@@ -178,8 +180,9 @@ final class SeatFillPlanner
         foreach ([0, 1] as $held) {
             $kinds = $queues[$held] ?? [];
             foreach (array_keys($kinds) as $kind) {
-                // Stable: equal scores keep the earlier seat first. Only recent trials are put in order of their date.
-                usort($kinds[$kind], fn (array $a, array $b): int => $kind === 'after_trial' ? [$b[1]['since'], $b[2]] <=> [$a[1]['since'], $a[2]] : $b[2] <=> $a[2]);
+                // First the student in front for each seat, best pair first; stable, so equals keep the earlier seat first.
+                $since = fn (array $pick): ?string => $kind === 'after_trial' ? $pick[1]['since'] : null;
+                usort($kinds[$kind], fn (array $a, array $b): int => [$since($b), $a[4], $b[2]] <=> [$since($a), $b[4], $a[2]]);
             }
             yield from $kinds['after_trial'] ?? [];
             unset($kinds['after_trial']);
@@ -192,6 +195,26 @@ final class SeatFillPlanner
                 }
             }
         }
+    }
+
+    /**
+     * Best first, but whoever was in front at the last turn and still has no seat has been called already, so each turn the
+     * next one goes in front. Trials go by their date before anything else.
+     *
+     * @param list<array{0:Seat,1:SeatNeed,2:float,3:list<string>}> $picks one seat, one kind of need
+     * @return list<array{0:Seat,1:SeatNeed,2:float,3:list<string>,4:int}> with the place in the order for this seat
+     */
+    private static function bestFirst(array $picks, string $kind, SeatFillTurns $turns): array
+    {
+        usort($picks, fn (array $a, array $b): int => [$b[2], $a[1]['student_id'], $a[1]['source_id']] <=> [$a[2], $b[1]['student_id'], $b[1]['source_id']]);
+        $days = [];
+        foreach ($picks as $pick) {
+            $days[$kind === 'after_trial' ? (string) $pick[1]['since'] : ''][] = $pick;
+        }
+        krsort($days);
+        $ordered = array_merge(...array_map(fn (array $sameDay): array => $turns->rotate($sameDay, $kind), array_values($days)));
+
+        return array_map(fn (array $pick, int $place): array => [...$pick, $place], $ordered, array_keys($ordered));
     }
 
     /**

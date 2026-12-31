@@ -58,7 +58,7 @@ class SeatFillPlannerTest extends TestCase
         $this->assertFalse($settings['enabled']);
         $this->assertSame([], $settings['campus_ids']);
         $this->assertFalse($settings['allow_one_on_two_in_three']);
-        $this->assertSame([1, 2, 14, 14], [$settings['max_stage_gap'], $settings['agreed_per_day'], $settings['after_trial_days'], $settings['repeat_days']]);
+        $this->assertSame([1, 2, 14, 16], [$settings['max_stage_gap'], $settings['agreed_per_day'], $settings['after_trial_days'], $settings['repeat_days']]);
     }
 
     public function test_every_usual_way_to_write_off_keeps_the_switches_off(): void

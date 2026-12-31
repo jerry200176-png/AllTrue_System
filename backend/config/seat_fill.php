@@ -12,8 +12,9 @@ return [
     'agreed_per_day' => 2,
     // A student who tried a subject this recently and has not enrolled comes first; after that the family has decided.
     'after_trial_days' => 14,
-    // Nobody is listed twice within this many days (an even number; 0 = no limit). See SeatFillTurns for the rule.
-    'repeat_days' => 14,
+    // Nobody is listed twice within this many days (0 = no limit). Rounded up to an even number that is not a whole number
+    // of weeks, so that a student's turn does not always fall on the same weekday. See SeatFillTurns for the rule.
+    'repeat_days' => 16,
     // How many coming lesson days (days with an open seat) the list covers.
     'lesson_days' => 3,
     // Seats from tomorrow up to this many days ahead.

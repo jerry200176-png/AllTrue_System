@@ -17,20 +17,20 @@ class SeatFillTurnsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['seat_fill.repeat_days' => 14, 'seat_fill.after_trial_days' => 14]);
+        config(['seat_fill.repeat_days' => 16, 'seat_fill.after_trial_days' => 14]);
     }
 
-    public function test_every_student_has_exactly_one_turn_in_fourteen_days_and_the_turns_are_spread(): void
+    public function test_every_student_has_exactly_one_turn_in_sixteen_days_and_the_turns_are_spread(): void
     {
         $perDay = [];
         foreach (range(1, 700) as $student) {
-            $days = $this->days($student, 'add_subject', 42);
+            $days = $this->days($student, 'add_subject', 48);
             $this->assertCount(3, $days, "student $student");
-            $this->assertSame([14, 14], [$days[1] - $days[0], $days[2] - $days[1]]);
-            $this->assertSame($days, $this->days($student, 'makeup', 42), 'the turn belongs to the student, not to the reason');
+            $this->assertSame([16, 16], [$days[1] - $days[0], $days[2] - $days[1]]);
+            $this->assertSame($days, $this->days($student, 'makeup', 48), 'the turn belongs to the student, not to the reason');
             $perDay[$days[0]] = ($perDay[$days[0]] ?? 0) + 1;
         }
-        $this->assertCount(14, $perDay);
+        $this->assertCount(16, $perDay);
         $this->assertGreaterThan(20, min($perDay));
         $this->assertLessThan(90, max($perDay));
     }
@@ -52,22 +52,47 @@ class SeatFillTurnsTest extends TestCase
             $this->assertGreaterThanOrEqual(8, count($during));
             $after = array_values(array_filter($listed, fn (int $day): bool => $day > 27));
             $this->assertNotEmpty($after, 'the ordinary turns come back');
-            $this->assertGreaterThanOrEqual(14, $after[0] - max($during));
+            $this->assertGreaterThanOrEqual(16, $after[0] - max($during));
         }
     }
 
     public function test_an_inquiry_has_its_first_turn_the_day_after_it_came_in(): void
     {
         $due = fn (int $day): bool => $this->turns($day, 1, [])->due(['kind' => 'trial', 'student_id' => null, 'since' => self::FROM]);
-        $this->assertSame([1, 15, 29], array_values(array_filter(range(0, 35), $due)));
+        $this->assertSame([1, 17, 33], array_values(array_filter(range(0, 40), $due)));
     }
 
-    public function test_an_odd_number_of_days_is_rounded_up_and_zero_switches_the_turns_off(): void
+    public function test_odd_numbers_and_whole_weeks_are_rounded_up_and_zero_switches_the_turns_off(): void
     {
-        config(['seat_fill.repeat_days' => 13]);
-        $this->assertCount(3, $this->days(5, 'add_subject', 42));
+        foreach ([1 => 2, 6 => 6, 9 => 10, 13 => 16, 14 => 16, 15 => 16, 16 => 16, 28 => 30] as $asked => $used) {
+            config(['seat_fill.repeat_days' => $asked]);
+            $days = $this->days(5, 'add_subject', 2 * $used);
+            $this->assertSame([2, $used], [count($days), $days[1] - $days[0]], "asked for $asked days");
+        }
+        foreach ([0, -5] as $none) {
+            config(['seat_fill.repeat_days' => $none]);
+            $this->assertCount(42, $this->days(5, 'add_subject', 42));
+        }
+    }
+
+    public function test_every_student_has_a_turn_on_every_weekday_sooner_or_later(): void
+    {
+        foreach (range(1, 20) as $student) {
+            $weekdays = array_unique(array_map(fn (int $day): int => $day % 7, $this->days($student, 'add_subject', 7 * 16)));
+            $this->assertCount(7, $weekdays, "student $student");
+        }
+    }
+
+    public function test_people_with_the_same_turn_day_take_the_first_place_in_rotation(): void
+    {
+        $order = fn (int $day, string $kind): array => $this->turns($day, 1, [])->rotate(['a', 'b', 'c'], $kind);
+        $firsts = fn (int $step, string $kind): array => array_map(fn (int $time): string => $order(3 + $time * $step, $kind)[0], [0, 1, 2]);
+        $this->assertEqualsCanonicalizing(['a', 'b', 'c'], $firsts(16, 'add_subject'));
+        $this->assertEqualsCanonicalizing(['a', 'b', 'c'], $firsts(2, 'after_trial'));
+        $this->assertEqualsCanonicalizing(['a', 'b', 'c'], $order(5, 'makeup'), 'nobody gets lost');
+        $this->assertSame([], $this->turns(5, 1, [])->rotate([], 'makeup'));
         config(['seat_fill.repeat_days' => 0]);
-        $this->assertCount(42, $this->days(5, 'add_subject', 42));
+        $this->assertSame(['a', 'b', 'c'], $order(5, 'after_trial'));
     }
 
     /** @return list<int> the days from FROM on which this student has a turn */

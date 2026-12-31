@@ -7,6 +7,7 @@ use App\Models\Campus;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
+use App\Services\SeatFill\SeatFillTurns;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -89,13 +90,13 @@ trait InventedTimetable
         ]);
     }
 
-    /** A weekly course with its lessons from four weeks ago to four weeks ahead. */
-    private function weekly(int $student, int $teacher, int $weekday, string $start, int $subject, string $type = 'one_on_two', ?int $campus = null, ?int $room = null, int $minutes = 120): int
+    /** A weekly course with its lessons from four weeks ago to some weeks ahead. */
+    private function weekly(int $student, int $teacher, int $weekday, string $start, int $subject, string $type = 'one_on_two', ?int $campus = null, ?int $room = null, int $minutes = 120, int $weeksAhead = 4): int
     {
         $course = $this->course($student, $teacher, $subject, $type, ['week' => $weekday, 'time' => $start, 'SessionDuration' => $minutes, 'room_id' => $room]);
         $end = Carbon::parse($start)->addMinutes($minutes)->format('H:i');
         $first = Carbon::parse(self::TODAY)->startOfWeek()->addDays($weekday - 1)->subWeeks(4);
-        foreach (range(0, 8) as $week) {
+        foreach (range(0, 4 + $weeksAhead) as $week) {
             $date = $first->copy()->addWeeks($week)->toDateString();
             $this->lesson($course, $date, $start, $end, $date < self::TODAY ? 'attended' : 'scheduled');
             $this->lessons[] = ['course' => $course, 'student' => $student, 'teacher' => $teacher, 'campus' => $campus ?? $this->campus,
@@ -108,6 +109,19 @@ trait InventedTimetable
     private function lesson(int $course, string $date, string $start, string $end, string $status): int
     {
         return (int) DB::table('ClassSession')->insertGetId(['StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
+    }
+
+    /** Gives a student another id, one whose first turn comes this many days after TODAY; returns that id. */
+    private function withTurnAfter(int $student, int $days): int
+    {
+        $turns = new SeatFillTurns(Carbon::parse(self::TODAY)->addDays($days)->toDateString(), []);
+        for ($id = 1000 + 100 * ++$this->serial; !$turns->studentDue($id); $id++);
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        DB::table('Student')->where('id', $student)->update(['id' => $id]);
+        DB::table('StudentClass')->where('StudentID', $student)->update(['StudentID' => $id]);
+        DB::statement('SET FOREIGN_KEY_CHECKS=1');
+
+        return $id;
     }
 
     /** A family asked through the public form about maths for a 國二 student. @param array<string, mixed> $extra */
