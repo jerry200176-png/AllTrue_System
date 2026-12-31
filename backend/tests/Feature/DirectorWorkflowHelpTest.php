@@ -75,9 +75,10 @@ final class DirectorWorkflowHelpTest extends TestCase
             '到離班通知怎麼用 Telegram', 'Telegram 通知家長到班', '怎麼用 Telegram 通知家長離班',
             '可以用Telegram通知家長到班嗎', '用 TG 傳到離班通知', '家長怎麼綁 Telegram',
             '刷卡通知怎麼改用 Telegram', '家長沒收到 Telegram 到班通知', '到班通知還會發 LINE 嗎',
+            '學生進出通知能改用 Telegram 嗎', '家長收不到 Telegram 刷退通知',
         ], [
             '家長通知管道', '優先用 Telegram 通知到班、離班', '預設關閉', '綁定 Telegram 通知',
-            '10 分鐘', '/start 綁定碼', '私訊', '照片', 'LINE',
+            '監護人驗證', '10 分鐘', '/start 綁定碼', '私訊', '不另傳 LINE 或照片', '繳費單與收據另有開關',
         ]);
     }
 
@@ -87,11 +88,13 @@ final class DirectorWorkflowHelpTest extends TestCase
             '轉給手足的功能現在如何使用', '轉給手足在哪裡', '剩下的堂數可以給妹妹嗎',
             '手足轉讓怎麼操作', '哥哥剩下的課可以轉給弟弟嗎', '轉給手足可以只轉幾堂嗎',
             '合約調整怎麼轉給手足', '轉給手足找不到按鈕',
+            '可以分兩次轉給不同手足嗎', '轉給手足後上課時間會一起過去嗎',
         ], [
-            '課程查找', '合約／堂次調整', '同分校', '已繳清', '留空', '一次',
-            '下一步：看金額', '確認轉給手足', '排課',
+            '課程查找', '合約／堂次調整', '同分校', '已繳清', '留空會轉出全部', '只能轉一次',
+            '下一步：看金額', '確認轉給手足', '原收據不變', '另排課',
         ]);
         $this->checkFirst(['數學剩的堂數想轉英文'], ['同一學生', '跨科轉用']);
+        $this->checkFirst(['兩個孩子能一起綁嗎'], ['綁定', '家長手機']);
     }
 
     public function test_cached_director_answers_are_not_returned_to_other_roles(): void
