@@ -799,7 +799,7 @@
 | GET | `api/v1/schedule-discrepancies` | `ScheduleDiscrepancyController@index` | role+campus |
 | GET | `api/v1/schedule-discrepancies/active-for-session` | `ScheduleDiscrepancyController@activeForSession` | role+campus |
 | GET | `api/v1/schedule-discrepancies/my` | `ScheduleDiscrepancyController@mine` | role+campus |
-| GET | `api/v1/schedule-discrepancies/summary` | `ScheduleDiscrepancyController@pendingCount` | role+campus |
+| GET | `api/v1/schedule-discrepancies/summary` | `ScheduleDiscrepancyController@summary` | role+campus |
 | PUT | `api/v1/schedule-discrepancies/{id}` | `ScheduleDiscrepancyController@updateStatus` | role+campus |
 | POST | `api/v1/schedule-discrepancies/{id}/withdraw` | `ScheduleDiscrepancyController@withdraw` | role+campus |
 
