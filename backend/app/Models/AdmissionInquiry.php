@@ -88,7 +88,7 @@ class AdmissionInquiry extends Model
 
     /**
      * #6951: a closed inquiry goes back to the step it was closed from (its own dates tell) and is due today.
-     * A trial nobody attended goes back to 已聯絡 without its trial, so another one can be booked for the same student.
+     * A trial nobody attended goes back to 已聯絡; its link stays until the next booking replaces it (scheduleTrial).
      */
     public function reopen(): void
     {
@@ -97,7 +97,7 @@ class AdmissionInquiry extends Model
         } else {
             $this->fill([
                 'status' => $this->contacted_at !== null ? self::STATUS_CONTACTED : self::STATUS_NEW,
-                'trial_student_class_id' => null, 'trial_result' => null, 'trial_scheduled_at' => null, 'trial_completed_at' => null,
+                'trial_result' => null, 'trial_scheduled_at' => null, 'trial_completed_at' => null,
             ]);
         }
         $this->follow_up_at = today();

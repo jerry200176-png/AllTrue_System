@@ -310,10 +310,12 @@ class AdmissionInquiryApiTest extends TestCase
         $trial = ['teacher_id' => $teacher->id, 'trial_date' => '2026-09-12', 'start_time' => '18:00', 'duration_minutes' => 90];
 
         $first = (int) $send('trial', $trial)->assertCreated()->json('student_class_id');
-        $send('trial-result', ['trial_result' => 'no_show'])->assertOk();
+        $send('trial-result', ['trial_result' => 'cancelled'])->assertOk();
         $send('lost')->assertOk();
         $send('follow-up', ['reopen' => true])->assertOk()->assertJsonPath('status', 'contacted');
-        $second = (int) $send('trial', ['trial_date' => '2026-09-19'] + $trial)->assertCreated()->json('student_class_id');
+        $second = (int) $send('trial', $trial)->assertCreated()->json('student_class_id'); // the very same slot
+        $send('trial', $trial)->assertOk()->assertJsonPath('student_class_id', $second); // a retry books nothing more
+        $this->assertSame([$second], DB::table('ClassSession')->whereIn('StudentClassID', [$first, $second])->where('Status', 'scheduled')->pluck('StudentClassID')->map('intval')->all());
 
         $this->assertNotSame($first, $second);
         $this->assertSame(1, Student::where('name', '陳小安')->count());
@@ -435,11 +437,12 @@ class AdmissionInquiryApiTest extends TestCase
         $inquiry = AdmissionInquiry::firstOrFail();
         $inquiry->update(['status' => 'lost']);
 
-        $again = $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202)->json();
+        $again = $this->postJson('/api/v1/admission-inquiries', ['subject' => 'English', 'grade' => 'P6', 'preferred_slots' => ['週日下午']] + $this->payload($campus->id))->assertStatus(202)->json();
 
         $this->assertSame($first, $again); // the public answer never says that an inquiry already existed
         $this->assertSame(1, AdmissionInquiry::count());
-        $this->assertSame('new', $inquiry->fresh()->status);
+        $after = $inquiry->fresh();
+        $this->assertSame(['new', 'English', 'P6', ['週日下午'], '測試國小'], [$after->status, $after->subject, $after->grade, $after->preferred_slots, $after->school_name]);
 
         $inquiry->update(['status' => 'enrolled', 'enrolled_at' => now()]);
         $this->postJson('/api/v1/admission-inquiries', $this->payload($campus->id))->assertStatus(202);

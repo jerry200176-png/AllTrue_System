@@ -447,8 +447,8 @@ async function claimInquiry() { await runAction('claim'); }
 async function saveFollowUp() { await runAction('follow-up', { follow_up_at: followUpAt.value || null, staff_notes: contactNote.value }); }
 async function contactInquiry() { await runAction('contact', { staff_notes: contactNote.value }); }
 async function scheduleTrial() {
-  const { end_time, ...slot } = trial.value;
-  const scheduled = await runAction('trial', { ...slot, teacher_id: Number(slot.teacher_id), duration_minutes: trialMinutes.value, trial_hold_id: trial.value.trial_hold_id ? Number(trial.value.trial_hold_id) : null });
+  const { teacher_id, trial_date, start_time, trial_hold_id } = trial.value;
+  const scheduled = await runAction('trial', { teacher_id: Number(teacher_id), trial_date, start_time, duration_minutes: trialMinutes.value, trial_hold_id: trial_hold_id ? Number(trial_hold_id) : null });
   if (scheduled) await loadTrialHolds(staffView);
 }
 async function recordResult() { await runAction('trial-result', { trial_result: trialResult.value }); }

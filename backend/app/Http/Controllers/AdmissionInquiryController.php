@@ -6,10 +6,12 @@ use App\Models\AdmissionInquiry;
 use App\Models\Campus;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
+use App\Models\StudentClass;
 use App\Models\TrialHold;
 use App\Models\User;
 use App\Services\AdmissionEnrollment;
 use App\Services\AdmissionInquiryService;
+use App\Services\Billing\ContractRenewal;
 use App\Services\EnrollmentService;
 use App\Services\ParentBinding\GuardianSyncService;
 use Carbon\Carbon;
@@ -234,10 +236,11 @@ class AdmissionInquiryController extends Controller
             }
             $admissionInquiry = AdmissionInquiry::findOrFail($inquiryId);
 
-            if ($admissionInquiry->trial_student_class_id) {
+            $open = in_array($admissionInquiry->status, [AdmissionInquiry::STATUS_NEW, AdmissionInquiry::STATUS_CONTACTED], true);
+            if ($admissionInquiry->trial_student_class_id && !$open) {
                 return response()->json(['status' => $admissionInquiry->status, 'student_id' => $admissionInquiry->student_id, 'student_class_id' => $admissionInquiry->trial_student_class_id]);
             }
-            abort_unless(in_array($admissionInquiry->status, [AdmissionInquiry::STATUS_NEW, AdmissionInquiry::STATUS_CONTACTED], true), 422, '目前狀態不可安排試聽。');
+            abort_unless($open, 422, '目前狀態不可安排試聽。');
 
             $trialDate = Carbon::parse($data['trial_date'])->toDateString();
             // 試聽暫留 (in-app #575): converting a hold lets the trial take the held seat, then releases the hold.
@@ -256,7 +259,11 @@ class AdmissionInquiryController extends Controller
                 }
             }
             $enrollmentRequest = $request;
-            // #6951: after a missed trial and a reopen the student exists; the missed trial must not block the next one.
+            // #6951: reopened after a missed trial. Its student is used again, and a lesson of it that is still to come leaves the timetable.
+            $missedTrial = StudentClass::query()->whereKey($admissionInquiry->trial_student_class_id)->first();
+            if ($missedTrial) {
+                app(ContractRenewal::class)->cancelFutureScheduledSessions($missedTrial, 'settled');
+            }
             $studentId = Student::query()->whereKey($admissionInquiry->student_id)->value('id');
             $payload = [
                 'student_id' => $studentId, 'force' => $studentId !== null, 'force_reason' => $studentId !== null ? 'create_trial' : null,
