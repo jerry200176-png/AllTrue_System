@@ -7,8 +7,13 @@ use App\Models\Guardian;
 use App\Models\ParentSession;
 use App\Models\Student;
 use App\Models\StudentGuardian;
+use App\Models\StudentLineBinding;
+use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\VerifiedTelegramRecipients;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class TelegramWebhookTest extends TestCase
@@ -86,7 +91,9 @@ class TelegramWebhookTest extends TestCase
 
     private function say(string $campusCode, int $chat, string $text)
     {
-        return $this->postWebhook($campusCode, ['message' => ['chat' => ['id' => $chat], 'text' => $text]])->assertOk();
+        return $this->postWebhook($campusCode, ['message' => [
+            'chat' => ['id' => $chat, 'type' => 'private'], 'from' => ['id' => $chat, 'is_bot' => false], 'text' => $text,
+        ]])->assertOk();
     }
 
     public function test_name_based_bind_is_refused(): void
@@ -233,8 +240,141 @@ class TelegramWebhookTest extends TestCase
         $code = $this->issueCode($roToken);
         $this->say('tw_ro', 888, "/start {$code}");
         $this->assertSame('888', $student->fresh()->TelegramID);
+        $this->assertSame(['888'], array_column($this->recipients($student), 'chat_id'));
 
         [, $pendingToken] = $this->verifiedGuardian($campus, ['name' => '待審生'], ['status' => StudentGuardian::STATUS_PENDING]);
         $this->postJson('/api/v1/parent/telegram-bind-code', [], ['Authorization' => 'Bearer ' . $pendingToken])->assertStatus(403);
+    }
+
+    private function recipients(Student $student): array
+    {
+        return app(VerifiedTelegramRecipients::class)->forStudent($student->id, $student->CampusID);
+    }
+
+    public function test_full_legacy_slots_are_not_proof_but_reverification_targets_only_that_guardian_and_slot(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_again']);
+        [$student, $token] = $this->verifiedGuardian($campus, [
+            'TelegramID' => '111', 'TelegramID1' => '61234567890', 'TelegramID2' => '333',
+        ]);
+        $link = StudentGuardian::where('student_id', $student->id)->sole();
+        $other = Guardian::create(['line_user_id' => 'U' . str_repeat('b', 32)]);
+        StudentGuardian::create(['student_id' => $student->id, 'campus_id' => $campus->id, 'guardian_id' => $other->id]);
+        $this->assertSame([], $this->recipients($student));
+
+        $this->say('tw_again', 61234567890, '/start ' . $this->issueCode($token));
+        $this->assertSame($student->only(VerifiedTelegramRecipients::SLOTS), $student->fresh()->only(VerifiedTelegramRecipients::SLOTS));
+        $this->assertSame([[
+            'chat_id' => '61234567890', 'line_user_id' => self::LINE, 'guardian_id' => (int) $link->guardian_id, 'link_id' => $link->id,
+        ]], $this->recipients($student));
+        Http::assertSent(fn ($r) => str_contains($r['text'], '重新驗證'));
+        $proof = DB::table('student_telegram_binding_proofs')->where('student_id', $student->id)->sole();
+        $this->assertSame(1, (int) $proof->slot);
+        $this->assertNotNull($proof->verified_at);
+        $this->assertStringNotContainsString('61234567890', json_encode($proof));
+        $this->assertStringNotContainsString(self::LINE, json_encode($proof));
+
+        $otherStudent = $this->makeStudent($campus->id, '同校另一生', ['TelegramID1' => '61234567890']);
+        $this->assertSame([], $this->recipients($otherStudent));
+        $otherCampus = $this->campusWithTelegram();
+        $this->assertSame([], app(VerifiedTelegramRecipients::class)->forStudent($student->id, $otherCampus->id));
+        $student->update(['TelegramID1' => '555', 'TelegramID2' => '61234567890']);
+        $this->assertSame([], $this->recipients($student));
+    }
+
+    public function test_telegram_proof_rechecks_student_guardian_and_current_line_binding_before_delivery(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_check']);
+        [$student, $token] = $this->verifiedGuardian($campus);
+        $link = StudentGuardian::where('student_id', $student->id)->sole();
+        $binding = StudentLineBinding::create([
+            'student_id' => $student->id, 'campus_id' => $campus->id, 'verified_at' => now(), 'line_user_id' => self::LINE,
+        ]);
+        $link->update(['student_line_binding_id' => $binding->id]);
+        $this->say('tw_check', 711, '/start ' . $this->issueCode($token));
+        $this->assertCount(1, $this->recipients($student));
+
+        foreach ([
+            ['status' => 'revoked'], ['status' => 'pending'], ['status' => 'suspended'], ['revoked_at' => now()],
+            ['campus_id' => $campus->id + 1], ['campus_id' => null], ['notify_tuition' => false],
+            ['student_line_binding_id' => null], ['student_line_binding_id' => $binding->id + 1],
+        ] as $changes) {
+            $before = $link->only(array_keys($changes));
+            $link->update($changes);
+            $this->assertSame([], $this->recipients($student), json_encode($changes));
+            $link->update($before);
+        }
+        $this->assertCount(1, $this->recipients($student));
+        $student->update(['enable' => 0]);
+        $this->assertSame([], $this->recipients($student));
+        $student->update(['enable' => 1]);
+        $link->guardian->update(['line_user_id' => 'U' . str_repeat('c', 32)]);
+        $this->assertSame([], $this->recipients($student));
+        $link->guardian->update(['line_user_id' => self::LINE]);
+        $binding->update(['verified_at' => null]);
+        $this->assertSame([], $this->recipients($student));
+    }
+
+    public function test_group_or_unconfirmed_sender_cannot_bind_or_reuse_the_disclosed_code(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_group']);
+        [$student, $token] = $this->verifiedGuardian($campus);
+        foreach ([['group', -123, 123], ['supergroup', 123, 123], ['private', 123, 456], [null, 123, 123], ['private', -666, -666]] as [$type, $chat, $sender]) {
+            $code = $this->issueCode($token);
+            $this->postWebhook('tw_group', ['message' => [
+                'chat' => ['id' => $chat, 'type' => $type], 'from' => ['id' => $sender], 'text' => "/start {$code}",
+            ]])->assertOk();
+            $this->say('tw_group', 123, "/start {$code}");
+        }
+
+        $this->assertSame('', $student->fresh()->TelegramID);
+        $this->assertSame([], $this->recipients($student));
+        Http::assertNotSent(fn ($r) => str_contains($r['text'], $student->name));
+    }
+
+    public function test_outstanding_codes_fail_on_contact_change_or_notification_opt_out_and_expired_sessions(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_switch']);
+        [$student, $token] = $this->verifiedGuardian($campus);
+        $link = StudentGuardian::where('student_id', $student->id)->sole();
+        $code = $this->issueCode($token);
+        $link->guardian->update(['line_user_id' => 'U' . str_repeat('d', 32)]);
+        $this->say('tw_switch', 531, "/start {$code}");
+        $link->guardian->update(['line_user_id' => self::LINE]);
+        $code = $this->issueCode($token);
+        $link->update(['notify_tuition' => false]);
+        $this->say('tw_switch', 532, "/start {$code}");
+        $this->assertNull($this->issueCode($token));
+        $link->update(['notify_tuition' => true]);
+        $code = $this->issueCode($token);
+        ParentSession::where('StudentID', $student->id)->update(['ExpiresAt' => now()]);
+        $this->say('tw_switch', 533, "/start {$code}");
+        $this->assertSame('', $student->fresh()->TelegramID);
+        $this->assertSame([], $this->recipients($student));
+    }
+
+    public function test_reactivated_relationship_does_not_resurrect_previously_verified_chats(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_return']);
+        [$student, $token] = $this->verifiedGuardian($campus);
+        $link = StudentGuardian::where('student_id', $student->id)->sole();
+        $this->say('tw_return', 111, '/start ' . $this->issueCode($token));
+        $this->say('tw_return', 222, '/start ' . $this->issueCode($token));
+        $this->assertSame(['111', '222'], array_column($this->recipients($student), 'chat_id'));
+        app(GuardianSyncService::class)->revoke($link);
+        $link->update(['status' => 'active', 'revoked_at' => null]);
+        $this->assertSame([], $this->recipients($student));
+        $this->assertSame('111', $student->fresh()->TelegramID);
+    }
+
+    public function test_pre_migration_binding_still_works_but_never_authorizes_tuition_delivery(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_legacy']);
+        [$student, $token] = $this->verifiedGuardian($campus);
+        $code = $this->issueCode($token);
+        Schema::partialMock()->shouldReceive('hasTable')->with('student_telegram_binding_proofs')->andReturn(false);
+        $this->say('tw_legacy', 450, "/start {$code}");
+        $this->assertSame('450', $student->fresh()->TelegramID);
+        $this->assertSame([], $this->recipients($student));
     }
 }

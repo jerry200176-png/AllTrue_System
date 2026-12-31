@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-29-telegram-guardian-proof
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: Telegram 可重新驗證
+    summary: 家長可用原本的私人對話重新驗證，不用先解除綁定。
+    items:
+      - category: improved
+        text: 請家長從家長入口取得綁定碼，並在十分鐘內私訊本校機器人。名額已滿也能重驗。
+      - category: action_required
+        text: 在「Telegram 綁定確認」看到不認得的對話，請先解除綁定。
+    source_refs:
+      - "changelog:2026-12-29:telegram-guardian-proof"
