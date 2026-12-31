@@ -9,8 +9,10 @@ use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentPlanUnit;
 use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
+use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionMismatches;
 use App\Services\SharedPackagePlanningService;
@@ -65,7 +67,10 @@ final class LessonNotHeld
     private const RESTORED_SUFFIX = '; recovered-cancelled';
     public const SOURCE = 'not_held';
     /** Tables whose rows on a lesson the preview's version covers => their lesson column. */
-    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'LearningRecord' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    /** All an automatic form ever has filled in, plus what voiding it adds. */
+    private const AUTOMATIC_FORM_COLUMNS = ['id', 'StudentID', 'StudentClassID', 'ClassSessionID', 'TeacherID', 'Subject', 'SessionDate', 'StartTime', 'EndTime',
+        'Status', 'SessionDeducted', 'ExcludeFromSubjectCount', 'VoidedAt', 'VoidedByUserID', 'VoidReason', 'created_at', 'updated_at'];
 
     public const BASIS_CONTRACT_CLOSED = 'contract_closed_before_lesson';
     /** Who or what says the lesson was not held. The first two need a note; the last is checked here. */
@@ -212,22 +217,44 @@ final class LessonNotHeld
             substr((string) $session->SessionDate, 0, 10) >= Carbon::today()->toDateString() => self::NOT_PAST,
             $course->isUsageSettlementLocked() => self::LOCKED,
             StudentSignIn::query()->where('ClassSessionID', $id)->whereNull('VoidedAt')->exists() => self::SIGN_IN,
-            // A voided one counts too: someone once wrote about this lesson.
-            LearningRecord::query()->where('ClassSessionID', $id)->exists() => self::LEARNING_RECORD,
+            // A voided one counts too when someone once wrote about this lesson; a voided form nobody filled in does not.
+            LearningRecord::query()->where('ClassSessionID', $id)->get()
+                ->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
             $linkedSchedule($session) => self::LINKED_SCHEDULE,
             default => null,
         };
-        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too) and
-        // debit row, and the answer. A refusal that went away since is a change as well, never a silent yes.
+        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too),
+        // debit row and learning record, and the answer. A refusal that went away since is a change as well, never a silent yes.
         $evidence = array_map(static fn (string $column, string $table) => DB::table($table)->where($column, $id)->orderBy('id')->get(),
             self::EVIDENCE, array_keys(self::EVIDENCE));
         $version = sha1((string) json_encode([$session->getAttributes(), (int) $course->StudentID, (int) $course->Stop, (int) $campus,
             $packageId, $evidence, $refusal]));
 
         return [$refusal, $session, $version];
+    }
+
+    /**
+     * Until 2026-08-28 every past lesson got an empty pending form by itself, held or not, and the integrity sweep then voided
+     * those on lessons without attendance. Only a row that still looks exactly like that passes: any other filled column
+     * (one added later too), any other void reason and anything a person hung on it count as evidence. Undoing an attendance
+     * writes the same void reason, so any sign-in or debit the lesson ever had, voided or given back too, counts as well.
+     */
+    private static function isVoidedBlankForm(LearningRecord $record): bool
+    {
+        $filled = array_filter($record->getAttributes(), static fn ($value): bool => $value !== null && $value !== '');
+
+        return $record->isVoided() && $record->Status === 'pending'
+            && $record->VoidReason === LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST
+            && !$record->SessionDeducted && !$record->ExcludeFromSubjectCount
+            && array_diff(array_keys($filled), self::AUTOMATIC_FORM_COLUMNS) === []
+            && $record->authorSnapshots()->doesntExist() && $record->feedback()->doesntExist() && $record->teacherComment()->doesntExist()
+            && StudentPlanUnit::query()->where('completed_session_id', $record->ClassSessionID)->doesntExist()
+            && StudentSignIn::query()->where('ClassSessionID', $record->ClassSessionID)->doesntExist()
+            && DB::table('session_deduction_ledger')->where('class_session_id', $record->ClassSessionID)->doesntExist()
+            && PackageSessionLedger::query()->where('class_session_id', $record->ClassSessionID)->doesntExist();
     }
 
     /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */

@@ -476,7 +476,7 @@
         @moved="onReceiptMoved"
         @changed="onBillCorrected"
       />
-      <ReceiptModal :show="receiptOpen" :report-id="receiptReportId" :later-label="receiptLaterLabel" :return-focus-to="modalEl" @close="receiptOpen = false" />
+      <ReceiptModal :show="receiptOpen" :report-id="receiptReportId" :later-label="receiptLaterLabel" :return-focus-to="modalEl" @close="closeReceipt" />
       <PaymentSlipModal :show="slipOpen" :invoice-id="slipInvoiceId" :student-class-id="slipStudentClassId" :return-focus-to="modalEl" @close="slipOpen = false" />
   </template>
 </template>
@@ -1421,6 +1421,10 @@ function openEntry(course, mode = 'record') {
 const receiptOpen = ref(false);
 const receiptReportId = ref(null);
 const receiptLaterLabel = ref('');
+function closeReceipt() {
+  receiptOpen.value = false;
+  if (sheetOnly.value) emit('close');
+}
 function openReceipt(reportId) {
   fold.rcpt = true; // the receipt step sits on 收款紀錄
   receiptReportId.value = Number(reportId);
@@ -1472,8 +1476,8 @@ watch(() => props.studentClassId, () => {
   entryOpen.value = false;
   justRecorded.value = null;
 });
-// Sheet mode invariant: while open, one of form, confirm prompt, loading sheet or the fallback ledger is visible, never nothing.
-const sheetWaiting = computed(() => props.show && sheetOnly.value && !entryOpen.value && !justRecorded.value);
+// Sheet mode invariant: while open, one of form, confirm prompt, receipt, loading sheet or the fallback ledger is visible, never nothing.
+const sheetWaiting = computed(() => props.show && sheetOnly.value && !entryOpen.value && !justRecorded.value && !receiptOpen.value);
 let waitTimer = null;
 watch(sheetWaiting, (waiting) => {
   clearTimeout(waitTimer);
@@ -1573,12 +1577,14 @@ const justRecordedAmount = computed(() => {
   const r = (payload.value?.receipts || []).find((x) => Number(x.report_id) === justRecorded.value?.reportId);
   return r ? Number(r.amount) : null;
 });
-const drawerScope = () => `${props.show}|${props.studentClassId}|${props.studentId}`;
+const drawerScope = () => `${props.show}|${props.branchId}|${props.studentClassId}|${props.studentId}|${props.reportId}`;
 async function onEntryRecorded(result) {
   const reportId = Number(result?.report_id);
   const offer = entryMode.value === 'record' && result?.status === 'pending' && reportId > 0 && canManageInvoices();
   const scope = drawerScope();
+  const owner = ownsView;
   await onPanelChanged();
+  if (disposed || !owner() || !props.show || scope !== drawerScope()) return;
   // 儲存並看下一筆未繳: hand over to the next row.
   if (result?.save_and_next && sheetOnly.value && scope === drawerScope()) { emit('save-next'); return; }
   // The director may have stepped to another student while the ledger reloaded: offer only for a drawer that still shows this report.
@@ -1586,8 +1592,8 @@ async function onEntryRecorded(result) {
     && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'pending');
   if (offer && stillHere) justRecorded.value = { reportId, busy: false, error: '' };
   // #6124 item 2: the director's record came back posted; show its receipt, only on the ledger that holds that report.
-  else if (!sheetOnly.value && entryMode.value === 'record' && result?.status === 'confirmed' && scope === drawerScope()
-    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId)) openReceipt(reportId);
+  else if (entryMode.value === 'record' && result?.status === 'confirmed' && Number.isSafeInteger(reportId) && reportId > 0
+    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'confirmed')) openReceipt(reportId);
   else if (sheetOnly.value && scope === drawerScope()) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
 }
 function dismissRecorded() {
@@ -1602,20 +1608,25 @@ async function confirmJustRecorded() {
   const seq = ++promptSeq;
   justRecorded.value = { ...cur, busy: true, error: '', seq };
   const scope0 = drawerScope();
+  const owner = ownsView;
   const res = await confirmReport(cur.reportId);
+  if (disposed || !owner()) return;
   // A dismissed or replaced prompt must not come back (or confirm a report the drawer no longer shows).
   const same = justRecorded.value?.seq === seq;
   if (!res.ok) { if (same) justRecorded.value = { ...cur, busy: false, error: res.message }; return; }
-  if (sheetOnly.value) { // always close the sheet; the list refreshes itself (the receipt dialog lives in the hidden ledger)
-    justRecorded.value = null;
+  if (sheetOnly.value) {
+    // The pending report was verified on this ledger. The confirmation succeeded. Never post another payment.
+    if (same && props.show && scope0 === drawerScope()) {
+      justRecorded.value = null;
+      openReceipt(cur.reportId);
+    }
     emit('changed');
-    if (scope0 === drawerScope()) emit('close');
     return;
   }
   if (same) justRecorded.value = null;
   const scope = drawerScope();
   await onPanelChanged();
-  if (same && scope === drawerScope()) openReceipt(cur.reportId);
+  if (same && owner() && !disposed && props.show && scope0 === scope && scope === drawerScope()) openReceipt(cur.reportId);
 }
 watch(() => props.show, () => { justRecorded.value = null; });
 

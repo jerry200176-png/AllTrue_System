@@ -2354,11 +2354,7 @@ class StudentClassController extends Controller
             $studentClass->refresh();
         }
 
-        // Rate 或 SessionCount 異動時同步 Charge（總費用快照），
-        // 並保留原本由單堂時間調整累積的 delta（老 Charge − 老 Rate×老數量），
-        // 避免老師／主任調漲調降課程費率時，把已經手動微調過的金額一併洗掉。
-        // #798：delta 只在課程實際存在單堂時間調整（session_charge）時才保留；
-        // 否則視為錯誤存量資料，直接以 費率×數量 重算，讓主任能從 UI 改回正確金額。
+        // #798：改單價或堂數時，只有調整過單堂金額（session_charge）才保留舊差額。
         $previousLessonAdjustments = [];
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
@@ -2368,19 +2364,19 @@ class StudentClassController extends Controller
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
             $rateUnit = $studentClass->rate_unit ?? 'session';
-            if ($rateUnit === 'hour') {
-                $newBase = (int) round((float) $studentClass->Rate * (int) $studentClass->TotalHours);
-            } else {
-                $newBase = (int) round((float) $studentClass->Rate * (int) $studentClass->SessionCount);
-            }
+            $newBase = $studentClass->rateTimesQuantity();
+            // #6879: an unchanged hourly form must not reset the precise fee before settle() checks recorded money.
+            $sameHourlyTerms = $oldRateSnapshot === (float) $studentClass->Rate && $oldTotalHoursSnapshot === (int) $studentClass->TotalHours
+                && $oldSessionCountSnapshot === (int) $studentClass->SessionCount && \App\Services\Billing\HourlyContractHours::governs($lockedCourse)
+                && \App\Services\Billing\HourlyContractHours::governs($studentClass);
             if ($newBase > 0 && $lockedCourse->ScheduleMode === 'count' && $studentClass->ScheduleMode === 'count'
                 && $oldRateUnitSnapshot === 'hour' && $rateUnit === 'hour' && $oldRateSnapshot > 0
                 && (float) $studentClass->Rate > 0 && $oldRateSnapshot !== (float) $studentClass->Rate) {
                 $previousLessonAdjustments = app(StudentClassPricingService::class)->scheduledHourlyAdjustments($lockedCourse);
                 $unclampedCharge = $newBase + $oldChargeSnapshot - $oldBase;
             }
-            $newCharge = $previousLessonAdjustments === []
-                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase)
+            $newCharge = !$sameHourlyTerms && $previousLessonAdjustments === []
+                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase, $lockedCourse)
                 : null;
             // in-app #551 (Founder 2026-11-16, choice A): the unit price was changed to 0 on a contract with no money
             // on it yet (not paid, no live bill, no payment report, not a shared-package member): the fee follows to 0,
@@ -2427,6 +2423,8 @@ class StudentClassController extends Controller
                 $charge = app(StudentClassPricingService::class)->applyScheduledHourlyPrices($studentClass, $previousLessonAdjustments, $unclampedCharge);
                 $studentClass->update(['Charge' => $charge]);
             }
+            // #6879: last, once the lessons are final: an hourly count contract is priced on the hours of its lessons.
+            app(\App\Services\Billing\HourlyContractHours::class)->settleAndRefresh($studentClass);
         };
 
         // 若 SessionCount 被縮減，取消超出新堂數的 scheduled 堂次；若增加，補建新堂次。

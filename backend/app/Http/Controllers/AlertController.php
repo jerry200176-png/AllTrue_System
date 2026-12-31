@@ -780,12 +780,16 @@ class AlertController extends Controller
     private function lessonsPricedBy(StudentClass $course, int $amount): ?int
     {
         $lessons = (int) ($course->SessionCount ?? 0);
-        $units = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour'
-            ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60
-            : $lessons;
+        if ($lessons <= 0 || $amount <= 0 || $course->isPartOfPackage()) {
+            return null;
+        }
+        $hourly = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour';
+        $units = $hourly ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60 : $lessons;
+        // The planned duration is already precise. Never subtract a whole-hour rounding adjustment from it.
+        $matches = (int) round((float) ($course->Rate ?? 0) * $units) === $amount
+            || ($hourly && app(\App\Services\Billing\HourlyContractHours::class)->matchesLessonHours($course, $amount));
 
-        return $lessons > 0 && $amount > 0 && !$course->isPartOfPackage()
-            && (int) round((float) ($course->Rate ?? 0) * $units) === $amount ? $lessons : null;
+        return $matches ? $lessons : null;
     }
 
     /**

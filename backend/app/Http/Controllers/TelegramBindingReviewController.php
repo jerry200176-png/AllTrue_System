@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Campus;
 use App\Models\Student;
 use App\Models\StudentIdentityAuditLog;
+use App\Services\ParentBinding\VerifiedTelegramRecipients;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Http;
 /** #5012 item 3: a director reviews the Telegram chats bound to their campus's students and unbinds unknown ones. */
 class TelegramBindingReviewController extends Controller
 {
-    private const SLOTS = [0 => 'TelegramID', 1 => 'TelegramID1', 2 => 'TelegramID2'];
+    private const SLOTS = VerifiedTelegramRecipients::SLOTS;
 
     public function index(Request $request)
     {
@@ -74,7 +75,8 @@ class TelegramBindingReviewController extends Controller
             }
             $student->{$col} = $slot === 0 ? '' : null; // same empty values the webhook reads
             $student->MDT = now();
-            $student->save();
+            $student->saveOrFail();
+            app(VerifiedTelegramRecipients::class)->revokeSlot($student, $slot);
             StudentIdentityAuditLog::query()->create([
                 'student_id' => $student->id,
                 'campus_id' => $campus->id,

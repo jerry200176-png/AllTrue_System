@@ -1267,7 +1267,13 @@ class ClassSessionController extends Controller
             };
 
             return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, $marking ? (int) $session->id : null, $authUserId ?: null,
-                fn () => $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]))),
+                function () use ($change, $poolTarget, $studentClass) {
+                    $response = $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]));
+                    // #6879: a leave or cancellation, and the lesson appended after it, change the hours an hourly contract is priced on.
+                    app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $studentClass->ID);
+
+                    return $response;
+                }),
                 DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
@@ -1680,6 +1686,8 @@ class ClassSessionController extends Controller
         // no per-controller recompute needed here anymore (#556/TD-055).
         if ($hasTimeChange) {
             $this->syncScheduleExceptionTime($session, $oldStartHm, $oldEndHm);
+            // #6879: the per-lesson difference above rounds lesson by lesson; the contract total is rate x summed hours.
+            app(\App\Services\Billing\HourlyContractHours::class)->settle((int) $session->StudentClassID);
         }
     }
 
@@ -1915,9 +1923,7 @@ class ClassSessionController extends Controller
         // session mode：delta 只在舊 session_charge 偏離 Rate 時修正偏差，不因時長產生新差額。
         // hour mode：時長變動的差額必須寫回課程總費用（與前端預覽一致）。
         if ($delta !== 0) {
-            $newCharge = max(0, (int) ($sc->Charge ?? 0) + $delta);
-            $sc->Charge = $newCharge;
-            $sc->save();
+            \App\Services\Billing\HourlyContractHours::moveFee($sc, $delta);
         }
     }
 

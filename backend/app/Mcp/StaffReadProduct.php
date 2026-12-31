@@ -26,7 +26,7 @@ final class StaffReadProduct
     private const READS = [
         ['whoami', MyCampuses::class, '身分與分校', '查自己的角色與可見分校，含分校編號和名稱。', null,
             '你的身分，和你可以看的分校名稱'],
-        ['search_help', SearchHelp::class, '操作說明查詢', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null,
+        ['search_help', SearchHelp::class, '操作說明查詢', '用完整問句或操作關鍵字查操作說明。依身分回傳問答庫的操作步驟或更新公告摘要，附標題和日期。查不到時可改用畫面或按鈕名稱，仍不確定請先澄清。無法查即時狀態或代操作。', null,
             '系統操作說明與更新公告'],
         ['my_reports', MyReports::class, '我的回報進度', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null,
             '你自己送出的回報：編號、處理進度和回覆時間（不含內容）'],

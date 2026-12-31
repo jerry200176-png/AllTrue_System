@@ -56,8 +56,13 @@ class TelegramWebhookController extends Controller
             return response('ok', 200);
         }
 
-        $chatId = (string) $update['message']['chat']['id'];
-        $recvText = trim((string) ($update['message']['text'] ?? ''));
+        $message = $update['message'];
+        $id = $message['chat']['id'];
+        if ((!is_int($id) && !is_string($id)) || !is_string($message['text'] ?? '')) {
+            return response('ok', 200);
+        }
+        $chatId = (string) $id;
+        $recvText = trim($message['text'] ?? '');
 
         $sendMessage = static function (string $chatIdTo, string $message) use ($botToken): void {
             try {
@@ -89,39 +94,32 @@ class TelegramWebhookController extends Controller
             return response('ok', 200);
         }
 
-        $student = app(TelegramBindCodeService::class)->redeem($m[1], (int) $campus->id);
-        if (!$student) {
-            $sendMessage($chatId, '這個綁定碼已經不能用了，請回到家長入口重新取得。');
-            return response('ok', 200);
-        }
-        $recvText = (string) $student->name;
-        $t0 = (string) ($student->TelegramID ?? '');
-        $t1s = $student->TelegramID1 === null ? '' : (string) $student->TelegramID1;
-        $t2s = $student->TelegramID2 === null ? '' : (string) $student->TelegramID2;
-
-        if ($t0 === $chatId || $t1s === $chatId || $t2s === $chatId) {
-            $sendMessage($chatId, $recvText . ' 已綁定此 Telegram');
-            return response('ok', 200);
-        }
-
-        if ($t0 === '') {
-            $student->TelegramID = $chatId;
-        } elseif ($t1s === '') {
-            $student->TelegramID1 = $chatId;
-        } elseif ($t2s === '') {
-            $student->TelegramID2 = $chatId;
-        } else {
-            $sendMessage($chatId, $recvText . ' 的通知名額已滿（最多三個 Telegram），請洽櫃台。');
-            return response('ok', 200);
-        }
-
-        $student->MDT = now();
         try {
-            $student->save();
-            $sendMessage($chatId, $recvText . ' 綁定成功');
+            $codes = app(TelegramBindCodeService::class);
+            $sender = $message['from']['id'] ?? null;
+            if (($message['chat']['type'] ?? null) !== 'private' || (!is_int($sender) && !is_string($sender))
+                || (string) $sender !== $chatId || ($message['from']['is_bot'] ?? false)) {
+                // A code disclosed to a group is spent. Never reveal the student's name there.
+                $codes->redeem($m[1], (int) $campus->id);
+                return response('ok', 200);
+            }
+
+            $result = $codes->redeemAndBind($m[1], (int) $campus->id, $chatId);
+            if (!$result) {
+                $sendMessage($chatId, '這個綁定碼已經不能用了，請回到家長入口重新取得。');
+                return response('ok', 200);
+            }
+
+            $reply = match ($result['outcome']) {
+                'bound' => ' 綁定成功',
+                'existing' => ' 已綁定此 Telegram',
+                'reverified' => ' 已在這個 Telegram 重新驗證，不需要解除綁定。',
+                'full' => ' 的通知名額已滿（最多三個 Telegram），請洽櫃台。',
+            };
+            $sendMessage($chatId, $result['student']->name . $reply);
         } catch (\Throwable $e) {
-            Log::error('Telegram bind save failed: ' . $e->getMessage());
-            $sendMessage($chatId, $recvText . ' 還沒綁定成功，請稍後再試，或請櫃台幫忙');
+            Log::error('Telegram bind save failed', ['exception_class' => $e::class]);
+            $sendMessage($chatId, '還沒綁定成功，請重新取得綁定碼再試，或請櫃台幫忙');
         }
 
         return response('ok', 200);

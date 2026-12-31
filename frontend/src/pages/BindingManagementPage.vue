@@ -88,6 +88,8 @@
       </div>
     </div>
 
+    <BindingRequestsReview ref="requestsReview" :campus-id="activeCampusId" @approved="refreshBindings" />
+
     <SectionCard v-if="loading" role="status" aria-label="載入中" class="tw:grid tw:gap-3 tw:p-4">
       <Skeleton v-for="row in 4" :key="row" class="tw:h-11 tw:motion-reduce:animate-none" aria-hidden="true" />
     </SectionCard>
@@ -234,6 +236,7 @@ import {
   fetchBindingStats,
   unbindBinding,
 } from '../lib/bindingsApi';
+import BindingRequestsReview from '../components/BindingRequestsReview.vue';
 import { Alert } from '../components/ui/alert';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -270,6 +273,7 @@ const pagination = ref({ lastPage: 1, total: 0 });
 const unbindTarget = ref(null);
 const unbindTrigger = ref(null);
 const searchField = ref(null);
+const requestsReview = ref(null);
 const unbinding = ref(false);
 const unbindError = ref('');
 const unbindNeedsCheck = ref(false);
@@ -374,7 +378,8 @@ async function load() {
   }
 }
 
-function refresh() { load(); loadStats(); }
+function refreshBindings() { load(); loadStats(); }
+function refresh() { refreshBindings(); requestsReview.value?.load(); }
 
 function onSearchInput() {
   clearTimeout(searchTimer);
