@@ -259,10 +259,7 @@ class BugReportService
         return self::formatPaginated($rows);
     }
 
-    /**
-     * @param  array<int, int>|null  $awaitingApproval  reports with a request waiting for the head-office approver who is asking (#6933)
-     */
-    public static function listForAdmin(array $campusIds, array $filters = [], int $perPage = 20, ?array $awaitingApproval = null): array
+    public static function listForAdmin(array $campusIds, array $filters = [], int $perPage = 20): array
     {
         $query = BugReport::query()->withCount(['attachments', 'comments'])->withPublicActivity();
 
@@ -275,14 +272,7 @@ class BugReportService
 
         $rows = $query->paginate($perPage);
 
-        $payload = self::formatPaginated($rows);
-        if ($awaitingApproval !== null) {
-            $waiting = array_flip($awaitingApproval);
-            $payload['data'] = array_map(fn (array $row): array => $row + ['awaiting_approval' => isset($waiting[(int) $row['id']])], $payload['data']);
-            $payload['awaiting_approval_count'] = count($awaitingApproval);
-        }
-
-        return $payload;
+        return self::formatPaginated($rows);
     }
 
     public static function getDetail(int $bugId, bool $includeInternalNotes = false): ?array
@@ -974,9 +964,7 @@ class BugReportService
 
     private static function applyFilters($query, array $filters): void
     {
-        if (array_key_exists('ids', $filters)) {
-            $query->whereIn('id', $filters['ids']);
-        }
+        if (array_key_exists('ids', $filters)) $query->whereIn('id', $filters['ids']);
         if (!empty($filters['status'])) {
             // `logged` = written down, not built; `closed` no longer includes those.
             $statuses = array_intersect(explode(',', $filters['status']), ['new', 'triaged', 'in_progress', 'resolved', 'closed', 'logged']);
@@ -1006,15 +994,11 @@ class BugReportService
         }
         if (!empty($filters['keyword'])) {
             $kw = $filters['keyword'];
-            // People quote a report by its number ("687" or "#687"), so the number finds it too (#6933).
-            $number = preg_match('/^#?(\d{1,9})$/D', trim((string) $kw), $m) === 1 ? (int) $m[1] : null;
-            $query->where(function ($q) use ($kw, $number) {
+            $query->where(function ($q) use ($kw) {
                 $q->where('title', 'like', "%{$kw}%")
                   ->orWhere('description', 'like', "%{$kw}%")
                   ->orWhere('page_key', 'like', "%{$kw}%");
-                if ($number !== null) {
-                    $q->orWhere('id', $number);
-                }
+                if (preg_match('/^#?(\d{1,9})$/D', trim((string) $kw), $m) === 1) $q->orWhere('id', (int) $m[1]); // "687" or "#687": a report quoted by its number (#6933)
             });
         }
         if (!empty($filters['date_from'])) {

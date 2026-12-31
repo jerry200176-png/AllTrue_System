@@ -152,7 +152,11 @@ class BugReportController extends Controller
                 $filters['ids'] = $awaiting;
             }
 
-            return response()->json(BugReportService::listForAdmin($campusIds, $filters, $perPage, $awaiting));
+            $list = BugReportService::listForAdmin($campusIds, $filters, $perPage);
+            $waiting = array_flip($awaiting);
+            $list['data'] = array_map(fn (array $row): array => $row + ['awaiting_approval' => isset($waiting[(int) $row['id']])], $list['data']);
+
+            return response()->json($list + ['awaiting_approval_count' => count($awaiting)]);
         }
 
         return response()->json(BugReportService::listForUser($userId, $reporterCampusIds, $filters, $perPage));

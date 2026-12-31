@@ -20,7 +20,7 @@ async function open(userRole, rows = [waitingRow, plainRow], count = 1) {
   page = mount(Page, { props: { branchId: 1, userRole }, attachTo: document.body });
   await flushPromises();
 }
-const waitingFilter = () => page.findAll('[aria-label="意見與建議狀態篩選"] button').find(button => button.text().includes('待我核准'));
+const waitingFilter = () => page.find('[data-testid="awaiting-approval-filter"]');
 const lastFilters = () => fetchBugReports.mock.calls.at(-1)[1];
 afterEach(() => { page?.unmount(); document.body.innerHTML = ''; localStorage.clear(); vi.resetAllMocks(); vi.useRealTimers(); });
 
@@ -32,7 +32,8 @@ describe('report number', () => {
     fetchBugDetail.mockResolvedValue({ ...waitingRow, description: '合成', comments: [], attachments: [], status_logs: [] });
     await page.get('#report-row-687').trigger('click');
     await flushPromises();
-    expect(page.get('.detail-card h3').text()).toBe('#687 堂數多扣');
+    expect(page.get('.detail-card [data-testid="report-number"]').text()).toBe('回報編號 #687');
+    expect(page.get('.detail-card h3').text()).toBe('堂數多扣');
   });
 
   it.each(['687', '#687'])('searches %s across every status', async (keyword) => {
@@ -58,7 +59,10 @@ describe('report number', () => {
 describe('reports waiting for head-office approval', () => {
   it('offers one filter with the count and marks the waiting rows', async () => {
     await open('super_admin');
-    expect(waitingFilter().text()).toContain('1 筆待核准');
+    expect(waitingFilter().text()).toContain('待我核准');
+    expect(waitingFilter().text()).toContain('1 筆');
+    // On a phone the four status filters must stay on one row, so this is not a fifth one.
+    expect(page.findAll('[aria-label="意見與建議狀態篩選"] button')).toHaveLength(4);
     expect(page.get('#report-row-687').text()).toContain('待我核准');
     expect(page.get('#report-row-21').text()).not.toContain('待我核准');
 
@@ -66,6 +70,9 @@ describe('reports waiting for head-office approval', () => {
     await flushPromises();
     expect(lastFilters()).toEqual({ status: 'awaiting_approval' });
     expect(waitingFilter().attributes('aria-pressed')).toBe('true');
+    await waitingFilter().trigger('click');
+    await flushPromises();
+    expect(lastFilters()).toEqual({ status: 'new,triaged,in_progress' });
   });
 
   it('opens the approval card from the row and refreshes the list once approved', async () => {
@@ -88,21 +95,24 @@ describe('reports waiting for head-office approval', () => {
     document.querySelector('[data-testid="confirm-dialog-confirm"]').click();
     await flushPromises();
     expect(fetchBugReports).toHaveBeenCalledTimes(1);
-    expect(waitingFilter().text()).not.toContain('筆待核准');
+    expect(waitingFilter().exists()).toBe(false);
   });
 
   it('says so when nothing waits', async () => {
     await open('super_admin', [plainRow], 0);
-    expect(waitingFilter().text()).not.toContain('筆待核准');
+    expect(waitingFilter().exists()).toBe(false);
     fetchBugReports.mockResolvedValue(list([], 0));
-    await waitingFilter().trigger('click');
+    await page.get('#report-filter-status').setValue('awaiting_approval');
     await flushPromises();
+    expect(lastFilters()).toEqual({ status: 'awaiting_approval' });
     expect(page.get('[aria-label="回報列表"]').text()).toContain('目前沒有等你核准的回報');
+    expect(waitingFilter().attributes('aria-pressed')).toBe('true');
   });
 
   it.each(['director', 'teacher'])('is not offered to a %s', async (userRole) => {
     await open(userRole, [{ ...waitingRow, awaiting_approval: undefined }]);
-    expect(waitingFilter()).toBeUndefined();
+    expect(waitingFilter().exists()).toBe(false);
+    expect(page.find('#report-filter-status option[value="awaiting_approval"]').exists()).toBe(false);
     expect(page.get('#report-row-687').text()).not.toContain('待我核准');
   });
 });
