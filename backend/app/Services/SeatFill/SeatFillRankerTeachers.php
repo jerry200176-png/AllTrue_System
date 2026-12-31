@@ -7,7 +7,7 @@ namespace App\Services\SeatFill;
  * teacher is willing, so hours the teacher was seen working stand in for willingness.
  *
  * @phpstan-import-type Need from SeatFillRankerDemand
- * @phpstan-type TeacherPick array{teacher:int,fit:float,seats:int,open:bool,knows_grade:bool,on_site:bool}
+ * @phpstan-type TeacherPick array{teacher:int,fit:float,seats:int,open:bool,knows_grade:bool,knows_student:bool,on_site:bool}
  * @phpstan-type Profile array{subjects:array<int, array<int, int>>, hours:array<int, array{0:int,1:int}>}
  */
 final class SeatFillRankerTeachers
@@ -61,10 +61,14 @@ final class SeatFillRankerTeachers
         $hours = $profile['hours'][$weekday] ?? null;
         $onSite = $hours !== null && $hours[0] <= $start && $hours[1] >= $end;
         $open = $room['sharing'] !== [];
+        // Families stay with the teacher who gave the trial, or who taught this subject before.
+        $knowsStudent = array_filter($this->snapshot->ofStudent($student), fn (array $h): bool => $h['teacher'] === $teacher
+            && $h['subject'] === $need['subject_id'] && $h['first'] <= $this->snapshot->today) !== [];
         $fit = ($taught !== [] ? 1.0 : 0.25)
             * ($knows ? 2.0 : 1.0)
             * ($onSite ? 1.0 : ($hours !== null ? 0.5 : 0.25))
-            * ($open ? 1.5 : 1.0);
+            * ($open ? 1.5 : 1.0)
+            * ($knowsStudent ? 4.0 : 1.0);
 
         return [
             'teacher' => $teacher,
@@ -72,6 +76,7 @@ final class SeatFillRankerTeachers
             'seats' => $room['seats'],
             'open' => $open,
             'knows_grade' => $knows,
+            'knows_student' => $knowsStudent,
             'on_site' => $onSite,
         ];
     }

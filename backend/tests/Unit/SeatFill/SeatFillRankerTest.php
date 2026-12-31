@@ -105,6 +105,29 @@ class SeatFillRankerTest extends TestCase
         }
     }
 
+    public function test_the_teacher_who_gave_the_trial_comes_before_an_equal_one(): void
+    {
+        $lessons = [];
+        foreach ([31, 32] as $teacher) {
+            $lessons = [...$lessons, ...$this->weekly(600 + $teacher, $teacher, 2, 1080, 'one_on_two'), ...$this->weekly(700 + $teacher, $teacher, 4, 1080, 'one_on_two')];
+        }
+        foreach ([31, 32] as $teacher) {
+            $slots = $this->rank([...$lessons, ...$this->weekly(500, $teacher, 4, 1080, 'trial', weeksAgo: [1])], $this->need(['student_id' => 500]));
+            $this->assertSame([$teacher], array_values(array_unique(array_column($slots, 'teacher_id'))));
+            $this->assertContains('學生上過這位老師的這一科', $slots[0]['reasons']);
+        }
+        $ahead = $this->rank([...$lessons, ...$this->weekly(500, 32, 4, 1080, 'trial', weeksAgo: [-1])], $this->need(['student_id' => 500]));
+        $this->assertNotContains('學生上過這位老師的這一科', array_merge(...array_column($ahead, 'reasons')), 'a trial next week is not a teacher the student has had');
+    }
+
+    public function test_same_hour_on_another_day_is_said_only_while_that_course_goes_on(): void
+    {
+        $reasons = fn (array $weeksAgo): array => array_merge(...array_column(
+            $this->rank([...$this->busyCampus(), ...$this->weekly(500, 99, 5, 1080, 'one_on_two', subject: 12, weeksAgo: $weeksAgo)], $this->need(['student_id' => 500])), 'reasons'));
+        $this->assertContains('學生別天也在這個鐘點上課', $reasons([3, 2, 1, -1, -2]));
+        $this->assertNotContains('學生別天也在這個鐘點上課', $reasons([7, 6, 5]));
+    }
+
     public function test_unavailable_blocks_are_respected(): void
     {
         $blocks = [['weekday' => 2], ['weekday' => 4, 'start_min' => 1000, 'end_min' => 1300]];

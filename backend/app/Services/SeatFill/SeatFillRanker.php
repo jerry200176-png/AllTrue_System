@@ -215,9 +215,11 @@ final class SeatFillRanker
         if ($pick['open']) {
             $reasons[] = '老師這堂共班課還有 '.$pick['seats'].' 個位子';
         }
-        $sameDay = $adjacent = $tried = false;
+        $sameDay = $adjacent = $tried = $sameClock = false;
         foreach ($index->ofStudent($need['student_id'] ?? null) as $habit) {
             if ($habit['weekday'] !== $weekday) {
+                $sameClock = $sameClock || ($habit['start'] === $start && $habit['class_type'] !== 'trial' && $index->isStanding($habit));
+
                 continue;
             }
             if (abs($habit['start'] - $start) <= $tolerance) {
@@ -235,12 +237,17 @@ final class SeatFillRanker
         } elseif ($sameDay) {
             $reasons[] = '學生這天本來就會來';
         }
+        if ($sameClock) {
+            $reasons[] = '學生別天也在這個鐘點上課';
+        }
         // "Often" = at least twice what an even spread over a week of times would give.
         $even = 2 / max(1, array_sum(array_map('count', $demand['all'])));
         if (self::massNear($demand['crowd'], $weekday, $start, $tolerance) >= $even) {
             $reasons[] = '情況相近的學生常在這個時間上課';
         }
-        if ($pick['knows_grade']) {
+        if ($pick['knows_student']) {
+            $reasons[] = '學生上過這位老師的這一科';
+        } elseif ($pick['knows_grade']) {
             $reasons[] = '老師教過這個學程的這一科';
         }
         if ($reasons === []) {
