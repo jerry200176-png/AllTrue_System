@@ -27,11 +27,8 @@ final class BindingRequestService
     public const PENDING_CAP = 5;
     public const REVIEW_CAP = 50;
 
-    /**
-     * Verdicts a batch may approve. Everything else needs a person to confirm that one request. 'phone_new' is one of
-     * those: the number may belong to a family at another campus, and saying so would tell this campus about them.
-     */
-    private const READY = ['phone_match'];
+    /** Verdicts a batch may approve. Everything else needs a person to confirm that one request. */
+    private const READY = ['phone_match', 'phone_new'];
 
     public function __construct(private readonly LineSubjectAccessLock $lock, private readonly LineBindingWriter $writer) {}
 
