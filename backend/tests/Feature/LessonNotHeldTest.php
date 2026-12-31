@@ -656,6 +656,16 @@ final class LessonNotHeldTest extends TestCase
             $this->write($written, LessonNotHeld::LEARNING_RECORD);
         }
 
+        // HB#223: an automatic form that was voided before anyone filled it in is not evidence; one trace of a person is.
+        foreach ([[], ['Content' => '（評量表）'], ['Progress' => 'Synthetic'], ['Comment' => 'Synthetic'], ['ReviewNote' => 'Synthetic'], ['CreatedByUserID' => 1],
+            ['ApprovedBy' => 1], ['Status' => 'approved'], ['VoidedAt' => null]] as $i => $trace) {
+            $form = $this->lesson($course, -20 - $i);
+            $this->learningRecord($course, $form, (int) $this->student->id, now());
+            DB::table('LearningRecord')->where('ClassSessionID', $form->id)->update($trace + ['Status' => 'pending']);
+            $this->write($form, $i < 2 ? null : LessonNotHeld::LEARNING_RECORD);
+            $this->assertSame(($trace + ['VoidedAt' => true])['VoidedAt'] !== null, DB::table('LearningRecord')->where('ClassSessionID', $form->id)->value('VoidedAt') !== null);
+        }
+
         $debited = $this->lesson($course, -7);
         $this->debit($course, $debited, 'deduct');
         $this->write($debited, LessonNotHeld::DEDUCTED);

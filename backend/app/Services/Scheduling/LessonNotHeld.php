@@ -15,6 +15,7 @@ use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionMismatches;
 use App\Services\SharedPackagePlanningService;
 use App\Support\DeadlockRetry;
+use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Closure;
@@ -212,8 +213,9 @@ final class LessonNotHeld
             substr((string) $session->SessionDate, 0, 10) >= Carbon::today()->toDateString() => self::NOT_PAST,
             $course->isUsageSettlementLocked() => self::LOCKED,
             StudentSignIn::query()->where('ClassSessionID', $id)->whereNull('VoidedAt')->exists() => self::SIGN_IN,
-            // A voided one counts too: someone once wrote about this lesson.
-            LearningRecord::query()->where('ClassSessionID', $id)->exists() => self::LEARNING_RECORD,
+            // A voided one counts too when someone once wrote about this lesson; a voided form nobody filled in does not.
+            LearningRecord::query()->where('ClassSessionID', $id)->get()
+                ->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
@@ -228,6 +230,19 @@ final class LessonNotHeld
             $packageId, $evidence, $refusal]));
 
         return [$refusal, $session, $version];
+    }
+
+    /**
+     * Until 2026-08-28 every past lesson got an empty pending form by itself, held or not, and the integrity sweep then voided
+     * those on lessons without attendance. Such a form says nothing about the lesson. Any text, author or approval still counts.
+     */
+    private static function isVoidedBlankForm(LearningRecord $record): bool
+    {
+        return $record->isVoided()
+            && strtolower(trim((string) $record->Status)) === 'pending'
+            && $record->CreatedByUserID === null && $record->ApprovedBy === null && $record->ApprovedAt === null
+            && trim((string) $record->ReviewNote) === ''
+            && !LearningRecordMutableOwnership::hasSubstantiveTeacherContent($record);
     }
 
     /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */
