@@ -185,7 +185,8 @@ class SeatFillPlannerTest extends TestCase
 
     public function test_makeup_is_marked_as_owed_and_gone_once_the_lesson_was_replaced(): void
     {
-        [$teacher] = $this->openMathSeat();
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
         $student = $this->student();
         $course = $this->weekly($student, $this->teacher(), 1, '16:00', self::MATH);
         $leave = $this->lesson($course, '2026-06-05', '16:00', '18:00', 'leave');
@@ -378,6 +379,36 @@ class SeatFillPlannerTest extends TestCase
         DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>', '2026-05-20')->delete();
         $held = array_filter($this->plan()['suggestions'], fn ($s) => $s['held_for_renewal']);
         $this->assertSame([], $held);
+    }
+
+    public function test_lesson_given_to_a_substitute_is_no_open_seat_with_the_usual_teacher(): void
+    {
+        [$teacher, $regular, $newcomer] = $this->openMathSeat();
+        $course = (int) DB::table('StudentClass')->where(['StudentID' => $regular, 'TeacherID' => $teacher])->value('ID');
+        $substitute = $this->teacher();
+        foreach (['2026-06-10', '2026-06-17'] as $date) {
+            $row = ['student_id' => $regular, 'student_course_id' => $course, 'teacher_id' => $teacher, 'branch_id' => $this->campus, 'schedule_date' => $date,
+                'day_of_week' => 3, 'start_time' => '18:00', 'end_time' => '20:00', 'class_type' => 'one_on_two', 'status' => 'scheduled', 'type' => 'normal'];
+            $anchor = DB::table('schedules')->insertGetId($row);
+            DB::table('schedules')->insert(['teacher_id' => $substitute, 'original_schedule_id' => $anchor, 'original_schedule_date' => $date, 'original_start_time' => '18:00'] + $row);
+        }
+        $report = $this->plan();
+        $this->assertNotContains($teacher, array_column($report['suggestions'], 'teacher_id'));
+        $this->assertNull($this->offerFor($report, $newcomer), 'a substitute is no weekly teacher');
+    }
+
+    public function test_lesson_moved_there_once_is_no_weekly_place(): void
+    {
+        $teacher = $this->teacher();
+        $course = $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '>', '2026-06-10')->update(['StartTime' => '13:00', 'EndTime' => '15:00']);
+        DB::table('ClassSession')->where('StudentClassID', $course)->where('SessionDate', '<', '2026-06-10')->update(['StartTime' => '13:00', 'EndTime' => '15:00']);
+        $newcomer = $this->student();
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH);
+
+        $offer = $this->offerFor($this->plan(), $newcomer);
+        $this->assertNotNull($offer);
+        $this->assertSame(['2026-06-17', '13:00'], [$offer['date'], $offer['start_time']]);
     }
 
     public function test_one_seat_seen_through_two_staggered_lessons_is_offered_once(): void

@@ -261,7 +261,8 @@ final class SeatFillPlanner
     private static function fits(array $seat, array $need): bool
     {
         if (in_array($need['student_id'], $seat['student_ids'], true) || $need['not_date'] === $seat['date']
-            // A seat that is free on one day only is no weekly place.
+            // A seat that is free on one day only, or a lesson held there once, is no weekly place.
+            || ($need['weekly'] && !$seat['repeats'])
             || (!in_array($need['kind'], SeatFillNeedsLoader::ONE_DAY_KINDS, true) && self::freedByLeave($seat, $need))
             // The newcomer sits through the lesson that is already there; an owed lesson must have that same length.
             || ($need['duration_min'] !== null && $need['duration_min'] !== $seat['end_min'] - $seat['start_min'])

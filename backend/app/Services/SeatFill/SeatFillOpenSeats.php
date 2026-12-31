@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * ABOUTME: Who occupies a seat is decided by SubstituteService (the same rule as the calendar), not here.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,on_leave:list<int>,renewing:list<int>}
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,on_leave:list<int>,renewing:list<int>}
  */
 final class SeatFillOpenSeats
 {
@@ -27,7 +27,7 @@ final class SeatFillOpenSeats
 
     /**
      * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
-     * weekly place this is and who only miss that day; `renewing` are regulars whose lessons here ran out just now.
+     * weekly place this is (`repeats` = it is anyone's at all) and who only miss that day; `renewing` are regulars whose lessons here ran out just now.
      *
      * @param Snapshot $snapshot
      * @return list<Seat> earliest first
@@ -54,12 +54,35 @@ final class SeatFillOpenSeats
 
         $seats = [];
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
+            // A leftover calendar row can still name the usual teacher after a substitute took the lesson over: then nobody sits here.
+            if (array_filter($snapshot['lessons'], fn (array $lesson): bool => $lesson['date'] === $seat['date'] && $lesson['teacher_id'] === $seat['teacher_id'] && SeatFillTime::overlap($lesson, $seat)) === []) {
+                continue;
+            }
             $away = array_filter($snapshot['leaves'], fn (array $leave): bool => $leave['date'] === $seat['date'] && $leave['teacher_id'] === $seat['teacher_id']
                 && SeatFillTime::overlap($leave, $seat) && !in_array($leave['student_id'], $seat['student_ids'], true));
-            $seats[] = $seat + ['on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id')))), 'renewing' => $this->renewing($seat, $snapshot)];
+            $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + ['repeats' => $this->repeats($seat, $snapshot), 'on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id')))), 'renewing' => $this->renewing($seat, $snapshot)];
         }
 
         return $seats;
+    }
+
+    /**
+     * Is this somebody's weekly lesson with their own teacher? Not when a substitute covers it or it was moved here once.
+     *
+     * @param array{weekday:int,start_min:int,end_min:int,teacher_id:int,own_student_ids:list<int>,...} $seat
+     * @param Snapshot $snapshot
+     */
+    private function repeats(array $seat, array $snapshot): bool
+    {
+        $dates = [];
+        foreach ($snapshot['lessons'] as $lesson) {
+            if ($lesson['teacher_id'] === $seat['teacher_id'] && in_array($lesson['student_id'], $seat['own_student_ids'], true)
+                && SeatFillTime::overlap($lesson, $seat) && Carbon::parse($lesson['date'])->dayOfWeekIso === $seat['weekday']) {
+                $dates[$lesson['student_id']][$lesson['date']] = true;
+            }
+        }
+
+        return max([0, ...array_map('count', array_values($dates))]) > 1;
     }
 
     /**
@@ -113,12 +136,12 @@ final class SeatFillOpenSeats
 
     /**
      * @param list<array{date:string,teacher_id:int,start_min:int,end_min:int,seats_left:int,students_present:int,course_ids:list<int>}> $open
-     * @return list<array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>}>
+     * @return list<array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,own_student_ids:list<int>}>
      */
     private function withCourseFacts(array $open, int $campusId): array
     {
         $courses = DB::table('StudentClass')->whereIn('ID', array_values(array_unique(array_merge([], ...array_column($open, 'course_ids')))))
-            ->get(['ID', 'StudentID', 'room_id'])->keyBy('ID');
+            ->get(['ID', 'StudentID', 'TeacherID', 'room_id'])->keyBy('ID');
         $seats = [];
         foreach ($open as $row) {
             $inside = $courses->only($row['course_ids']);
@@ -128,6 +151,7 @@ final class SeatFillOpenSeats
                 'campus_id' => $campusId,
                 'room_id' => (int) $inside->pluck('room_id')->filter()->first() ?: null,
                 'student_ids' => array_values($inside->pluck('StudentID')->map(fn ($id) => (int) $id)->unique()->all()),
+                'own_student_ids' => array_values($inside->where('TeacherID', $row['teacher_id'])->pluck('StudentID')->map(fn ($id) => (int) $id)->unique()->all()),
             ];
         }
         usort($seats, fn (array $a, array $b): int => [$a['date'], $a['start_min'], $a['teacher_id']] <=> [$b['date'], $b['start_min'], $b['teacher_id']]);

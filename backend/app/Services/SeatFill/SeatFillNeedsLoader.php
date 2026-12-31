@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-type Block array{weekday:int,start_min:int,end_min:int}
- * @phpstan-type SeatNeed array{kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,campus_id:int,grade:int|null,subject_id:int,class_type:string,duration_min:int|null,unavailable:list<Block>,wanted:list<Block>|null,not_date:string|null,why:string}
+ * @phpstan-type SeatNeed array{kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,campus_id:int,home_campus_id:int,grade:int|null,subject_id:int,class_type:string,duration_min:int|null,unavailable:list<Block>,wanted:list<Block>|null,not_date:string|null,why:string}
  */
 final class SeatFillNeedsLoader
 {
@@ -55,9 +55,10 @@ final class SeatFillNeedsLoader
     {
         $site = TeachingCampus::sameSiteIds($campusId);
         $asOf = $snapshot['as_of'];
-        $grades = DB::table('Student')->whereIn('CampusID', $site)->where('enable', 1)
+        $rows = DB::table('Student')->whereIn('CampusID', $site)->where('enable', 1)
             ->where(fn ($q) => $q->where('status', 'active')->orWhereNull('status')->orWhere('status', ''))
-            ->pluck('ClassID', 'id');
+            ->get(['id', 'ClassID', 'CampusID']);
+        [$grades, $homes] = [$rows->pluck('ClassID', 'id'), $rows->pluck('CampusID', 'id')];
         $notes = SchedulingNote::query()->whereNull('removed_at')->whereIn('student_id', $grades->keys())->orderBy('id')->get();
         // A director wrote "fixed, do not move" for these students: they are left alone entirely.
         $grades = $grades->except($notes->where('kind', 'fixed')->pluck('student_id')->all());
@@ -75,6 +76,7 @@ final class SeatFillNeedsLoader
         foreach ($needs as $i => $need) {
             $needs[$i]['campus_id'] = $campusId;
             if ($need['student_id'] !== null) {
+                $needs[$i]['home_campus_id'] = (int) $homes[$need['student_id']];
                 $needs[$i]['grade'] = SeatFillSnapshotLoader::grade($grades[$need['student_id']] ?? null);
                 $needs[$i]['unavailable'] = $blocked[$need['student_id']] ?? [];
             }
@@ -93,7 +95,7 @@ final class SeatFillNeedsLoader
         $rows = AdmissionInquiry::query()->whereIn('campus_id', $site)
             ->whereIn('status', [AdmissionInquiry::STATUS_NEW, AdmissionInquiry::STATUS_CONTACTED])
             ->where('created_at', '>=', Carbon::parse($asOf)->subDays(self::RECENT_DAYS))
-            ->orderBy('id')->get(['id', 'grade', 'subject', 'preferred_slots']);
+            ->orderBy('id')->get(['id', 'campus_id', 'grade', 'subject', 'preferred_slots']);
         foreach ($rows as $row) {
             $name = (string) $row->subject;
             $subject = $subjects[$name] ??= (int) FrontendSubjectIdResolver::resolve($name);
@@ -102,6 +104,7 @@ final class SeatFillNeedsLoader
                 $needs[] = $this->need('trial', self::TRIAL, false, null, (int) $row->id, $subject, 'trial', null, '新生來問班，還沒安排試聽', [
                     'grade' => SeatFillSnapshotLoader::grade((['P' => 0, 'J' => 6, 'H' => 9][substr($grade, 0, 1)] ?? 99) + (int) substr($grade, 1)),
                     'wanted' => self::wantedTimes((array) $row->preferred_slots),
+                    'home' => (int) $row->campus_id,
                 ]);
             }
         }
@@ -295,12 +298,12 @@ final class SeatFillNeedsLoader
     }
 
     /**
-     * @param array{grade?:int|null,wanted?:list<Block>|null,not_date?:string} $extra
+     * @param array{home?:int,grade?:int|null,wanted?:list<Block>|null,not_date?:string} $extra
      * @return SeatNeed
      */
     private function need(string $kind, string $income, bool $weekly, ?int $student, ?int $source, int $subject, string $type, ?int $minutes, string $why, array $extra = []): array
     {
-        return ['kind' => $kind, 'income' => $income, 'weekly' => $weekly, 'student_id' => $student, 'source_id' => $source, 'campus_id' => 0,
+        return ['kind' => $kind, 'income' => $income, 'weekly' => $weekly, 'student_id' => $student, 'source_id' => $source, 'campus_id' => 0, 'home_campus_id' => $extra['home'] ?? 0,
             'grade' => $extra['grade'] ?? null, 'subject_id' => $subject, 'class_type' => $type, 'duration_min' => $minutes, 'unavailable' => [],
             'wanted' => $extra['wanted'] ?? null, 'not_date' => $extra['not_date'] ?? null, 'why' => $why];
     }
