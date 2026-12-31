@@ -278,6 +278,42 @@ class BindingRequestTest extends TestCase
         $this->assertSame('removed_before', $checks()[0]);
     }
 
+    public function test_another_parent_bound_anywhere_else_always_needs_a_person(): void
+    {
+        $here = (int) $this->campus->id;
+        $there = (int) $this->campusWithLine()->id;
+        $child = $this->student('王小明');
+        $this->ask('U-new', '王小明', '0911000111');
+        // campuses that recorded another parent => [no phone registered, the registered phone matches]
+        $cases = [
+            [[], 'phone_new', 'phone_match'],
+            [[$here], 'has_parent', 'phone_match'],
+            [[$there], 'confirm_person', 'confirm_person'],
+            [[null], 'confirm_person', 'confirm_person'],
+            [[$here, $there], 'confirm_person', 'confirm_person'],
+            [[$there, $here], 'confirm_person', 'confirm_person'],
+            [[$here, null], 'confirm_person', 'confirm_person'],
+        ];
+        foreach ($cases as [$campuses, $unregistered, $matching]) {
+            StudentLineBinding::query()->delete();
+            foreach ($campuses as $i => $campusId) {
+                StudentLineBinding::query()->create(['student_id' => $child->id, 'line_user_id' => "U-parent{$i}", 'campus_id' => $campusId,
+                    'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone']);
+            }
+            foreach ([null => $unregistered, '0911000111' => $matching] as $phone => $expected) {
+                $child->update(['parent_phone' => $phone ?: null]);
+                $row = $this->pending()[0];
+                $this->assertSame([$expected, in_array($expected, ['phone_new', 'phone_match'], true)], [$row['check'], $row['ready']],
+                    json_encode([$campuses, $phone]));
+            }
+        }
+
+        // The last case, both campuses and a matching phone: not in a batch, but by hand.
+        $item = [['id' => $this->pending()[0]['id'], 'student_id' => $child->id]];
+        $this->review($item)->assertJsonPath('results.0.result', 'needs_check');
+        $this->review($item, ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
+    }
+
     public function test_an_approval_that_cannot_open_the_portal_is_undone_and_stays_waiting(): void
     {
         $child = $this->student('王小明');

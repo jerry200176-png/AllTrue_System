@@ -185,7 +185,8 @@ final class BindingRequestService
         /** @var Student $student */
         $student = $same->first();
         $parents = StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->pluck('campus_id');
-        $boundElsewhere = $parents->isNotEmpty() && !$parents->contains((int) $request->campus_id);
+        // One is enough, also next to one of this campus, or without a campus.
+        $boundElsewhere = $parents->contains(fn ($campusId) => (int) $campusId !== (int) $request->campus_id);
         if (StudentContactPhone::matchesNormalizedInput($student, $request->phone)) {
             return $boundElsewhere ? 'confirm_person' : 'phone_match';
         }
