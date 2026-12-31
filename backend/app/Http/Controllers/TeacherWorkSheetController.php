@@ -19,11 +19,15 @@ class TeacherWorkSheetController extends Controller
         [$month, $name] = $this->scope($request, false);
         $versions = DB::table('teacher_work_sheets')->where($month)
             ->selectRaw('teacher_id, MAX(version) AS version')->groupBy('teacher_id');
-        $staff = $this->members($month['campus_id'])->whereNotIn('u.id', $this->aliases($month))
+        [$hidden, $histories] = $this->aliases($month);
+        $staff = $this->members($month['campus_id'])->whereNotIn('u.id', $hidden)
             ->leftJoinSub($versions, 'v', 'v.teacher_id', '=', 'u.id')
             ->orderBy('u.Name')->orderBy('u.id')
             ->get(['u.id', 'u.Name', 'v.version'])
-            ->map(fn ($row) => ['teacher_id' => (int) $row->id, 'name' => $row->Name, 'version' => (int) $row->version]);
+            ->map(fn ($row) => [
+                'teacher_id' => (int) $row->id, 'name' => $row->Name, 'version' => (int) $row->version,
+                'has_director_history' => isset($histories[$row->id]),
+            ]);
 
         return response()->json($month + ['campus_name' => $name, 'staff' => $staff])->header('Cache-Control', 'private, no-store');
     }
@@ -31,10 +35,13 @@ class TeacherWorkSheetController extends Controller
     public function show(Request $request): JsonResponse
     {
         [$scope] = $this->scope($request);
-        $data = $request->validate(['version' => 'sometimes|integer|min:1']);
-        $this->requireMember($scope);
+        $data = $request->validate(['version' => 'sometimes|integer|min:1', 'director_history' => 'sometimes|boolean']);
+        $director = $this->requireMember($scope);
+        $history = $request->boolean('director_history');
+        abort_if($history && $director === null, 404);
 
-        return $this->sheet($scope, isset($data['version']) ? (int) $data['version'] : null);
+        return $this->sheet($scope, isset($data['version']) ? (int) $data['version'] : null,
+            directorHistory: $history ? $director : null);
     }
 
     public function store(Request $request): JsonResponse
@@ -42,6 +49,7 @@ class TeacherWorkSheetController extends Controller
         [$scope] = $this->scope($request);
         $data = $request->validate([
             'base_version' => 'required|integer|min:0',
+            'director_history' => 'missing',
             'withdraw' => 'sometimes|boolean',
             'entries' => 'present|array|list|max:124',
             'entries.*' => 'required|array:date,start,end,reason,note',
@@ -126,31 +134,40 @@ class TeacherWorkSheetController extends Controller
             ->whereIn('user_id', $this->members($campus)->where('u.type', 'T')->select('u.id'))
             ->get(['user_id', 'granted_by']);
         if ($pairs->isEmpty()) {
-            return [];
+            return [[], []];
         }
 
         $started = DB::table('teacher_work_sheets')->where('campus_id', $campus)->where('year_month', $scope['year_month'])
             ->distinct()->pluck('teacher_id')->flip();
-        $hidden = [];
+        $hidden = $histories = [];
         foreach ($pairs as $pair) {
-            if (! $started->has($pair->granted_by)) {
-                $hidden[] = (int) $pair->granted_by;
-            } elseif (! $started->has($pair->user_id)) {
-                $hidden[] = (int) $pair->user_id;
+            $teacher = (int) $pair->user_id;
+            $director = (int) $pair->granted_by;
+            if ($started->has($director) && ! $started->has($teacher)) {
+                $hidden[] = $teacher;
+                continue;
             }
-            // If both had records before linking, preserve access to both original histories.
+            $hidden[] = $director;
+            if ($started->has($director)) {
+                // Two sheets predate the link. Keep the director's sheet readable only through the teacher.
+                $histories[$teacher] = $director;
+            }
         }
 
-        return $hidden;
+        return [$hidden, $histories];
     }
 
-    private function requireMember(array $scope, bool $lock = false): void
+    private function requireMember(array $scope, bool $lock = false): ?int
     {
         $member = $this->members($scope['campus_id'])->where('u.id', $scope['teacher_id']);
         if ($lock) {
             $member->lockForUpdate();
         }
-        abort_if($member->first(['u.id']) === null || in_array($scope['teacher_id'], $this->aliases($scope), true), 404);
+        abort_if($member->first(['u.id']) === null, 404);
+        [$hidden, $histories] = $this->aliases($scope);
+        abort_if(in_array($scope['teacher_id'], $hidden, true), 404);
+
+        return $histories[$scope['teacher_id']] ?? null;
     }
 
     private function rows(array $rows, string $month): array
@@ -175,9 +192,10 @@ class TeacherWorkSheetController extends Controller
         return $sorted;
     }
 
-    private function sheet(array $scope, ?int $version = null, int $status = 200): JsonResponse
+    private function sheet(array $scope, ?int $version = null, int $status = 200, ?int $directorHistory = null): JsonResponse
     {
-        $rows = DB::table('teacher_work_sheets')->where($scope);
+        $source = $directorHistory === null ? $scope : ['teacher_id' => $directorHistory] + $scope;
+        $rows = DB::table('teacher_work_sheets')->where($source);
         $latest = (int) (clone $rows)->max('version');
         $v = $version ?? $latest;
         $sheet = null;
@@ -192,7 +210,9 @@ class TeacherWorkSheetController extends Controller
             ];
         }
 
-        return response()->json($scope + ['latest_version' => $latest, 'sheet' => $sheet], $status)
+        return response()->json($scope + [
+            'latest_version' => $latest, 'sheet' => $sheet, 'director_history' => $directorHistory !== null,
+        ], $status)
             ->header('Cache-Control', 'private, no-store');
     }
 }

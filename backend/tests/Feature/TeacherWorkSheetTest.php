@@ -192,6 +192,33 @@ class TeacherWorkSheetTest extends TestCase
         $this->postJson(self::URL, ['campus_id' => 757022] + $this->draft, $west)->assertNotFound();
     }
 
+    public function test_two_sheets_from_before_linking_leave_only_the_teacher_sheet_writable_and_director_history_readable(): void
+    {
+        $headers = $this->auth($this->member('D', 757011));
+        $director = ['teacher_id' => $this->director->id];
+        $initial = ['entries' => [['note' => '連結前的主任表'] + self::ROW]];
+        $this->postJson(self::URL, $director + $initial + $this->draft, $headers)->assertCreated();
+        $this->postJson(self::URL, $this->draft, $headers)->assertCreated();
+        $this->link(757011);
+        $this->getJson(self::URL.'/staff?campus_id=757011&year_month=2028-02', $headers)
+            ->assertOk()->assertJsonMissing($director)
+            ->assertJsonFragment(['teacher_id' => $this->teacher->id, 'has_director_history' => true]);
+        $second = ['base_version' => 1, 'entries' => [['note' => '修訂'] + self::ROW]] + $this->draft;
+        $this->postJson(self::URL, $director + $second, $headers)->assertNotFound();
+        $this->postJson(self::URL, ['director_history' => 1] + $second, $headers)->assertUnprocessable();
+        $this->postJson(self::URL, $second, $headers)->assertCreated()->assertJsonPath('sheet.version', 2);
+        $preview = ['director_history' => 1] + $this->scope;
+        $this->read($preview, $headers)->assertOk()->assertJsonPath('director_history', true)
+            ->assertJsonPath('sheet.entries.0.note', '連結前的主任表')->assertJsonPath('latest_version', 1);
+        $this->read(['version' => 2] + $preview, $headers)->assertNotFound();
+        $this->read(['year_month' => '2028-03'] + $preview, $headers)->assertNotFound();
+        $this->read($this->scope, $headers)->assertOk()->assertJsonPath('sheet.entries.0.note', '修訂');
+        DB::table('user_capability_grants')->where('user_id', $this->teacher->id)->update(['revoked_at' => now()]);
+        $this->read($preview, $headers)->assertNotFound();
+        $this->read($director + $this->scope, $headers)->assertOk()->assertJsonPath('sheet.entries.0.note', '連結前的主任表');
+        $this->assertDatabaseCount('teacher_work_sheets', 3);
+    }
+
     public function test_withdrawal_is_an_explicit_revision_not_a_deletion_or_an_implicit_blank(): void
     {
         $headers = $this->auth($this->director);

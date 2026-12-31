@@ -112,6 +112,30 @@ it('rejects overlapping intervals, keeps a failed save, and never retries a conf
   expect(button('儲存新版').disabled).toBe(true);
 });
 
+it('opens the linked director history read-only, keeping its version numbers separate from the draft', async () => {
+  const history = [];
+  await open(url => {
+    if (!url.includes('director_history=1')) return sheet(1);
+    history.push(url);
+    const v = url.includes('version=1') ? 1 : 2;
+    return result({ ...scope, director_history: true, latest_version: 2,
+      sheet: { version: v, entries: [{ ...row, note: '主任舊表' + v }] } });
+  }, [{ teacher_id: 12, name: '合成員工', version: 1, has_director_history: true }]);
+  await input('#work-note-0', '這次修改');
+  await press('查看主任帳號舊表');
+  expect(find('#work-note-0').value).toBe('主任舊表2');
+  expect(button('儲存新版').disabled).toBe(true);
+  await press('查看前一版');
+  expect(find('#work-note-0').value).toBe('主任舊表1');
+  await press('查看下一版');
+  await press('回到編輯');
+  expect(find('#work-note-0').value).toBe('這次修改');
+  expect(button('儲存新版').disabled).toBe(false);
+  expect(find('#work-sheet-staff').selectedOptions[0].textContent).toContain('共 1 版');
+  expect(history).toHaveLength(3);
+  expect(writes).toHaveLength(0);
+});
+
 it('requires confirmation for the selected employee, keeps past work and can file again after a withdrawal', async () => {
   await open((url, opts) => {
     if (opts.method === 'POST' && writes.length === 1) {

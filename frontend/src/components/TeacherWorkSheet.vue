@@ -38,14 +38,15 @@
       <template v-if="ready">
         <div class="tw:grid tw:min-w-0 tw:gap-2">
           <p v-if="shown" ref="revision" role="status" tabindex="-1" class="tw:wrap-anywhere tw:tabular-nums">
-            <strong>{{ preview ? '唯讀 · ' : saved && !dirty ? '已儲存' : '' }}第 {{ shown.version }} 版{{ shown.withdrawn ? ' · 已撤回' : '' }}</strong>
+            <strong>{{ preview?.directorHistory ? '主任帳號舊表 · 唯讀 · ' : preview ? '唯讀 · ' : saved && !dirty ? '已儲存' : '' }}第 {{ shown.version }} 版{{ shown.withdrawn ? ' · 已撤回' : '' }}</strong>
             <span class="tw:text-tpl-secondary"> · {{ shown.saved_by || '經辦人員' }} · {{ shown.saved_at }}</span>
           </p>
           <p v-else class="tw:text-tpl-secondary">填寫缺卡當天的實際時間。一天有兩段班，可新增時段。</p>
           <p v-if="shown?.withdrawn" class="tw:text-tpl-secondary">{{ preview ? '此版本沒有時段。' : '本月核對表已撤回。可查看前一版，或重新填寫後儲存。' }}</p>
-          <div v-if="preview || shown?.version > 1" class="tw:flex tw:flex-wrap tw:gap-2">
-            <Button v-if="shown.version > 1" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version - 1)">查看前一版</Button>
-            <Button v-if="preview && shown.version + 1 < latest" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version + 1)">查看下一版</Button>
+          <div v-if="preview || shown?.version > 1 || hasHistory" class="tw:flex tw:flex-wrap tw:gap-2">
+            <Button v-if="!preview && hasHistory" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(null, true)">查看主任帳號舊表</Button>
+            <Button v-if="shown?.version > 1" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version - 1, preview?.directorHistory)">查看前一版</Button>
+            <Button v-if="preview && (preview.directorHistory ? shown.version < preview.last : shown.version + 1 < latest)" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version + 1, preview.directorHistory)">查看下一版</Button>
             <Button v-if="preview" type="button" variant="outline" :class="control.row" :disabled="busy" @click="back">回到編輯</Button>
           </div>
         </div>
@@ -113,6 +114,8 @@ const ready = ref(false);
 const original = ref(null);
 const preview = ref(null);
 const draft = ref([]);
+const selected = computed(() => staff.value.find(person => person.teacher_id === employee.value));
+const hasHistory = computed(() => selected.value?.has_director_history === true);
 const shown = computed(() => preview.value || original.value);
 const latest = computed(() => conflict.value || original.value?.version || 0);
 const busy = computed(() => reading.value || saving.value);
@@ -121,7 +124,7 @@ const baseline = computed(() => original.value?.entries.length ? original.value.
 const dirty = computed(() => ready.value && JSON.stringify(draft.value) !== JSON.stringify(baseline.value));
 const canWithdraw = computed(() => !!original.value?.entries.length && !dirty.value && !locked.value && !conflict.value);
 const withdrawalText = computed(() => {
-  const name = staff.value.find(person => person.teacher_id === employee.value)?.label;
+  const name = selected.value?.label;
   return `${campus.value} · ${props.month} · ${name}。第 ${latest.value} 版會保留。另存一版標為已撤回，不會更動打卡或薪資。`;
 });
 const canSave = computed(() => dirty.value && !locked.value && !conflict.value);
@@ -215,15 +218,15 @@ function openSheet() {
   });
 }
 
-function check(data, version) {
-  if (!data.sheet || data.teacher_id !== employee.value || !Number.isInteger(data.latest_version)
+function check(data, version, directorHistory = false) {
+  if ((data.director_history === true) !== directorHistory || !data.sheet || data.teacher_id !== employee.value || !Number.isInteger(data.latest_version)
     || data.sheet?.version !== version || version < 1 || data.latest_version < version
     || !Array.isArray(data.sheet.entries)
     || (data.sheet.entries.length === 0) !== (data.sheet.withdrawn === true)) throw new Error();
 }
 
 function edit(data) {
-  const person = staff.value.find(item => item.teacher_id === employee.value);
+  const person = selected.value;
   const blank = data.sheet === null && data.latest_version === 0 && data.teacher_id === employee.value;
   if (!blank || saving.value) check(data, data.latest_version);
   person.version = data.latest_version;
@@ -242,11 +245,15 @@ function retry() {
   else openSheet();
 }
 
-function inspect(version) {
-  request('?' + new URLSearchParams({ ...target(), version }), null, data => {
-    check(data, version);
-    preview.value = data.sheet;
-    staff.value.find(item => item.teacher_id === employee.value).version = data.latest_version;
+function inspect(version, directorHistory = false) {
+  const query = new URLSearchParams(target());
+  if (version !== null) query.set('version', version);
+  if (directorHistory) query.set('director_history', 1);
+  request('?' + query, null, data => {
+    check(data, version ?? data.latest_version, directorHistory);
+    preview.value = { ...data.sheet, directorHistory, last: data.latest_version };
+    if (directorHistory) return;
+    selected.value.version = data.latest_version;
     if (data.latest_version > latest.value) conflict.value = data.latest_version;
   });
 }
