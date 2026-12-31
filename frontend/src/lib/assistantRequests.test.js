@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from './assistantRequests.js';
+import { parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from './assistantRequests.js';
 import { readAssistantSentence } from './directorAssistant.js';
 import { parseScheduleSentence } from './scheduleSentence.js';
 
@@ -307,7 +307,7 @@ describe('老師請假 (#6468)', () => {
   it.each([
     ['陳老師 下週三 請假', 11, '2026-12-30', '2026-12-30'], ['下週三陳大文老師請假', 11, '2026-12-30', '2026-12-30'], ['幫陳老師 12/28 請假', 11, '2026-12-28', '2026-12-28'],
     ['林美玉老師 明天 生病 請假', 12, '2026-12-25', '2026-12-25'], ['陳老師 下週 請假', 11, '2026-12-28', '2027-01-03'],
-    ['陳老師 下週一到下週三 請假', 11, '2026-12-28', '2026-12-30'], ['陳老師 下週一到週三 請假', 11, '2026-12-28', '2026-12-30'], ['陳大文 下週三 請假', 11, '2026-12-30', '2026-12-30'],
+    ['陳老師 下週一到下週三 請假', 11, '2026-12-28', '2026-12-30'], ['陳老師 下週一到週三 請假', 11, '2026-12-28', '2026-12-30'], ['陳老師 下週一到三 請假', 11, '2026-12-28', '2026-12-30'], ['陳大文 下週三 請假', 11, '2026-12-30', '2026-12-30'],
   ])('names the teacher and the days: %s', (text, teacherId, start, end) => {
     if (text.includes('老師')) expect(readAssistantSentence(text).kind).toBe('teacher-leave');
     expect(leave(text)).toMatchObject({ ok: true, intent: 'teacher-leave', teacherId, start, end });
@@ -356,5 +356,60 @@ describe('老師請假 (#6468)', () => {
     expect(leave('陳老師 下週三 請假').answer).toContain('堂數可能不同'); // this campus here, every managed campus in the window
     expect(leave('陳老師 下週三 請假', { sessions: [covering] })).toMatchObject({ ok: false, message: expect.stringContaining('一堂一堂換') });
     expect(leave('林老師 明天 請假', { teachers: [{ id: 12, name: '林美玉' }, { id: 15, name: '林美玉' }] }).message).toContain('兩位以上的老師');
+  });
+});
+
+describe('學生連續幾天請假 (#6468)', () => {
+  const more = [
+    lesson(20, 1, '王小明', '2026-12-28', '19:00', '20:30', 'English', 12), lesson(21, 1, '王小明', '2026-12-29', '18:00', '20:00', 'Math', 11, { status: 'leave' }),
+    lesson(22, 1, '王小明', '2026-12-28', '16:00', '18:00', 'Math', 11), lesson(23, 1, '王小明', '2026-12-31', '16:00', '18:00', 'Math', 11, { status: 'cancelled' }),
+  ];
+  const run = (text, extra = {}) => parseLeaveRun(text, { ...ctx, teachers: [], sessions: [...sessions, ...more], ...extra });
+  const ids = (result) => (result.lessons ?? [result]).map((one) => one.lesson?.id);
+
+  it.each([
+    ['王小明 下週一到三 請假', [22, 20, 1]], ['王小明下週一到週三都請假', [22, 20, 1]], ['王小明 下週一～下週三 請假', [22, 20, 1]], ['幫王小明 12/28-12/30 請假', [22, 20, 1]],
+    ['王小明 12月28日至12月30日 生病 請假', [22, 20, 1]], ['王小明 下禮拜一到五 請假', [22, 20, 1]], ['王小明 下週 請假', [22, 20, 1]], ['王小明 下週整週請假', [22, 20, 1]],
+    ['王同學 下週一到三 請假', [22, 20, 1]], ['王小明 下週三到下下週三 請假', [1, 2]], ['王小明 下週一到三 數學 請假', [22, 1]], ['王小明 下週二到三 請假', [1]], ['李華 明天到下週一 請假', [3, 4]],
+  ])('lists each lesson once, in order, without those already on leave: %s', (text, expected) => {
+    expect(readAssistantSentence(text).kind).toBe('lesson');
+    const result = run(text);
+    expect(result).toMatchObject({ ok: true, intent: 'leave' });
+    expect(ids(result)).toEqual(expected);
+  });
+
+  it('names every lesson by day, time and subject', () => {
+    expect(run('王小明 下週一到三 請假')).toMatchObject({ who: '王小明 12/28（週一）到12/30（週三）', lessons: [{ name: '12/28（週一）16:00 數學' }, { name: '12/28（週一）19:00 英文' }, { name: '12/30（週三）16:00 數學' }] });
+  });
+
+  it.each([
+    '王小明 下週一到三 不請假', '王小明 下週一到三 不要請假', '王小明 下週一到三 都不請假', '王小明 下週一到三 沒有請假', '王小明 下週一到三 取消請假', '王小明 下週一到三 請假嗎', '王小明 每週一到三 請假',
+    '王小明 下週 不請假', '王小明 下週一到三 請假 換老師', '不王小明 下週一到三 請假', '王小明 下週以後 請假', '王曉明 下週一到三 不請假', '王小明 下週一到三 黃老師的課 請假',
+  ])('never lists a lesson for: %s', (text) => {
+    expect(run(text)).toMatchObject({ ok: false, choices: [], understood: false });
+  });
+
+  it.each([
+    ['張同學 下週一到三 請假', '是哪一位', ['張大同', '張小美']], ['王曉明 下週一到三 請假', '找不到「王曉明」', ['王小明']], ['下週一到三 請假', '沒寫是哪位學生', []],
+    ['王小明 下週一到三 下午 請假', '整天一起看', ['這幾天都請假']], ['王小明 下週一 16:00 到下週三 請假', '整天一起看', ['這幾天都請假']],
+    ['王小明 週一到下週三 請假', '已經過了', ['下週一']], ['王小明 上週 請假', '已經過了', ['今天', '明天', '下週']], ['王小明 下週三到下週一 請假', '請先寫開始那一天', []],
+    ['王小明 下週二到下週二 請假', '都已經請假了', []], ['王小明 下週四到五 請假', '找不到課', []], ['張大同 下週一到三 英文 請假', '找不到英文課', []],
+  ])('asks, and lists nothing: %s', (text, words, names) => {
+    const result = run(text);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(words);
+    expect(result.choices.map(({ name }) => name)).toEqual(names);
+  });
+
+  it('a button keeps every day of the range', () => {
+    for (const text of ['王曉明 下週一到三 請假', '王小明 下週一到三 下午 請假', '王小明 週一到下週三 請假']) expect(ids(run(run(text).choices[0].sentence))).toEqual([22, 20, 1]);
+  });
+
+  it.each(['王小明 下週三 請假', '王小明 下週一 下週三 請假', '王小明 下週一到三點 請假', '王小明 下週一到三天 請假', '王小明 下週一到三', '王小明 下週 請假 改 週五', '陳大文 下週三 請假'])('leaves the rest to the one-lesson rules: %s', (text) => {
+    expect(run(text)).toBeNull();
+  });
+
+  it('never picks one of two students with the same name', () => {
+    expect(run('王小明 下週一到三 請假', { sessions: [...sessions, lesson(30, 9, '王小明', '2026-12-29', '10:00', '12:00', 'Math', 11)] })).toMatchObject({ ok: false, message: expect.stringContaining('兩位以上') });
   });
 });

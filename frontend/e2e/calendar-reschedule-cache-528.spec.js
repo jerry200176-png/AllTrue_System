@@ -334,6 +334,26 @@ test('6468: a teacher away for a day opens the leave window filled in, and lists
   await expect(leave.getByLabel('請假老師')).toHaveValue('3000');
 });
 
+test('6468: several days of leave open one leave window per lesson, also in another week', async ({ page, context }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemoHome(page, context, '2026-12-24');
+  const assistant = page.getByTestId('director-assistant');
+  await assistant.getByRole('textbox').fill('王小明 下週三到下下週三 請假');
+  await assistant.getByRole('textbox').press('Enter');
+  const lessons = assistant.getByRole('log').getByRole('button');
+  await expect(lessons).toHaveText(['12/30（週三）16:00 數學', '1/6（週三）16:00 數學']);
+  await assistant.screenshot({ path: info.outputPath('several-days.png') });
+  for (const [turn, date] of ['2026-12-30', '2027-01-06'].entries()) {
+    await lessons.nth(turn).click();
+    const leave = page.getByRole('dialog').filter({ hasText: '王小明' });
+    await expect(leave).toContainText('請假');
+    await expect(leave).toContainText(date);
+    await page.screenshot({ path: info.outputPath(`leave-${date}.png`) });
+    await page.goBack();
+    await expect(assistant).toBeVisible();
+  }
+});
+
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
   await page.setViewportSize({ width: 1528, height: 900 });
   const { cutLine } = await openDemoHome(page, context, '2026-12-24');
