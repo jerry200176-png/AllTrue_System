@@ -189,7 +189,16 @@ class BindingRequestTest extends TestCase
         $this->text('U-a', '綁定申請 王小明 媽媽 0911000222', 2000);
         $this->assertSame([], $this->pending(), 'a decided request does not come back');
         $this->text('U-a', $old, 3000);
-        $this->assertCount(1, $this->pending(), 'asking again later is a new request');
+        $again = $this->pending();
+        $this->assertCount(1, $again, 'asking again later is a new request');
+        $this->review([['id' => $again[0]['id']]], ['action' => 'reject'])->assertJsonPath('results.0.result', 'rejected');
+        $this->text('U-a', $old, 3000);
+        $this->assertSame([], $this->pending());
+
+        // Two copies handled at the same moment: the per-LINE lock orders them, and the table refuses the second.
+        $row = BindingRequest::query()->latest('id')->firstOrFail()->replicate();
+        $this->expectException(\Illuminate\Database\UniqueConstraintViolationException::class);
+        $row->save();
     }
 
     public function test_someone_the_campus_removed_cannot_come_back_without_the_reviewer_seeing_that(): void

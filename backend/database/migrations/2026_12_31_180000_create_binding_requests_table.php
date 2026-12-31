@@ -31,6 +31,7 @@ return new class extends Migration
             $table->timestamps();
             $table->index(['campus_id', 'status'], 'binding_requests_campus_status_idx');
             $table->index(['line_user_id', 'campus_id'], 'binding_requests_line_campus_idx');
+            $table->unique(['line_user_id', 'campus_id', 'claimed_name', 'sent_at_ms'], 'binding_requests_message_unique'); // two copies at once
             $table->index('student_id', 'binding_requests_student_idx');
         });
     }
