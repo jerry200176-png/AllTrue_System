@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -940,20 +941,29 @@ class ProductionE2eFailClosedTest(unittest.TestCase):
         mixed = classify_scope([*fullstack_files, "backend/app/Http/Controllers/AuthController.php"], synthetic_patch)
         self.assertEqual(mixed["machine_minimum_tier"], 3)
 
-        # If a production workflow references the fullstack config or directory, fail closed back to production (T3).
+        # If a production workflow references the fullstack config or directory, fail closed back to production (T3)
+        # in both is_production_e2e_path() and classify_scope().
+        def assert_prod_fail_closed(root_path: Path) -> None:
+            target = "frontend/e2e-fullstack/in-app-acceptance.fullstack.js"
+            self.assertTrue(is_production_e2e_path(target, root_path))
+            with unittest.mock.patch.object(autonomy_gate, "_E2E_ROOT", root_path):
+                scoped = classify_scope([target], synthetic_patch)
+            self.assertEqual(scoped["machine_minimum_tier"], 3)
+            self.assertIn(f"production smoke control path: {target}", scoped["reasons"])
+
         with self.subTest("prod workflow uses fullstack config"), tempfile.TemporaryDirectory() as tmp:
             wf = self.WORKFLOW + "      - run: npx playwright test -c playwright.fullstack-acceptance.config.js\n"
             fs_cfg = "import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: './e2e-fullstack' });\n"
             root = self._checkout(tmp, workflow=wf, extra={"frontend/playwright.fullstack-acceptance.config.js": fs_cfg})
-            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+            assert_prod_fail_closed(root)
         with self.subTest("prod workflow runs fullstack dir"), tempfile.TemporaryDirectory() as tmp:
             wf = self.WORKFLOW + "      - run: npx playwright test e2e-fullstack\n"
             root = self._checkout(tmp, workflow=wf)
-            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+            assert_prod_fail_closed(root)
         with self.subTest("prod workflow names fullstack spec"), tempfile.TemporaryDirectory() as tmp:
             wf = self.WORKFLOW + "      - run: npx playwright test e2e-fullstack/in-app-acceptance.fullstack.js\n"
             root = self._checkout(tmp, workflow=wf)
-            self.assertTrue(is_production_e2e_path("frontend/e2e-fullstack/in-app-acceptance.fullstack.js", root))
+            assert_prod_fail_closed(root)
 
     def test_a_derived_production_path_wins_over_the_ui_foundation_carve_out(self):
         with tempfile.TemporaryDirectory() as tmp:

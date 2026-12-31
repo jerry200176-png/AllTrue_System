@@ -1388,7 +1388,10 @@ def classify_scope(
             minimum = max(minimum, 1)
             reasons.append(f"workflow trigger request file: {path}")
         elif path in _PRODUCTION_SMOKE_CONTROL_EXACT or (
-            (path.startswith(_E2E_PREFIX) or re.fullmatch(r"frontend/(?:e2e/)?[\w.-]*playwright[\w.-]*\.config\.[cm]?js", path))
+            (
+                path.startswith((_E2E_PREFIX, _E2E_FULLSTACK_PREFIX))
+                or re.fullmatch(r"frontend/(?:e2e(?:-fullstack)?/)?[\w.-]*playwright[\w.-]*\.config\.[cm]?js", path)
+            )
             and is_production_e2e_path(path)
         ) or (path == "frontend/package.json" and "test:e2e" in patch):
             minimum = max(minimum, 3)
