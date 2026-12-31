@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-31-telegram-swipe
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 刷卡可用 Telegram 通知
+    summary: 在「家長 LINE 通知」可為分校開啟到離班文字通知，預設關閉。
+    items:
+      - category: added
+        text: 已驗證私聊的家長只收 Telegram 文字，不另傳 LINE 或照片。其他家長依原 LINE 設定通知。
+      - category: action_required
+        text: 請家長從家長入口「設定」取得綁定碼，在十分鐘內私訊本校機器人。舊對話可直接重新驗證。
+    source_refs:
+      - "changelog:2026-12-31:telegram-swipe"

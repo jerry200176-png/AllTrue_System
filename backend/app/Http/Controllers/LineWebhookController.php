@@ -491,7 +491,7 @@ class LineWebhookController extends Controller
 
     // ─────────────────────────────────────────────────────────────────────────
     // Director API: GET/PUT /api/v1/line/notify-settings
-    // 每間分校「哪些事要用 LINE 通知」。主任只能改自己分校。
+    // 每間分校的家長通知設定。主任只能改自己分校。
     // ─────────────────────────────────────────────────────────────────────────
 
     public function notifySettings(Request $request): \Illuminate\Http\JsonResponse
@@ -503,6 +503,7 @@ class LineWebhookController extends Controller
 
         return response()->json([
             'campus_id' => (int) $campus->id,
+            'telegram_ready' => LineNotifySettings::telegramReady($campus),
             'settings' => LineNotifySettings::get((int) $campus->id),
         ]);
     }
@@ -524,6 +525,10 @@ class LineWebhookController extends Controller
             return $campus;
         }
 
+        if (!empty($data['settings']['swipe_telegram']) && !LineNotifySettings::telegramReady($campus)) {
+            return response()->json(['message' => '請先完成本分校的 Telegram 機器人與私聊驗證設定。'], 422);
+        }
+
         LineNotifySettings::set((int) $campus->id, array_map('boolval', $data['settings']));
         Log::info('[line_notify_settings_changed]', [
             'operator_id' => $request->attributes->get('auth_user')->id ?? null,
@@ -532,7 +537,7 @@ class LineWebhookController extends Controller
         ]);
 
         return response()->json([
-            'message' => 'LINE 通知設定已儲存',
+            'message' => '家長通知設定已儲存',
             'settings' => LineNotifySettings::get((int) $campus->id),
         ]);
     }
