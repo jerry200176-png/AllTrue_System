@@ -252,6 +252,7 @@ def test_cli(tmp):
         raw = fh.read()
     data = json.loads(raw)
     check("cli: findings without a baseline exit 1", code == 1)
+    check("report: no baseline means no comparison", "跟上週比：沒有給基準檔" in text and "已解決" not in text)
     check("cli: the screen shows counts and the commit only", data["commit"] in text and "待核" in text
           and not re.search(r"secretplace|\.php|\.lock|acme|T-1|rooms|/api/|" + re.escape(tmp), text))
     check("cli: the secret value is on neither the screen nor in the details", secret not in text + raw and "secretplace" in raw)
@@ -259,6 +260,9 @@ def test_cli(tmp):
 
     code, text = run_cli(osv_stub, "--repo", public, "--baseline", details)
     check("cli: nothing new exits 0", code == 0 and "新的 0" in text)
+    total = len(data["findings"])
+    check("report: compares totals with the baseline", f"跟上週比：已解決 0、還在 {total}、新出現 0\n" in text)
+    check("report: always says what was not tested", all(f"- {item}" in text for item in sweep.NOT_COVERED))
     data["findings"][0]["verdict"] = "看過沒問題"
     keep = [f for f in data["findings"] if f["check"] != "secret"] + [{"fp": "0" * 16, "check": "secret", "kind": "file"}]
     older = os.path.join(private, "older.json")
@@ -268,6 +272,7 @@ def test_cli(tmp):
     code, text = run_cli(osv_stub, "--repo", public, "--baseline", older, "--details-out", details)
     check("cli: overwriting an open file makes it private", os.stat(details).st_mode & 0o077 == 0)
     check("cli: a new finding exits 1 and new, known and gone are counted", code == 1 and re.search(r"疑似寫死的金鑰.*新的 1、上次就有 0、消失 1", text))
+    check("report: resolved and new totals are counted", re.search(r"跟上週比：已解決 1、還在 \d+、新出現 1\n", text))
     with open(details, encoding="utf-8") as fh:
         check("cli: an earlier verdict is carried over", any(f.get("verdict") for f in json.load(fh)["findings"]))
     with open(older, "w", encoding="utf-8") as fh:
@@ -277,6 +282,8 @@ def test_cli(tmp):
     code, text = run_cli(broken_osv, "--repo", public, "--baseline", details)
     line = next(x for x in text.splitlines() if "套件" in x)
     check("cli: an unfinished check exits 2 and shows no number", code == 2 and "未完成" in line and not re.search(r"待核 \d", line) and "must not" not in text)
+    check("report: an unfinished check is listed as not tested", "沒查完（" in text.split("這次沒測什麼：")[1]
+          and "1 項沒查完，沒有算在內" in text)
     real, sweep.check_secret = sweep.check_secret, lambda files: int(secret)  # raises an error that quotes its input
     code, text = run_cli(osv_stub, "--repo", public)
     sweep.check_secret = real

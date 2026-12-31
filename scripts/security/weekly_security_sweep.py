@@ -705,6 +705,37 @@ def run_checks(files, post):
     return out
 
 
+# What no check looks at. Printed every time, so a quiet report is not read as "all covered".
+NOT_COVERED = (
+    "線上網站的動態掃描（沒有連任何網站）",
+    "主機、網路與雲端服務的設定",
+    "git 舊歷史、圖片和壓縮檔裡的金鑰",
+    "GitHub Actions、Docker 映像、作業系統套件的漏洞",
+    "權限檢查寫錯、放在別的檔案，以及模型關聯查詢和背景指令",
+)
+
+
+def compare_lines(results, known):
+    """Totals against the baseline, counting finished checks only."""
+    if known is None:
+        return ["跟上週比：沒有給基準檔，無法比較。"]
+    done = [n for n, r in results.items() if not r.reasons]
+    if not done:
+        return ["跟上週比：沒有任何一項查完，無法比較。"]
+    now = {f["fp"] for n in done for f in results[n].findings}
+    before = {fp for fp, e in known.items() if e.get("check") in done}
+    text = f"跟上週比：已解決 {len(before - now)}、還在 {len(now & before)}、新出現 {len(now - before)}"
+    if len(done) < len(results):
+        text += f"（{len(results) - len(done)} 項沒查完，沒有算在內）"
+    return [text]
+
+
+def not_covered_lines(results):
+    lines = ["這次沒測什麼："]
+    lines += [f"- {CHECKS[n]}：沒查完（{'；'.join(r.reasons)}），不能當成零" for n, r in results.items() if r.reasons]
+    return lines + [f"- {item}" for item in NOT_COVERED]
+
+
 def report(sha, results, known):
     """(text, exit code). `known` is {fingerprint: baseline entry} or None."""
     lines = [f"每週資安掃描（唯讀）　提交 {sha}",
@@ -727,6 +758,8 @@ def report(sha, results, known):
             text += f"；新的 {fresh}、上次就有 {len(res.findings) - fresh}、消失 {gone}"
         new_total += fresh
         lines.append(text)
+    lines += compare_lines(results, known)
+    lines += not_covered_lines(results)
     code = BROKEN if broken else REVIEW if new_total else OK
     lines.append({BROKEN: f"結論：未完成，{len(broken)} 項沒查完。不能當成沒問題。",
                   REVIEW: f"結論：查完了，有 {new_total} 筆要人看。",
