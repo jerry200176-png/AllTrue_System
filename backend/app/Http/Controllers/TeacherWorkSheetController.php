@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Campus;
+use App\Services\StaffCapabilityAuthorizer;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /** #6831. Each save is a complete review copy. Nothing here posts attendance or pays hours. */
@@ -17,7 +19,7 @@ class TeacherWorkSheetController extends Controller
         [$month, $name] = $this->scope($request, false);
         $versions = DB::table('teacher_work_sheets')->where($month)
             ->selectRaw('teacher_id, MAX(version) AS version')->groupBy('teacher_id');
-        $staff = $this->members($month['campus_id'])
+        $staff = $this->members($month['campus_id'])->whereNotIn('u.id', $this->aliases($month))
             ->leftJoinSub($versions, 'v', 'v.teacher_id', '=', 'u.id')
             ->orderBy('u.Name')->orderBy('u.id')
             ->get(['u.id', 'u.Name', 'v.version'])
@@ -30,7 +32,7 @@ class TeacherWorkSheetController extends Controller
     {
         [$scope] = $this->scope($request);
         $data = $request->validate(['version' => 'sometimes|integer|min:1']);
-        abort_unless($this->members($scope['campus_id'])->where('u.id', $scope['teacher_id'])->exists(), 404);
+        $this->requireMember($scope);
 
         return $this->sheet($scope, isset($data['version']) ? (int) $data['version'] : null);
     }
@@ -40,7 +42,8 @@ class TeacherWorkSheetController extends Controller
         [$scope] = $this->scope($request);
         $data = $request->validate([
             'base_version' => 'required|integer|min:0',
-            'entries' => 'required|array|list|min:1|max:124',
+            'withdraw' => 'sometimes|boolean',
+            'entries' => 'present|array|list|max:124',
             'entries.*' => 'required|array:date,start,end,reason,note',
             'entries.*.date' => 'required|date_format:Y-m-d',
             'entries.*.start' => 'required|date_format:H:i',
@@ -50,13 +53,15 @@ class TeacherWorkSheetController extends Controller
         ]);
         $entries = $this->rows($data['entries'], $scope['year_month']);
         $base = (int) $data['base_version'];
+        $withdraw = ($data['withdraw'] ?? false) === true;
+        if ($withdraw !== ($entries === []) || ($withdraw && $base < 1)) {
+            throw ValidationException::withMessages(['entries' => '請填寫時段，只有確認撤回已儲存的版本時才能留空。']);
+        }
         $actor = (int) $request->attributes->get('auth_user')->id;
 
         return DB::transaction(function () use ($scope, $base, $entries, $actor) {
             // Serialize even two first submissions, when there is no worksheet row yet.
-            $member = $this->members($scope['campus_id'])->where('u.id', $scope['teacher_id'])
-                ->lockForUpdate()->first(['u.id']);
-            abort_if($member === null, 404);
+            $this->requireMember($scope, true);
             $last = DB::table('teacher_work_sheets')->where($scope)->orderByDesc('version')->lockForUpdate()->first();
             $version = (int) ($last->version ?? 0);
             if ($last && in_array($base, [$version, $version - 1], true)
@@ -94,6 +99,7 @@ class TeacherWorkSheetController extends Controller
 
         $name = Campus::query()->whereKey($campus)->value('name');
         abort_if($name === null, 404);
+        abort_unless(Schema::hasTable('teacher_work_sheets'), 503, '線上核對表暫時無法使用。');
 
         return [$scope, $name];
     }
@@ -104,6 +110,47 @@ class TeacherWorkSheetController extends Controller
         return DB::table('User as u')->whereIn('u.type', ['T', 'D'])
             ->whereIn('u.id', DB::table('UserCampus')->select('UserID')->where('CampusID', $campus)
                 ->where(fn ($q) => $q->where('Approved', true)->orWhereNull('Approved')));
+    }
+
+    /**
+     * A director who linked their own teacher account (#2908) is one person.
+     * Both accounts must already belong to this campus. Never infer identity
+     * from a name, move an existing sheet or let a role grant add a member.
+     */
+    private function aliases(array $scope): array
+    {
+        $campus = $scope['campus_id'];
+        $pairs = DB::table('user_capability_grants')->where('campus_id', $campus)
+            ->where('capability', StaffCapabilityAuthorizer::CAP_DIRECTOR)->whereNull('revoked_at')
+            ->whereIn('granted_by', $this->members($campus)->where('u.type', 'D')->select('u.id'))
+            ->whereIn('user_id', $this->members($campus)->where('u.type', 'T')->select('u.id'))
+            ->get(['user_id', 'granted_by']);
+        if ($pairs->isEmpty()) {
+            return [];
+        }
+
+        $started = DB::table('teacher_work_sheets')->where('campus_id', $campus)->where('year_month', $scope['year_month'])
+            ->distinct()->pluck('teacher_id')->flip();
+        $hidden = [];
+        foreach ($pairs as $pair) {
+            if (! $started->has($pair->granted_by)) {
+                $hidden[] = (int) $pair->granted_by;
+            } elseif (! $started->has($pair->user_id)) {
+                $hidden[] = (int) $pair->user_id;
+            }
+            // If both had records before linking, preserve access to both original histories.
+        }
+
+        return $hidden;
+    }
+
+    private function requireMember(array $scope, bool $lock = false): void
+    {
+        $member = $this->members($scope['campus_id'])->where('u.id', $scope['teacher_id']);
+        if ($lock) {
+            $member->lockForUpdate();
+        }
+        abort_if($member->first(['u.id']) === null || in_array($scope['teacher_id'], $this->aliases($scope), true), 404);
     }
 
     private function rows(array $rows, string $month): array
@@ -138,9 +185,10 @@ class TeacherWorkSheetController extends Controller
             $row = $rows->leftJoin('User as author', 'author.id', '=', 'teacher_work_sheets.saved_by')
                 ->where('version', $v)->first(['version', 'entries', 'saved_at', 'author.Name as author_name']);
             abort_if($row === null, 404);
+            $entries = json_decode($row->entries, true, 512, JSON_THROW_ON_ERROR);
             $sheet = [
                 'version' => (int) $row->version, 'saved_by' => $row->author_name, 'saved_at' => $row->saved_at,
-                'entries' => json_decode($row->entries, true, 512, JSON_THROW_ON_ERROR),
+                'entries' => $entries, 'withdrawn' => $entries === [],
             ];
         }
 

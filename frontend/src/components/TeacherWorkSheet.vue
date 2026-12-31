@@ -8,13 +8,13 @@
       <div v-if="staff.length" class="tw:grid tw:min-w-0 tw:gap-1">
         <Label for="work-sheet-staff">員工</Label>
         <select
-          id="work-sheet-staff" v-model.number="employee" :disabled="busy || dirty || !!preview"
+          id="work-sheet-staff" v-model.number="employee" :disabled="busy || dirty || !!preview || withdrawPrompt"
           class="tw:min-h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3"
           @change="loadEmployee"
         >
           <option disabled value="">選擇本分校員工</option>
           <option v-for="person in staff" :key="person.teacher_id" :value="person.teacher_id">
-            {{ person.label }}{{ person.version ? ' · 第 ' + person.version + ' 版' : '' }}
+            {{ person.label }}{{ person.version ? ' · 共 ' + person.version + ' 版' : '' }}
           </option>
         </select>
       </div>
@@ -38,10 +38,11 @@
       <template v-if="ready">
         <div class="tw:grid tw:min-w-0 tw:gap-2">
           <p v-if="shown" ref="revision" role="status" tabindex="-1" class="tw:wrap-anywhere tw:tabular-nums">
-            <strong>{{ preview ? '唯讀 · ' : saved && !dirty ? '已儲存' : '' }}第 {{ shown.version }} 版</strong>
+            <strong>{{ preview ? '唯讀 · ' : saved && !dirty ? '已儲存' : '' }}第 {{ shown.version }} 版{{ shown.withdrawn ? ' · 已撤回' : '' }}</strong>
             <span class="tw:text-tpl-secondary"> · {{ shown.saved_by || '經辦人員' }} · {{ shown.saved_at }}</span>
           </p>
           <p v-else class="tw:text-tpl-secondary">填寫缺卡當天的實際時間。一天有兩段班，可新增時段。</p>
+          <p v-if="shown?.withdrawn" class="tw:text-tpl-secondary">{{ preview ? '此版本沒有時段。' : '本月核對表已撤回。可查看前一版，或重新填寫後儲存。' }}</p>
           <div v-if="preview || shown?.version > 1" class="tw:flex tw:flex-wrap tw:gap-2">
             <Button v-if="shown.version > 1" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version - 1)">查看前一版</Button>
             <Button v-if="preview && shown.version + 1 < latest" type="button" variant="outline" :class="control.row" :disabled="busy" @click="inspect(shown.version + 1)">查看下一版</Button>
@@ -70,9 +71,14 @@
           <Button v-if="!preview && draft.length > 1" type="button" :disabled="busy" variant="ghost" :class="[control.row, 'tw:justify-self-end']" @click="draft.splice(i, 1)">移除時段 {{ i + 1 }}</Button>
         </fieldset>
         <Button v-if="!preview && draft.length < 124" type="button" variant="outline" :disabled="busy" :class="control.row" @click="add">新增時段</Button>
+        <Button v-if="canWithdraw" type="button" variant="ghost" :class="control.row" @click="withdrawPrompt = true">撤回本月核對表</Button>
       </template>
     </div>
   </FormDialog>
+  <ConfirmDialog
+    v-model:open="withdrawPrompt" title="撤回這份核對表？"
+    :description="withdrawalText" confirm-label="確認撤回" :loading="saving" @confirm="withdraw"
+  />
 </template>
 
 <script setup>
@@ -80,7 +86,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Loader2, Users } from '@lucide/vue';
 import { authedFetch, getAccessToken } from '../lib/authedFetch.js';
 import { captureRequestScope } from '../lib/requestScope.js';
-import { FormDialog } from './app-overlay';
+import { ConfirmDialog, FormDialog } from './app-overlay';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -102,6 +108,7 @@ const saving = ref(false);
 const error = ref('');
 const saved = ref(false);
 const conflict = ref(0);
+const withdrawPrompt = ref(false);
 const ready = ref(false);
 const original = ref(null);
 const preview = ref(null);
@@ -110,7 +117,13 @@ const shown = computed(() => preview.value || original.value);
 const latest = computed(() => conflict.value || original.value?.version || 0);
 const busy = computed(() => reading.value || saving.value);
 const locked = computed(() => !!preview.value || busy.value);
-const dirty = computed(() => ready.value && JSON.stringify(draft.value) !== JSON.stringify(original.value?.entries || [empty()]));
+const baseline = computed(() => original.value?.entries.length ? original.value.entries : [empty()]);
+const dirty = computed(() => ready.value && JSON.stringify(draft.value) !== JSON.stringify(baseline.value));
+const canWithdraw = computed(() => !!original.value?.entries.length && !dirty.value && !locked.value && !conflict.value);
+const withdrawalText = computed(() => {
+  const name = staff.value.find(person => person.teacher_id === employee.value)?.label;
+  return `${campus.value} · ${props.month} · ${name}。第 ${latest.value} 版會保留。另存一版標為已撤回，不會更動打卡或薪資。`;
+});
 const canSave = computed(() => dirty.value && !locked.value && !conflict.value);
 const description = computed(() => [campus.value, props.month, '只供核對，不會更動打卡或薪資。'].filter(Boolean).join(' · '));
 const monthEnd = computed(() => {
@@ -130,7 +143,7 @@ const target = () => ({ ...monthScope(), teacher_id: employee.value });
 let visit = 0;
 let sameScope = () => false;
 function resetEmployee() {
-  ready.value = saved.value = false;
+  ready.value = saved.value = withdrawPrompt.value = false;
   original.value = preview.value = null;
   draft.value = [];
   conflict.value = 0;
@@ -205,7 +218,8 @@ function openSheet() {
 function check(data, version) {
   if (!data.sheet || data.teacher_id !== employee.value || !Number.isInteger(data.latest_version)
     || data.sheet?.version !== version || version < 1 || data.latest_version < version
-    || !Array.isArray(data.sheet.entries) || !data.sheet.entries.length) throw new Error();
+    || !Array.isArray(data.sheet.entries)
+    || (data.sheet.entries.length === 0) !== (data.sheet.withdrawn === true)) throw new Error();
 }
 
 function edit(data) {
@@ -214,7 +228,7 @@ function edit(data) {
   if (!blank || saving.value) check(data, data.latest_version);
   person.version = data.latest_version;
   original.value = data.sheet;
-  draft.value = data.sheet?.entries.map(row => ({ ...row })) || [empty()];
+  draft.value = baseline.value.map(row => ({ ...row }));
   ready.value = true;
 }
 
@@ -232,6 +246,7 @@ function inspect(version) {
   request('?' + new URLSearchParams({ ...target(), version }), null, data => {
     check(data, version);
     preview.value = data.sheet;
+    staff.value.find(item => item.teacher_id === employee.value).version = data.latest_version;
     if (data.latest_version > latest.value) conflict.value = data.latest_version;
   });
 }
@@ -264,7 +279,18 @@ function save() {
   const entries = draft.value.map(row => ({ ...row, reason: row.reason.trim(), note: row.note.trim() }));
   error.value = validate(entries);
   if (error.value) return;
-  request('', { ...target(), base_version: latest.value, entries }, data => {
+  submit({ entries });
+}
+
+function withdraw() {
+  withdrawPrompt.value = false;
+  if (!canWithdraw.value) return;
+  saved.value = false;
+  submit({ entries: [], withdraw: true });
+}
+
+function submit(change) {
+  request('', { ...target(), base_version: latest.value, ...change }, data => {
     edit(data);
     saved.value = true;
   });

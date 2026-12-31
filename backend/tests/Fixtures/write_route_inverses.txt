@@ -341,7 +341,7 @@ POST api/v1/teacher-attendance/clock => POST api/v1/teacher-attendance/{id}/adju
 POST api/v1/teacher-attendance/correction-requests/{id}/decide => POST api/v1/teacher-attendance/{id}/adjust
 POST api/v1/teacher-attendance/month-close
 POST api/v1/teacher-attendance/month-reopen
-POST api/v1/teacher-attendance/work-sheets => none: each review version remains on file. Correct it by submitting a new version for the same employee, campus and month.
+POST api/v1/teacher-attendance/work-sheets => POST api/v1/teacher-attendance/work-sheets (append a correction or explicitly withdraw the latest revision for the same campus, employee and month. All earlier versions remain readable.)
 POST api/v1/teacher-attendance/{id}/adjust
 POST api/v1/teacher-attendance/{id}/correction-request => POST api/v1/teacher-attendance/correction-requests/{id}/decide
 POST api/v1/teacher-leaves/batch-substitute

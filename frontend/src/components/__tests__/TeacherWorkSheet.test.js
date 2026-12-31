@@ -112,6 +112,44 @@ it('rejects overlapping intervals, keeps a failed save, and never retries a conf
   expect(button('儲存新版').disabled).toBe(true);
 });
 
+it('requires confirmation for the selected employee, keeps past work and can file again after a withdrawal', async () => {
+  await open((url, opts) => {
+    if (opts.method === 'POST' && writes.length === 1) {
+      return result({ ...scope, latest_version: 2,
+        sheet: { version: 2, entries: [], withdrawn: true, saved_by: '合成主任', saved_at: '2028-02-29 16:30:00' } });
+    }
+    if (opts.method === 'POST') return sheet(3);
+    return url.includes('version=1') ? sheet(1, [row], 2) : sheet(1);
+  });
+  await press('撤回本月核對表');
+  expect(find('[role="alertdialog"]').textContent).toContain('合成員工');
+  expect(find('[role="alertdialog"]').textContent).toContain(scope.year_month);
+  await press('取消');
+  expect(writes).toHaveLength(0);
+  await press('撤回本月核對表');
+  await press('確認撤回');
+  expect(writes).toEqual([[root, { ...scope, base_version: 1, withdraw: true, entries: [] }]]);
+  expect(find('[role="dialog"]').textContent).toContain('已撤回');
+  expect(find('#work-sheet-staff').selectedOptions[0].textContent).toContain('共 2 版');
+  expect(find('#work-date-0').value).toBe('');
+  expect(button('儲存新版').disabled).toBe(true);
+  expect(button('撤回本月核對表')).toBeUndefined();
+  await press('查看前一版');
+  expect(find('#work-reason-0').value).toBe(row.reason);
+  await press('回到編輯');
+  for (const [field, value] of Object.entries(row)) await input('#work-' + field + '-0', value);
+  await press('儲存新版');
+  expect(writes[1]).toEqual([root, { ...scope, base_version: 2, entries: [row] }]);
+  expect(find('[role="dialog"]').textContent).toContain('已儲存第 3 版');
+});
+
+it('does not treat an invalid empty response as a withdrawn version', async () => {
+  await open(() => sheet(2, []));
+  expect(find('#work-date-0')).toBeNull();
+  expect(button('儲存新版').disabled).toBe(true);
+  expect(writes).toHaveLength(0);
+});
+
 it('keeps a campus with no eligible employees read-only and suggests what to check', async () => {
   await open(() => null, []);
   expect(find('[role="dialog"]').textContent).toContain('請確認分校與員工名單');

@@ -7,6 +7,7 @@ use App\Models\Campus;
 use App\Models\TeacherSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\StaffCapabilityAuthorizer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -146,6 +147,71 @@ class TeacherWorkSheetTest extends TestCase
         $this->getJson(self::URL.'/staff?campus_id=757011&year_month=2028-02', $headers)->assertNotFound();
         $this->read($this->scope, $headers)->assertNotFound();
         $this->postJson(self::URL, $this->draft, $headers)->assertNotFound();
+    }
+
+    private function link(int $campus): void
+    {
+        DB::table('user_capability_grants')->insert([
+            'user_id' => $this->teacher->id, 'capability' => StaffCapabilityAuthorizer::CAP_DIRECTOR,
+            'campus_id' => $campus, 'granted_by' => $this->director->id, 'granted_at' => now(),
+        ]);
+    }
+
+    public function test_linked_teacher_and_director_cannot_start_two_histories_for_one_month(): void
+    {
+        $headers = $this->auth($this->member('D', 757011));
+        $director = ['teacher_id' => $this->director->id];
+        $url = self::URL.'/staff?campus_id=757011&year_month=2028-02';
+        $this->link(757011);
+        $this->getJson($url, $headers)->assertOk()->assertJsonMissing($director)
+            ->assertJsonFragment(['teacher_id' => $this->teacher->id]);
+        $this->read($director + $this->scope, $headers)->assertNotFound();
+        $this->postJson(self::URL, $director + $this->draft, $headers)->assertNotFound();
+        $this->postJson(self::URL, $this->draft, $headers)->assertCreated();
+        $this->postJson(self::URL, $director + $this->draft, $headers)->assertNotFound();
+        $this->assertDatabaseCount('teacher_work_sheets', 1);
+        DB::table('user_capability_grants')->where('user_id', $this->teacher->id)->update(['revoked_at' => now()]);
+        $this->getJson($url, $headers)->assertOk()->assertJsonFragment($director);
+    }
+
+    public function test_an_existing_director_revision_survives_linking_and_a_grant_alone_never_adds_campus_access(): void
+    {
+        $headers = $this->auth($this->member('D', 757011));
+        $director = ['teacher_id' => $this->director->id];
+        $this->postJson(self::URL, $director + $this->draft, $headers)->assertCreated();
+        $this->link(757011);
+        $this->read($director + $this->scope, $headers)->assertOk()->assertJsonPath('latest_version', 1);
+        $this->postJson(self::URL, $this->draft, $headers)->assertNotFound();
+        $this->read(['year_month' => '2028-03'] + $this->scope, $headers)->assertOk()->assertJsonPath('latest_version', 0);
+
+        $west = $this->auth($this->member('D', 757022));
+        UserCampus::create(['CampusID' => 757022, 'UserID' => $this->director->id, 'Approved' => 1]);
+        $this->link(757022);
+        $this->getJson(self::URL.'/staff?campus_id=757022&year_month=2028-02', $west)
+            ->assertOk()->assertJsonFragment($director)->assertJsonMissing(['teacher_id' => $this->teacher->id]);
+        $this->postJson(self::URL, ['campus_id' => 757022] + $this->draft, $west)->assertNotFound();
+    }
+
+    public function test_withdrawal_is_an_explicit_revision_not_a_deletion_or_an_implicit_blank(): void
+    {
+        $headers = $this->auth($this->director);
+        $blank = ['withdraw' => true, 'entries' => []];
+        $this->postJson(self::URL, $blank + $this->draft, $headers)->assertUnprocessable();
+        $this->postJson(self::URL, ['withdraw' => true] + $this->draft, $headers)->assertUnprocessable();
+        $this->postJson(self::URL, $this->draft, $headers)->assertCreated();
+        $draft = ['base_version' => 1] + $this->draft;
+        $this->postJson(self::URL, ['entries' => []] + $draft, $headers)->assertUnprocessable();
+        $this->postJson(self::URL, $blank + $draft, $headers)->assertCreated()
+            ->assertJsonPath('sheet.version', 2)->assertJsonPath('sheet.entries', [])->assertJsonPath('sheet.withdrawn', true);
+        $this->postJson(self::URL, $blank + $draft, $headers)->assertOk()->assertJsonPath('latest_version', 2);
+        $this->read(['version' => 1] + $this->scope, $headers)->assertOk()
+            ->assertJsonPath('sheet.entries.0.reason', self::ROW['reason'])->assertJsonPath('sheet.withdrawn', false);
+        $this->postJson(self::URL, ['base_version' => 2] + $this->draft, $headers)->assertCreated()
+            ->assertJsonPath('sheet.withdrawn', false)->assertJsonPath('latest_version', 3);
+        $this->postJson(self::URL, $blank + $draft, $headers)->assertConflict()->assertJsonPath('latest_version', 3);
+        $this->assertDatabaseCount('teacher_work_sheets', 3);
+        $this->assertDatabaseCount('TeacherSingIn', 0);
+        $this->assertDatabaseCount('payroll_runs', 0);
     }
 
     public function test_an_overfull_month_is_rejected_without_truncating_or_replacing_the_saved_version(): void
