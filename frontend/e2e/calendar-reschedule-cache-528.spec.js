@@ -349,6 +349,8 @@ test('6468: several days of leave open one leave window per lesson, also in anot
     await expect(leave).toContainText('請假');
     await expect(leave).toContainText(date);
     await page.screenshot({ path: info.outputPath(`leave-${date}.png`) });
+    await leave.getByRole('button', { name: '取消' }).click();
+    await expect(leave).toHaveCount(0);
     await page.goBack();
     await expect(assistant).toBeVisible();
   }
