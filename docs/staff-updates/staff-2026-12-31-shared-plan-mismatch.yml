@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-31-shared-plan-mismatch
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案不再誤報堂數不符
+    summary: 首頁的「剩餘堂數對不起來」不再列出正常的共用方案。
+    items:
+      - category: fixed
+        text: 多科共用堂數的課，不會再因為另一科上過課就被列進待核對名單。
+    source_refs:
+      - "changelog:2026-12-31:divergence-skips-shared-plans"

@@ -37,7 +37,9 @@
           </div>
           <div class="form-group">
             <label for="cm-reschedule-date">新日期</label>
-            <input id="cm-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting" />
+            <input id="cm-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting"
+              :aria-invalid="!!dateError" :aria-describedby="dateError ? 'course-date-error' : undefined" />
+            <Alert v-if="dateError" id="course-date-error" tone="warning">{{ dateError }}</Alert>
           </div>
           <div class="form-group">
             <label for="cm-reschedule-start">新開始時間</label>
@@ -50,11 +52,11 @@
             <p class="computed-end-time">{{ computedEndTime || '—' }}</p>
           </div>
         </template>
-        <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
+        <div v-if="error && !dateError" class="dialog-error" role="alert">{{ error }}</div>
         <div class="actions">
           <button class="ghost" type="button" :disabled="submitting" @click="$emit('close')">取消</button>
-          <AtSubmitButton shape="rect" :pending="submitting" :disabled="!form.new_date" pending-text="調課中…" @click="$emit('submit')">
-            確認調課
+          <AtSubmitButton shape="rect" :pending="submitting" :disabled="!form.original_date || !form.new_date || !!dateError" pending-text="調課中…" @click="$emit('submit')">
+            {{ !form.original_date ? '請選擇堂次' : !form.new_date ? '請選擇新日期' : '確認調課' }}
           </AtSubmitButton>
         </div>
       </template>
@@ -65,6 +67,8 @@
 <script setup>
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
 import { computed } from 'vue';
+import { Alert } from '@/components/ui/alert';
+import { pastRescheduleError } from '@/lib/rescheduleDate';
 import { getSubjectLabel } from '../../lib/constants';
 import { MAKEUP_SLOT_QUERY_LABEL, RESCHEDULE_ACTION_DESC } from '../../lib/scheduleDisplay';
 
@@ -81,6 +85,7 @@ const props = defineProps({
   submitting: { type: Boolean, default: false },
 });
 defineEmits(['close', 'submit', 'query-makeup']);
+const dateError = computed(() => pastRescheduleError(props.form.original_date, props.form.new_date));
 const makeupQueryLabel = MAKEUP_SLOT_QUERY_LABEL;
 const rescheduleDesc = RESCHEDULE_ACTION_DESC;
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));

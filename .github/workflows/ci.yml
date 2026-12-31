@@ -107,6 +107,7 @@ jobs:
           node --test scripts/tests/land-queue.test.mjs scripts/tests/pr-overlap.test.mjs scripts/tests/land-queue-dispatch-contract.test.mjs
           node --test scripts/tests/repo-hygiene.test.mjs
           node --test scripts/tests/review-evidence.test.mjs
+          node --test scripts/tests/review-input.test.mjs
           node --test scripts/tests/actions-cost-report.test.mjs
           node --test scripts/tests/autoland.test.mjs scripts/tests/docs-section.test.mjs scripts/tests/mutation-comment.test.mjs scripts/tests/phpunit-random-nightly.test.mjs
           python3 -m venv "$RUNNER_TEMP/credential-expiry-test-venv"
@@ -993,6 +994,13 @@ jobs:
 
       - name: Vite build
         working-directory: frontend
+        # #6801: keep the same code paths in the startup budget as the production
+        # build. This CI output is checked locally and never deployed.
+        env:
+          VITE_SENTRY_DSN: "https://ci@monitor.example.invalid/1"
+          VITE_ADMISSIONS_FUNNEL_V1: "true"
+          VITE_COURSE_SESSION_CALENDAR_V1: "true"
+          VITE_COURSE_MANAGER_V1: "true"
         run: npm run build
 
       - name: Verify dist output

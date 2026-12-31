@@ -9,6 +9,7 @@ use App\Services\ClassSessionMaterializationService;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
+use App\Support\AttendanceTransaction;
 use App\Support\AttendanceStatus;
 use App\Support\TeachingCampus;
 use App\Support\DeadlockRetry;
@@ -17,6 +18,7 @@ use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceEffectsService;
 use App\Services\CourseLeaveCascadeService;
@@ -444,6 +446,7 @@ class AttendanceController extends Controller
                 return response()->json(['message' => 'Student does not match class'], 422);
             }
 
+            $plan = empty($data['ClassSessionID']) ? CancelledLessonCapacity::lockPlan($studentClass) : null;
             $role = request()->attributes->get('auth_role');
             $authUser = request()->attributes->get('auth_user');
             $recordedByUserId = (int) ($authUser->id ?? 0);
@@ -488,6 +491,7 @@ class AttendanceController extends Controller
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
+            $fits = true;
 
             if (!empty($data['ClassSessionID'])) {
                 $classSession = ClassSession::findOrFail($data['ClassSessionID']);
@@ -500,6 +504,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
                 if (!$classSession) {
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $data['SessionDate'], $data['StartTime'], $data['EndTime']);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
                         'SessionDate' => $data['SessionDate'],
@@ -554,6 +559,10 @@ class AttendanceController extends Controller
             // tail and evaluation artifacts atomically.
             if ($status !== 'leave') {
                 AttendanceEffectsService::assertCanRecordAttendance($classSession, $status);
+            }
+            // A newly created taught slot takes a vacancy once. Marking an existing booking does not take another.
+            if ($deductible) {
+                CancelledLessonCapacity::takeAttendance($studentClass, $classSession, $fits);
             }
 
             // ── leave + 既有堂次 → KEEP dates + append tail（同課程管理 POST schedules leave）
@@ -685,10 +694,9 @@ class AttendanceController extends Controller
         try {
             $poolTarget = PoolLessonAttendance::target($request, $data);
 
-            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, (int) ($data['ClassSessionID'] ?? 0) ?: null,
+            return AttendanceTransaction::request(fn () => PoolLessonAttendance::record($poolTarget, (int) ($data['ClassSessionID'] ?? 0) ?: null,
                 (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null,
-                fn () => $mark(($poolTarget ? ['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] : []) + $data)),
-                DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
+                fn () => $mark(($poolTarget ? ['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] : []) + $data))); // batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
@@ -872,12 +880,12 @@ class AttendanceController extends Controller
         // Wrap the attendance creation in a transaction with proper error
         // handling to prevent duplicate records from concurrent swipes.
         try {
-            return DB::transaction(function () use ($matchedSession, $student, $swipeAt, $campusId) {
+            return AttendanceTransaction::request(function () use ($matchedSession, $student, $swipeAt, $campusId) {
                 // #4192: match selection happened before this transaction. Take
                 // the authoritative parent lock before a current session read.
                 $studentClass = StudentClass::query()->where('ID', $matchedSession->StudentClassID)
                     ->lockForUpdate()->first();
-                if (!$studentClass) {
+                if (!$studentClass || (int) $studentClass->StudentID !== (int) $student->id || $studentClass->Stop) {
                     throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
                 }
                 if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
@@ -887,11 +895,17 @@ class AttendanceController extends Controller
                 if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $matchedSession->id)) {
                     throw new \InvalidArgumentException($refusal);
                 }
-                $matchedSessionId = $matchedSession->id;
+                // Preserve the original swipe target across a rollback. A moved lesson
+                // must be matched afresh by the caller, not marked in a different slot.
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
-                    ->where('id', $matchedSessionId)->lockForUpdate()->first();
+                    ->whereKey($matchedSession->id)->where('SessionDate', $matchedSession->getRawOriginal('SessionDate'))
+                    ->where('StartTime', $matchedSession->getRawOriginal('StartTime'))->lockForUpdate()->first();
                 if (!$matchedSession) {
                     throw new \InvalidArgumentException('找不到原本的堂次，請重新確認課程。');
+                }
+                if (!Student::query()->whereKey($student->id)->where('CampusID', $student->CampusID)
+                    ->where('RFID', $student->RFID)->where('enable', $student->enable)->sharedLock()->first(['id'])) {
+                    return response()->json(['message' => '刷卡資料有變更，請重新刷卡。'], 409);
                 }
                 $swipeTeacherId = (int) ($studentClass->TeacherID ?? 0);
                 $subSwipeTid = $this->resolveSubstituteTeacherUserIdForSession(
@@ -912,7 +926,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => 'Attendance already recorded'], 409);
                 }
 
-                $status = $this->resolveSwipeStatus($matchedSession, $swipeAt);
+                $status = AttendanceEffectsService::resolveSwipeStatus($matchedSession, $swipeAt);
                 AttendanceEffectsService::assertCanRecordAttendance($matchedSession, $status);
 
                 $signIn = StudentSignIn::create([
@@ -1021,26 +1035,11 @@ class AttendanceController extends Controller
             ->exists();
     }
 
-    private function resolveSwipeStatus(ClassSession $classSession, Carbon $swipeAt): string
-    {
-        $startTime = Carbon::parse($classSession->SessionDate . ' ' . $classSession->StartTime);
-        $graceMinutes = 15;
-
-        return $swipeAt->greaterThan($startTime->copy()->addMinutes($graceMinutes)) ? 'late' : 'present';
-    }
-
     private function resolveSwipeWindowMinutes(?int $campusId): int
     {
-        if (!$campusId) {
-            return 30;
-        }
+        $campus = $campusId ? Campus::find($campusId) : null;
 
-        $campus = Campus::find($campusId);
-        if (!$campus || !$campus->SwipeWindowMinutes) {
-            return 30;
-        }
-
-        return (int) $campus->SwipeWindowMinutes;
+        return (int) ($campus?->SwipeWindowMinutes ?: 30);
     }
 
     private function matchClosestSession($sessions, Carbon $swipeAt, int $windowMinutes): array
@@ -1397,6 +1396,7 @@ class AttendanceController extends Controller
             ) {
                 [$signin, $studentClass, $existing, $sessionDate, $startTime] =
                     AttendanceEffectsService::lockStudyConversion($signin, $studentClass, $role, $campusIds);
+                $plan = $existing ? null : CancelledLessonCapacity::lockPlan($studentClass);
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
                 if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
@@ -1410,6 +1410,7 @@ class AttendanceController extends Controller
                     $classSessionId = $existing->id;
                 } else {
                     $endTime = Carbon::parse($signin->SignInDT)->addHour()->format('H:i:s');
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $sessionDate, $startTime, $endTime);
                     $session = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClassId,
                         'SessionDate'    => $sessionDate,
@@ -1422,6 +1423,7 @@ class AttendanceController extends Controller
                     if (!$session->wasRecentlyCreated) {
                         abort(response()->json(['message' => '該時段已有取消或點名紀錄，請先核對原堂次。'], 409));
                     }
+                    CancelledLessonCapacity::takeAttendance($studentClass, $session, $fits);
                     $classSessionId = $session->id;
                 }
 

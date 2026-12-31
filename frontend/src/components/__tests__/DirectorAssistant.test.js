@@ -175,6 +175,59 @@ describe('DirectorAssistant (#6468)', () => {
     expect(navigate).toHaveBeenCalledTimes(2);
   });
 
+  describe('several days of leave in one sentence', () => {
+    const week = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, id: 6, session_date: '2026-12-28' }, row] });
+    const buttons = () => view.get('[role="log"]').findAll('button');
+
+    it('lists the lessons, opens one leave window per tap, and drops only a lesson that was confirmed', async () => {
+      await open();
+      projection = week;
+      await send('王小明 下週一到三 請假');
+      expect(view.emitted('navigate')).toBeUndefined(); // nothing opens before a tap
+      expect(log()).toContain('還有 2 堂課');
+      expect(kept).toEqual([['POST', '/api/v1/assistant-sentences', { branch_id: 3, intent: 'leave', has_student: true, date_kind: 'week', has_time: false, has_teacher: false, has_subject: false, understood: true, action: 'leave' }]]);
+      await buttons()[0].trigger('click');
+      const [[first]] = view.emitted('navigate');
+      expect(first).toMatchObject({ target: 'calendar', studentId: 1, date: '2026-12-28', action: { intent: 'leave', branchId: 3, courseId: 70, sessionId: 6, date: '2026-12-28', startTime: '16:00' } });
+      await first.action.report('cancelled');
+      expect(buttons()).toHaveLength(2);
+      await first.action.report('confirmed');
+      expect(buttons().map((button) => button.text())).toEqual([expect.stringContaining('12/30（週三）16:00')]);
+      await buttons()[0].trigger('click');
+      await view.emitted('navigate')[1][0].action.report('confirmed');
+      expect(buttons()).toHaveLength(0);
+      expect(log()).toContain('都按過確認了');
+    });
+
+    it.each(['王小明 下週一到三 不請假', '王小明 下週 請假嗎'])('lists nothing for %s', async (sentence) => {
+      await open();
+      projection = week;
+      await send(sentence);
+      expect(log()).toContain('看不懂');
+      expect(buttons().map((button) => button.text())).toEqual(ASSISTANT_EXAMPLES);
+      expect(kept[0][2]).toMatchObject({ understood: false, action: null });
+    });
+
+    it('lists nothing when the campus changes while it looks, and a late save brings no old list back', async () => {
+      await open();
+      let answer;
+      projection = () => new Promise((resolve) => { answer = resolve; });
+      await send('王小明 下週一到三 請假');
+      await view.setProps({ branchId: 4 });
+      answer(week());
+      await flushPromises();
+      expect(buttons()).toHaveLength(0);
+      projection = week;
+      await send('王小明 下週一到三 請假');
+      await buttons()[0].trigger('click');
+      const { report } = view.emitted('navigate')[0][0].action;
+      await view.setProps({ branchId: 3 });
+      await flushPromises();
+      await report('confirmed');
+      expect(log()).toBe('');
+    });
+  });
+
   it('says so when the account changes while it looks', async () => {
     await open();
     projection = () => { invalidateRequestScope(); return lessons(); };

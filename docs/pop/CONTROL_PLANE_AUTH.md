@@ -8,7 +8,7 @@ to a human user or approval role; actor and campus are audited.
 Attendance-device clients remain unable to authenticate POP. Revoke the
 ApiClient to disable it. There is no HTTP execute route; approval and the
 existing Pi-local scheduler remain the execution boundary. The
-`course-contract-repair` catalog operation is the only Founder-scoped
+`course-contract-repair` catalog operation is a Founder-scoped
 exception: it requires one authenticated `super_admin` approval carrying a
 `founder-go-...` reference, and remains restricted by its exact
 `single_student_contract`, reversible, snapshot, rollback, and verification
@@ -38,6 +38,34 @@ also reads it only on the Pi and sends one invalid-parameter request over the
 production HTTPS endpoint; HTTP 422 proves machine authentication reached the
 submit route before validation without creating a draft. The key remains
 host-local, and the Pi-local scheduler remains the execution boundary.
+
+## Cancelled plan debit (#6663)
+
+The in-app agent may draft and preview [one cancelled plan debit](return-cancelled-plan-debit.md)
+for an assigned campus. The request binds the original client, report, tracking issue,
+lesson, contract and plan. An active HQ super administrator must approve the exact
+request. No automatic approval, unattended rollback or client execution is permitted.
+The existing local executor verifies the receipt. Restoring the original counts
+requires the same unexpired approval and an explicit request ID.
+
+## Lesson date correction (#6921)
+
+The in-app agent may draft and preview [one lesson date correction](lesson-date-correction.md)
+for an assigned campus, under the same boundary and checks as the cancelled plan
+debit above: its own live client, one report and open tracking issue, one lesson
+and contract, and one active HQ super administrator approving that exact request. The
+lesson must be booked, unmarked and undebited, and stays so; attendance is recorded
+afterwards through the ordinary path. No automatic approval, unattended rollback or
+client execution is permitted.
+
+## Package total cut drafted by the in-app agent (#6850)
+
+The in-app agent may draft and preview a [package total cut](../incidents/RM-PACKAGE-TOTAL-SESSIONS-ADJUST.md)
+for an assigned campus. Its request must cite an open report of that campus and that
+report's open tracking issue, the report must not be held for a person, and the
+client must still be live; all of it is checked at the preview and again before
+execute. One active HQ super administrator approves each request. No automatic
+approval, batch or client execution is permitted.
 
 ## Founder-scoped repair auth adapter (retired 2026-11-12)
 

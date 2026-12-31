@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, reactive, ref, unref, watch } from 'vue';
 import { durationHoursBetween, lessonRescheduleSlot } from '@/lib/calendarFormat';
 import { captureRequestScope } from '@/lib/requestScope';
-import { ymdInTaipei } from '@/lib/sessionDates';
+import { pastRescheduleError } from '@/lib/rescheduleDate';
 import { pickerSlotConflict, timesOverlap } from '@/lib/slotOccupancy';
 
 const clock = value => String(value || '').slice(0, 5);
@@ -55,7 +55,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
   const valid = computed(() => activeForm.value && campus.value > 0 && slot.value
     && !!originalDate.value && validClock(start.value) && validClock(end.value)
     && /^\d{4}-\d{2}-\d{2}$/.test(form.value.new_date)
-    && !(timeChanged.value && form.value.new_date < ymdInTaipei() && form.value.new_date !== originalDate.value));
+    && !pastRescheduleError(originalDate.value, form.value.new_date));
   const canPick = computed(() => Number(form.value?.session_id) > 0 && Number(form.value?.student_id) > 0 && currentId.value > 0);
   // Correcting who taught an ended lesson is independent of availability. Use only
   // an explicit unresolved substitution at its original time, never a history pin.
@@ -156,6 +156,9 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
 
   async function submit() {
     if (!ready.value || !owns()) return;
+    // The Taipei day may have changed while the dialog was open.
+    const dateError = pastRescheduleError(originalDate.value, form.value.new_date);
+    if (dateError) { error.value = dateError; return; }
     const stillHere = owns;
     const visit = () => owns === stillHere && stillHere();
     const f = form.value;

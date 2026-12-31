@@ -5,6 +5,10 @@ asks:
   - "剩兩堂的學生怎麼找"
   - "快要續課的名單"
   - "提前通知家長續費"
+  - "還剩幾堂就算快上完"
+  - "剩下多少堂時會跳出續課提醒"
+  - "還剩幾堂會提醒續課"
+  - "剩幾堂該提醒家長繳費"
 audiences: [director]
 screen: tuition-collect
 evidence:

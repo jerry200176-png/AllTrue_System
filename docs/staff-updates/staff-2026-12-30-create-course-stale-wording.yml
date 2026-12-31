@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-30-create-course-stale-wording
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新增課程的送出鈕統一叫「建立課程」
+    summary: 從學生管理、課程查找或行事曆新增課程，最下面的按鈕都是「建立課程」，做的事和以前一樣。
+    items:
+      - category: improved
+        text: 新增課程畫面拿掉幾個看不懂的字，欄位、金額和建立出來的課程都沒有變。
+    source_refs:
+      - "changelog:2026-12-30:create-course-stale-wording"

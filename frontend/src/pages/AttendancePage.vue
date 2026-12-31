@@ -473,7 +473,7 @@
               <span class="tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
               <span class="tw:wrap-anywhere"><span class="tw:sr-only">老師：</span>{{ s.teacher_name || '—' }}</span>
             </span>
-            <p v-if="s.status_note" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ s.status_note }}</p>
+            <p v-if="userNoteText(s.status_note)" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ userNoteText(s.status_note) }}</p>
           </li>
         </ul>
       </section>
@@ -1143,6 +1143,7 @@ import { quickAttendance, quickAttendanceRecorded } from '../lib/quickAttendance
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
 import { undoLeaveWithPreview, requestLeaveReview } from '../lib/leaveUndo';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
+import { userNoteText } from '../lib/sessionNoteDisplay';
 import { previewSuccessorLeave, applySuccessorLeave, successorImpactItems, leaveWithRenewalShift } from '../lib/leaveSuccessorShift.js';
 import SuccessorLeaveBlockers from '../components/course-management/SuccessorLeaveBlockers.vue';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';

@@ -55,7 +55,7 @@ UI 名稱不排除帳務／權限效果；路徑、關鍵字或搜尋 top-k 不�
 **Worktree ban:** never edit `/home/jerry/alltrue` — [`governance/WORKTREE_POLICY.md`](governance/WORKTREE_POLICY.md).  
 **Merge risk:** [`governance/RISK_BASED_MERGE_POLICY.md`](governance/RISK_BASED_MERGE_POLICY.md) (R0–R3 classify risk). **Operator:** fleet [portfolio-ops `AUTONOMY_POLICY`](https://github.com/jerry200176-png/portfolio-ops/blob/main/governance/AUTONOMY_POLICY.md) — T0–T2 follow their required checks and review; T3/protected actions require a concrete Founder decision at the protected boundary.
 
-**九大工程面向執行計畫（2026-10-13 量測版，Refs #3115）：** [`plans/2026-10-13-nine-area-engineering-plan.md`](plans/2026-10-13-nine-area-engineering-plan.md)（現況數字、工作包排序、Anti-AI-slop UI 規則）。
+**九大工程面向執行計畫（2026-10-13 量測版，Refs #3115）：** [`plans/2026-10-13-nine-area-engineering-plan.md`](plans/2026-10-13-nine-area-engineering-plan.md)（10 月基準、12 月主線核對與待驗證項目。UI 依 [設計規則 §0](RULE_DESIGN_SYSTEM.md)）。
 
 **PR 自動審核與 CI 追蹤：** [`plans/2026-10-02-codex-pr-review-automation.md`](plans/2026-10-02-codex-pr-review-automation.md)（設定、去重、停用與回復）。
 
@@ -375,7 +375,8 @@ AllTrue 現在以 **AllTrue AI 公司** 方式治理。使用者是 CEO；AI Age
 | `docs/PRODUCT_OPS.md` | Post-release metrics review 與產品營運節奏 |
 | `docs/ADOPTION_QUALITY_METRICS.md` | 採用率與品質指標定義 |
 | `docs/RUNBOOK_ROLLBACK.md` | 回滾 SOP 與 rollback readiness 檢查 |
-| `docs/RUNBOOK_ACTUAL_DURATION_ACTIVATION.md` | 依實際時長扣堂的啟用與回滾（兩個旗標、盤點、限制）|
+| `docs/RUNBOOK_ACTUAL_DURATION_ACTIVATION.md` | 依實際時長扣堂的分校範圍、啟用、驗收與回滾 |
+| `docs/RUNBOOK_STAFF_MULTI_ROLE_ACTIVATION.md` | 教職員雙角色試點、授權範圍差異與回滾（#2908）|
 | `docs/RUNBOOK_PRODUCTION_SSH_ENVIRONMENT.md` | Pi SSH secrets 移入 main-only `production-ssh` environment：secret 格式、切換順序、非 main 拒絕驗證、回滾（#4143）|
 | `docs/DAILY_CHECKLIST.md` | 每日例行檢查清單 |
 | `docs/SMOKE_TEST_RUNBOOK.md` | 部署後 smoke test SOP（`scripts/post-merge-smoke.sh`）|
@@ -402,8 +403,8 @@ AllTrue 現在以 **AllTrue AI 公司** 方式治理。使用者是 CEO；AI Age
 | `docs/security/PII_DATA_INVENTORY.md` | PII 資料地圖／分類（#889），欄位級盤點 + 保存政策待辦 |
 | `docs/security/IAM_ACCESS_REVIEW.md` | GitHub／Pi／第三方平台權限季度盤點（#888）|
 | `docs/security/PRODUCTION_AGENT_EXCEPTION_HERMES_2026-08.md` | Hermes production agent 暫時例外、即時證據與 hardening follow-up（#1676）|
-| `docs/security/AUDIT_LOG_COVERAGE_MATRIX.md` | 敏感操作 audit log 覆蓋矩陣，含 PIN reset 無稽核紀錄的具體缺口（#890）|
-| `docs/security/RUNBOOK_HOST_HARDENING_VERIFICATION.md` | Production host（UFW/SSH/fail2ban/服務暴露）稽核（#887）|
+| `docs/security/AUDIT_LOG_COVERAGE_MATRIX.md` | 敏感操作稽核紀錄，含 PIN 變更、匯出、分校授權與待核對範圍（#890）|
+| `docs/security/RUNBOOK_HOST_HARDENING_VERIFICATION.md` | 正式主機每日檢查的結果判讀、失敗通報與歷史紀錄（#887）|
 | `docs/sop/PRIVACY_REQUEST_SOP.md` | 資料查詢／匯出／刪除／封存請求處理流程（#903）|
 
 ### Backend 局部參考（非主入口）
