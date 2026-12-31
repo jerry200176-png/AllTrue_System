@@ -134,6 +134,28 @@ class SeatFillCallListTest extends TestCase
         $this->assertSame($far, $first(), 'the later trial goes first, however well the other suits');
     }
 
+    public function test_the_latest_trial_goes_first_whichever_seat_it_fits_and_however_many_suit_better(): void
+    {
+        config(['seat_fill.suggestions_per_day' => 1]);
+        foreach (['14:00', '18:00'] as $start) {
+            $this->weekly($this->student(), $this->teacher(), 2, $start, self::MATH);
+        }
+        $latest = $this->student();
+        $students = [$latest];
+        $this->tried($latest, '2026-06-06');
+        DB::table('scheduling_notes')->insert(['campus_id' => $this->campus, 'student_id' => $latest, 'kind' => 'unavailable', 'weekday' => 2, 'start_time' => '17:00', 'end_time' => '21:00']);
+        foreach (range(1, 6) as $ignored) {
+            $this->tried($students[] = $student = $this->student(), '2026-06-05');
+            foreach ([4, 5] as $weekday) {
+                $this->weekly($student, $this->teacher(), $weekday, '18:00', self::ENGLISH);
+                $this->weekly($student, $this->teacher(), $weekday, '14:00', self::ENGLISH);
+            }
+        }
+        $this->onlyLookFor($students);
+        $first = fn (): array => array_intersect_key(app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1)['suggestions'][0], ['student_id' => 0, 'start_time' => 0]);
+        $this->assertEquals(['student_id' => $latest, 'start_time' => '14:00'], $first());
+    }
+
     public function test_the_best_pair_of_the_evening_is_called_before_a_weaker_one_on_an_earlier_seat(): void
     {
         config(['seat_fill.suggestions_per_day' => 1]);

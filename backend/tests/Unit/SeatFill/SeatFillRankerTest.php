@@ -146,6 +146,13 @@ class SeatFillRankerTest extends TestCase
         $this->assertNotContains('學生別天也在這個鐘點上課', array_merge(...array_column($this->rank($trial, $this->need(['student_id' => 500])), 'reasons')), 'one trial is no habit');
     }
 
+    public function test_a_day_is_called_a_day_the_student_comes_only_while_lessons_are_planned(): void
+    {
+        $said = fn (array $weeksAgo): bool => in_array('學生這天本來就會來', array_merge(...array_column(
+            $this->rank([...$this->busyCampus(), ...$this->weekly(500, 99, 6, 1140, 'one_on_two', subject: 12, weeksAgo: $weeksAgo)], $this->need(['student_id' => 500]), 20), 'reasons')), true);
+        $this->assertSame([true, false], [$said([2, 1, -1, -2]), $said([3, 2, 1])]);
+    }
+
     public function test_unavailable_blocks_are_respected(): void
     {
         $blocks = [['weekday' => 2], ['weekday' => 4, 'start_min' => 1000, 'end_min' => 1300]];

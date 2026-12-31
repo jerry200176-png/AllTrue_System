@@ -472,6 +472,12 @@ class SeatFillPlannerTest extends TestCase
         $this->assertNull($this->offerFor($this->plan(), $newcomer));
         $back = $this->offerFor($this->plan(), $regular);
         $this->assertSame(['unscheduled', $teacher, null], [$back['kind'] ?? null, $back['teacher_id'] ?? null, $back['ask_first_student_id'] ?? null], 'the regular may have the old place back');
+        config(['seat_fill.allow_one_on_two_in_three' => true]);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'a lesson for two has no third place, whatever the switch says');
+        DB::table('StudentClass')->where('StudentID', $newcomer)->update(['ClassType' => 'one_on_three']);
+        $this->assertNotNull($this->offerFor($this->plan(), $newcomer));
+        config(['seat_fill.allow_one_on_two_in_three' => false]);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'the two who bought one-on-two would become three');
 
         // In a group of three there is room for both.
         DB::table('StudentClass')->whereIn('StudentID', [$regular, $newcomer, DB::table('StudentClass')->where('TeacherID', $teacher)->orderBy('ID')->value('StudentID')])->update(['ClassType' => 'one_on_three']);

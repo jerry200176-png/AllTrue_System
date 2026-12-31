@@ -68,6 +68,9 @@ class SeatFillOpenSeatsTest extends TestCase
         $past()->where('SessionDate', '2026-06-03')->update(['Status' => 'attended']);
         $this->assertSame([[], [$regular]], $facts(), 'came once');
         $past()->update(['Status' => 'attended']);
+        $past()->where('SessionDate', '>=', '2026-05-25')->update(['Status' => 'absent']);
+        $this->assertSame([[], [$regular]], $facts(), 'came at first, not any more');
+        $past()->update(['Status' => 'attended']);
 
         $past()->where('SessionDate', '2026-06-03')->update(['SessionDate' => '2026-05-25']); // no longer on this weekday
         $this->assertSame([[$regular], []], $facts(), 'last here twelve days ago');

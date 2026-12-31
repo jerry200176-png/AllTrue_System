@@ -128,6 +128,9 @@ class SeatFillNeedsLoaderTest extends TestCase
         $this->assertCount(1, $this->needs('after_trial', $student));
         DB::table('ClassSession')->where('id', $lesson)->update(['Status' => 'absent']);
         $this->assertSame([], $this->needs('after_trial', $student), 'the trial was never held');
+        DB::table('ClassSession')->where('id', $lesson)->update(['Status' => 'attended']);
+        $this->course($student, $this->teacher(), self::MATH, 'one_on_one');
+        $this->assertSame([], $this->needs('after_trial', $student), 'has the subject by now, though nobody linked it to the trial');
     }
 
     public function test_only_open_inquiries_of_this_campus_count(): void
