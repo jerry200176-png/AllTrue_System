@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { reactive, nextTick } from 'vue';
 import fc from 'fast-check';
+import { invalidateRequestScope } from '../../lib/requestScope.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 
 let wrapper;
@@ -160,6 +161,24 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
     await amount(4000); await acknowledge(); await submit();
     expect(wrapper.emitted('confirmed')).toBeUndefined(); expect(wrapper.get('[data-testid="pe-correct-bill"]').exists()).toBe(true);
     expect(wrapper.find('.pe-error').text()).toContain('不要為了送出而改小實收金額'); expect(wrapper.emitted('conflict')).toHaveLength(1);
+  });
+
+  it.each(['other course', 'other bill', 'other campus', 'reopened'])('keeps a late receipt out of a different form (%s)', async change => {
+    await open();
+    let finish;
+    fetch.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    await wrapper.get('form').trigger('submit');
+    if (change === 'other campus') invalidateRequestScope();
+    if (change === 'other bill') await wrapper.setProps({ row: { ...row, payable_invoice_id: 78 } });
+    if (change === 'other course') await wrapper.setProps({ row: { ...row, id: 9 } });
+    if (change === 'reopened') {
+      await wrapper.setProps({ show: false });
+      await wrapper.setProps({ show: true });
+    }
+    finish(response({ report_id: 7, status: 'confirmed' }));
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('confirmed')).toBeUndefined();
   });
 
   it('does not duplicate an acknowledged submission while its request is in flight', async () => {

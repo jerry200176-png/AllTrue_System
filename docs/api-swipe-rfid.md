@@ -296,7 +296,7 @@ curl -sS -i -X POST "https://pi.lifenet.com.tw/api/v1/swipe-rfid" \
 
 ## 到離班通知（#6948）
 
-- 「家長 LINE 通知」的「刷卡通知家長」可按分校獨立啟用 LINE 和 Telegram。Telegram 預設關閉。須備妥分校機器人、Webhook 密鑰與 #6821 的驗證表，並先驗證 Webhook 可正常接收私人訊息。頁面僅檢查本機設定，沒有呼叫 Telegram 測試連線。
+- 「家長 LINE 通知」的「家長通知管道」可按分校獨立啟用 LINE 和 Telegram。Telegram 預設關閉。須備妥分校機器人、Webhook 密鑰與 #6821 的驗證表，並先驗證 Webhook 可正常接收私人訊息。頁面僅檢查本機設定，沒有呼叫 Telegram 測試連線。
 - 家長從家長入口「設定」按「綁定 Telegram 通知」，在十分鐘內私訊本校機器人 `/start 綁定碼`。舊對話可原位重驗。只採用本校仍有效的監護人私聊證明，沿用 #6821 的家長通知資格。匯入的聊天室、群組和未驗證的收件欄位不會收到學生資料。
 - 本校學生成功 `sign_in`、`sign_out` 後由伺服器傳文字。對同一位已驗證家長只選一個 Telegram 私聊，讀卡機的 `student.LineIDs` 和 `swipe-photo` 都會略過這位家長。讀卡程式每次都要讀本次名單，不可沿用上次名單。其餘家長依分校 LINE 設定處理。照片請在刷卡後立即上傳。
 - 重刷、測試連線、跨校、教師、單獨上傳照片及回滾都不會觸發 Telegram。提交後、回應結束時才送，逐人複核。網路失敗或結果不明時不自動補送，出勤仍然有效。可在 `notification.delivery` 以 `telegram_push` 和 `swipe_sign_in`／`swipe_sign_out` 查詢服務商回應，無法證明已讀。
