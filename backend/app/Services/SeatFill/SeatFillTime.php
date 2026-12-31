@@ -13,6 +13,12 @@ final class SeatFillTime
         return preg_match('/^(\d{1,2}):(\d{2})/', (string) $clock, $m) === 1 ? (int) $m[1] * 60 + (int) $m[2] : null;
     }
 
+    /** When a lesson or note ends: 00:00, or no end at all, is the end of that day. */
+    public static function end(?string $clock): int
+    {
+        return self::minutes($clock) ?: 1440;
+    }
+
     public static function clock(int $minutes): string
     {
         return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);

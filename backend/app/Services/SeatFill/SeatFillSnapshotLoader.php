@@ -84,6 +84,6 @@ final class SeatFillSnapshotLoader
     /** @return array{date:string,start_min:int,end_min:int} */
     private static function when(string $date, ?string $start, ?string $end): array
     {
-        return ['date' => $date, 'start_min' => SeatFillTime::minutes($start) ?? 0, 'end_min' => SeatFillTime::minutes($end) ?? 0];
+        return ['date' => $date, 'start_min' => SeatFillTime::minutes($start) ?? 0, 'end_min' => SeatFillTime::end($end)];
     }
 }
