@@ -9,8 +9,8 @@ namespace App\Services\SeatFill;
  * weekday + start. A habit remembers the dates it was seen on, so a caller can tell a
  * standing weekly lesson from a one-off.
  *
- * @phpstan-type Lesson array{student_id:int|null,teacher_id:int|null,campus_id:int,subject_id:int|null,grade:int|null,class_type:string,date:string,start_min:int,end_min:int}
- * @phpstan-type Habit array{student:int,teacher:int,campus:int,subject:int,grade:int|null,class_type:string,weekday:int,start:int,end:int,first:int,last:int,count:int,upcoming:int,days:array<int,true>}
+ * @phpstan-type Lesson array{student_id:int|null,teacher_id:int|null,campus_id:int,subject_id:int|null,grade:int|null,class_type:string,date:string,start_min:int,end_min:int,home_campus_id?:int|null}
+ * @phpstan-type Habit array{student:int,teacher:int,campus:int,home:int,subject:int,grade:int|null,class_type:string,weekday:int,start:int,end:int,first:int,last:int,count:int,upcoming:int,days:array<int,true>}
  */
 final class SeatFillRankerSnapshot
 {
@@ -47,7 +47,9 @@ final class SeatFillRankerSnapshot
             if ($end <= $start) {
                 continue;
             }
-            $id = $student.'|'.$teacher.'|'.$lesson['campus_id'].'|'.$subject.'|'.$lesson['class_type'].'|'.$weekday.'|'.$start.'|'.$end;
+            // campus_id = the building (who can clash); home = which campus of that building it belongs to.
+            $home = (int) ($lesson['home_campus_id'] ?? $lesson['campus_id']);
+            $id = $home.'|'.$student.'|'.$teacher.'|'.$lesson['campus_id'].'|'.$subject.'|'.$lesson['class_type'].'|'.$weekday.'|'.$start.'|'.$end;
             $upcoming = $day >= $this->today ? 1 : 0;
             if (isset($keys[$id])) {
                 $habit = &$this->habits[$keys[$id]];
@@ -66,6 +68,7 @@ final class SeatFillRankerSnapshot
                 'student' => $student,
                 'teacher' => $teacher,
                 'campus' => (int) $lesson['campus_id'],
+                'home' => $home,
                 'subject' => $subject,
                 'grade' => isset($lesson['grade']) ? (int) $lesson['grade'] : null,
                 'class_type' => (string) $lesson['class_type'],

@@ -27,6 +27,9 @@ final class SeatFillRanker
     /** @var array<string, float|int> */
     private array $weights;
 
+    /** @var array{snapshot:Snapshot, index:SeatFillRankerSnapshot, teachers:SeatFillRankerTeachers, model:SeatFillRankerDemand}|null */
+    private ?array $prepared = null;
+
     /** @param array<string, float|int> $weights overrides for SeatFillRankerDemand::WEIGHTS (experiments only) */
     public function __construct(array $weights = [])
     {
@@ -40,9 +43,8 @@ final class SeatFillRanker
      */
     public function rankSlots(array $need, array $snapshot, int $top = 5): array
     {
-        $index = new SeatFillRankerSnapshot($snapshot);
-        $demand = (new SeatFillRankerDemand($index, $this->weights))->distribution($need);
-        $teachers = new SeatFillRankerTeachers($index, new SeatFillRankerConflicts($index));
+        ['index' => $index, 'teachers' => $teachers, 'model' => $model] = $this->prepare($snapshot);
+        $demand = $model->distribution($need);
         $tolerance = (int) $this->weights['tolerance'];
 
         $candidates = [];
@@ -54,6 +56,13 @@ final class SeatFillRanker
                 }
             }
         }
+
+        // Offer the hour people really start at, not a half-hour between two of them.
+        $possible = [];
+        foreach ($candidates as $c) {
+            $possible[$c['weekday']][$c['start']] = $demand['all'][$c['weekday']][$c['start']];
+        }
+        $candidates = array_filter($candidates, static fn (array $c): bool => self::isUsualStart($possible, $c['weekday'], $c['start'], $tolerance));
 
         $left = $demand['all'];
         $chosen = [];
@@ -102,9 +111,7 @@ final class SeatFillRanker
      */
     public function rankNeedsForSeat(array $seat, array $needs, array $snapshot, int $top = 5): array
     {
-        $index = new SeatFillRankerSnapshot($snapshot);
-        $teachers = new SeatFillRankerTeachers($index, new SeatFillRankerConflicts($index));
-        $model = new SeatFillRankerDemand($index, $this->weights);
+        ['index' => $index, 'teachers' => $teachers, 'model' => $model] = $this->prepare($snapshot);
         $ranked = [];
         foreach ($needs as $i => $need) {
             if ($need['campus_id'] !== $seat['campus_id']) {
@@ -124,6 +131,39 @@ final class SeatFillRanker
         usort($ranked, static fn (array $a, array $b): int => [$b['score'], $a['need_index']] <=> [$a['score'], $b['need_index']]);
 
         return array_slice($ranked, 0, $top);
+    }
+
+    /**
+     * Callers ask about many seats against one snapshot, so the last one stays ready.
+     *
+     * @param Snapshot $snapshot
+     * @return array{snapshot:Snapshot, index:SeatFillRankerSnapshot, teachers:SeatFillRankerTeachers, model:SeatFillRankerDemand}
+     */
+    private function prepare(array $snapshot): array
+    {
+        if ($this->prepared === null || $this->prepared['snapshot'] !== $snapshot) {
+            $index = new SeatFillRankerSnapshot($snapshot);
+            $this->prepared = [
+                'snapshot' => $snapshot,
+                'index' => $index,
+                'teachers' => new SeatFillRankerTeachers($index, new SeatFillRankerConflicts($index)),
+                'model' => new SeatFillRankerDemand($index, $this->weights),
+            ];
+        }
+
+        return $this->prepared;
+    }
+
+    /** @param Grid $mass */
+    private static function isUsualStart(array $mass, int $weekday, int $start, int $tolerance): bool
+    {
+        foreach ($mass[$weekday] as $at => $value) {
+            if (abs($at - $start) <= $tolerance && $value > $mass[$weekday][$start]) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @param Grid $mass */
@@ -196,9 +236,7 @@ final class SeatFillRanker
         }
         // "Often" = at least twice what an even spread over a week of times would give.
         $even = 2 / max(1, array_sum(array_map('count', $demand['all'])));
-        if (self::massNear($demand['fresh'], $weekday, $start, $tolerance) >= $even) {
-            $reasons[] = '最近新開的課常排這個時間';
-        } elseif (self::massNear($demand['crowd'], $weekday, $start, $tolerance) >= $even) {
+        if (self::massNear($demand['crowd'], $weekday, $start, $tolerance) >= $even) {
             $reasons[] = '情況相近的學生常在這個時間上課';
         }
         if ($pick['knows_grade']) {

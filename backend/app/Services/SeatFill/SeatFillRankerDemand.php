@@ -6,34 +6,37 @@ namespace App\Services\SeatFill;
  * How likely is each weekly time for this need? Every number comes from the snapshot;
  * the class only holds a few round mixing weights.
  *
- * Three voices, each a distribution that sums to 1:
- *  - crowd: when similar students at this campus come (closer grade / subject / class type counts more);
- *  - fresh: the same, but only lessons that began inside the snapshot window (what families choose now);
- *  - own:   around the student's own lessons (just before / after them, or the slot they already tried).
+ * 1. The crowd: when students at this campus come. Closer in age counts more. Subject and class
+ *    type were tried and did not help: they decide the teacher, not the hour a family is free.
+ * 2. The student's own week: a clock time they already keep on another day is more likely
+ *    (people keep their hour and add a day, rather than stay longer on the same day).
+ * 3. A trial lesson: if it worked, families mostly keep that very slot, so it gets its own share.
  *
  * @phpstan-import-type Habit from SeatFillRankerSnapshot
  * @phpstan-type Grid array<int, array<int, float>>
- * @phpstan-type Demand array{crowd:Grid, fresh:Grid, own:Grid, all:Grid}
- * @phpstan-type Need array{student_id?:int|null,campus_id:int,grade?:int|null,subject_id:int,class_type:string,duration_min:int,unavailable?:list<array{weekday:int,start_min?:int|null,end_min?:int|null}>}
+ * @phpstan-type Demand array{crowd:Grid, all:Grid}
+ * @phpstan-type Need array{student_id?:int|null,campus_id:int,home_campus_id?:int|null,grade?:int|null,subject_id:int,class_type:string,duration_min:int,unavailable?:list<array{weekday:int,start_min?:int|null,end_min?:int|null}>}
  */
 final class SeatFillRankerDemand
 {
     public const WEIGHTS = [
-        'fresh' => 1.0,          // voice of newly started lessons, against 1.0 for the whole crowd
-        'own' => 1.0,            // voice of the student's own week
-        'same_grade' => 4.0,     // a student of the same grade counts this many times ...
-        'same_band' => 2.0,      // ... and of the same school stage this many times a stranger
-        'same_subject' => 2.0,
-        'same_type' => 1.5,
-        'fresh_days' => 28,      // "newly started" = first seen within this many days
+        'same_home' => 4.0,      // where two campuses share a building: a student of the same campus
+        'same_stage' => 2.0,     // a student of the same school stage counts twice a stranger ...
+        'same_grade' => 2.0,     // ... twice again when the grade is the same too
+        'same_clock' => 3.0,     // the student already keeps this clock time on another day
+        'tried' => 1.0,          // the slot tried in a trial, against 1.0 for all other times together
+        'soon' => 2.0,           // trial lessons only: tomorrow and the day after
         'tolerance' => 30,       // minutes either side that still count as the same time
-        'tried' => 3.0,          // a slot the student already sat in for this subject or as a trial
-        'adjacent' => 1.0,       // back to back with an own lesson
-        'other_day' => 1.0,      // same clock time as an own lesson, on another day
     ];
 
     /** @var array<string, float|int> */
     private array $w;
+
+    /** @var array<string, Demand> */
+    private array $memo = [];
+
+    /** @var array<string, Grid> */
+    private array $crowds = [];
 
     /** @param array<string, float|int> $weights */
     public function __construct(private readonly SeatFillRankerSnapshot $snapshot, array $weights = [])
@@ -48,36 +51,85 @@ final class SeatFillRankerDemand
     }
 
     /**
+     * Does not read duration_min, subject_id or unavailable, so one answer serves a need at every seat.
+     *
      * @param Need $need
      * @return Demand weekday => start minute => probability
      */
     public function distribution(array $need): array
     {
-        $crowd = $fresh = [];
-        $horizon = $this->snapshot->today - (int) $this->w['fresh_days'];
-        foreach ($this->snapshot->ofCampus($need['campus_id']) as $habit) {
-            $weight = $this->likeness($need, $habit);
-            $crowd[$habit['weekday']][$habit['start']] = ($crowd[$habit['weekday']][$habit['start']] ?? 0.0) + $weight;
-            if ($habit['first'] >= $horizon) {
-                $fresh[$habit['weekday']][$habit['start']] = ($fresh[$habit['weekday']][$habit['start']] ?? 0.0) + $weight;
+        $key = implode('|', [$need['student_id'] ?? '', $need['campus_id'], $need['home_campus_id'] ?? '', $need['grade'] ?? '', $need['class_type'] === 'trial']);
+
+        return $this->memo[$key] ??= $this->estimate($need);
+    }
+
+    /**
+     * @param Need $need
+     * @return Demand
+     */
+    private function estimate(array $need): array
+    {
+        $crowd = $all = $this->crowd($need);
+        $own = $this->snapshot->ofStudent($need['student_id'] ?? null);
+        foreach ($all as $weekday => $starts) {
+            foreach ($starts as $start => $mass) {
+                $all[$weekday][$start] = $mass * $this->ownWeek($own, $weekday, $start) * $this->soon($need, $weekday);
             }
         }
-        $own = $this->ownWeek($need);
-        $parts = [
-            'crowd' => self::normalise($crowd, 1.0),
-            'fresh' => self::normalise($fresh, 1.0),
-            'own' => self::normalise($own, 1.0),
-        ];
-        $all = [];
-        foreach (['crowd' => 1.0, 'fresh' => (float) $this->w['fresh'], 'own' => (float) $this->w['own']] as $name => $share) {
-            foreach ($parts[$name] as $weekday => $starts) {
-                foreach ($starts as $start => $mass) {
-                    $all[$weekday][$start] = ($all[$weekday][$start] ?? 0.0) + $share * $mass;
-                }
+        $all = self::normalise($all);
+
+        $tried = [];
+        foreach ($own as $habit) {
+            if ($habit['class_type'] === 'trial' && $need['class_type'] !== 'trial') {
+                $tried[$habit['weekday']][$habit['start']] = ($tried[$habit['weekday']][$habit['start']] ?? 0.0) + 1.0;
+            }
+        }
+        foreach (self::normalise($tried) as $weekday => $starts) {
+            foreach ($starts as $start => $mass) {
+                $all[$weekday][$start] = ($all[$weekday][$start] ?? 0.0) + $this->w['tried'] * $mass;
             }
         }
 
-        return $parts + ['all' => self::normalise($all, 1.0)];
+        return ['crowd' => $crowd, 'all' => self::normalise($all)];
+    }
+
+    /**
+     * @param Need $need
+     * @return Grid
+     */
+    private function crowd(array $need): array
+    {
+        $key = implode('|', [$need['campus_id'], $need['home_campus_id'] ?? '', $need['grade'] ?? '']);
+        if (! isset($this->crowds[$key])) {
+            $crowd = [];
+            foreach ($this->snapshot->ofCampus($need['campus_id']) as $habit) {
+                $crowd[$habit['weekday']][$habit['start']] = ($crowd[$habit['weekday']][$habit['start']] ?? 0.0) + $this->likeness($need, $habit);
+            }
+            $this->crowds[$key] = self::normalise($crowd);
+        }
+
+        return $this->crowds[$key];
+    }
+
+    /** @param list<Habit> $own */
+    private function ownWeek(array $own, int $weekday, int $start): float
+    {
+        foreach ($own as $habit) {
+            if ($habit['class_type'] !== 'trial' && $habit['weekday'] !== $weekday
+                && abs($habit['start'] - $start) <= $this->w['tolerance']) {
+                return (float) $this->w['same_clock'];
+            }
+        }
+
+        return 1.0;
+    }
+
+    /** @param Need $need */
+    private function soon(array $need, int $weekday): float
+    {
+        $ahead = ($weekday - SeatFillRankerSnapshot::weekday($this->snapshot->today) + 7) % 7;
+
+        return $need['class_type'] === 'trial' && ($ahead === 1 || $ahead === 2) ? (float) $this->w['soon'] : 1.0;
     }
 
     /**
@@ -86,59 +138,19 @@ final class SeatFillRankerDemand
      */
     private function likeness(array $need, array $habit): float
     {
-        $weight = 1.0;
+        $weight = $habit['home'] === ($need['home_campus_id'] ?? $need['campus_id']) ? (float) $this->w['same_home'] : 1.0;
         $grade = $need['grade'] ?? null;
-        if ($grade !== null && $habit['grade'] === $grade) {
-            $weight *= $this->w['same_grade'];
-        } elseif (self::band($grade) !== null && self::band($grade) === self::band($habit['grade'])) {
-            $weight *= $this->w['same_band'];
+        if (self::band($grade) !== null && self::band($grade) === self::band($habit['grade'])) {
+            $weight *= $this->w['same_stage'] * ($habit['grade'] === $grade ? $this->w['same_grade'] : 1.0);
         }
-        if ($habit['subject'] === $need['subject_id']) {
-            $weight *= $this->w['same_subject'];
-        }
-        if ($habit['class_type'] === $need['class_type']) {
-            $weight *= $this->w['same_type'];
-        }
-
         return $weight;
     }
 
     /**
-     * @param Need $need
-     * @return array<int, array<int, float>>
+     * @param Grid $mass
+     * @return Grid
      */
-    private function ownWeek(array $need): array
-    {
-        $own = [];
-        $add = static function (int $weekday, int $start, float $weight) use (&$own): void {
-            if ($weight > 0 && $start >= 0 && $start < 1440) {
-                $own[$weekday][$start] = ($own[$weekday][$start] ?? 0.0) + $weight;
-            }
-        };
-        foreach ($this->snapshot->ofStudent($need['student_id'] ?? null) as $habit) {
-            if ($habit['class_type'] === 'trial' || $habit['subject'] === $need['subject_id']) {
-                $add($habit['weekday'], $habit['start'], (float) $this->w['tried']);
-            }
-            if ($habit['class_type'] === 'trial') {
-                continue;
-            }
-            $add($habit['weekday'], $habit['end'], (float) $this->w['adjacent']);
-            $add($habit['weekday'], $habit['start'] - $need['duration_min'], (float) $this->w['adjacent']);
-            for ($weekday = 1; $weekday <= 7; $weekday++) {
-                if ($weekday !== $habit['weekday'] && ($weekday >= 6) === ($habit['weekday'] >= 6)) {
-                    $add($weekday, $habit['start'], (float) $this->w['other_day'] / 4);
-                }
-            }
-        }
-
-        return $own;
-    }
-
-    /**
-     * @param array<int, array<int, float>> $mass
-     * @return array<int, array<int, float>>
-     */
-    private static function normalise(array $mass, float $to): array
+    private static function normalise(array $mass): array
     {
         $sum = array_sum(array_map('array_sum', $mass));
         if ($sum <= 0) {
@@ -146,7 +158,7 @@ final class SeatFillRankerDemand
         }
         foreach ($mass as $weekday => $starts) {
             foreach ($starts as $start => $value) {
-                $mass[$weekday][$start] = $value / $sum * $to;
+                $mass[$weekday][$start] = $value / $sum;
             }
         }
 

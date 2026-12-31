@@ -46,16 +46,17 @@ final class SeatFillRankerConflicts
             if ($habit['start'] >= $end || $habit['end'] <= $start || ! $this->snapshot->isStanding($habit)) {
                 continue;
             }
+            if ($student !== null && $habit['student'] === $student) {
+                continue; // the student's own week is studentFree()'s job
+            }
             if ($habit['campus'] !== $campus || $habit['class_type'] === 'one_on_one') {
                 return $none;
             }
             if ($classType === 'trial' && $habit['class_type'] === 'trial') {
                 return $none;
             }
-            if ($student !== null && $habit['student'] === $student) {
-                return $none;
-            }
-            $people[$habit['student']] = true;
+            // A held seat without a name is still one person.
+            $people[$habit['student'] > 0 ? $habit['student'] : 'held-'.count($people)] = true;
             $sharing[] = $habit;
         }
         // A trial student sits in on a shared lesson, so only the absolute ceiling applies.
@@ -80,7 +81,7 @@ final class SeatFillRankerConflicts
             if ($habit['weekday'] === $weekday && $habit['start'] < $end && $habit['end'] > $start
                 && $this->snapshot->isStanding($habit)
                 // A trial that already happened does not hold the student's time any more.
-                && ($habit['class_type'] !== 'trial' || $habit['upcoming'] > 0)) {
+                && ($habit['class_type'] !== 'trial' || $habit['last'] > $this->snapshot->today)) {
                 return false;
             }
         }

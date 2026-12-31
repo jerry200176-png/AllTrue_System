@@ -142,6 +142,57 @@ class SeatFillRankerTest extends TestCase
         $this->assertSame('open_seat', $slots[0]['kind']);
     }
 
+    public function test_an_hour_nobody_starts_at_is_not_offered(): void
+    {
+        // 17:30 lies between two busy hours and would "cover" both, but it is one odd lesson.
+        $lessons = [...$this->weekly(1, 21, 2, 1020, 'one_on_two'), ...$this->weekly(2, 22, 2, 1020, 'one_on_two'),
+            ...$this->weekly(3, 24, 2, 1080, 'one_on_two'), ...$this->weekly(4, 25, 2, 1080, 'one_on_two'),
+            ...$this->weekly(5, 26, 2, 1050, 'one_on_two')];
+        $this->assertNotContains(1050, array_column($this->rank($lessons, $this->need()), 'start_min'));
+    }
+
+    public function test_a_trial_student_is_offered_the_trial_slot_first(): void
+    {
+        $lessons = [...$this->busyCampus(), ...$this->weekly(500, 21, 3, 1110, 'trial', weeksAgo: [1])];
+        $slots = $this->rank($lessons, $this->need(['student_id' => 500]));
+        $this->assertSame([3, 1110], [$slots[0]['weekday'], $slots[0]['start_min']]);
+        $this->assertContains('學生來上過這個時間的課', $slots[0]['reasons']);
+    }
+
+    public function test_the_students_own_hour_on_another_day_beats_an_equal_time(): void
+    {
+        $lessons = [...$this->weekly(1, 21, 1, 1080, 'one_on_two'), ...$this->weekly(2, 21, 4, 1200, 'one_on_two')];
+        $own = $this->weekly(500, 99, 3, 1200, 'one_on_two', subject: 12);
+        $this->assertSame(1, $this->rank($lessons, $this->need())[0]['weekday']);
+        $this->assertSame(4, $this->rank([...$lessons, ...$own], $this->need(['student_id' => 500]))[0]['weekday']);
+    }
+
+    public function test_two_campuses_in_one_building_share_teachers_but_not_habits(): void
+    {
+        $mine = array_map(static fn (array $l): array => $l + ['home_campus_id' => 1], $this->weekly(1, 21, 5, 1110, 'one_on_two'));
+        $sister = [];
+        foreach ([2, 3] as $student) {
+            $sister = [...$sister, ...array_map(static fn (array $l): array => $l + ['home_campus_id' => 9], $this->weekly($student, 20 + $student, 2, 1110, 'one_on_two'))];
+        }
+        $slots = $this->rank([...$mine, ...$sister], $this->need(['home_campus_id' => 1]));
+        $this->assertSame([5, 2], array_column($slots, 'weekday'));
+    }
+
+    public function test_one_ranker_forgets_the_old_snapshot_when_it_changes(): void
+    {
+        $ranker = new SeatFillRanker();
+        foreach ([$this->busyCampus(), $this->weekly(1, 21, 2, 1080, 'one_on_two'), [], $this->busyCampus()] as $lessons) {
+            $snapshot = ['as_of' => self::AS_OF, 'lessons' => $lessons];
+            foreach ([$this->need(), $this->need(['student_id' => 100]), $this->need(['class_type' => 'trial'])] as $need) {
+                $this->assertSame((new SeatFillRanker())->rankSlots($need, $snapshot), $ranker->rankSlots($need, $snapshot));
+                $this->assertSame(
+                    (new SeatFillRanker())->rankNeedsForSeat($this->seat(), [$need], $snapshot),
+                    $ranker->rankNeedsForSeat($this->seat(), [$need], $snapshot)
+                );
+            }
+        }
+    }
+
     public function test_needs_for_a_seat_are_ranked_and_impossible_ones_dropped(): void
     {
         $lessons = [...$this->busyCampus(), ...$this->weekly(500, 99, 2, 1080, 'one_on_two', subject: 12)];
