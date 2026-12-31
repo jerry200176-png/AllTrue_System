@@ -10,6 +10,7 @@ use App\Models\StudentSignIn;
 use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\ManualSessionBookingService;
 use App\Services\SharedPackagePlanningService;
+use App\Services\TeacherScopeService;
 use App\Support\SessionStatus;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -25,10 +26,11 @@ final class ExtraLessonRoom
     /**
      * How each contract can take one more lesson, read for all at once.
      * open = room is left; pull = full, a planned lesson after $after is used (`pulls`, farthest first); renew = nothing left to use.
+     * `pulls` name the subject, because a package may use a lesson of another one; their keys are the same for every contract of a package.
      * `via` is the endpoint that does it. A package with room is booked by manual-sessions: add-session would move a lesson there.
      *
      * @param  Collection<array-key,StudentClass>  $courses  running contracts
-     * @return array<int,array{open_lessons:?int,book:string,via:?string,pulls:list<array{date:string,start_time:string}>}>
+     * @return array<int,array{open_lessons:?int,book:string,via:?string,pulls:array<string,array{date:string,start_time:string,subject:string}>}>
      */
     public function ways(Collection $courses, string $after): array
     {
@@ -45,11 +47,13 @@ final class ExtraLessonRoom
         $rows = self::movable($ids)->filter(fn (ClassSession $s): bool => substr((string) $s->SessionDate, 0, 10) > $after);
         $both = $this->sharedGroupSlots($packages);
         $own = $rows->reject(fn (ClassSession $s): bool => isset($both[(int) $courses->firstWhere('ID', $s->StudentClassID)?->PackageID . '|' . implode('|', ReleasedClassSession::slot($s))]))
-            ->groupBy('StudentClassID');
+            ->groupBy('StudentClassID')->map(fn (Collection $some): Collection => $some->map(fn (ClassSession $s): Collection => collect([$s])));
         $needSwap = $full->filter(fn (StudentClass $c): bool => isset($shared[$c->PackageID]) && !isset($own[$c->ID]))->pluck('PackageID')->unique();
         $swaps = $this->swaps($packages->only($needSwap->all()), $after);
+        $subjects = StudentClass::query()->whereIn('ID', collect($swaps)->flatten()->pluck('StudentClassID')->merge($own->keys())->unique())
+            ->orderBy('ID')->get()->toBase()->mapWithKeys(fn (StudentClass $c): array => [(int) $c->ID => TeacherScopeService::normalizeSubjectName($c->displaySubjectName())]);
 
-        return $courses->mapWithKeys(function (StudentClass $c) use ($open, $room, $released, $shared, $own, $swaps): array {
+        return $courses->mapWithKeys(function (StudentClass $c) use ($open, $room, $released, $shared, $own, $swaps, $subjects): array {
             $id = (int) $c->ID;
             $waits = !isset($shared[$c->PackageID]) && isset($released[$id]) && ReleasedClassSession::awaitsBooking($c);
             $slots = $own[$id] ?? collect();
@@ -60,7 +64,12 @@ final class ExtraLessonRoom
                 ($slots = $swaps[(int) $c->PackageID] ?? collect())->isNotEmpty() && isset($shared[$c->PackageID]) => ['pull', 'manual-sessions'],
                 default => ['renew', null],
             };
-            $pulls = $book === 'pull' ? $slots->map(fn (ClassSession $s): array => array_combine(['date', 'start_time'], ReleasedClassSession::slot($s)))->values()->all() : [];
+            $pulls = $book !== 'pull' ? [] : $slots->mapWithKeys(function (Collection $rows) use ($c, $id, $subjects): array {
+                [$date, $start] = ReleasedClassSession::slot($rows->first());
+
+                return [((int) $c->PackageID > 0 ? "p{$c->PackageID}" : "c$id") . "|$date|$start" => ['date' => $date, 'start_time' => $start,
+                    'subject' => $subjects->only($rows->pluck('StudentClassID')->all())->unique()->implode('、')]];
+            })->all();
 
             return [$id => ['open_lessons' => $open[$id], 'book' => $book, 'via' => $via, 'pulls' => $pulls]];
         })->all();
@@ -165,6 +174,6 @@ final class ExtraLessonRoom
         $even = $packages->filter(fn (CoursePackage $p): bool => $usage[$p->id]['remaining_sessions'] > 0 && $balance[$p->id] === 0
             && $p->billing_mode === CoursePackage::BILLING_MODE_SESSION);
 
-        return array_map(fn (array $slots) => collect($slots)->map(fn (Collection $rows) => $rows->first()), $this->planning->slotsToGiveUp($even, $after));
+        return array_map(fn (array $slots) => collect($slots), $this->planning->slotsToGiveUp($even, $after));
     }
 }

@@ -29,7 +29,7 @@ final class SeasonPlanCandidates
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
      * @param  array<int,?string>  $pinned  Contracts with a saved decision, newest last, with their first approved date to come.
-     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,room:array{open_lessons:?int,book:string,via:?string,pulls:list<array{date:string,start_time:string}>},decided_id:int,course_ids:list<int>}>
+     * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,room:array{open_lessons:?int,book:string,via:?string,pulls:array<string,array{date:string,start_time:string,subject:string}>},decided_id:int,course_ids:list<int>}>
      */
     public function at(int $branch, string $before, array $pinned = []): array
     {
@@ -41,11 +41,13 @@ final class SeasonPlanCandidates
         if ($studentIds === []) {
             return [];
         }
-        $courses = StudentClass::query()->whereIn('StudentID', $studentIds)->whereNotIn('ClassType', self::OTHER_TYPES)
-            ->get()->keyBy('ID');
-        $subjects = DB::table('Subject')->whereIn('id', $courses->pluck('SubjectID')->unique())->pluck('Subject_Name', 'id')->all();
-        $subjectOf = $courses->map(fn (StudentClass $c) => TeacherScopeService::normalizeSubjectName($c->displaySubjectName($subjects)));
-        $keyOf = $courses->map(fn (StudentClass $c) => $c->StudentID . '|' . $subjectOf[$c->ID])->all();
+        $all = StudentClass::query()->whereIn('StudentID', $studentIds)->get()->keyBy('ID');
+        $subjects = DB::table('Subject')->whereIn('id', $all->pluck('SubjectID')->unique())->pluck('Subject_Name', 'id')->all();
+        $subjectOf = $all->map(fn (StudentClass $c) => TeacherScopeService::normalizeSubjectName($c->displaySubjectName($subjects)));
+        $keyOf = $all->map(fn (StudentClass $c) => $c->StudentID . '|' . $subjectOf[$c->ID])->all();
+        $sameSubject = $all->keys()->groupBy(fn ($id) => $keyOf[$id]);
+        $courses = $all->whereNotIn('ClassType', self::OTHER_TYPES);
+        $keyOf = array_intersect_key($keyOf, $courses->all());
 
         $stuck = $this->openStuckPoints($keyOf, $before);
         $overdue = $this->overdueUnits($keyOf, $before);
@@ -101,7 +103,7 @@ final class SeasonPlanCandidates
                 'recent_lessons' => $recentLessons[$student->id] ?? 0,
                 'reasons' => $reasons, 'units' => array_column($units, 'title'), 'closed' => $days, 'next_exam' => $next,
                 'room' => $room[$course->ID], 'decided_id' => (int) $decided->ID,
-                'course_ids' => $group->pluck('ID')->map(fn ($id) => (int) $id)->values()->all(),
+                'course_ids' => $sameSubject[$key]->map(fn ($id) => (int) $id)->values()->all(),
             ];
         }
 
