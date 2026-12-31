@@ -81,6 +81,7 @@ class SeatFillPlannerTest extends TestCase
         $settings = require config_path('seat_fill.php');
         $this->assertFalse($settings['enabled']);
         $this->assertSame([], $settings['campus_ids']);
+        $this->assertFalse($settings['allow_one_on_two_in_three']);
     }
 
     public function test_full_lesson_is_never_offered(): void
@@ -101,8 +102,25 @@ class SeatFillPlannerTest extends TestCase
 
         $three = $this->student();
         $this->weekly($three, $this->teacher(), 5, '16:00', self::ENGLISH, 'one_on_three');
-        $offers = array_filter($this->plan()['suggestions'], fn ($s) => $s['teacher_id'] === $teacher);
-        $this->assertSame([$three], array_values(array_column($offers, 'student_id')));
+        $offers = fn () => array_values(array_column(array_filter($this->plan()['suggestions'], fn ($s) => $s['teacher_id'] === $teacher), 'student_id'));
+        $this->assertSame([], $offers(), 'by default nobody makes a one-on-two student one of three');
+
+        config(['seat_fill.allow_one_on_two_in_three' => true]);
+        $this->assertSame([$three], $offers());
+    }
+
+    public function test_weekly_place_that_makes_a_one_on_two_student_one_of_three_only_next_week_needs_the_switch(): void
+    {
+        $teacher = $this->teacher();
+        $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH, 'one_on_three');
+        $pair = $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+        DB::table('ClassSession')->where(['StudentClassID' => $pair, 'SessionDate' => '2026-06-10'])->update(['Status' => 'cancelled']);
+        $newcomer = $this->student();
+        $this->weekly($newcomer, $this->teacher(), 5, '18:00', self::ENGLISH, 'one_on_three');
+
+        $this->assertNull($this->offerFor($this->plan(), $newcomer));
+        config(['seat_fill.allow_one_on_two_in_three' => true]);
+        $this->assertSame($teacher, $this->offerFor($this->plan(), $newcomer)['teacher_id'] ?? null);
     }
 
     public function test_student_with_another_lesson_then_is_not_offered(): void
@@ -411,6 +429,21 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame(['2026-06-17', '13:00'], [$offer['date'], $offer['start_time']]);
     }
 
+    public function test_one_on_two_student_who_may_renew_is_asked_before_a_third_student_comes(): void
+    {
+        [$teacher] = $this->openMathSeat();
+        $lapsed = $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+        DB::table('ClassSession')->where('StudentClassID', $lapsed)->where('SessionDate', '>=', self::TODAY)->delete();
+        DB::table('StudentClass')->where('ID', $lapsed)->update(['Stop' => 1]);
+        $three = $this->student();
+        $this->weekly($three, $this->teacher(), 4, '16:00', self::ENGLISH, 'one_on_three');
+        Student::query()->whereKeyNot($three)->update(['enable' => 0]);
+
+        $this->assertTrue($this->offerFor($this->plan(), $three)['held_for_renewal'] ?? null);
+        config(['seat_fill.allow_one_on_two_in_three' => true]);
+        $this->assertFalse($this->offerFor($this->plan(), $three)['held_for_renewal'] ?? null);
+    }
+
     public function test_one_seat_seen_through_two_staggered_lessons_is_offered_once(): void
     {
         $teacher = $this->teacher();
@@ -547,7 +580,9 @@ class SeatFillPlannerTest extends TestCase
             foreach (array_column($beside, 'start') as $begins) {
                 $moment = max($begins, $new['start']);
                 $present = array_filter($beside, fn ($l) => $l['start'] <= $moment && $l['end'] > $moment);
-                $this->assertLessThanOrEqual($limits[$new['type']], count(array_unique(array_column($present, 'student'))), "$label: too many students");
+                $people = count(array_unique(array_column($present, 'student')));
+                $this->assertLessThanOrEqual($limits[$new['type']], $people, "$label: too many students");
+                $this->assertFalse($people > 2 && in_array('one_on_two', array_column($present, 'type'), true), "$label: a one-on-two student in a group of three");
             }
         }
     }

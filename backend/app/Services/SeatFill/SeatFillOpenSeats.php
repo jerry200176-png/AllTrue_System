@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * ABOUTME: Who occupies a seat is decided by SubstituteService (the same rule as the calendar), not here.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,on_leave:list<int>,renewing:list<int>}
+ * @phpstan-import-type SnapshotLesson from SeatFillSnapshotLoader
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,repeats:bool,pair_becomes_three:array{once:bool,weekly:bool,if_renewed:bool},on_leave:list<int>,renewing:list<int>}
  */
 final class SeatFillOpenSeats
 {
@@ -36,15 +37,9 @@ final class SeatFillOpenSeats
     {
         $from = Carbon::parse($snapshot['as_of'])->addDay()->toDateString();
         $to = Carbon::parse($snapshot['as_of'])->addDays($days)->toDateString();
-        $teachers = [];
-        foreach ($snapshot['lessons'] as $lesson) {
-            if ($lesson['date'] >= $from && $lesson['date'] <= $to && in_array($lesson['class_type'], self::SHARED_TYPES, true)) {
-                $teachers[$lesson['teacher_id']] = true;
-            }
-        }
-
+        $shared = array_filter($snapshot['lessons'], fn (array $lesson): bool => $lesson['date'] >= $from && $lesson['date'] <= $to && in_array($lesson['class_type'], self::SHARED_TYPES, true));
         $open = [];
-        foreach (array_keys($teachers) as $teacher) {
+        foreach (array_unique(array_column($shared, 'teacher_id')) as $teacher) {
             foreach ($this->occupancy->busySlotsWithCapacityByDateRange($teacher, $from, $to) as $date => $day) {
                 foreach ($this->openRows($day['slots'], $campusId) as $row) {
                     $open[] = ['date' => (string) $date, 'teacher_id' => $teacher] + $row;
@@ -54,52 +49,80 @@ final class SeatFillOpenSeats
 
         $seats = [];
         foreach ($this->withCourseFacts($open, $campusId) as $seat) {
+            $here = self::sameWeeklyTime($seat, $snapshot['lessons']);
+            $leaves = self::sameWeeklyTime($seat, $snapshot['leaves']);
+            $onDate = fn (array $lesson): bool => $lesson['date'] === $seat['date'];
             // A leftover calendar row can still name the usual teacher after a substitute took the lesson over: then nobody sits here.
-            if (array_filter($snapshot['lessons'], fn (array $lesson): bool => $lesson['date'] === $seat['date'] && $lesson['teacher_id'] === $seat['teacher_id'] && SeatFillTime::overlap($lesson, $seat)) === []) {
+            if (array_filter($here, $onDate) === []) {
                 continue;
             }
-            $away = array_filter($snapshot['leaves'], fn (array $leave): bool => $leave['date'] === $seat['date'] && $leave['teacher_id'] === $seat['teacher_id']
-                && SeatFillTime::overlap($leave, $seat) && !in_array($leave['student_id'], $seat['student_ids'], true));
-            $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + ['repeats' => $this->repeats($seat, $snapshot), 'on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id')))), 'renewing' => $this->renewing($seat, $snapshot)];
+            $renewing = self::renewing($seat, array_merge($here, $leaves), $snapshot['as_of']);
+            $back = array_map(fn (array $lesson): array => ['date' => $seat['date']] + $lesson, array_filter($here, fn (array $lesson): bool => in_array($lesson['student_id'], $renewing, true)));
+            $coming = array_filter(array_merge($here, $leaves), fn (array $lesson): bool => $lesson['date'] >= $seat['date']);
+            $seats[] = array_diff_key($seat, ['own_student_ids' => 0]) + [
+                'repeats' => self::repeats($here, $seat['own_student_ids']),
+                'pair_becomes_three' => ['once' => self::pairBecomesThree(array_filter($here, $onDate)), 'weekly' => self::pairBecomesThree($coming), 'if_renewed' => self::pairBecomesThree(array_merge($coming, $back))],
+                'on_leave' => array_values(array_diff(array_unique(array_map('intval', array_column(array_filter($leaves, $onDate), 'student_id'))), $seat['student_ids'])),
+                'renewing' => $renewing,
+            ];
         }
 
         return $seats;
     }
 
     /**
-     * Is this somebody's weekly lesson with their own teacher? Not when a substitute covers it or it was moved here once.
-     *
-     * @param array{weekday:int,start_min:int,end_min:int,teacher_id:int,own_student_ids:list<int>,...} $seat
-     * @param Snapshot $snapshot
+     * @param array{weekday:int,start_min:int,end_min:int,teacher_id:int,...} $seat
+     * @param list<SnapshotLesson> $lessons
+     * @return list<SnapshotLesson> this teacher's lessons that overlap this time on this weekday, in any week
      */
-    private function repeats(array $seat, array $snapshot): bool
+    private static function sameWeeklyTime(array $seat, array $lessons): array
+    {
+        return array_values(array_filter($lessons, fn (array $lesson): bool => $lesson['teacher_id'] === $seat['teacher_id'] && SeatFillTime::overlap($lesson, $seat)
+            && Carbon::parse($lesson['date'])->dayOfWeekIso === $seat['weekday']));
+    }
+
+    /**
+     * Would one more student make three on some date, with a student among them who bought one-on-two?
+     *
+     * @param array<int, SnapshotLesson> $lessons
+     */
+    private static function pairBecomesThree(array $lessons): bool
     {
         $dates = [];
-        foreach ($snapshot['lessons'] as $lesson) {
-            if ($lesson['teacher_id'] === $seat['teacher_id'] && in_array($lesson['student_id'], $seat['own_student_ids'], true)
-                && SeatFillTime::overlap($lesson, $seat) && Carbon::parse($lesson['date'])->dayOfWeekIso === $seat['weekday']) {
-                $dates[$lesson['student_id']][$lesson['date']] = true;
-            }
+        foreach ($lessons as $i => $lesson) {
+            $dates[$lesson['date']][$lesson['student_id'] ?? 'hold'.$i] = $lesson['class_type'];
         }
 
-        return max([0, ...array_map('count', array_values($dates))]) > 1;
+        return array_filter($dates, fn (array $types): bool => count($types) > 1 && in_array('one_on_two', $types, true)) !== [];
+    }
+
+    /**
+     * Is this somebody's weekly lesson with their own teacher? Not when a substitute covers it or it was moved here once.
+     *
+     * @param list<SnapshotLesson> $here
+     * @param list<int> $ownStudents
+     */
+    private static function repeats(array $here, array $ownStudents): bool
+    {
+        $times = array_count_values(array_map('intval', array_column($here, 'student_id')));
+
+        return max([0, ...array_values(array_intersect_key($times, array_flip($ownStudents)))]) > 1;
     }
 
     /**
      * Came to this weekly place more than once, last time within RENEWAL_DAYS, and has nothing booked here from that day on.
      * Past lessons count whether or not the contract was stopped: a used-up package often is.
      *
-     * @param array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,...} $seat
-     * @param Snapshot $snapshot
+     * @param array{date:string,...} $seat
+     * @param list<SnapshotLesson> $lessons at this weekly time, leaves included
      * @return list<int>
      */
-    private function renewing(array $seat, array $snapshot): array
+    private static function renewing(array $seat, array $lessons, string $asOf): array
     {
-        $since = Carbon::parse($snapshot['as_of'])->subDays(self::RENEWAL_DAYS)->toDateString();
+        $since = Carbon::parse($asOf)->subDays(self::RENEWAL_DAYS)->toDateString();
         $dates = [];
-        foreach (array_merge($snapshot['lessons'], $snapshot['leaves']) as $lesson) {
-            if ($lesson['student_id'] !== null && $lesson['teacher_id'] === $seat['teacher_id'] && $lesson['class_type'] !== 'trial'
-                && SeatFillTime::overlap($lesson, $seat) && Carbon::parse($lesson['date'])->dayOfWeekIso === $seat['weekday']) {
+        foreach ($lessons as $lesson) {
+            if ($lesson['student_id'] !== null && $lesson['class_type'] !== 'trial') {
                 $dates[$lesson['student_id']][] = $lesson['date'];
             }
         }

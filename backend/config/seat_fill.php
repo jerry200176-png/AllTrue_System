@@ -12,6 +12,8 @@ return [
     'lesson_days' => 3,
     // Seats from tomorrow up to this many days ahead.
     'days_ahead' => 14,
+    // May a newcomer make a lesson three students when one of them bought one-on-two? The schedule rules allow it; the owner decides.
+    'allow_one_on_two_in_three' => (bool) env('SEAT_FILL_ALLOW_ONE_ON_TWO_IN_THREE', false),
     // Stop asking the schedule guard after this many proposals per campus, so one odd campus cannot run all night.
     'max_checks' => 200,
 ];

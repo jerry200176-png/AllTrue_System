@@ -160,9 +160,8 @@ final class SeatFillPlanner
         }
         foreach ([0, 1] as $held) {
             $kinds = $queues[$held] ?? [];
-            foreach ($kinds as $kind => $queue) {
-                usort($queue, fn (array $a, array $b): int => $b[2] <=> $a[2]); // stable: equal scores keep the earlier seat first
-                $kinds[$kind] = $queue;
+            foreach (array_keys($kinds) as $kind) {
+                usort($kinds[$kind], fn (array $a, array $b): int => $b[2] <=> $a[2]); // stable: equal scores keep the earlier seat first
             }
             $longest = max([0, ...array_map('count', array_values($kinds))]);
             for ($turn = 0; $turn < $longest; $turn++) {
@@ -237,14 +236,25 @@ final class SeatFillPlanner
     }
 
     /**
-     * Would there be no room for this need if the students who have not renewed yet did renew?
+     * Would there be no room for this need (or a one-on-two student in a group of three) if the lapsed students did renew?
      *
      * @param Seat $seat
      * @param SeatNeed $need
      */
     private static function heldForRenewal(array $seat, array $need): bool
     {
-        return $seat['renewing'] !== [] && $seat['students_present'] + count($seat['on_leave']) + count($seat['renewing']) >= self::places($need);
+        return $seat['renewing'] !== [] && ($seat['students_present'] + count($seat['on_leave']) + count($seat['renewing']) >= self::places($need) || self::splitsPair($seat, 'if_renewed'));
+    }
+
+    /**
+     * Would a one-on-two student end up in a group of three, while the owner has not allowed that?
+     *
+     * @param Seat $seat
+     * @param 'once'|'weekly'|'if_renewed' $when
+     */
+    private static function splitsPair(array $seat, string $when): bool
+    {
+        return $seat['pair_becomes_three'][$when] && config('seat_fill.allow_one_on_two_in_three') !== true;
     }
 
     /** @param SeatNeed $need */
@@ -264,6 +274,7 @@ final class SeatFillPlanner
             // A seat that is free on one day only, or a lesson held there once, is no weekly place.
             || ($need['weekly'] && !$seat['repeats'])
             || (!in_array($need['kind'], SeatFillNeedsLoader::ONE_DAY_KINDS, true) && self::freedByLeave($seat, $need))
+            || self::splitsPair($seat, $need['weekly'] ? 'weekly' : 'once')
             // The newcomer sits through the lesson that is already there; an owed lesson must have that same length.
             || ($need['duration_min'] !== null && $need['duration_min'] !== $seat['end_min'] - $seat['start_min'])
             || self::places($need) <= $seat['students_present']) {
