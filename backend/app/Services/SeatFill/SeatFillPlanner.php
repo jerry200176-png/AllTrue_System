@@ -21,7 +21,7 @@ use Carbon\Carbon;
  * @phpstan-import-type Seat from SeatFillOpenSeats
  * @phpstan-import-type SeatNeed from SeatFillNeedsLoader
  * @phpstan-type Suggestion array{campus_id:int,date:string,weekday:int,start_time:string,end_time:string,teacher_id:int,room_id:int|null,room_checked:bool,seats_left:int,freed_by_leave:bool,held_for_renewal:bool,renewal_student_ids:list<int>,ask_first_student_id:int|null,class_type:string,subject_id:int,kind:string,income:string,weekly:bool,student_id:int|null,source_id:int|null,score:float,reasons:list<string>}
- * @phpstan-type Report array{campus_id:int,as_of:string,enabled:bool,learnt:bool,lesson_days:list<string>,open_seats:int,needs:array<string,int>,checked:int,refused:int,refused_by:array<string,int>,suggestions:list<Suggestion>}
+ * @phpstan-type Report array{campus_id:int,as_of:string,enabled:bool,lesson_days:list<string>,open_seats:int,needs:array<string,int>,checked:int,refused:int,refused_by:array<string,int>,suggestions:list<Suggestion>}
  */
 final class SeatFillPlanner
 {
@@ -36,7 +36,6 @@ final class SeatFillPlanner
         private readonly SeatFillOpenSeats $openSeats,
         private readonly SeatFillNeedsLoader $needs,
         private readonly SeatFillRanker $ranker,
-        private readonly SeatFillHistoryLoader $history,
         private readonly ScheduleGuardService $guard,
     ) {
     }
@@ -83,8 +82,6 @@ final class SeatFillPlanner
         // Whoever may still renew is asked about that first, not about one more subject.
         $lapsed = array_merge([], ...array_column($seats, 'renewing'));
         $needs = array_values(array_filter($needs, fn (array $need): bool => $turns->due($need) && !($need['kind'] === 'add_subject' && in_array($need['student_id'], $lapsed, true))));
-        $model = $seats === [] || $needs === [] ? null : $this->history->modelFor($asOf);
-        $this->ranker->useLearned($model);
         $taken = array_fill_keys(array_merge([], ...array_map(self::people(...), $earlier)), true);
         $used = array_map(fn (array $s): array => $s + ['start_min' => (int) SeatFillTime::minutes($s['start_time']), 'end_min' => (int) SeatFillTime::minutes($s['end_time'])], $earlier);
         $suggestions = $refusedBy = [];
@@ -128,7 +125,7 @@ final class SeatFillPlanner
 
         usort($suggestions, fn (array $a, array $b): int => $a['date'] <=> $b['date']); // stable: within a day the order of calling stays
 
-        return ['campus_id' => $campusId, 'as_of' => $asOf, 'enabled' => $enabled, 'learnt' => $model !== null, 'lesson_days' => $days, 'open_seats' => count($seats),
+        return ['campus_id' => $campusId, 'as_of' => $asOf, 'enabled' => $enabled, 'lesson_days' => $days, 'open_seats' => count($seats),
             'needs' => array_merge(array_fill_keys(SeatFillNeedsLoader::KINDS, 0), array_count_values(array_column($needs, 'kind'))),
             'checked' => $checked, 'refused' => $refused, 'refused_by' => $refusedBy, 'suggestions' => $suggestions];
     }
