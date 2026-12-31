@@ -99,6 +99,7 @@ POST api/v1/auth/register
 POST api/v1/backfill/register-subject-units
 POST api/v1/bank-reconciliation/import
 POST api/v1/bank-reconciliation/{id}/reconcile
+POST api/v1/binding-requests/review => DELETE api/v1/bindings/{id}
 POST api/v1/bindings
 POST api/v1/bindings/conflicts/{id}/resolve
 POST api/v1/bugs

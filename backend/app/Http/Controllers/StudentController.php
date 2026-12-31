@@ -519,6 +519,11 @@ class StudentController extends Controller
                     ->delete();
             }
 
+            // The parent's request holds their phone number and this child's name (#1442).
+            if (Schema::hasTable('binding_requests')) {
+                DB::table('binding_requests')->where('student_id', $studentId)->delete();
+            }
+
             // A message may name any of the sender's children, so it is emptied with the first one deleted (#6440).
             if ($tableExists['line_parent_messages']) {
                 $deleted['line_parent_messages'] = DB::table('line_parent_messages')

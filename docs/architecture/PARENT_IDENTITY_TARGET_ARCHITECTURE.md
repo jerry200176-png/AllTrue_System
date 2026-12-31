@@ -52,7 +52,7 @@ erDiagram
 | ParentIdentity | `line_user_id` UK |
 | GSR | parent+student+`campus_id`; UNIQUE active/pending `(parent,student)` |
 | PairingCredential | `token_hash` UK; **Founder:** max_uses=1; ≤4 active unused/student+campus; TTL 24h/72h/7d def 7d; no permanent/extend |
-| BindingRequest / Attempt | `dedupe_key` UK · reason+masked id; no full phone |
+| BindingRequest / Attempt | `dedupe_key` UK · reason+masked id; no full phone. **Founder 2026-12-31 (#1442):** a pending BindingRequest keeps the full phone for that campus's reviewers; cleared when decided |
 
 Indexes: token_hash; cred(student,campus,revoked,expires); GSR(*_id,status); requests(campus,state,sla); attempts(created_at). Soft revoke; **revoke→immediate ParentSession invalidate**; consume atomic `UPDATE … WHERE use_count<max AND revoked IS NULL AND expires>now`. Retention: attempts 180d; revoked GSR 2y; consumed hash 90d. Legacy: verified SLB→PI+GSR(`contact_phone_legacy`)+keep SLB; Phase2 dual-write; Phase3 read GSR.
 
