@@ -9,6 +9,8 @@ import SiblingTransferModal from '../SiblingTransferModal.vue';
 // In-app #412: 轉給手足. The server computes the amount; the dialog previews, then confirms with one key.
 const students = [{ id: 1, name: '本人' }, { id: 2, name: '手足甲' }, { id: 3, name: '手足乙' }];
 const isStudentList = (url) => String(url).startsWith('/api/v1/students?');
+let known = [];
+const studentReply = (url) => reply(true, String(url).includes('siblings_of=') ? { data: known } : students);
 const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true, preview_token: 'a'.repeat(64) };
 const reply = (ok, json) => ({ ok, json: async () => json });
 const open = async (props = {}) => {
@@ -30,8 +32,9 @@ describe('SiblingTransferModal', () => {
   const queued = [];
   beforeEach(() => {
     authedFetch.mockReset();
+    known = [];
     queued.length = 0;
-    authedFetch.mockImplementation(async (url) => (isStudentList(url) ? reply(true, students) : (queued.shift() ?? reply(true, { preview: true, plan }))));
+    authedFetch.mockImplementation(async (url) => (isStudentList(url) ? studentReply(url) : (queued.shift() ?? reply(true, { preview: true, plan }))));
   });
   const queue = (...r) => queued.push(...r);
   afterEach(() => { document.body.innerHTML = ''; });
@@ -44,8 +47,20 @@ describe('SiblingTransferModal', () => {
 
   it('loads every student of the campus (per_page=all), not just a first page', async () => {
     await open();
-    const [url] = authedFetch.mock.calls[0];
-    expect(url).toBe('/api/v1/students?branch_id=7&per_page=all');
+    expect(authedFetch.mock.calls.map(([url]) => url)).toContain('/api/v1/students?branch_id=7&per_page=all');
+  });
+
+  it('puts the student with the same parent first and picks them when there is only one (#6951)', async () => {
+    known = [{ id: 3, name: '手足乙' }];
+    const w = await open();
+    expect(w.findAll('#sib-target option').map((o) => o.text())).toEqual(['請選擇', '手足乙（同一位家長）', '手足甲']);
+    expect(w.find('#sib-target').element.value).toBe('3');
+  });
+
+  it('leaves the choice open when several students share the parent (#6951)', async () => {
+    known = [{ id: 2, name: '手足甲' }, { id: 3, name: '手足乙' }];
+    const w = await open();
+    expect(w.find('#sib-target').element.value).toBe('');
   });
 
   it('rejects 0, negative and fractional counts instead of treating them as "all remaining"', async () => {

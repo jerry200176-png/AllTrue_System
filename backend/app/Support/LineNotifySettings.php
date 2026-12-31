@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\SystemSetting;
 use App\Services\ParentBinding\VerifiedTelegramRecipients;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 每間分校「如何通知家長」的開關，由分校主任自己決定。
@@ -16,6 +17,7 @@ final class LineNotifySettings
     public const DEFAULTS = [
         'swipe' => true,
         'swipe_telegram' => false,
+        'billing_telegram' => false,
     ];
 
     /** @return array<string,bool> */
@@ -23,6 +25,11 @@ final class LineNotifySettings
     {
         $saved = json_decode((string) SystemSetting::get(self::key($campusId), '{}'), true);
         $saved = is_array($saved) ? $saved : [];
+
+        // Keep a prior explicit per-campus opt-in until the director saves a choice. A saved false always wins.
+        if (!array_key_exists('billing_telegram', $saved) && $campusId > 0) {
+            $saved['billing_telegram'] = config('feature_flags.values.FEATURE_BILLING_TELEGRAM_CAMPUS_' . $campusId) === true;
+        }
 
         $out = [];
         foreach (self::DEFAULTS as $type => $default) {
@@ -48,10 +55,13 @@ final class LineNotifySettings
     /** @param array<string,bool> $values 只接受 DEFAULTS 裡的 key（呼叫端先驗證） */
     public static function set(int $campusId, array $values): void
     {
-        // 保留 JSON 裡其他 key，未來加類型不會互相覆蓋。
-        $saved = json_decode((string) SystemSetting::get(self::key($campusId), '{}'), true);
-        $saved = is_array($saved) ? $saved : [];
-        SystemSetting::set(self::key($campusId), json_encode(array_merge($saved, array_intersect_key($values, self::DEFAULTS))));
+        // Concurrent updates to the attendance and billing switches must not restore a stale opt-in.
+        DB::transaction(function () use ($campusId, $values) {
+            $setting = SystemSetting::query()->lockForUpdate()->firstOrNew(['key' => self::key($campusId)]);
+            $saved = json_decode((string) $setting->value, true);
+            $setting->value = json_encode(array_merge(is_array($saved) ? $saved : [], array_intersect_key($values, self::DEFAULTS)), JSON_THROW_ON_ERROR);
+            $setting->save();
+        }, 3);
     }
 
     private static function key(int $campusId): string
