@@ -7,7 +7,6 @@ use App\Models\Campus;
 use App\Models\Student;
 use App\Models\StudentLineBinding;
 use App\Models\User;
-use App\Services\ParentBinding\BindingRequestService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
@@ -57,10 +56,17 @@ class BindingRequestTest extends TestCase
         return StudentFactory::new()->create(['CampusID' => ($campus ?? $this->campus)->id, 'name' => $name, 'Phone' => '', 'parent_phone' => $phone]);
     }
 
-    private function ask(string $line, string $name, string $phone = '0911000111', array $over = [])
+    /** The parent presses send in their own LINE; returns what LINE answers. */
+    private function ask(string $line, string $name, string $phone = '0911000111', string $relation = '媽媽'): string
     {
-        return $this->postJson('/api/v1/parent/binding-requests', $over + ['student_name' => $name, 'relationship' => 'mother', 'phone' => $phone],
-            ['X-Bind-Ticket' => app(BindingRequestService::class)->ticket((int) $this->campus->id, $line)]);
+        $this->text($line, "綁定申請 {$name} {$relation} {$phone}");
+
+        return $this->lastLineMessage()['text'] ?? 'form';
+    }
+
+    private function text(string $line, string $text): void
+    {
+        $this->say($line, ['type' => 'message', 'message' => ['type' => 'text', 'id' => uniqid('m'), 'text' => $text]]);
     }
 
     private function pending(): array
@@ -91,28 +97,24 @@ class BindingRequestTest extends TestCase
         return Http::recorded()->last()[0]->data()['messages'][0];
     }
 
-    public function test_the_link_in_the_parents_own_chat_carries_the_whole_flow_and_saves_the_phone(): void
+    public function test_a_parent_asks_from_their_own_line_and_one_approval_binds_and_saves_the_phone(): void
     {
         $child = $this->student('王小明');
         $this->say('U-mom', ['type' => 'follow']);
-        $message = $this->lastLineMessage();
-        $action = $message['contents']['footer']['contents'][0]['action'];
+        $action = $this->lastLineMessage()['contents']['footer']['contents'][0]['action'];
         $this->assertSame('綁定孩子', $action['label']);
-        [$path, $ticket] = explode('#/bind?t=', $action['uri']);
-        $this->assertStringNotContainsString('t=', $path, 'the ticket stays behind # so no server logs it');
-        $this->assertStringNotContainsString('U-mom', $action['uri']);
+        $this->assertStringEndsWith('/#/bind?campus=' . $this->campus->id, $action['uri'], 'the link is the same for everyone: it identifies nobody');
 
-        $this->postJson('/api/v1/parent/binding-requests', ['student_name' => ' 王小明 ', 'relationship' => 'mother', 'phone' => '0911-000-111'], ['X-Bind-Ticket' => $ticket])
-            ->assertOk()->assertJsonPath('requests.0.status', 'pending');
+        $this->assertStringContainsString('已收到', $this->ask('U-mom', '王小明'));
         $this->assertSame(0, StudentLineBinding::query()->count(), 'asking binds nothing');
 
         $row = $this->pending()[0];
-        $this->assertSame(['phone_new', true, (int) $child->id], [$row['check'], $row['ready'], $row['candidates'][0]['id']]);
+        $this->assertSame(['phone_new', true, 'mother', (int) $child->id], [$row['check'], $row['ready'], $row['relationship'], $row['candidates'][0]['id']]);
         $this->review([['id' => $row['id'], 'student_id' => $child->id]])->assertOk()
             ->assertJsonPath('results.0.result', 'approved')->assertJsonPath('results.0.notified', true);
 
         $this->assertSame('0911000111', $child->refresh()->parent_phone);
-        $this->assertSame([(int) $child->id], app(ParentGuardianAccessService::class)->studentsForLineUser('U-mom')->pluck('id')->map(fn ($i) => (int) $i)->all());
+        $this->assertSame([(int) $child->id], $this->childrenOf('U-mom'));
         $this->assertStringContainsString('王小明', $this->lastLineMessage()['contents']['body']['contents'][0]['text']);
         $this->assertSame('U-mom', Http::recorded()->last()[0]->data()['to']);
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'line.binding_request.reviewed', 'outcome' => 'approved', 'campus_id' => $this->campus->id]);
@@ -121,40 +123,71 @@ class BindingRequestTest extends TestCase
         $this->assertSame(1, StudentLineBinding::query()->count());
     }
 
-    public function test_the_parent_is_never_told_whether_the_student_exists(): void
+    /** @return list<int> */
+    private function childrenOf(string $line): array
+    {
+        return app(ParentGuardianAccessService::class)->studentsForLineUser($line)->pluck('id')->map(fn ($i) => (int) $i)->all();
+    }
+
+    public function test_the_answer_is_the_same_whether_or_not_the_student_exists_and_an_edited_message_is_not_kept(): void
     {
         $this->student('王小明', '0911000111');
-        $real = $this->ask('U-a', '王小明')->assertOk()->json();
-        $none = $this->ask('U-b', '李不存在')->assertOk()->json();
-        unset($real['requests'][0]['id'], $real['requests'][0]['student_name'], $none['requests'][0]['id'], $none['requests'][0]['student_name']);
-        $this->assertSame($real, $none);
+        $this->assertSame(str_replace('王小明', '李不在', $this->ask('U-a', '王小明')), $this->ask('U-b', '李不在'));
+        foreach (['綁定申請', '綁定申請 王小明 0911000111', '綁定申請 王小明 媽媽 091100011', '綁定申請 王小明 叔叔 0911000111'] as $text) {
+            $this->text('U-c', $text);
+            $this->assertStringContainsString('#/bind?campus=', $this->lastLineMessage()['contents']['footer']['contents'][0]['action']['uri'], $text);
+        }
+        $this->assertSame(2, BindingRequest::query()->count());
     }
 
-    public function test_a_missing_forged_expired_or_switched_off_ticket_is_refused(): void
+    public function test_the_public_form_says_only_which_campus_and_line_account(): void
     {
-        $body = ['student_name' => '王小明', 'relationship' => 'mother', 'phone' => '0911000111'];
-        $ticket = app(BindingRequestService::class)->ticket((int) $this->campus->id, 'U-a');
-        $this->postJson('/api/v1/parent/binding-requests', $body)->assertStatus(401);
-        $this->postJson('/api/v1/parent/binding-requests', $body, ['X-Bind-Ticket' => substr($ticket, 0, -6) . 'AAAAAA'])->assertStatus(401);
-        $this->travel(8)->days();
-        $this->postJson('/api/v1/parent/binding-requests', $body, ['X-Bind-Ticket' => $ticket])->assertStatus(401);
-        $this->travelBack();
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake(['https://api.line.me/v2/bot/info' => Http::response(['basicId' => '@abc123'], 200)]);
+        $url = '/api/v1/parent/binding-form?campus_id=' . $this->campus->id;
+        $this->getJson($url)->assertOk()->assertExactJson(['campus_name' => $this->campus->name, 'line_id' => '@abc123']);
         config(['feature_flags.values' => []]);
-        $this->postJson('/api/v1/parent/binding-requests', $body, ['X-Bind-Ticket' => $ticket])->assertStatus(401);
-        $this->assertSame(0, BindingRequest::query()->count());
+        $this->getJson($url)->assertNotFound();
     }
 
-    public function test_sending_again_corrects_the_waiting_request_and_one_account_cannot_flood_the_list(): void
+    public function test_a_correction_replaces_the_waiting_request_so_the_old_one_cannot_be_approved(): void
     {
+        $child = $this->student('王小明');
         $this->ask('U-a', '王小明', '0911000111');
+        $seen = $this->pending()[0]['id'];
         $this->ask('U-a', '王小明', '0911000222');
         $this->assertSame(['0911000222'], BindingRequest::query()->pluck('phone')->all());
-        foreach (['二', '三', '四', '五'] as $n) {
-            $this->ask('U-a', '王小' . $n)->assertOk();
+        $this->review([['id' => $seen, 'student_id' => $child->id]], ['confirmed' => true])->assertJsonPath('results.0.result', 'gone');
+        $this->assertSame(0, StudentLineBinding::query()->count());
+
+        foreach (['王小二', '王小三', '王小四', '王小五'] as $n) {
+            $this->assertStringContainsString('已收到', $this->ask('U-a', $n));
         }
-        $this->ask('U-a', '王小六')->assertStatus(422);
-        $this->ask('U-b', '王小七', '12345')->assertStatus(422);
+        $this->assertStringContainsString('好幾筆', $this->ask('U-a', '王小六'));
         $this->assertSame(5, BindingRequest::query()->count());
+    }
+
+    public function test_unbinding_takes_off_the_phone_the_approval_saved_and_the_same_person_needs_a_fresh_look(): void
+    {
+        $child = $this->student('王小明');
+        $this->ask('U-wrong', '王小明', '0911000111');
+        $this->review([['id' => $this->pending()[0]['id'], 'student_id' => $child->id]])->assertJsonPath('results.0.result', 'approved');
+        $this->deleteJson('/api/v1/bindings/' . StudentLineBinding::query()->value('id'), [], $this->hdr())->assertOk();
+        $this->assertSame('', (string) $child->refresh()->parent_phone);
+
+        $this->text('U-wrong', '綁定 王小明 0911000111');
+        $this->assertSame([], $this->childrenOf('U-wrong'), 'name and phone no longer let them back in');
+        $this->ask('U-wrong', '王小明', '0911000111');
+        $this->assertSame(['removed_before', false], [$this->pending()[0]['check'], $this->pending()[0]['ready']]);
+    }
+
+    public function test_unbinding_keeps_a_phone_the_campus_registered(): void
+    {
+        $child = $this->student('王小明', '0911000111');
+        $this->ask('U-a', '王小明', '0911000111');
+        $this->review([['id' => $this->pending()[0]['id'], 'student_id' => $child->id]])->assertJsonPath('results.0.result', 'approved');
+        $this->deleteJson('/api/v1/bindings/' . StudentLineBinding::query()->value('id'), [], $this->hdr())->assertOk();
+        $this->assertSame('0911000111', $child->refresh()->parent_phone);
     }
 
     public function test_a_batch_takes_only_the_clear_ones_and_a_person_can_confirm_the_rest_one_by_one(): void
@@ -194,9 +227,9 @@ class BindingRequestTest extends TestCase
         $this->student('別家孩子', '0911000004');
         $this->ask('U-x', '自己孩子', '0911000004');
         $this->review([['id' => $this->pending()[0]['id'], 'student_id' => $own->id]], ['confirmed' => true])->assertJsonPath('results.0.result', 'approved');
-        $this->say('U-x', ['type' => 'message', 'message' => ['type' => 'text', 'id' => 'm1', 'text' => '綁定 自己孩子 0911000004']]);
+        $this->text('U-x', '綁定 自己孩子 0911000004');
 
-        $this->assertSame([(int) $own->id], app(ParentGuardianAccessService::class)->studentsForLineUser('U-x')->pluck('id')->map(fn ($i) => (int) $i)->all());
+        $this->assertSame([(int) $own->id], $this->childrenOf('U-x'));
     }
 
     public function test_a_second_parent_of_a_child_without_a_phone_waits_for_a_person(): void
@@ -230,7 +263,7 @@ class BindingRequestTest extends TestCase
         $this->ask('U-a', '王小明');
         $id = $this->pending()[0]['id'];
 
-        foreach (['binding-requests', 'binding-requests/summary'] as $path) {
+        foreach (['binding-requests', 'binding-requests/pending-count'] as $path) {
             $this->getJson("/api/v1/{$path}?campus_id={$this->campus->id}", $this->hdr($outsider))->assertStatus(403);
         }
         $this->review([['id' => $id, 'student_id' => $child->id]], [], $outsider)->assertStatus(403);
@@ -240,7 +273,7 @@ class BindingRequestTest extends TestCase
         UserCampusFactory::new()->create(['UserID' => $teacher->id, 'CampusID' => $this->campus->id, 'Approved' => true]);
         $this->review([['id' => $id, 'student_id' => $child->id]], [], $teacher)->assertStatus(403);
         $this->assertSame(0, StudentLineBinding::query()->count());
-        $this->getJson("/api/v1/binding-requests/summary?campus_id={$this->campus->id}", $this->hdr())->assertJsonPath('pending', 1);
+        $this->getJson("/api/v1/binding-requests/pending-count?campus_id={$this->campus->id}", $this->hdr())->assertJsonPath('pending', 1);
     }
 
     public function test_reject_tells_the_parent_and_the_decision_stands_when_line_is_down(): void
@@ -259,12 +292,12 @@ class BindingRequestTest extends TestCase
 
     public function test_line_offers_the_form_on_the_word_and_on_a_mismatch_only_where_switched_on(): void
     {
-        foreach (['綁定孩子', '綁定', '綁定 沒這個人 0911000111'] as $i => $text) {
-            $this->say('U-a', ['type' => 'message', 'message' => ['type' => 'text', 'id' => "m{$i}", 'text' => $text]]);
-            $this->assertStringContainsString('#/bind?t=', $this->lastLineMessage()['contents']['footer']['contents'][0]['action']['uri'], $text);
+        foreach (['綁定孩子', '綁定', '綁定 沒這個人 0911000111'] as $text) {
+            $this->text('U-a', $text);
+            $this->assertStringContainsString('#/bind?campus=', $this->lastLineMessage()['contents']['footer']['contents'][0]['action']['uri'], $text);
         }
         config(['feature_flags.values' => []]);
-        $this->say('U-a', ['type' => 'message', 'message' => ['type' => 'text', 'id' => 'm9', 'text' => '綁定 沒這個人 0911000111']]);
+        $this->text('U-a', '綁定 沒這個人 0911000111');
         $this->assertSame('text', $this->lastLineMessage()['type']);
         $this->getJson("/api/v1/binding-requests?campus_id={$this->campus->id}", $this->hdr())->assertExactJson(['enabled' => false, 'data' => []]);
     }

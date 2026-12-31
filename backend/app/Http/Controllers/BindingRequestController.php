@@ -5,54 +5,33 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\ChecksCampusAccess;
 use App\Models\BindingRequest;
 use App\Models\Campus;
-use App\Models\SecurityAuditEvent;
 use App\Services\Line\LinePush;
 use App\Services\ParentBinding\BindingRequestService;
+use App\Services\ParentBinding\LinePairingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
-/**
- * PB-06 (#1442): parents ask, the campus decides.
- * The parent side is authenticated by the encrypted ticket from their own LINE chat and never says whether a student exists.
- */
+/** PB-06 (#1442): parents ask by sending a message from their own LINE (LineWebhookController); the campus decides here. */
 class BindingRequestController extends Controller
 {
     use ChecksCampusAccess;
 
     public function __construct(private readonly BindingRequestService $requests) {}
 
-    // ── Parent ─────────────────────────────────────────────
-
-    public function parentShow(Request $request): JsonResponse
+    /** Public: which campus the form is for and which LINE account to send it to. Nothing about any student. */
+    public function form(Request $request): JsonResponse
     {
-        $who = $this->ticket($request);
-
-        return $who === null ? $this->expired() : $this->mine($who);
-    }
-
-    public function parentStore(Request $request): JsonResponse
-    {
-        $who = $this->ticket($request);
-        if ($who === null) {
-            return $this->expired();
+        $campusId = (int) $request->validate(['campus_id' => ['required', 'integer', 'min:1']])['campus_id'];
+        $campus = BindingRequestService::enabled($campusId) ? Campus::query()->find($campusId) : null;
+        if (!$campus) {
+            return response()->json(['message' => 'Not found'], 404);
         }
-        $request->merge(['phone' => preg_replace('/[\s\-]/', '', (string) $request->input('phone'))]);
-        $in = $request->validate([
-            'student_name' => ['required', 'string', 'max:32'],
-            'relationship' => ['required', Rule::in(BindingRequestService::RELATIONSHIPS)],
-            'phone' => ['required', 'regex:/\A09[0-9]{8}\z/'],
-        ], [
-            'student_name.*' => '請填孩子的姓名。',
-            'relationship.*' => '請選您和孩子的關係。',
-            'phone.*' => '手機請填 09 開頭的 10 個數字。',
-        ]);
-        if (!$this->requests->submit($who['campus_id'], $who['line_user_id'], trim($in['student_name']), $in['relationship'], $in['phone'])) {
-            return response()->json(['message' => '您已經送出好幾筆申請，請等分校審核完再送。'], 422);
-        }
+        $lineId = app(LinePairingService::class)->basicId($campus);
 
-        return $this->mine($who);
+        return $lineId === null ? response()->json(['message' => 'LINE unavailable'], 503)
+            : response()->json(['campus_name' => $campus->name, 'line_id' => $lineId]);
     }
 
     // ── Campus ─────────────────────────────────────────────
@@ -68,7 +47,7 @@ class BindingRequestController extends Controller
         return response()->json(['enabled' => $enabled, 'data' => $enabled ? $this->requests->pending($campusId) : []]);
     }
 
-    public function summary(Request $request): JsonResponse
+    public function pendingCount(Request $request): JsonResponse
     {
         $campusId = (int) $request->validate(['campus_id' => ['required', 'integer', 'min:1']])['campus_id'];
 
@@ -127,28 +106,6 @@ class BindingRequestController extends Controller
     }
 
     // ── Helpers ────────────────────────────────────────────
-
-    /** @return array{campus_id:int,line_user_id:string}|null */
-    private function ticket(Request $request): ?array
-    {
-        return $this->requests->readTicket((string) $request->header('X-Bind-Ticket'));
-    }
-
-    private function expired(): JsonResponse
-    {
-        return response()->json(['message' => '這個連結已經過期。請回到分校 LINE，傳「綁定孩子」取得新的連結。'], 401);
-    }
-
-    /** @param array{campus_id:int,line_user_id:string} $who */
-    private function mine(array $who): JsonResponse
-    {
-        return response()->json([
-            'campus_name' => Campus::query()->whereKey($who['campus_id'])->value('name'),
-            'requests' => $this->requests->mine($who['campus_id'], $who['line_user_id'])->map(fn (BindingRequest $r) => [
-                'id' => (int) $r->id, 'student_name' => $r->claimed_name, 'status' => $r->status,
-            ])->all(),
-        ]);
-    }
 
     /** The decision stands whether or not LINE takes the message; the screen says when it did not. Null: LINE did not answer. */
     private function tellParent(?Campus $campus, BindingRequest $request, ?string $studentName): ?bool

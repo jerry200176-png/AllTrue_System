@@ -197,8 +197,8 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/binding-requests` | `BindingRequestController@index` | role+campus |
+| GET | `api/v1/binding-requests/pending-count` | `BindingRequestController@pendingCount` | role+campus |
 | POST | `api/v1/binding-requests/review` | `BindingRequestController@review` | role+campus |
-| GET | `api/v1/binding-requests/summary` | `BindingRequestController@summary` | role+campus |
 
 ## /api/v1/bindings
 
@@ -664,8 +664,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/parent/billing-history` | `ParentPortalController@billingHistory` | public |
-| GET | `api/v1/parent/binding-requests` | `BindingRequestController@parentShow` | public |
-| POST | `api/v1/parent/binding-requests` | `BindingRequestController@parentStore` | public |
+| GET | `api/v1/parent/binding-form` | `BindingRequestController@form` | public |
 | GET | `api/v1/parent/dashboard` | `ParentPortalController@dashboard` | public |
 | POST | `api/v1/parent/events` | `ParentPortalController@recordParentEvent` | public |
 | GET | `api/v1/parent/exam-reportable` | `ParentExamResultController@reportable` | public |
@@ -800,7 +799,7 @@
 | GET | `api/v1/schedule-discrepancies` | `ScheduleDiscrepancyController@index` | role+campus |
 | GET | `api/v1/schedule-discrepancies/active-for-session` | `ScheduleDiscrepancyController@activeForSession` | role+campus |
 | GET | `api/v1/schedule-discrepancies/my` | `ScheduleDiscrepancyController@mine` | role+campus |
-| GET | `api/v1/schedule-discrepancies/summary` | `ScheduleDiscrepancyController@summary` | role+campus |
+| GET | `api/v1/schedule-discrepancies/summary` | `ScheduleDiscrepancyController@pendingCount` | role+campus |
 | PUT | `api/v1/schedule-discrepancies/{id}` | `ScheduleDiscrepancyController@updateStatus` | role+campus |
 | POST | `api/v1/schedule-discrepancies/{id}/withdraw` | `ScheduleDiscrepancyController@withdraw` | role+campus |
 

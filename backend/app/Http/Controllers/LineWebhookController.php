@@ -165,7 +165,7 @@ class LineWebhookController extends Controller
         if (BindingRequestService::enabled((int) $campus->id)) {
             $this->sendFlexMessage($lineUserId, "歡迎加入 {$campus->name}",
                 "點下方按鈕填孩子的姓名和您的手機，分校確認後就完成綁定。\n\n綁定後可以在 LINE 查看課表、出缺勤和學習評量。" . $notice,
-                $this->bindRequestUrl($campus, $lineUserId), $campus, self::BIND_LABEL);
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
             return;
         }
 
@@ -195,10 +195,14 @@ class LineWebhookController extends Controller
             return;
         }
 
-        // PB-06 (#1442): 「綁定孩子」 opens the request form for this LINE account.
+        // PB-06 (#1442): the filled-in form arrives as this message, so LINE itself says who is asking.
+        if (str_starts_with($trimmed, '綁定申請') && BindingRequestService::enabled((int) $campus->id)) {
+            $this->handleBindingRequest($lineUserId, $trimmed, $replyToken, $campus);
+            return;
+        }
         if (($trimmed === '綁定' || $trimmed === self::BIND_LABEL) && BindingRequestService::enabled((int) $campus->id)) {
             $this->replyFlexMessage($replyToken, self::BIND_LABEL, '點下方按鈕填孩子的姓名和您的手機，分校確認後就完成綁定。',
-                $this->bindRequestUrl($campus, $lineUserId), $campus, self::BIND_LABEL);
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
             return;
         }
 
@@ -280,12 +284,12 @@ class LineWebhookController extends Controller
                 $this->replyMessage($replyToken, "還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。", $campus);
                 return;
             }
-            $this->replyMismatch($lineUserId, $replyToken, $campus, '綁定 王小明 0912345678');
+            $this->replyMismatch($replyToken, $campus, '綁定 王小明 0912345678');
             return;
         }
         $student = $candidates->first(fn ($s) => StudentContactPhone::matchesNormalizedInput($s, $normalized));
         if (!$student) {
-            $this->replyMismatch($lineUserId, $replyToken, $campus, '綁定 王小明 0912345678');
+            $this->replyMismatch($replyToken, $campus, '綁定 王小明 0912345678');
             return;
         }
         $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
@@ -305,7 +309,7 @@ class LineWebhookController extends Controller
                 $this->replyMessage($replyToken, "還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。", $campus);
                 return;
             }
-            $this->replyMismatch($lineUserId, $replyToken, $campus, '綁定 1234 0912345678');
+            $this->replyMismatch($replyToken, $campus, '綁定 1234 0912345678');
             return;
         }
         $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
@@ -421,21 +425,35 @@ class LineWebhookController extends Controller
     }
 
     /** Same answer for every kind of mismatch; where the campus takes requests it offers the form instead of a dead end. */
-    private function replyMismatch(string $lineUserId, ?string $replyToken, object $campus, string $example): void
+    private function replyMismatch(?string $replyToken, object $campus, string $example): void
     {
         if (BindingRequestService::enabled((int) $campus->id)) {
             $this->replyFlexMessage($replyToken, '還沒綁定成功',
                 "姓名或手機和分校登記的不一樣。點下方按鈕送出申請，由 {$campus->name} 幫您確認。\n\n為保護學生資料，系統不會說明是哪一項不符。",
-                $this->bindRequestUrl($campus, $lineUserId), $campus, self::BIND_LABEL);
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
             return;
         }
         $this->replyMessage($replyToken, $this->bindMismatchReply($campus, $example), $campus);
     }
 
-    /** The ticket sits after #, so it never reaches a server log. */
-    private function bindRequestUrl(object $campus, string $lineUserId): string
+    private function bindRequestUrl(object $campus): string
     {
-        return $this->resolveCampusBaseUrl($campus) . '/#/bind?t=' . app(BindingRequestService::class)->ticket((int) $campus->id, $lineUserId);
+        return $this->resolveCampusBaseUrl($campus) . '/#/bind?campus=' . (int) $campus->id;
+    }
+
+    /** The answer is the same whether or not such a student exists. */
+    private function handleBindingRequest(string $lineUserId, string $text, ?string $replyToken, object $campus): void
+    {
+        $relationships = ['媽媽' => 'mother', '爸爸' => 'father', '其他家人' => 'other'];
+        if (!preg_match('/^綁定申請\s+(\S.{0,31}?)\s+(媽媽|爸爸|其他家人)\s+(09\d{8})$/u', $text, $m)) {
+            $this->replyFlexMessage($replyToken, '申請還沒送出', '內容不完整。請點下方按鈕重新填寫，再直接傳送，不要修改文字。',
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
+            return;
+        }
+        $kept = app(BindingRequestService::class)->submit((int) $campus->id, $lineUserId, $m[1], $relationships[$m[2]], $m[3]);
+        $this->replyMessage($replyToken, $kept
+            ? "已收到「{$m[1]}」的綁定申請。{$campus->name} 確認後，會在這裡通知您。"
+            : '您已經送出好幾筆申請，請等分校確認完再送。', $campus);
     }
 
     /** @return array<string,mixed> a message with the button that opens this campus's parent portal */

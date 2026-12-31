@@ -25,6 +25,7 @@ return new class extends Migration
             $table->string('status', 10)->default('pending');
             $table->unsignedBigInteger('student_id')->nullable(); // set on approval
             $table->unsignedBigInteger('binding_id')->nullable();
+            $table->boolean('phone_saved')->default(false); // the approval put this phone on the student; unbinding takes it off
             $table->unsignedBigInteger('reviewed_by')->nullable();
             $table->timestamp('reviewed_at')->nullable();
             $table->timestamps();

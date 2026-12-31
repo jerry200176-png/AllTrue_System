@@ -407,6 +407,7 @@ final class BindingService
 
             // Also covers a LINE subject with no guardian row yet (compat window).
             $this->guardianAccess->invalidateSessionsForLineUser($studentId, $lineUserId);
+            app(BindingRequestService::class)->forgetSavedPhone($studentId, $lineUserId);
 
             return $result;
         }));

@@ -47,9 +47,8 @@ Route::post('parent/login', [ParentPortalController::class, 'login'])
     ->middleware('throttle:5,10');
 Route::post('parent/telegram-bind-code', [TelegramBindCodeController::class, 'issue'])
     ->middleware('throttle:5,10');
-// PB-06 (#1442): authenticated in the controller by the encrypted ticket from the parent's own LINE chat.
-Route::get('parent/binding-requests', [BindingRequestController::class, 'parentShow'])->middleware('throttle:60,1');
-Route::post('parent/binding-requests', [BindingRequestController::class, 'parentStore'])->middleware('throttle:20,1');
+// PB-06 (#1442): public form data (campus name and its LINE id); the request itself arrives as a LINE message.
+Route::get('parent/binding-form', [BindingRequestController::class, 'form'])->middleware('throttle:60,1');
 Route::get('parent/dashboard', [ParentPortalController::class, 'dashboard']);
 Route::post('parent/switch-student', [ParentPortalController::class, 'switchStudent']);
 Route::post('parent/sessions/{sessionId}/leave', [ParentPortalController::class, 'requestLeave']);

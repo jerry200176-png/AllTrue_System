@@ -5,13 +5,14 @@ namespace App\Services\ParentBinding;
 use App\Helpers\FeatureFlag;
 use App\Models\BindingRequest;
 use App\Models\Guardian;
+use App\Models\ParentSession;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Support\StudentContactPhone;
 use App\Support\Utf8mb3SearchSanitizer;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -24,11 +25,8 @@ use Illuminate\Support\Facades\Schema;
 final class BindingRequestService
 {
     public const FLAG = 'parent_binding_requests';
-    public const RELATIONSHIPS = ['mother', 'father', 'other'];
     public const PENDING_CAP = 5;
     public const REVIEW_CAP = 50;
-
-    private const TICKET_DAYS = 7;
 
     /** Verdicts a batch may approve. Everything else needs a person to confirm that one request. */
     private const READY = ['phone_match', 'phone_new'];
@@ -41,49 +39,18 @@ final class BindingRequestService
         return FeatureFlag::enabled(self::FLAG, $campusId) && Schema::hasTable('binding_requests');
     }
 
-    /** Sent only inside the parent's own LINE chat: whoever opens it acts for that LINE account at that campus. */
-    public function ticket(int $campusId, string $lineUserId): string
-    {
-        $plain = json_encode(['p' => 'bind', 'c' => $campusId, 'u' => $lineUserId, 'e' => now()->addDays(self::TICKET_DAYS)->getTimestamp()], JSON_THROW_ON_ERROR);
-
-        return rtrim(strtr(Crypt::encryptString($plain), '+/', '-_'), '=');
-    }
-
-    /** @return array{campus_id:int,line_user_id:string}|null */
-    public function readTicket(string $ticket): ?array
-    {
-        try {
-            $data = json_decode(Crypt::decryptString(strtr($ticket, '-_', '+/')), true, 4, JSON_THROW_ON_ERROR);
-        } catch (\Throwable) {
-            return null;
-        }
-        if (!is_array($data) || ($data['p'] ?? null) !== 'bind' || !is_int($data['c'] ?? null) || !is_string($data['u'] ?? null)
-            || $data['u'] === '' || (int) ($data['e'] ?? 0) < now()->getTimestamp() || !self::enabled($data['c'])) {
-            return null;
-        }
-
-        return ['campus_id' => $data['c'], 'line_user_id' => $data['u']];
-    }
-
-    /** @return Collection<int, BindingRequest> what this LINE account asked for here; only what the parent typed */
-    public function mine(int $campusId, string $lineUserId): Collection
-    {
-        return BindingRequest::query()->where('campus_id', $campusId)->where('line_user_id', $lineUserId)
-            ->orderByDesc('id')->limit(10)->get();
-    }
-
-    /** False when this LINE account already has PENDING_CAP requests waiting. Sending the same name again corrects the first. */
+    /**
+     * $lineUserId comes from LINE's signed event, never from a link or a form: whoever sent the message is who gets bound.
+     * Naming the same child again replaces the waiting request with a new id, so an approval of the old one finds nothing.
+     *
+     * @return bool false when this LINE account already has PENDING_CAP requests waiting
+     */
     public function submit(int $campusId, string $lineUserId, string $name, string $relationship, string $phone): bool
     {
-        return $this->lock->withLock($lineUserId, function () use ($campusId, $lineUserId, $name, $relationship, $phone) {
+        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $lineUserId, $name, $relationship, $phone) {
             $pending = BindingRequest::query()->where('campus_id', $campusId)->where('line_user_id', $lineUserId)
                 ->where('status', BindingRequest::PENDING);
-            // Conditional on still pending: a review that lands in between is not reopened or changed.
-            if ((clone $pending)->where('claimed_name', $name)->exists()) {
-                (clone $pending)->where('claimed_name', $name)->update(['relationship' => $relationship, 'phone' => $phone, 'updated_at' => now()]);
-
-                return true;
-            }
+            (clone $pending)->where('claimed_name', $name)->delete();
             if ($pending->count() >= self::PENDING_CAP) {
                 return false;
             }
@@ -93,7 +60,7 @@ final class BindingRequestService
             ]);
 
             return true;
-        });
+        }));
     }
 
     public function pendingCount(int $campusId): int
@@ -158,6 +125,7 @@ final class BindingRequestService
             if (!StudentContactPhone::hasUsableContactPhone($student) && !$this->phoneInUse($request->phone, (int) $student->id)) {
                 $student->parent_phone = $request->phone;
                 $student->save();
+                $request->phone_saved = true;
                 app(GuardianSyncService::class)->syncPrimaryFromStudent($student);
             }
             $request->update([
@@ -185,6 +153,33 @@ final class BindingRequestService
         });
     }
 
+    /**
+     * Unbinding also takes off the phone this parent's approval put on the student; name + phone would let them straight
+     * back in. A phone staff typed or changed since stays. Call inside the transaction that removes the binding.
+     */
+    public function forgetSavedPhone(int $studentId, string $lineUserId): void
+    {
+        if (!Schema::hasTable('binding_requests')) {
+            return;
+        }
+        $saved = BindingRequest::query()->where('student_id', $studentId)->where('line_user_id', $lineUserId)->where('phone_saved', true);
+        $phones = (clone $saved)->pluck('phone')->all();
+        $student = $phones === [] ? null : Student::query()->whereKey($studentId)->lockForUpdate()->first();
+        if ($student && in_array(Guardian::normalizePhone($student->parent_phone), $phones, true)) {
+            $phone = Guardian::normalizePhone($student->parent_phone);
+            if (GuardianSyncService::dualWriteEnabled()) {
+                StudentGuardian::query()->where('student_id', $studentId)->where('source', StudentGuardian::SOURCE_LEGACY_PHONE)
+                    ->where('status', '!=', StudentGuardian::STATUS_REVOKED)
+                    ->whereHas('guardian', fn ($g) => $g->where('phone_normalized', $phone))->get()
+                    ->each(fn (StudentGuardian $link) => app(GuardianSyncService::class)->revoke($link));
+            }
+            Student::query()->whereKey($studentId)->update(['parent_phone' => null]);
+            // It was the student's only phone, so every phone login came from it.
+            ParentSession::query()->where('StudentID', $studentId)->whereNull('line_user_id')->where('ExpiresAt', '>', now())->update(['ExpiresAt' => now()]);
+        }
+        $saved->update(['phone_saved' => false]);
+    }
+
     /** @return Collection<int, Student> */
     private function sameName(int $campusId, string $name): Collection
     {
@@ -201,6 +196,9 @@ final class BindingRequestService
         }
         /** @var Student $student */
         $student = $same->first();
+        if ($this->removedBefore((int) $student->id, $request->line_user_id)) {
+            return 'removed_before';
+        }
         if (StudentContactPhone::matchesNormalizedInput($student, $request->phone)) {
             return 'phone_match';
         }
@@ -212,6 +210,14 @@ final class BindingRequestService
         }
 
         return $this->phoneInUse($request->phone, (int) $student->id) ? 'phone_shared' : 'phone_new';
+    }
+
+    /** The campus took this LINE account off this child earlier, or limited it. */
+    private function removedBefore(int $studentId, string $lineUserId): bool
+    {
+        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->where('student_id', $studentId)
+            ->where('status', '!=', StudentGuardian::STATUS_ACTIVE)
+            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->exists();
     }
 
     /** Any campus: a number that already identifies another family must not be given to this student automatically. */

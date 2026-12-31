@@ -28,7 +28,7 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
 });
 Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
     Route::get('schedule-discrepancies', [ScheduleDiscrepancyController::class, 'index']);
-    Route::get('schedule-discrepancies/summary', [ScheduleDiscrepancyController::class, 'summary']);
+    Route::get('schedule-discrepancies/summary', [ScheduleDiscrepancyController::class, 'pendingCount']);
     Route::put('schedule-discrepancies/{id}', [ScheduleDiscrepancyController::class, 'updateStatus']);
     Route::get('reports/teacher-learning-fill-rates', [ClassSessionController::class, 'directorTeacherLearningFillRates']);
 });
@@ -116,6 +116,6 @@ Route::middleware(['require_auth', 'role:director,super_admin', 'require_campus'
     Route::delete('bindings/{id}', [BindingController::class, 'destroy'])->whereNumber('id');
     // PB-06 (#1442): parents' own requests, decided by their campus.
     Route::get('binding-requests', [\App\Http\Controllers\BindingRequestController::class, 'index']);
-    Route::get('binding-requests/summary', [\App\Http\Controllers\BindingRequestController::class, 'summary']);
+    Route::get('binding-requests/pending-count', [\App\Http\Controllers\BindingRequestController::class, 'pendingCount']);
     Route::post('binding-requests/review', [\App\Http\Controllers\BindingRequestController::class, 'review']);
 });

@@ -1,3 +1,3 @@
 ## 2026-12-31 — 家長自助綁定申請：後端與資料表 (#1442)
 
-- 新增 `binding_requests` 資料表與家長送出、主任審核（可批次）的接口。開關 `parent_binding_requests` 全部關閉，畫面與行為都沒有變化；開放分校在下一張 PR。
+- 新增 `binding_requests` 資料表與LINE「綁定申請」訊息、主任審核（可批次）的接口。開關 `parent_binding_requests` 全部關閉，畫面與行為都沒有變化；開放分校在下一張 PR。

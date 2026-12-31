@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $status
  * @property int|null $student_id
  * @property int|null $binding_id
+ * @property bool $phone_saved
  * @property int|null $reviewed_by
  * @property \Illuminate\Support\Carbon|null $reviewed_at
  * @property \Illuminate\Support\Carbon|null $created_at
@@ -34,6 +35,7 @@ class BindingRequest extends Model
     protected $casts = [
         'campus_id' => 'integer',
         'student_id' => 'integer',
+        'phone_saved' => 'boolean',
         'reviewed_at' => 'datetime',
     ];
 }
