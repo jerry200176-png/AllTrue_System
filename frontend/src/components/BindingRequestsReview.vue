@@ -26,7 +26,9 @@ const CHECK = {
   same_name: ['有同名學生', 'warning'],
   not_found: ['找不到這位學生', 'warning'],
   removed_before: ['分校曾解除過這個 LINE', 'danger'],
+  confirm_person: ['請先核對身分', 'danger'], // the server does not say why
 };
+const ASK_AGAIN = ['removed_before', 'confirm_person'];
 const check = (row) => CHECK[row.check] || ['需要確認', 'warning'];
 const field = 'tw:block tw:min-h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:text-foreground';
 
@@ -81,7 +83,7 @@ const pickAll = () => { picked.value = new Set(clear.value.slice(0, BATCH_MAX).m
 function open(row) {
   found.value = null;
   search.value = '';
-  studentId.value = row.candidates.length === 1 && row.check !== 'removed_before' ? row.candidates[0].id : '';
+  studentId.value = row.candidates.length === 1 && !ASK_AGAIN.includes(row.check) ? row.candidates[0].id : '';
   dialog.value = { row };
 }
 
@@ -112,9 +114,9 @@ async function send(action) {
       : [{ id: target.row.id, ...(action === 'approve' ? { student_id: Number(studentId.value), check: target.row.check } : {}) }];
     const { results } = await reviewBindingRequests({ campusId, action, items, confirmed: !target.batch });
     if (campusId !== props.campusId) return;
-    // The student picked by hand had this LINE removed before: stay open and say so; approving again confirms it.
-    if (target.row && results[0]?.result === 'removed_before') {
-      keep = { row: { ...target.row, check: 'removed_before' } };
+    // The student picked by hand needs a closer look (this LINE was removed before): stay open and say so; approving again confirms it.
+    if (target.row && ASK_AGAIN.includes(results[0]?.result)) {
+      keep = { row: { ...target.row, check: results[0].result } };
       return;
     }
     // Decided rows (and their phone) leave the screen now, not when the list has been read again.

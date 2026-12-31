@@ -75,25 +75,26 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     expect(wrapper.text()).toContain('通知未確認，請聯絡：學生4的媽媽。');
   });
 
-  it('makes the reviewer choose again for someone the campus removed before', async () => {
-    await open([row(5, 'removed_before')]);
+  const ASK_AGAIN = [['removed_before', '分校曾解除過這個 LINE'], ['confirm_person', '請先核對身分']];
+  it.each(ASK_AGAIN)('makes the reviewer choose the student again for %s', async (kind, label) => {
+    await open([row(5, kind)]);
     expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(0);
     button('審核').click();
     await flushPromises();
-    expect(document.querySelector('[role=alertdialog]').textContent).toContain('分校曾解除過這個 LINE');
+    expect(document.querySelector('[role=alertdialog]').textContent).toContain(label);
     expect(button('核准').disabled).toBe(true);
   });
 
-  it('stays open and warns when the student picked by hand had this LINE removed before', async () => {
-    await open([row(4, 'same_name')], [{ id: 4, result: 'removed_before', notified: false }]);
+  it.each(ASK_AGAIN)('stays open and warns when the student picked by hand turns out to be %s', async (kind, label) => {
+    await open([row(4, 'same_name')], [{ id: 4, result: kind, notified: false }]);
     button('審核').click();
     await flushPromises();
     button('核准').click();
     await flushPromises();
-    expect(document.querySelector('[role=alertdialog]').textContent).toContain('分校曾解除過這個 LINE');
+    expect(document.querySelector('[role=alertdialog]').textContent).toContain(label);
     button('核准').click();
     await flushPromises();
-    expect(posted().map((p) => p.items[0].check)).toEqual(['same_name', 'removed_before']);
+    expect(posted().map((p) => p.items[0].check)).toEqual(['same_name', kind]);
   });
 
   it('takes a decided request and its phone off the screen before the list is read again, and keeps the rest', async () => {
