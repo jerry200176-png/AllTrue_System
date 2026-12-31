@@ -6,6 +6,7 @@ use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\LearningRecord;
 use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
 use App\Models\SecurityAuditEvent;
@@ -13,6 +14,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\ForwardSessionGenerator;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -656,6 +658,57 @@ final class LessonNotHeldTest extends TestCase
             $this->write($written, LessonNotHeld::LEARNING_RECORD);
         }
 
+        // HB#223: the form every past lesson once got by itself, voided by the sweep, is not evidence; any trace of a person is.
+        $form = fn (int $day, array $trace = []): LearningRecord => $this->voidedForm($course, $this->lesson($course, $day), $trace);
+        foreach ([['Content' => '（評量表）'], ['Progress' => 'Synthetic'], ['QuizScore' => '0'], ['StuckPoints' => 'Synthetic'], ['CheckedText' => 'Synthetic'],
+            ['AttachmentUrl' => 'synthetic.pdf'], ['ReviewNote' => 'Synthetic'], ['CreatedByUserID' => 1], ['ApprovedBy' => 1], ['ApprovedAt' => now()],
+            ['SessionDeducted' => 1], ['ExcludeFromSubjectCount' => 1], ['Status' => 'changes_requested'], ['VoidReason' => 'Synthetic'], ['VoidReason' => null],
+            ['VoidedAt' => null]] as $i => $trace) {
+            $this->write(ClassSession::findOrFail($form(-20 - $i, $trace)->ClassSessionID), LessonNotHeld::LEARNING_RECORD);
+        }
+
+        // The row itself is blank, what hangs on it is not: written once and cleared, a parent's or director's words, a finished unit.
+        $record = $form(-40, ['VoidedAt' => null]);
+        $record->update(['Progress' => 'Synthetic']);
+        $record->update(['Progress' => null]);
+        $record->update(['VoidedAt' => now()]);
+        $blank = ClassSession::findOrFail($record->ClassSessionID);
+        $words = ['learning_record_id' => $record->id, 'student_id' => $this->student->id, 'student_class_id' => $course->ID, 'teacher_id' => 1, 'campus_id' => 1, 'content' => 'Synthetic'];
+        $unit = ['plan_id' => 1, 'title' => 'Synthetic', 'planned_start' => '2026-12-01', 'planned_end' => '2026-12-02', 'completed_session_id' => $blank->id];
+        foreach (['learning_record_author_snapshots' => null, 'learning_record_feedbacks' => $words,
+            'learning_record_teacher_comments' => $words + ['author_user_id' => 1], 'student_plan_units' => $unit] as $table => $row) {
+            $row !== null && DB::table($table)->insert($row);
+            $this->assertSame(1, DB::table($table)->count());
+            $this->write($blank, LessonNotHeld::LEARNING_RECORD);
+            DB::table($table)->delete();
+        }
+
+        // The lesson was once taken as held and that was undone: people's undo writes the same void reason, so the form stays evidence.
+        $undone = fn (int $day): ClassSession => ClassSession::findOrFail($form($day)->ClassSessionID);
+        $this->signIn($course, $wasPresent = $undone(-41), ['SessionDeducted' => 0, 'VoidedAt' => now()]);
+        $this->debit($course, $wasDebited = $undone(-42), 'deduct');
+        $this->debit($course, $wasDebited, 'reverse');
+        $wasPlanDebited = $undone(-43);
+        foreach (['attendance' => -1, 'reversal' => 1] as $reason => $delta) {
+            DB::table('package_session_ledger')->insert(['package_id' => 1, 'student_class_id' => $course->ID, 'class_session_id' => $wasPlanDebited->id,
+                'delta' => $delta, 'reason' => $reason]);
+        }
+        foreach ([$wasPresent, $wasDebited, $wasPlanDebited] as $lesson) {
+            $this->write($lesson, LessonNotHeld::LEARNING_RECORD);
+        }
+
+        // Nothing left on it: eligible, and a form touched after the preview needs a new preview.
+        $token = $this->mark([$blank->id])->assertJsonPath('data.0.eligible', true)->json('preview_token');
+        DB::table('LearningRecord')->where('id', $record->id)->update(['updated_at' => now()->addMinute()]);
+        $this->mark([$blank->id], ['dry_run' => false, 'preview_token' => $token, 'confirmations' => [$this->confirmation($blank->id)]])->assertOk()->assertJsonPath('data.0.refusal', LessonNotHeld::CHANGED);
+
+        // Marking and undoing leave the form as it was, and the teacher can still fill it in afterwards.
+        $before = $record->refresh()->getAttributes();
+        $this->write($blank, null);
+        $this->restore($blank);
+        $this->assertSame($before, $record->refresh()->getAttributes());
+        $this->assertTrue(LearningRecordResurrectionPolicy::restoreEligibleForSession($blank->refresh()));
+
         $debited = $this->lesson($course, -7);
         $this->debit($course, $debited, 'deduct');
         $this->write($debited, LessonNotHeld::DEDUCTED);
@@ -937,6 +990,16 @@ final class LessonNotHeldTest extends TestCase
     {
         DB::table('LearningRecord')->insert(['StudentID' => $studentId, 'StudentClassID' => $course->ID, 'TeacherID' => 1, 'ClassSessionID' => $lesson->id,
             'SessionDate' => $lesson->SessionDate, 'Status' => 'draft', 'Content' => '', 'VoidedAt' => $voidedAt, 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    /** An automatic form as the integrity sweep of 2026-08-28 left it, with $trace on top. */
+    private function voidedForm(StudentClass $course, ClassSession $lesson, array $trace): LearningRecord
+    {
+        $this->learningRecord($course, $lesson, (int) $this->student->id, now());
+        DB::table('LearningRecord')->where('ClassSessionID', $lesson->id)
+            ->update($trace + ['Status' => 'pending', 'VoidReason' => LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST]);
+
+        return LearningRecord::query()->where('ClassSessionID', $lesson->id)->firstOrFail();
     }
 
     private function debit(StudentClass $course, ClassSession $lesson, string $event, ?int $minutes = null): void
