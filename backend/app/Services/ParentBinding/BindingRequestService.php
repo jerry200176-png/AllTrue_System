@@ -11,10 +11,13 @@ use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Support\StudentContactPhone;
 use App\Support\Utf8mb3SearchSanitizer;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
+use SensitiveParameter;
 
 /**
  * PB-06 (#1442): the parent fills in the child's name, their relationship and their phone; the campus approves.
@@ -44,9 +47,9 @@ final class BindingRequestService
      *
      * @return bool false when this LINE account already has PENDING_CAP requests waiting
      */
-    public function submit(int $campusId, string $lineUserId, string $name, string $relationship, string $phone, int $sentAtMs): bool
+    public function submit(int $campusId, string $lineUserId, string $name, string $relationship, #[SensitiveParameter] string $phone, int $sentAtMs): bool
     {
-        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $lineUserId, $name, $relationship, $phone, $sentAtMs) {
+        return $this->withoutValues($campusId, fn () => $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $lineUserId, $name, $relationship, $phone, $sentAtMs) {
             $mine = BindingRequest::query()->where('campus_id', $campusId)->where('line_user_id', $lineUserId);
             // LINE may deliver a message twice, and late: it must not undo a correction or reopen a decided request.
             if ((clone $mine)->where('claimed_name', $name)->where('sent_at_ms', '>=', $sentAtMs)->exists()) {
@@ -63,7 +66,7 @@ final class BindingRequestService
             ]);
 
             return true;
-        }));
+        })));
     }
 
     public function pendingCount(int $campusId): int
@@ -75,7 +78,7 @@ final class BindingRequestService
     /** @return list<array<string,mixed>> oldest first */
     public function pending(int $campusId): array
     {
-        return BindingRequest::query()->where('campus_id', $campusId)->where('status', BindingRequest::PENDING)
+        return $this->withoutValues($campusId, fn () => BindingRequest::query()->where('campus_id', $campusId)->where('status', BindingRequest::PENDING)
             ->orderBy('id')->limit(200)->get()->map(function (BindingRequest $r) use ($campusId) {
                 $same = $this->sameName($campusId, $r->claimed_name);
                 $verdict = $this->verdict($r, $same);
@@ -92,7 +95,7 @@ final class BindingRequestService
                         'id' => (int) $s->id, 'name' => $s->name, 'school' => (string) $s->SchoolName, 'grade_id' => (int) $s->ClassID,
                     ])->values()->all(),
                 ];
-            })->all();
+            })->all());
     }
 
     /**
@@ -120,7 +123,7 @@ final class BindingRequestService
             // Judged again on the locked rows, never on what the screen showed.
             $same = $this->sameName($campusId, $request->claimed_name);
             // The reviewer may have searched for another student: the warning follows the student being bound.
-            $verdict = $this->removedBefore([(int) $student->id], $request->line_user_id) ? 'removed_before' : $this->verdict($request, $same);
+            $verdict = $this->removedBefore($campusId, [(int) $student->id], $request->line_user_id) ? 'removed_before' : $this->verdict($request, $same);
             if ($verdict !== $seen) {
                 return ['result' => $verdict === 'removed_before' ? 'removed_before' : 'changed'];
             }
@@ -131,6 +134,11 @@ final class BindingRequestService
             // 'pairing_code': campus staff vouch for one parent and one child. It is not a proven phone, so siblings
             // sharing the typed number stay closed.
             $binding = $this->writer->bind($student, $request->line_user_id, 'pairing_code', 'binding_request');
+            // bind() only logs when the guardian link fails. Without it the parent sees nothing: undo, and leave the request waiting.
+            if (GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->where('student_id', $student->id)
+                ->where('student_line_binding_id', $binding->getKey())->where('status', StudentGuardian::STATUS_ACTIVE)->doesntExist()) {
+                throw new RuntimeException('binding request: guardian link missing');
+            }
             $request->update([
                 'status' => BindingRequest::APPROVED, 'phone' => null, 'student_id' => $student->id, 'binding_id' => $binding->getKey(),
                 'reviewed_by' => $actorId, 'reviewed_at' => now(),
@@ -167,7 +175,7 @@ final class BindingRequestService
     /** @param Collection<int, Student> $same */
     private function verdict(BindingRequest $request, Collection $same): string
     {
-        if ($this->removedBefore($same->pluck('id')->map(fn ($id) => (int) $id)->all(), $request->line_user_id)) {
+        if ($this->removedBefore((int) $request->campus_id, $same->pluck('id')->map(fn ($id) => (int) $id)->all(), $request->line_user_id)) {
             return 'removed_before';
         }
         if ($same->count() !== 1) {
@@ -181,7 +189,7 @@ final class BindingRequestService
         if (StudentContactPhone::hasUsableContactPhone($student)) {
             return 'phone_differs';
         }
-        if (StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('line_user_id', '!=', $request->line_user_id)->exists()) {
+        if (StudentLineBinding::query()->verified()->where('student_id', $student->id)->where('campus_id', $request->campus_id)->where('line_user_id', '!=', $request->line_user_id)->exists()) {
             return 'has_parent';
         }
 
@@ -189,13 +197,14 @@ final class BindingRequestService
     }
 
     /**
-     * The campus took this LINE account off one of these children earlier, or limited it.
+     * This campus took this LINE account off one of these children earlier, or limited it. A link keeps the campus that made
+     * it when the child transfers, so what the old campus did is not told here.
      *
      * @param array<int, int> $studentIds
      */
-    private function removedBefore(array $studentIds, string $lineUserId): bool
+    private function removedBefore(int $campusId, array $studentIds, string $lineUserId): bool
     {
-        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->whereIn('student_id', $studentIds)
+        return GuardianSyncService::dualWriteEnabled() && StudentGuardian::query()->whereIn('student_id', $studentIds)->where('campus_id', $campusId)
             ->where('status', '!=', StudentGuardian::STATUS_ACTIVE)
             ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))->exists();
     }
@@ -209,7 +218,25 @@ final class BindingRequestService
             ->where(fn ($q) => $q->whereRaw("REGEXP_REPLACE(COALESCE(parent_phone, ''), '[^0-9]', '') = ?", [$phone])
                 ->orWhereRaw("REGEXP_REPLACE(COALESCE(Phone, ''), '[^0-9]', '') = ?", [$phone]))->exists()
             || (GuardianSyncService::dualWriteEnabled() && Guardian::query()->where('phone_normalized', $phone)
-                ->whereHas('studentGuardians.student', fn ($s) => $s->where('CampusID', $campusId))->exists());
+                ->whereHas('studentGuardians', fn ($l) => $l->where('campus_id', $campusId)->whereHas('student', fn ($s) => $s->where('CampusID', $campusId)))->exists());
+    }
+
+    /**
+     * A failed query's message carries its values (name, phone) into the error log. Only the campus and the kind of error may go there.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    private function withoutValues(int $campusId, callable $work): mixed
+    {
+        try {
+            return $work();
+        } catch (QueryException $e) {
+            Log::error('line.binding_request.query_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
+        }
+
+        throw new RuntimeException('binding request: query failed');
     }
 
     private function audit(BindingRequest $request, string $outcome, int $actorId, bool $confirmed): void
