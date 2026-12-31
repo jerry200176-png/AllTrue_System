@@ -56,10 +56,65 @@ class SeatFillNeedsLoaderTest extends TestCase
             $this->assertSame([], $this->needs('after_trial', $student), $status);
             $this->assertSame([], $this->needs('add_subject', $student), $status);
         }
+        $inquiry->forceFill(['status' => 'trial_completed', 'trial_result' => 'not_suitable'])->save();
+        $this->assertSame([[], []], [$this->needs('after_trial', $student), $this->needs('add_subject', $student)], 'not suitable');
         // The refusal still stands when the trial itself was long ago.
         DB::table('ClassSession')->where('id', $lesson)->update(['SessionDate' => '2026-01-05']);
         $inquiry->forceFill(['status' => 'lost'])->save();
         $this->assertSame([], $this->needs('add_subject', $student));
+    }
+
+    public function test_the_latest_trial_of_a_subject_decides(): void
+    {
+        $student = $this->student();
+        $first = $this->trial($student);
+        $this->lesson($first, '2026-06-01', '18:00', '20:00', 'attended');
+        $second = $this->trial($student);
+        $lesson = $this->lesson($second, '2026-06-05', '18:00', '20:00', 'attended');
+        $this->assertSame([[$second, '2026-06-05']], array_map(fn (array $n): array => [$n['source_id'], $n['since']], $this->needs('after_trial', $student)), 'one need, not two');
+
+        $inquiry = $this->inquiry(['status' => 'lost', 'trial_student_class_id' => $second, 'student_id' => $student]);
+        $this->assertSame([], $this->needs('after_trial', $student), 'declined after the second');
+        $inquiry->forceFill(['trial_student_class_id' => $first])->save();
+        $this->assertCount(1, $this->needs('after_trial', $student), 'came again after declining');
+        $inquiry->delete();
+
+        DB::table('ClassSession')->where('id', $lesson)->update(['SessionDate' => '2026-06-09', 'Status' => 'scheduled']);
+        $this->assertSame([], $this->needs('after_trial', $student), 'the second is still to come');
+        DB::table('ClassSession')->where('id', $lesson)->update(['Status' => 'cancelled']);
+        $this->assertSame([$first], array_column($this->needs('after_trial', $student), 'source_id'));
+    }
+
+    public function test_a_student_who_enrolled_through_any_recent_trial_is_not_followed_up(): void
+    {
+        $student = $this->student();
+        $first = $this->trial($student);
+        $this->lesson($first, '2026-06-01', '18:00', '20:00', 'attended');
+        $this->lesson($this->trial($student), '2026-06-02', '18:00', '20:00', 'attended');
+        $this->assertCount(1, $this->needs('after_trial', $student));
+        // The course that came of it has already been stopped, so only the link on the trial still tells.
+        DB::table('StudentClass')->where('ID', $first)->update(['trial_converted_to_id' => $this->course($student, $this->teacher(), self::MATH, 'one_on_two', ['Stop' => 1])]);
+        $this->assertSame([], $this->needs('after_trial', $student));
+    }
+
+    public function test_the_class_type_a_trial_was_for_decides_and_an_unknown_one_is_said(): void
+    {
+        $student = $this->student();
+        $trial = $this->trial($student);
+        $this->lesson($trial, '2026-06-05', '18:00', '20:00', 'attended');
+        $need = function (?string $target) use ($trial, $student): ?array {
+            DB::table('StudentClass')->where('ID', $trial)->update(['trial_target_class_type' => $target]);
+
+            return $this->needs('after_trial', $student)[0] ?? null;
+        };
+        foreach (['one_on_two', 'one_on_three'] as $type) {
+            $this->assertSame($type, $need($type)['class_type']);
+            $this->assertStringNotContainsString('請先問', $need($type)['why']);
+        }
+        $this->assertNull($need('one_on_one'), 'wants no shared lesson');
+        // Trials booked from an inquiry do not say what comes after; the smaller group is the safe guess.
+        $this->assertSame('one_on_two', $need(null)['class_type']);
+        $this->assertStringContainsString('沒有記錄想上哪一種班', $need(null)['why']);
     }
 
     public function test_only_trials_held_in_the_last_two_weeks_are_followed_up(): void

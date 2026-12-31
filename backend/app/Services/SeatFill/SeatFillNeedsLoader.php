@@ -149,7 +149,8 @@ final class SeatFillNeedsLoader
     }
 
     /**
-     * Only trials of the last `after_trial_days`: experience says that whoever has not enrolled by then rarely does.
+     * Only trials of the last `after_trial_days`: experience says that whoever has not enrolled by then rarely does. When a
+     * student tried a subject more than once, the latest trial decides, and one still to come means it is too early to ask.
      *
      * @param Collection<int, mixed> $grades
      * @param Collection<int, Collection<int, \stdClass>> $courses
@@ -157,25 +158,38 @@ final class SeatFillNeedsLoader
      */
     private function triedNotEnrolled(Collection $grades, Collection $courses, string $asOf): array
     {
-        $lesson = fn ($q) => $q->select(DB::raw(1))->from('ClassSession as cs')->whereColumn('cs.StudentClassID', 'sc.ID');
         $from = Carbon::parse($asOf)->subDays((int) config('seat_fill.after_trial_days'))->toDateString();
-        $rows = DB::table('StudentClass as sc')->whereIn('sc.StudentID', $grades->keys())->where('sc.ClassType', 'trial')
-            ->whereNull('sc.trial_converted_to_id')->whereIn('sc.trial_target_class_type', SeatFillOpenSeats::SHARED_TYPES)
-            ->whereNotExists(fn ($q) => $lesson($q)->where('cs.SessionDate', '>=', $asOf)->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses()))
-            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('admission_inquiries as i')->whereColumn('i.trial_student_class_id', 'sc.ID')
-                ->whereIn('i.status', [AdmissionInquiry::STATUS_LOST, AdmissionInquiry::STATUS_ENROLLED]))
-            ->select(['sc.ID', 'sc.StudentID', 'sc.SubjectID', 'sc.trial_target_class_type'])
-            ->selectSub(fn ($q) => $lesson($q)->select(DB::raw('MAX(cs.SessionDate)'))->whereIn('cs.Status', ClassSession::HELD_STATUSES), 'tried_on')
-            ->having('tried_on', '>=', $from)->orderBy('sc.ID')->get();
+        $last = fn () => DB::table('ClassSession as cs')->selectRaw('MAX(cs.SessionDate)')->whereColumn('cs.StudentClassID', 'sc.ID');
+        $trials = DB::table('StudentClass as sc')->whereIn('sc.StudentID', $grades->keys())->where('sc.ClassType', 'trial')
+            ->select(['sc.ID', 'sc.StudentID', 'sc.SubjectID', 'sc.trial_target_class_type', 'sc.trial_converted_to_id'])
+            ->selectSub($last()->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses()), 'last_on')
+            ->selectSub($last()->whereIn('cs.Status', ClassSession::HELD_STATUSES), 'tried_on')
+            ->having('last_on', '>=', $from)->orderBy('last_on')->orderBy('sc.ID')->get();
+        $results = AdmissionInquiry::query()->whereIn('trial_student_class_id', $trials->pluck('ID'))->get(['trial_student_class_id', 'status', 'trial_result'])->keyBy('trial_student_class_id');
         $needs = [];
-        foreach ($rows as $row) {
-            if (!$courses->get($row->StudentID, collect())->contains('SubjectID', $row->SubjectID)) {
-                $needs[] = $this->need('after_trial', self::PAID_NEW, true, (int) $row->StudentID, (int) $row->ID, (int) $row->SubjectID, $row->trial_target_class_type, null, '最近試聽過這一科，還沒報名',
-                    ['since' => substr((string) $row->tried_on, 0, 10)]);
+        foreach ($trials->groupBy(fn (\stdClass $trial): string => $trial->StudentID.'|'.$trial->SubjectID) as $group) {
+            $latest = $group->last();
+            $result = $results->get($latest->ID);
+            $tried = $group->where('tried_on', '>=', $from)->last();
+            $type = $tried?->trial_target_class_type;
+            if ($tried === null || $latest->last_on >= $asOf || $group->whereNotNull('trial_converted_to_id')->isNotEmpty()
+                || ($result !== null && (self::declined($result) || $result->status === AdmissionInquiry::STATUS_ENROLLED))
+                || ($type !== null && !in_array($type, SeatFillOpenSeats::SHARED_TYPES, true))
+                || $courses->get($tried->StudentID, collect())->contains('SubjectID', $tried->SubjectID)) {
+                continue;
             }
+            // A trial booked from an inquiry does not say which class type is wanted: the smaller group is the safe guess.
+            $needs[] = $this->need('after_trial', self::PAID_NEW, true, (int) $tried->StudentID, (int) $tried->ID, (int) $tried->SubjectID, $type ?? 'one_on_two', null,
+                '最近試聽過這一科，還沒報名'.($type === null ? '；沒有記錄想上哪一種班，先當作 1對2 找位子，請先問家長' : ''), ['since' => substr((string) $tried->tried_on, 0, 10)]);
         }
 
         return $needs;
+    }
+
+    /** The family said no after the trial, or the trial showed that the lessons do not suit the student. */
+    private static function declined(AdmissionInquiry $inquiry): bool
+    {
+        return $inquiry->status === AdmissionInquiry::STATUS_LOST || $inquiry->trial_result === 'not_suitable';
     }
 
     /**
@@ -223,7 +237,7 @@ final class SeatFillNeedsLoader
                 ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('ClassSession as cs')->whereColumn('cs.StudentClassID', 'sc.ID')
                     ->where('cs.SessionDate', '>=', $since)->whereNotIn('cs.Status', [SessionStatus::CANCELLED, SessionStatus::VOIDED]))
                 ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('admission_inquiries as i')->whereColumn('i.trial_student_class_id', 'sc.ID')
-                    ->where('i.status', AdmissionInquiry::STATUS_LOST)))
+                    ->where(fn ($no) => $no->where('i.status', AdmissionInquiry::STATUS_LOST)->orWhere('i.trial_result', 'not_suitable'))))
             ->distinct()->get(['sc.StudentID', 'sc.SubjectID']);
         $known = [];
         foreach ($rows as $row) {
