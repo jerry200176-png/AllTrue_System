@@ -6,18 +6,19 @@ The [December 19 decision, item 9](../governance/FOUNDER_STANDING_DECISIONS.md#b
 
 ## Semantics
 
-| Path | Days | Minimum for `--days` | Limit per run or request | State after a regular reporter replies publicly |
+| Path | Days | Minimum for `--days` | Limit per run or request | Regular reporter replies publicly | Self-filing `super_admin` replies publicly |
 | --- | --- | --- | --- | --- |
-| `auto` | 3 | fixed | 20 | `in_progress` |
-| `manual` | 7 | 3 | reviewed IDs | `in_progress` |
-| `awaiting_reporter` | 14 | fixed | reviewed IDs | `triaged` |
-| `inapp-report-reporter-timeout` | 14 | fixed | 20 | `in_progress` |
+| `auto` | 3 | fixed | 20 | `in_progress` | `in_progress` |
+| `manual` | 7 | 3 | reviewed IDs | `in_progress` | `in_progress` |
+| `awaiting_reporter` | 14 | fixed | reviewed IDs | `triaged` | `closed` |
+| `inapp-report-reporter-timeout` | 14 | fixed | 20 | `in_progress` | `in_progress` |
 
 - **Resolved reports.** Both the latest resolution and the effective publication of the latest qualifying public staff invitation must have aged through the selected window. Count from the later event. A newer public staff reply supersedes an earlier invitation, even when the newer text fails the invitation check. A draft or a missing publication record cannot establish delivery on its own.
-- **Production evidence.** The latest resolve needs its `[resolution_evidence]` marker or valid append-only production verification for that report at or after that resolution. Keep reports with missing evidence, ambiguous support origin, an unqualified invitation or a new reporter reply out of routine timeout closure. This includes a reporter reply at the resolution timestamp. Investigate regression signals. The individually reviewed self-filed exception in [the service](../../backend/app/Services/BugReportService.php) is limited to its existing manual path. Never infer support authorship just from matching user IDs.
+- **Production evidence.** The latest resolve needs its `[resolution_evidence]` marker or valid append-only production verification for that report at or after that resolution. Keep reports with missing evidence, ambiguous support origin, an unqualified invitation or a new reporter reply out of routine timeout closure. This includes a reporter reply at the resolution timestamp. Investigate regression signals.
+- **Self-filed invitations.** [SelfFiledInvitation](../../backend/app/Operations/Inapp/SelfFiledInvitation.php) checks the latest public comment. The account must have both filed and resolved the report. Its invitation must qualify, include both outcome buttons, use the current format and have exactly one publication receipt for that comment. Delivery, production evidence and the waiting period still apply. A later reporter reply blocks automatic closure, even in the same second. Only the individually reviewed manual path has the [separate two-second rule](../../backend/app/Services/BugReportService.php) for a single qualifying reply posted with the resolution. Never infer support authorship from matching user IDs alone.
 - **Waiting for a reporter.** The separate `triaged` queue requires an actual staff question as the latest public comment, no later reporter response and a full waiting window since that question. Internal notes do not restart it. Review each candidate. The daily automatic run excludes this queue.
 - **Managed operation.** The [POP strategy](../../backend/app/Operations/Strategies/InappReportReporterTimeoutStrategy.php) considers resolved reports only. Its own window and request cap apply. Its existing approval and execution requirements remain in force.
-- **Reopening.** The service reads the latest closure reason. A regular reporter's public reply after a timeout records `reopened_by_reporter_reply` and restores the state shown above. The [comment controller](../../backend/app/Http/Controllers/BugReportController.php) sends a self-filing `super_admin` through `addSelfFiledAdminPublicComment`. When that account's own public reply follows a `closed_by_timeout` closure, the path reopens the report through the same reopen logic (resolved-verification timeouts return to `in_progress`); an internal note does not. Ordinary staff replies and reporter-confirmed closures also do not trigger timeout reopening. A reporter who selects “still broken” on a resolved report returns it to `in_progress`.
+- **Reopening.** The [comment controller](../../backend/app/Http/Controllers/BugReportController.php) routes a self-filing `super_admin` to `addSelfFiledAdminPublicComment`. For timeouts, that path reopens only when the latest closure note starts with `closed_by_timeout — Evidence Contract`. The awaiting-reporter timeout stays closed. The table shows both public reply paths. Each timeout reopening records `reopened_by_reporter_reply`. Internal notes, another administrator’s reply and reporter-confirmed closures do not trigger it. Selecting “still broken” while a report is resolved returns it to `in_progress`.
 
 ## Dry-run / apply
 

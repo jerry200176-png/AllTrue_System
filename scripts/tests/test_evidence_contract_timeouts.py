@@ -83,12 +83,12 @@ def check_sop(sop: str, sources: dict[str, str], pop: str) -> list[str]:
     if not default:
         return ["manual --days default missing"]
     auto, service, operation = map(php_int_constants, (command, sources["BugReportService"], pop))
-    # path, days, minimum override, cap, state on reporter reply
+    # Days, minimum, cap, then the two HTTP reply paths in BugReportController::addComment (#6926).
     expected = {
-        "auto": [auto["AUTO_DAYS"], "fixed", auto["AUTO_MAX_PER_RUN"], "in_progress"],
-        "manual": [int(default[1]), service["REPORTER_TIMEOUT_MIN_DAYS"], "reviewed IDs", "in_progress"],
-        "awaiting_reporter": [service["AWAITING_REPORTER_TIMEOUT_DAYS"], "fixed", "reviewed IDs", "triaged"],
-        "inapp-report-reporter-timeout": [operation["DAYS"], "fixed", operation["MAX_IDS"], "in_progress"],
+        "auto": [auto["AUTO_DAYS"], "fixed", auto["AUTO_MAX_PER_RUN"], "in_progress", "in_progress"],
+        "manual": [int(default[1]), service["REPORTER_TIMEOUT_MIN_DAYS"], "reviewed IDs", "in_progress", "in_progress"],
+        "awaiting_reporter": [service["AWAITING_REPORTER_TIMEOUT_DAYS"], "fixed", "reviewed IDs", "triaged", "closed"],
+        "inapp-report-reporter-timeout": [operation["DAYS"], "fixed", operation["MAX_IDS"], "in_progress", "in_progress"],
     }
     rows = [line.split("|")[1:-1] for line in sop.splitlines() if line.startswith("|") and line.endswith("|")]
     table = [[cell.strip().strip("`") for cell in row] for row in rows if row]
@@ -105,7 +105,8 @@ class EvidenceContractTimeoutsTest(unittest.TestCase):
         _, sources = read_all()
         sop, pop = SOP.read_text(encoding="utf-8"), POP.read_text(encoding="utf-8")
         for path, index, old in [("manual", 3, "7"), ("auto", 5, "triaged"), ("awaiting_reporter", 5, "in_progress"),
-                                 ("inapp-report-reporter-timeout", 2, "3")]:
+                                 ("inapp-report-reporter-timeout", 2, "3"), ("auto", 6, "closed"),
+                                 ("awaiting_reporter", 6, "triaged")]:
             with self.subTest(path=path):
                 line = next(row for row in sop.splitlines() if row.startswith(f"| `{path}` |"))
                 cells = line.split("|")

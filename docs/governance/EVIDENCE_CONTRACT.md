@@ -55,7 +55,7 @@ Source of truth is the code; the values below are checked against it by `scripts
 
 - Applies to `triaged` bugs whose latest **non-internal** comment is a staff question (an apparent reporter comment requires verified support origin to qualify as staff), at least **14 calendar days** old, with no reporter reply after it. The 14 days is a fixed constant (`BugReportService::AWAITING_REPORTER_TIMEOUT_DAYS` = **14**), independent of the workflow/command `--days`.
 - Same individually reviewed apply (`--reviewed-ids`) as above. The public comment and the `closed` status (note `closed_by_timeout — awaiting reporter reply 14 days`) commit atomically after an eligibility recheck.
-- A regular reporter's public comment on a `closed_by_timeout` bug moves an awaiting-timeout closure to `triaged` and a resolved-timeout closure to `in_progress` (note `reopened_by_reporter_reply`). This transition excludes staff comments, including the separate HTTP path for a self-filing `super_admin`, and reporter-verified closures.
+- A regular reporter's public comment on a `closed_by_timeout` bug moves an awaiting-timeout closure to `triaged` and a resolved-timeout closure to `in_progress` (note `reopened_by_reporter_reply`). For a self-filing `super_admin`, the [public HTTP reply](../../backend/app/Services/BugReportService.php) reopens a resolved-verification timeout to `in_progress`. An awaiting-reporter timeout stays `closed` on this path. Internal notes, another administrator’s reply and reporter-confirmed closures do not trigger timeout reopening.
 
 ## Independent verification
 

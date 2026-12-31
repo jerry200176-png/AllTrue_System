@@ -152,7 +152,7 @@ This metadata only preserves GitHub tracking ownership. It does not resolve the 
 |------|------|
 | C1 | `in_progress` → `resolved`（若仍在 `triaged`，先轉 `in_progress` 再轉 `resolved`）。舊的 SSH allowlist 路徑 2026-10-19 停用、2026-11-11 刪除。現行能力與執行先決條件只看 [DELIVERY_LIFECYCLE 的 In-app 自動化對照表](sop/DELIVERY_LIFECYCLE.md#in-app-自動化對照表)；code／catalog 已登錄不等於 scoped requester 憑證、Founder 旗標或 runtime 執行授權已就緒。`bug-followup-comment.yml` 只留言、不改狀態，且使用 production SSH，受 machine ban 限制者不得觸發；不能由 catalog 已登錄 `inapp-report-resolve-after-deploy` 推定 Phase A／follow-up 已有無 SSH 替代路徑 |
 | C2 | 正式路徑驗證通過才標「已修好」。受管公開回覆要說明修了什麼、主任無須操作，以及可選的「確認已修好」和「問題仍存在」。完整交付並讀回公開回覆後，依 F14 處理 GitHub issue。保留站內驗收狀態。 |
-| C3 | 回報人親自確認與[系統逾時結案](sop/BUG_REPORTER_TIMEOUT.md#semantics)分開記錄，不能代按。一般回報人於逾時結案後公開留言，已修好類重開為 `in_progress`，等待補資料類重開為 `triaged`。總部 `super_admin` 自報的公開留言走另一條路徑，現行實作不會自動重開逾時單。若問題仍存在，回到 B1，優先沿原單追蹤。 |
+| C3 | 回報人親自確認與[系統逾時結案](sop/BUG_REPORTER_TIMEOUT.md#semantics)分開記錄，不能代按。一般回報人於逾時結案後公開留言，已修好類重開為 `in_progress`，等待補資料類重開為 `triaged`。總部 `super_admin` 回覆自己提報的單時，公開留言會重開已修好逾時單為 `in_progress`。等待補資料逾時單仍為 `closed`。若問題仍存在，回到 B1，優先沿原單追蹤。 |
 | C4 | 有 deployable 修復時，依 AGENTS.md 新增 `docs/changes/` 片段 |
 
 **進度回覆（機器操作）**：`inapp-report-progress-reply` 與分診、上線後回寫同屬 POP 機器操作，只用範本代碼貼固定白話回覆（已收到／已找到原因處理中／已更新請確認），不收自由文字、不改狀態；範本與規則見 [DELIVERY_LIFECYCLE 自動化對照表](sop/DELIVERY_LIFECYCLE.md#in-app-自動化對照表)。
