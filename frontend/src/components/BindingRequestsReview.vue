@@ -39,9 +39,11 @@ const search = ref('');
 const saving = ref(false);
 const notice = ref(null); // { tone, text }
 let seq = 0;
+let searchSeq = 0;
 onBeforeUnmount(() => { seq += 1; });
 
 const ready = computed(() => rows.value.filter((r) => r.ready));
+const clear = computed(() => ready.value.filter((r) => r.check === 'phone_match'));
 const chosen = computed(() => ready.value.filter((r) => picked.value.has(r.id)));
 const options = computed(() => found.value ?? dialog.value?.row?.candidates ?? []);
 const phone = (p) => String(p || '').replace(/^(\d{4})(\d{3})(\d{3})$/, '$1-$2-$3');
@@ -71,7 +73,7 @@ function toggle(id, on) {
   if (on) next.add(id); else next.delete(id);
   picked.value = next;
 }
-const pickAll = () => { picked.value = new Set(ready.value.slice(0, 50).map((r) => r.id)); };
+const pickAll = () => { picked.value = new Set(clear.value.slice(0, 50).map((r) => r.id)); };
 
 function open(row) {
   found.value = null;
@@ -81,16 +83,17 @@ function open(row) {
 }
 
 async function find() {
-  const mine = seq;
+  const target = dialog.value;
+  const mine = ++searchSeq;
   const name = search.value.trim();
   if (!name) return;
   try {
     const list = await findStudentsByName(props.campusId, name);
-    if (mine !== seq || !dialog.value?.row) return;
+    if (mine !== searchSeq || dialog.value !== target) return;
     found.value = list;
     studentId.value = list.length === 1 ? list[0].id : '';
   } catch {
-    if (mine === seq) notice.value = { tone: 'danger', text: '找學生時出錯，請再試一次。' };
+    if (mine === searchSeq && dialog.value === target) notice.value = { tone: 'danger', text: '找學生時出錯，請再試一次。' };
   }
 }
 
@@ -99,12 +102,18 @@ async function send(action) {
   if (!target || saving.value) return;
   const campusId = props.campusId;
   saving.value = true;
+  let keep = null;
   try {
     const items = target.batch
-      ? target.batch.map((r) => ({ id: r.id, student_id: r.candidates[0].id }))
-      : [{ id: target.row.id, ...(action === 'approve' ? { student_id: Number(studentId.value) } : {}) }];
+      ? target.batch.map((r) => ({ id: r.id, student_id: r.candidates[0].id, check: r.check }))
+      : [{ id: target.row.id, ...(action === 'approve' ? { student_id: Number(studentId.value), check: target.row.check } : {}) }];
     const { results } = await reviewBindingRequests({ campusId, action, items, confirmed: !target.batch });
     if (campusId !== props.campusId) return;
+    // The student picked by hand had this LINE removed before: stay open and say so; approving again confirms it.
+    if (target.row && results[0]?.result === 'removed_before') {
+      keep = { row: { ...target.row, check: 'removed_before' } };
+      return;
+    }
     notice.value = summarize(results);
     if (results.some((r) => r.result === 'approved')) emit('approved');
   } catch (e) {
@@ -112,8 +121,8 @@ async function send(action) {
     notice.value = { tone: 'danger', text: e?.status === 403 ? '您沒有這間分校的審核權限。' : '不確定有沒有成功，已重新讀取清單，請看清單上還有沒有這筆。' };
   } finally {
     saving.value = false;
-    if (dialog.value === target) dialog.value = null;
-    if (campusId === props.campusId) void load();
+    if (dialog.value === target) dialog.value = keep;
+    if (campusId === props.campusId && !keep) void load();
   }
 }
 
@@ -150,7 +159,7 @@ defineExpose({ load });
     <SectionCard v-if="rows.length" aria-labelledby="binding-requests-title">
       <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
         <h3 id="binding-requests-title" class="tw:m-0 tw:text-tpl-list tw:font-bold">等您審核 <span class="tw:tabular-nums">{{ rows.length }}</span> 筆</h3>
-        <Button v-if="ready.length > 1 && !chosen.length" type="button" variant="outline" :class="control.row" @click="pickAll">選取可一起核准的 {{ Math.min(ready.length, 50) }} 筆</Button>
+        <Button v-if="clear.length > 1 && !chosen.length" type="button" variant="outline" :class="control.row" @click="pickAll">選取手機相符的 {{ Math.min(clear.length, 50) }} 筆</Button>
       </div>
       <SelectionBar v-if="chosen.length" label="核准綁定申請" :announce="`已選 ${chosen.length} 筆`">
         已選 {{ chosen.length }} 筆
@@ -192,11 +201,12 @@ defineExpose({ load });
             <li v-for="r in dialog.batch" :key="r.id" class="tw:py-2">
               <strong>{{ r.claimed_name }}</strong>
               <span class="tw:block tw:tabular-nums">{{ RELATION[r.relationship] }}　{{ phone(r.phone) }}</span>
+              <StatusBadge :tone="check(r)[1]">{{ check(r)[0] }}</StatusBadge>
             </li>
           </ul>
           <template v-else>
             <p class="tw:m-0 tw:tabular-nums">{{ RELATION[dialog.row.relationship] }}　<a :href="`tel:${dialog.row.phone}`" class="tw:font-semibold tw:text-foreground tw:underline">{{ phone(dialog.row.phone) }}</a></p>
-            <StatusBadge :tone="check(dialog.row)[1]">{{ check(dialog.row)[0] }}</StatusBadge>
+            <StatusBadge role="status" :tone="check(dialog.row)[1]">{{ check(dialog.row)[0] }}</StatusBadge>
             <form v-if="!dialog.row.candidates.length" class="tw:flex tw:items-end tw:gap-2" @submit.prevent="find">
               <label class="tw:min-w-0 tw:flex-1 tw:font-semibold">找正確的學生<input v-model="search" type="search" :class="field" placeholder="輸入姓名" /></label>
               <Button type="submit" variant="outline" :class="control.row">搜尋</Button>

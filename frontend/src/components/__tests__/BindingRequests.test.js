@@ -25,10 +25,10 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
   }
 
   it('batch-approves only the clear ones, after showing who they are', async () => {
-    await open([row(1, 'phone_match'), row(2, 'phone_new'), row(3, 'phone_differs')], [
-      { id: 1, result: 'approved', notified: true }, { id: 2, result: 'needs_check', notified: false }]);
-    expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(2);
-    button('選取可一起核准的 2 筆').click();
+    await open([row(1, 'phone_match'), row(2, 'phone_match'), row(3, 'phone_differs'), row(6, 'phone_new')], [
+      { id: 1, result: 'approved', notified: true }, { id: 2, result: 'changed', notified: false }]);
+    expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(3);
+    button('選取手機相符的 2 筆').click();
     await flushPromises();
     button('核准 2 筆').click();
     await flushPromises();
@@ -36,9 +36,10 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     const dialog = document.querySelector('[role=alertdialog]').textContent;
     expect(dialog).toContain('學生1');
     expect(dialog).toContain('0911-000-111');
+    expect(dialog).toContain('手機相符');
     button('核准').click();
     await flushPromises();
-    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: false, items: [{ id: 1, student_id: 101 }, { id: 2, student_id: 102 }] }]);
+    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: false, items: [{ id: 1, student_id: 101, check: 'phone_match' }, { id: 2, student_id: 102, check: 'phone_match' }] }]);
     expect(wrapper.text()).toContain('已核准 1 筆。1 筆沒有處理');
     expect(wrapper.emitted('approved')).toHaveLength(1);
   });
@@ -55,7 +56,7 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     await flushPromises();
     button('核准').click();
     await flushPromises();
-    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900 }] }]);
+    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900, check: 'not_found' }] }]);
     expect(wrapper.text()).toContain('1 位家長沒收到 LINE 通知');
   });
 
@@ -66,6 +67,18 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     await flushPromises();
     expect(document.querySelector('[role=alertdialog]').textContent).toContain('分校曾解除過這個 LINE');
     expect(button('核准').disabled).toBe(true);
+  });
+
+  it('stays open and warns when the student picked by hand had this LINE removed before', async () => {
+    await open([row(4, 'same_name')], [{ id: 4, result: 'removed_before', notified: false }]);
+    button('審核').click();
+    await flushPromises();
+    button('核准').click();
+    await flushPromises();
+    expect(document.querySelector('[role=alertdialog]').textContent).toContain('分校曾解除過這個 LINE');
+    button('核准').click();
+    await flushPromises();
+    expect(posted().map((p) => p.items[0].check)).toEqual(['same_name', 'removed_before']);
   });
 
   it('shows nothing when no one is waiting, and a campus switch drops the old list', async () => {
