@@ -108,3 +108,39 @@ test.describe('Branch Management real Vue page', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.clientWidth));
   });
 });
+
+// #6941: use the real editor with synthetic status responses. No traffic to a real reader.
+for (const width of [390, 1440]) {
+  test(`reader test waits for a new report and generation stays local @${width}`, async ({ page }) => {
+    let reads = 0;
+    const writes = [];
+    await installBranchMocks(page);
+    await page.route('**/api/v1/admin/campuses', route => {
+      if (route.request().method() !== 'GET') return route.abort();
+      return route.fulfill({ json: [{ ...campuses[0], has_swipe_token: true }] });
+    });
+    await page.route('**/api/v1/admin/campuses/4101/reader-status', route =>
+      route.fulfill({ json: { campus_id: 4101, heartbeat: ++reads === 1 ? 'before' : 'after' } }));
+    page.on('request', req => { if (req.method() !== 'GET') writes.push(req.method()); });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/pilot-mount.html?page=branch-management');
+    await page.getByRole('button', { name: '編輯', exact: true }).click();
+    const input = page.getByTestId('reader-code');
+    expect(await input.inputValue() === '').toBe(true);
+    await page.getByTestId('reader-check').click();
+    await expect(page.getByTestId('reader-result')).toContainText('等待');
+    await expect(page.getByTestId('reader-result')).toContainText('連線成功');
+    await page.getByTestId('reader-generate').click();
+    await expect(input).toHaveAttribute('type', 'password');
+    expect(await input.evaluate(el => el.value.length)).toBe(64);
+    await expect(page.getByTestId('reader-check')).toHaveCount(0);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('舊碼會立即失效');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.getByRole('button', { name: '儲存變更' }).click();
+    await expect(dialog).toContainText('請先另存');
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}

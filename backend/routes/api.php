@@ -159,6 +159,9 @@ Route::prefix('v1')->group(function () {
     // token guessing infeasible.
     Route::post('swipe-rfid', [SwipeRfidController::class, 'swipe'])
         ->middleware('throttle:120,1');
+    // Separate throttle bucket: diagnostics must not use up the reader's swipe quota.
+    Route::post('swipe-rfid/heartbeat', [SwipeRfidController::class, 'heartbeat'])
+        ->middleware('throttle:60,1,reader-heartbeat');
     // 刷卡拍照 → LINE 推家長。同 swipe-rfid 的分校 Bearer Token。
     Route::post('swipe-photo', [SwipeRfidController::class, 'photo'])
         ->middleware('throttle:120,1');

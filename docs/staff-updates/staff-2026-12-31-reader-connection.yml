@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-31-reader-connection
+    published_at: "2026-12-31"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 刷卡機可產生授權碼和測試連線
+    summary: 在分校管理可以產生新碼，測試連線不用刷卡。
+    items:
+      - category: added
+        text: 先另存新碼再儲存。舊碼會立即失效，同分校所有刷卡機都要換碼。
+      - category: added
+        text: 編輯分校時按「測試設備連線」，等候本校至少一台讀卡程式回報。舊版讀卡程式須先更新。
+    source_refs:
+      - "changelog:2026-12-31:reader-connection"

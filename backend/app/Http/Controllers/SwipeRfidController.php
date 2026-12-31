@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Campus;
 use App\Services\Line\ParentLinePush;
 use App\Services\Line\SwipePhotoDelivery;
+use App\Services\ReaderHeartbeat;
 use App\Services\RecordStudentSwipe;
 use App\Models\ClassSession;
 use App\Models\Student;
@@ -161,7 +162,19 @@ class SwipeRfidController extends Controller
         }
     }
 
-    /** 分校代碼 + 該分校 Bearer Token；失敗回 JsonResponse。swipe 與 photo 共用。 */
+    /** Reader software reports its own connectivity. No card lookup or attendance side effects. */
+    public function heartbeat(Request $request, ReaderHeartbeat $heartbeat)
+    {
+        $data = $request->validate(['branch_code' => 'required|string|max:32', 'rfid' => 'missing']);
+        $campus = $this->authorizeCampus($request, trim($data['branch_code']));
+        if ($campus instanceof JsonResponse) {
+            return response()->json(['ok' => false], 401);
+        }
+
+        return $heartbeat->record($campus) ? response()->noContent() : response()->json(['ok' => false], 503);
+    }
+
+    /** 分校代碼 + 該分校 Bearer Token；失敗回 JsonResponse。swipe、photo 與 heartbeat 共用。 */
     private function authorizeCampus(Request $request, string $branchCode): Campus|JsonResponse
     {
         if (is_numeric($branchCode)) {
