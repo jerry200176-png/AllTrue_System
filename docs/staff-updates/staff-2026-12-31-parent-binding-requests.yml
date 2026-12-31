@@ -11,7 +11,7 @@ updates:
       - category: added
         text: 請家長加分校 LINE，傳「綁定孩子」，填好後照畫面按傳送。
       - category: added
-        text: 到「家長 LINE 綁定」審核。資料清楚的可以一次核准多筆。
+        text: 到「家長 LINE 綁定」審核。手機相符的可一次選好，沒登記手機的自己勾，一次最多 50 筆。
       - category: action_required
         text: 核准前請確認是家長本人的手機。核准後，對方就看得到孩子的資料。
     source_refs:
