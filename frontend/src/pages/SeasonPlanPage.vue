@@ -46,14 +46,14 @@
                   </li>
                 </ul>
                 <ul class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
-                  <li v-for="slot in item.slots" :key="`${slot.date} ${slot.start_time}`" class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:font-semibold tw:tabular-nums" :class="{ 'tw:min-h-11': windowOf(item) }">
+                  <li v-for="slot in item.slots" :key="`${slot.date} ${slot.start_time}`" class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:font-semibold tw:tabular-nums" :class="{ 'tw:min-h-11': windowOf(item) && isLeft(slot) }">
                     <span class="tw:whitespace-nowrap">{{ md(slot.date) }}（{{ weekday(slot.date) }}）{{ slot.start_time }}–{{ slot.end_time }}</span>
                     <span v-if="slot.shared" class="tw:font-normal tw:text-tpl-secondary">加入現有班</span>
                     <span v-if="slot.booked" class="tw:ml-auto tw:font-normal tw:text-tpl-secondary">已排課</span>
-                    <Button v-else-if="windowOf(item)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
+                    <Button v-else-if="windowOf(item) && isLeft(slot)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
                   </li>
                 </ul>
-                <p v-if="toBook(item) && item.book === 'pull'" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ item.pulls.map((lesson) => md(lesson.date)).join('、') }}</p>
+                <p v-if="toBook(item) && item.book === 'pull'" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ pullsOf(item) }}</p>
               </template>
             </div>
 
@@ -92,6 +92,7 @@ import { useSeasonPlan, viewOf } from '../composables/useSeasonPlan.js';
 import { buildStudentsCommercialNav } from '../lib/authoritativeMutationRoutes.js';
 import { copyTextExclusive } from '../lib/clipboardLock.js';
 import { RENEW_LESSONS_LABEL } from '../lib/courseIntent.js';
+import { ymdInTaipei } from '../lib/sessionDates.js';
 
 const props = defineProps({ branchId: { type: [Number, String], default: null } });
 const emit = defineEmits(['navigate']);
@@ -107,7 +108,11 @@ const closed = (item) => item.decision === 'skipped' || item.parent_answer === '
 const windowOf = (item) => toBook(item) && item.book !== 'renew' && { 'add-session': 'quick-add', 'manual-sessions': 'manual-session' }[item.book_via];
 const waiting = (item) => !closed(item) && !booking(item); // for the director, or for the parent's answer
 // item.book: 'open' = room for the dates, 'pull' = full, so booking uses the last planned lessons (item.pulls), 'renew' = nothing left to use.
-const toBook = (item) => booking(item) && !(item.slots.length && item.slots.every((slot) => slot.booked));
+const isLeft = (slot) => !slot.booked && slot.date >= ymdInTaipei();
+const toBook = (item) => booking(item) && (!item.slots.length || item.slots.some(isLeft));
+// A shared package can use another subject's lesson: 「英文 3/31、3/24」.
+const pullsOf = (item) => item.pulls.map(({ date, subject = item.subject }, i) => (
+  subject === (i ? item.pulls[i - 1].subject ?? item.subject : item.subject) ? md(date) : `${subject} ${md(date)}`)).join('、');
 const stateOf = (item) => ({ yes: ['家長答應', 'success'], no: ['家長不要', 'neutral'] }[item.parent_answer]
   ?? { approved: ['已核准', 'success'], skipped: ['已略過', 'neutral'] }[item.decision]);
 const md = (ymd) => String(ymd).slice(5, 10).split('-').map(Number).join('/');

@@ -104,7 +104,7 @@ const SEASON_ROWS = [
     reasons: reasons.map(([kind, text, on]) => ({ kind, text, on })),
     message: `家長您好，${student_name}最近的${subject}：${reasons[0][1]}。\n寒假想幫孩子加課：\n${at.map((x) => `${x.date.slice(5).replace('-', '/')} ${x.start_time}–${x.end_time}`).join('\n')}\n請問這些時間可以嗎？`,
     ...([{ open_lessons: 0, book: 'pull', book_via: 'add-session' }, { open_lessons: 0, book: 'renew', book_via: null }][i] ?? { open_lessons: i === 2 ? null : 4, book: 'open', book_via: 'manual-sessions' }),
-    pulls: i ? [] : ['2027-03-30', '2027-03-26', '2027-03-23'].map((date) => ({ date, start_time: '18:00' })),
+    pulls: i ? [] : ['2027-03-30', '2027-03-26', '2027-03-23'].map((date) => ({ date, start_time: '18:00', subject })),
     only_closure: reasons.every(([kind]) => kind === 'closure'), decision: ['approved', 'skipped'][i - 3] ?? null, parent_answer: i === 3 ? 'yes' : null,
   };
 });

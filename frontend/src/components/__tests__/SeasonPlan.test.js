@@ -34,6 +34,7 @@ async function open(component = SeasonPlanPage, props = {}) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-05T10:00:00+08:00') });
   read = () => reply(plan([row(1), row(2), row(3, { decision: 'approved' }), row(4, { decision: 'skipped' })]));
   save = (body) => reply({ decision: body.decision, parent_answer: body.parent_answer, slots: body.slots ?? row(1).slots, message: `已存的訊息 ${body.student_id}` });
   calls = [];
@@ -45,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   view?.unmount();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -124,6 +126,25 @@ describe('SeasonPlanPage', () => {
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(buttons(student(1))).toEqual(['復原', '排課']);
       expect(student(1).text()).toContain('會先用最後面的課：3/24');
+    });
+
+    it.each([
+      ['another subject', ['英文', '英文'], '英文 3/31、3/24'],
+      ['the same subject', ['數學', '數學'], '3/31、3/24'],
+      ['both', ['英文', '數學'], '英文 3/31、數學 3/24'],
+    ])('names the subject of the lessons used when it is not the row\'s: %s', async (_, subjects, text) => {
+      await answered({ ...pull, pulls: pull.pulls.map((lesson, i) => ({ ...lesson, subject: subjects[i] })) });
+      expect(student(1).text()).toContain(`會先用最後面的課：${text}`);
+    });
+
+    it('shows a date that has passed plainly, with nothing to press', async () => {
+      const past = { ...first, date: '2026-01-20' };
+      await answered({ ...pull, slots: [past, second] });
+      expect(student(1).text()).toContain('1/20');
+      expect(buttons(student(1))).toEqual(['復原', '排課']);
+      view.unmount();
+      await answered({ ...renew, slots: [past, done(second)] });
+      expect(buttons(student(1))).toEqual(['復原']);
     });
 
     it('opens the existing 續課 window of that student and course, and saves nothing by itself', async () => {
