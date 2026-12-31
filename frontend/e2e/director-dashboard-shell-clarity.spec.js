@@ -123,6 +123,10 @@ async function openPilot(page, {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: workflows }) });
       return;
     }
+    if (p.endsWith('/binding-requests/pending-count')) {
+      await route.fulfill({ json: { pending: 0 } });
+      return;
+    }
     if (p.includes('/schedule-discrepancies/summary')) {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 }) });
       return;
