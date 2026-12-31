@@ -65,8 +65,8 @@ final class SeasonPlanService
     }
 
     /**
-     * Lessons held inside the season, for the students who had a reason before it started: suggested against held back. The
-     * groups are rebuilt from the records of that time, so nothing that happens during the season moves a student.
+     * Lessons held inside the season: suggested against held back. The groups are all students who were active before it
+     * started, with or without a reason, so nothing done during the season moves a student in or out.
      *
      * A prepaid course that is fully planned gives up its farthest lesson when one is booked in the break, so a season lesson
      * can be one pulled forward. The long window (some weeks more, up to yesterday) shows whether lessons were really added.
@@ -76,8 +76,7 @@ final class SeasonPlanService
     public function result(int $branch): array
     {
         $season = SeasonPlanSettings::season();
-        $rows = collect($this->candidates->at($branch, min($season['starts_on'], $this->tomorrow()), false));
-        [$held, $suggested] = $rows->where('reasons', '<>', [])->pluck('student_id')->unique()->partition(SeasonPlanSettings::heldBack(...))->all();
+        [$held, $suggested] = $this->candidates->activeStudents($branch, min($season['starts_on'], $this->tomorrow()))->partition(SeasonPlanSettings::heldBack(...))->all();
         $compare = function (string $to) use ($season, $held, $suggested): array {
             $lessons = $this->candidates->lessonsHeld($held->merge($suggested)->all(), $season['starts_on'], $to);
             [$s, $h] = array_map(fn ($ids) => ['students' => $ids->count(), 'lessons' => (int) $lessons->only($ids->all())->sum()], [$suggested, $held]);
@@ -100,7 +99,7 @@ final class SeasonPlanService
     {
         $key = ['campus_id' => $branch, 'season_key' => SeasonPlanSettings::season()['key']];
         $decisions = SeasonPlanDecision::query()->where($key)->orderBy('updated_at')->orderBy('id')->get()->toBase()->keyBy('student_class_id');
-        $rows = $this->candidates->at($branch, $this->tomorrow(), true, $decisions->keys()->all());
+        $rows = $this->candidates->at($branch, $this->tomorrow(), $decisions->keys()->all());
         $all = collect($rows)->map(function (array $c) use ($decisions, $change, $key) {
             // The contract's own decision; a renewed contract takes over the one of the contract before it.
             $saved = $decisions->get($c['course']->ID) ?? $decisions->only($c['course_ids'])->last();
