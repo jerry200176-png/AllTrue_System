@@ -64,9 +64,11 @@ class BindingRequestTest extends TestCase
         return $this->lastLineMessage()['text'] ?? 'form';
     }
 
-    private function text(string $line, string $text): void
+    private int $clock = 1_798_700_000_000;
+
+    private function text(string $line, string $text, ?int $sentAtMs = null): void
     {
-        $this->say($line, ['type' => 'message', 'message' => ['type' => 'text', 'id' => uniqid('m'), 'text' => $text]]);
+        $this->say($line, ['type' => 'message', 'timestamp' => $sentAtMs ?? ++$this->clock, 'message' => ['type' => 'text', 'id' => uniqid('m'), 'text' => $text]]);
     }
 
     private function pending(): array
@@ -169,6 +171,25 @@ class BindingRequestTest extends TestCase
         }
         $this->assertStringContainsString('好幾筆', $this->ask('U-a', '王小六'));
         $this->assertSame(5, BindingRequest::query()->count());
+    }
+
+    public function test_a_message_line_delivers_again_changes_nothing(): void
+    {
+        $child = $this->student('王小明');
+        $old = '綁定申請 王小明 媽媽 0911000111';
+        $this->text('U-a', $old, 1000);
+        $this->text('U-a', '綁定申請 王小明 媽媽 0911000222', 2000);
+        $row = $this->pending()[0];
+        foreach ([$old => 1000, '綁定申請 王小明 媽媽 0911000222' => 2000] as $text => $at) {
+            $this->text('U-a', $text, $at);
+        }
+        $this->assertSame([[$row['id'], '0911000222']], array_map(fn ($r) => [$r['id'], $r['phone']], $this->pending()));
+
+        $this->review([['id' => $row['id'], 'student_id' => $child->id]])->assertJsonPath('results.0.result', 'approved');
+        $this->text('U-a', '綁定申請 王小明 媽媽 0911000222', 2000);
+        $this->assertSame([], $this->pending(), 'a decided request does not come back');
+        $this->text('U-a', $old, 3000);
+        $this->assertCount(1, $this->pending(), 'asking again later is a new request');
     }
 
     public function test_someone_the_campus_removed_cannot_come_back_without_the_reviewer_seeing_that(): void

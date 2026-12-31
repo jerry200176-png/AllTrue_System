@@ -44,18 +44,22 @@ final class BindingRequestService
      *
      * @return bool false when this LINE account already has PENDING_CAP requests waiting
      */
-    public function submit(int $campusId, string $lineUserId, string $name, string $relationship, string $phone): bool
+    public function submit(int $campusId, string $lineUserId, string $name, string $relationship, string $phone, int $sentAtMs): bool
     {
-        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $lineUserId, $name, $relationship, $phone) {
-            $pending = BindingRequest::query()->where('campus_id', $campusId)->where('line_user_id', $lineUserId)
-                ->where('status', BindingRequest::PENDING);
+        return $this->lock->withLock($lineUserId, fn () => DB::transaction(function () use ($campusId, $lineUserId, $name, $relationship, $phone, $sentAtMs) {
+            $mine = BindingRequest::query()->where('campus_id', $campusId)->where('line_user_id', $lineUserId);
+            // LINE may deliver a message twice, and late: it must not undo a correction or reopen a decided request.
+            if ((clone $mine)->where('claimed_name', $name)->where('sent_at_ms', '>=', $sentAtMs)->exists()) {
+                return true;
+            }
+            $pending = $mine->where('status', BindingRequest::PENDING);
             (clone $pending)->where('claimed_name', $name)->delete();
             if ($pending->count() >= self::PENDING_CAP) {
                 return false;
             }
             BindingRequest::query()->create([
                 'campus_id' => $campusId, 'line_user_id' => $lineUserId, 'claimed_name' => $name,
-                'relationship' => $relationship, 'phone' => $phone, 'status' => BindingRequest::PENDING,
+                'relationship' => $relationship, 'phone' => $phone, 'sent_at_ms' => $sentAtMs, 'status' => BindingRequest::PENDING,
             ]);
 
             return true;

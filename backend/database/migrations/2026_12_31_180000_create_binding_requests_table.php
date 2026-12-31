@@ -22,6 +22,7 @@ return new class extends Migration
             $table->string('claimed_name', 32);
             $table->string('relationship', 10);
             $table->string('phone', 10);
+            $table->unsignedBigInteger('sent_at_ms'); // when the parent sent it, by LINE's clock: a redelivery is not a new request
             $table->string('status', 10)->default('pending');
             $table->unsignedBigInteger('student_id')->nullable(); // set on approval
             $table->unsignedBigInteger('binding_id')->nullable();
