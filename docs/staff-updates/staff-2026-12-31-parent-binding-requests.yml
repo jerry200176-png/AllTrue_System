@@ -9,7 +9,7 @@ updates:
     summary: 不用先收集家長手機，家長填好送出，您按核准就完成。
     items:
       - category: added
-        text: 請家長加分校 LINE，傳「綁定孩子」，填好後照畫面按傳送。
+        text: 請家長加分校 LINE，傳「綁定孩子」，填好後照畫面貼上並傳送。
       - category: added
         text: 到「家長 LINE 綁定」審核。手機相符可一次選取，未登記的請逐筆勾選，每批最多50筆。
       - category: action_required

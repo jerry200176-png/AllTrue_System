@@ -1,13 +1,15 @@
 <script setup>
-// PB-06 (#1442): the form behind 「綁定孩子」. It only writes the message; the parent sends it from their own LINE, so LINE
-// says who is asking. Nothing typed here goes to our server from this page. Text format: LineWebhookController::handleBindingRequest.
-import { computed, onMounted, reactive, ref } from 'vue';
+// PB-06 (#1442): the form behind 「綁定孩子」. It only copies the message; the parent sends it from their own LINE, so LINE
+// says who is asking. Nothing typed here leaves this page by itself, and none of it may go into a URL (names, phone).
+// Text format: LineWebhookController::handleBindingRequest.
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { Loader2 } from 'lucide-vue-next';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { copyTextExclusive } from '../lib/clipboardLock.js';
 
 const RELATIONSHIPS = ['媽媽', '爸爸', '其他家人'];
 const input = 'tw:h-12 tw:rounded-xl tw:text-[length:var(--tpl-text-body)]';
@@ -15,7 +17,7 @@ const input = 'tw:h-12 tw:rounded-xl tw:text-[length:var(--tpl-text-body)]';
 const state = ref('loading'); // loading | form | closed | failed
 const campus = ref(null);
 const error = ref('');
-const opened = ref(false);
+const step = ref(''); // '' | copied | manual
 const form = reactive({ name: '', relationship: '', phone: '' });
 
 const phone = computed(() => form.phone.replace(/[\s-]/g, ''));
@@ -24,11 +26,9 @@ const problem = computed(() => {
   if (!form.relationship) return '請選您和孩子的關係。';
   return /^09\d{8}$/.test(phone.value) ? '' : '手機請填 09 開頭的 10 個數字。';
 });
-const link = computed(() => {
-  if (problem.value || !campus.value) return undefined;
-  const text = `綁定申請 ${form.name.trim().replace(/\s+/g, ' ')} ${form.relationship} ${phone.value}`;
-  return `https://line.me/R/oaMessage/${encodeURIComponent(campus.value.line_id)}/?${encodeURIComponent(text)}`;
-});
+const message = computed(() => `綁定申請 ${form.name.trim().replace(/\s+/g, ' ')} ${form.relationship} ${phone.value}`);
+const chat = computed(() => `https://line.me/R/oaMessage/${encodeURIComponent(campus.value?.line_id ?? '')}`);
+watch(form, () => { step.value = ''; error.value = ''; });
 
 async function load() {
   state.value = 'loading';
@@ -52,10 +52,13 @@ async function load() {
   }
 }
 
-function send(event) {
+async function send() {
   error.value = problem.value;
-  if (error.value) event.preventDefault();
-  else opened.value = true;
+  if (error.value) return;
+  const copied = await copyTextExclusive(message.value);
+  if (copied === null) return;
+  step.value = copied ? 'copied' : 'manual';
+  if (copied) window.open(chat.value, '_self');
 }
 
 onMounted(load);
@@ -101,10 +104,14 @@ onMounted(load);
             <Input id="bind-phone" v-model="form.phone" :class="input" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="09 開頭的 10 個數字" required maxlength="13" />
           </div>
           <p v-if="error" class="tw:m-0 tw:rounded-xl tw:bg-[var(--ds-danger-wash)] tw:px-4 tw:py-2.5 tw:text-[var(--ds-danger-text)]" role="alert">{{ error }}</p>
-          <Alert v-if="opened && link" tone="info" title="還差一步">請在 LINE 按「傳送」。分校收到後會馬上回覆您。</Alert>
-          <Button :as="link ? 'a' : 'button'" :type="link ? undefined : 'button'" :href="link" class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:no-underline tw:shadow-none" data-testid="bind-send" @click="send">
-            下一步：用 LINE 傳給分校
-          </Button>
+          <Button type="button" class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none" data-testid="bind-send" @click="send">複製申請，打開 LINE</Button>
+          <template v-if="step">
+            <Alert tone="info" :title="step === 'copied' ? '已複製，還差一步' : '請自己複製下面這段文字'">
+              到「{{ campus.campus_name }}」的 LINE 貼上，按「傳送」。分校收到後會馬上回覆您。
+            </Alert>
+            <textarea :value="message" readonly rows="2" aria-label="要傳給分校的文字" class="tw:w-full tw:resize-none tw:rounded-xl tw:border tw:border-input tw:bg-background tw:p-3 tw:text-tpl-body tw:text-foreground" data-testid="bind-message" @focus="$event.target.select()" />
+            <Button as="a" :href="chat" variant="outline" class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:no-underline tw:shadow-none" data-testid="bind-open">打開 LINE</Button>
+          </template>
         </div>
       </CardContent>
     </Card>

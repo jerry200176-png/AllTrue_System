@@ -123,7 +123,7 @@ describe('家長填綁定申請 (#1442)', () => {
   }
   const send = () => wrapper.find('[data-testid=bind-send]');
 
-  it('writes the message for the parent to send from their own LINE, and sends nothing itself', async () => {
+  async function fill() {
     await open(reply({ campus_name: '大直分校', line_id: '@abc123' }));
     await send().trigger('click');
     expect(wrapper.text()).toContain('請填孩子的姓名');
@@ -132,15 +132,37 @@ describe('家長填綁定申請 (#1442)', () => {
     await wrapper.find('#bind-phone').setValue('0911-000');
     await send().trigger('click');
     expect(wrapper.text()).toContain('09 開頭的 10 個數字');
-    expect(send().attributes('href')).toBeUndefined();
     await wrapper.find('#bind-phone').setValue('0911-000-111');
-    const [path, text] = send().attributes('href').split('/?');
-    expect(path).toBe('https://line.me/R/oaMessage/%40abc123');
-    expect(decodeURIComponent(text)).toBe('綁定申請 王小明 媽媽 0911000111');
-    send().element.addEventListener('click', (e) => e.preventDefault());
+  }
+  const go = async (writeText) => {
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.stubGlobal('open', vi.fn());
+    await fill();
+    expect(writeText).not.toHaveBeenCalled();
     await send().trigger('click');
-    expect(wrapper.text()).toContain('請在 LINE 按「傳送」');
-    expect(fetch.mock.calls.map(([u]) => u)).toEqual(['/api/v1/parent/binding-form?campus_id=3']);
+    await flushPromises();
+  };
+  const urls = () => [window.location.href, ...[...document.querySelectorAll('[href],[src]')].map((e) => e.href || e.src),
+    ...fetch.mock.calls.map(([u]) => u), ...window.open.mock.calls.map(([u]) => u)].map(decodeURIComponent).join(' ');
+
+  it('copies the message on the press, opens the campus chat, and puts nothing typed into any address', async () => {
+    const writeText = vi.fn(async () => {});
+    await go(writeText);
+    expect(writeText.mock.calls).toEqual([['綁定申請 王小明 媽媽 0911000111']]);
+    expect(window.open.mock.calls).toEqual([['https://line.me/R/oaMessage/%40abc123', '_self']]);
+    expect(wrapper.text()).toContain('到「大直分校」的 LINE 貼上，按「傳送」');
+    expect(urls()).not.toMatch(/王小明|媽媽|0911/);
+    await wrapper.find('#bind-phone').setValue('0911-000-222');
+    expect(wrapper.find('[data-testid=bind-message]').exists()).toBe(false);
+  });
+
+  it('lets the parent copy by hand when the phone refuses, without leaving the page', async () => {
+    await go(vi.fn(async () => { throw new Error('denied'); }));
+    expect(window.open).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('請自己複製下面這段文字');
+    expect(wrapper.find('[data-testid=bind-message]').element.value).toBe('綁定申請 王小明 媽媽 0911000111');
+    expect(wrapper.find('[data-testid=bind-open]').attributes('href')).toBe('https://line.me/R/oaMessage/%40abc123');
+    expect(urls()).not.toMatch(/王小明|媽媽|0911/);
   });
 
   it('says so when the campus is not open or cannot be reached', async () => {
