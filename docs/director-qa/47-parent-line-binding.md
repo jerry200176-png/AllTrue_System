@@ -13,7 +13,10 @@ evidence:
   - "frontend/src/pages/LineIntegration.vue:184-211"
   - "frontend/src/pages/LineIntegration.vue:503-567"
   - "frontend/src/pages/BindingManagementPage.vue:61-70"
-  - "frontend/src/pages/StudentsList.vue:683-695"
+  - "frontend/src/pages/StudentsList.vue:663-721"
+  - "frontend/src/pages/StudentsList.vue:2611-2625"
+  - "backend/app/Http/Controllers/StudentController.php:795-827"
+  - "backend/config/feature_flags.php:16-22"
   - "frontend/src/components/LinePairingDialog.vue:1-26"
   - "backend/app/Http/Controllers/LineWebhookController.php:181-245"
   - "backend/app/Http/Controllers/LineWebhookController.php:247-275"
@@ -25,6 +28,6 @@ status: ready
 
 若歡迎訊息有「綁定孩子」，點開填孩子姓名、關係和家長手機，回 LINE 按「傳送」，等分校確認。
 
-未登記手機可用專屬碼，不用先輸入家長手機。到「學生管理」編輯學生，在「LINE 綁定家長」按「產生綁定 QR」。家長用 LINE 掃碼後送出。要幫兩個孩子綁定 LINE 就分別產生，一碼限用一次。沒看到按鈕請私訊分校。
+未登記手機？到「學生管理」編輯學生，看「LINE 綁定家長」。有「產生綁定 QR」才可用專屬碼，不用先輸入手機。家長用 LINE 掃碼後送出。兩個孩子分別產生，一碼限用一次。兩種入口都沒有，請私下核對並登記家長手機。
 
 已登記手機可私訊「綁定 學生姓名 家長手機」，各空一格。收到「綁定成功」後核對姓名和分校。綁不上請到「設定」→「家長 LINE 綁定」看「家長綁不上怎麼辦」。
