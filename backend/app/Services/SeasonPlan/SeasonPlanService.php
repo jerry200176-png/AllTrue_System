@@ -31,9 +31,9 @@ final class SeasonPlanService
         $all = collect($this->candidates->at($branch, Carbon::parse(SeasonPlanSettings::today())->addDay()->toDateString()));
         $withReason = $all->where('reasons', '<>', []);
         [$held, $open] = $withReason->partition(fn (array $c) => SeasonPlanSettings::heldBack($c['student_id']));
-        // Most different kinds of records first; an exam date alone comes last.
+        // 高三, then 國三, then students with fewer lessons lately, then more kinds of records.
         $open = $open->sortBy(fn (array $c) => [
-            -collect($c['reasons'])->pluck('kind')->unique()->sum(fn ($kind) => $kind === 'exam' ? 1 : 2), $c['student_id'], $c['course']->ID,
+            [12 => 0, 9 => 1][$c['grade']] ?? 2, $c['recent_lessons'], -collect($c['reasons'])->pluck('kind')->unique()->count(), $c['student_id'], $c['course']->ID,
         ])->values()->all();
 
         $items = [];
@@ -69,20 +69,19 @@ final class SeasonPlanService
      */
     private function message(array $c, array $slots): string
     {
-        $season = SeasonPlanSettings::season()['name'];
+        ['name' => $season, 'closure' => $closure] = SeasonPlanSettings::season();
         [$name, $subject] = [$c['student_name'], $c['subject']];
         $why = match (true) {
             $c['units'] !== [] => "{$name}的{$subject}學習計畫裡，" . implode('、', array_map(fn ($t) => "「{$t}」", $c['units'])) . "還沒有上完，想利用{$season}補上。",
+            $c['next_exam'] !== null => "{$c['next_exam']['name']} " . Carbon::parse($c['next_exam']['ends_on'])->format('n/j') . " 結束後，如果{$name}接著準備{$c['next_exam']['next']}，可以利用{$season}多複習{$subject}。",
+            $c['closed'] !== [] => implode('、', array_map(SeasonPlanSettings::dayLabel(...), $c['closed'])) . "遇到{$closure}停課，{$name}當天固定的{$subject}課不上，想在{$season}另外找時間上課。",
             array_diff(array_column($c['reasons'], 'kind'), ['exam']) !== [] => "從最近的學習紀錄看，{$name}的{$subject}還有可以再練熟的地方，想利用{$season}多練習。",
             default => "想利用{$season}，幫{$name}多複習{$subject}。",
         };
-        $dates = array_map(function (array $s) {
-            $day = Carbon::parse($s['date']);
+        $dates = array_map(fn (array $s) => '・' . SeasonPlanSettings::dayLabel($s['date']) . "{$s['start_time']}–{$s['end_time']}", $slots);
+        $extra = $c['closed'] !== [] && $c['units'] === [] ? '' : '這是平常課程以外的加課，';
 
-            return "・{$day->month}/{$day->day}（" . ['日', '一', '二', '三', '四', '五', '六'][$day->dayOfWeek] . "）{$s['start_time']}–{$s['end_time']}";
-        }, $slots);
-
-        return implode("\n", ["{$name}的家長您好：", $why, '這是平常課程以外的加課，課表上目前可以安排的時間是：', ...$dates,
+        return implode("\n", ["{$name}的家長您好：", $why, "{$extra}課表上目前可以安排的時間是：", ...$dates,
             '如果有合適的時間，請回覆我們，我們再和老師確認。不方便也沒關係，平常的課照常上。']);
     }
 }

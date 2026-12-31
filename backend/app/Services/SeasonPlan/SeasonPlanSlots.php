@@ -4,6 +4,7 @@ namespace App\Services\SeasonPlan;
 
 use App\Models\StudentClass;
 use App\Services\ScheduleGuardService;
+use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SubstituteService;
 use App\Support\AttendanceStatus;
 use App\Support\SessionStatus;
@@ -56,7 +57,7 @@ final class SeasonPlanSlots
     {
         $best = [];
         foreach ($dates as $date) {
-            if (!isset($this->added[$c['student_id'] . '|' . $date]) && !SeasonPlanSettings::isExamDay($c['grade'], $date)
+            if ($date > ($c['next_exam']['ends_on'] ?? '') && !isset($this->added[$c['student_id'] . '|' . $date]) && !SeasonPlanSettings::isExamDay($c['grade'], $date)
                 && ($slot = $this->bestOn($c, $date)) !== null) {
                 $best[] = $slot;
             }
@@ -242,7 +243,6 @@ final class SeasonPlanSlots
      */
     private function loadWeeklyLessons(array $teachers, array $students, array $dates): void
     {
-        $days = ['', '1', '2', '3', '4', '5', '6'];
         $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID')
             ->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses());
         $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
@@ -253,16 +253,29 @@ final class SeasonPlanSlots
             ->select(['sc.*'])->selectRaw(StudentClass::teachingCampusSql() . ' as campus')->selectSub($last, 'last_on')->get();
         foreach ($rows as $row) {
             foreach ($dates as $date) {
-                foreach ($days as $n) {
-                    if ($date > substr((string) $row->last_on, 0, 10) && (int) $row->{"week$n"} === Carbon::parse($date)->dayOfWeekIso && $row->{"time$n"} !== null) {
-                        $start = self::minutes($row->{"time$n"});
-                        $end = $start + (int) (($n === '' ? null : $row->{"duration$n"}) ?: $row->SessionDuration ?: 120);
-                        $this->occupy($date, (int) $row->TeacherID, self::clock($start), self::clock($end), (string) $row->ClassType,
-                            (int) $row->campus, (int) $row->StudentID, (int) $row->room_id, false);
-                    }
+                if ($date <= substr((string) $row->last_on, 0, 10)) {
+                    continue;
+                }
+                foreach (self::weeklyTimes($row, $date) as [$start, $length]) {
+                    $this->occupy($date, (int) $row->TeacherID, $start, self::clock(self::minutes($start) + $length), (string) $row->ClassType,
+                        (int) $row->campus, (int) $row->StudentID, (int) $row->room_id, false);
                 }
             }
         }
+    }
+
+    /** @return list<array{string,int}> start and minutes of the contract's fixed weekly lessons (StudentClass.week, time) on this date */
+    public static function weeklyTimes(object $course, string $date): array
+    {
+        $times = [];
+        foreach (['', 1, 2, 3, 4, 5, 6] as $n) {
+            if ($course->{"time$n"} !== null && $course->{"week$n"} !== null
+                && ContractSessionSchedule::isoWeekday($course->{"week$n"}) === Carbon::parse($date)->dayOfWeekIso) {
+                $times[] = [substr((string) $course->{"time$n"}, 0, 5), (int) (($n === '' ? null : $course->{"duration$n"}) ?: $course->SessionDuration ?: 120)];
+            }
+        }
+
+        return $times;
     }
 
     /** @return list<int> the campus the course is taught at, first, and those in the same building */
