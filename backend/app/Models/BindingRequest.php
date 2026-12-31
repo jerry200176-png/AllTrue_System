@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $line_user_id
  * @property string $claimed_name
  * @property string $relationship
- * @property string $phone
+ * @property string|null $phone cleared once decided
  * @property string $status
  * @property int|null $student_id
  * @property int|null $binding_id
