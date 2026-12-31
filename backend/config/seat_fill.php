@@ -6,10 +6,12 @@ return [
     'enabled' => (bool) env('SEAT_FILL_ENABLED', false),
     // Comma-separated campus ids, e.g. SEAT_FILL_CAMPUS_IDS=901,902. Empty = no campus, even when enabled.
     'campus_ids' => array_values(array_filter(array_map('intval', explode(',', (string) env('SEAT_FILL_CAMPUS_IDS', ''))))),
-    // One director can make about this many calls a day.
-    'suggestions_per_campus' => 5,
+    // Per campus and lesson day: about as many calls as one director can make in a morning.
+    'suggestions_per_day' => 5,
+    // How many coming lesson days (days with an open seat) the list covers.
+    'lesson_days' => 3,
     // Seats from tomorrow up to this many days ahead.
     'days_ahead' => 14,
-    // Stop asking the schedule guard after this many proposals, so one odd campus cannot run all night.
+    // Stop asking the schedule guard after this many proposals per campus, so one odd campus cannot run all night.
     'max_checks' => 200,
 ];

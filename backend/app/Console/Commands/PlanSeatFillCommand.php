@@ -15,6 +15,7 @@ class PlanSeatFillCommand extends Command
     protected $signature = 'seat-fill:plan
                             {--campus= : Only this campus (it must be switched on)}
                             {--date= : Plan as if on this day, YYYY-MM-DD, today or later}
+                            {--days= : How many coming lesson days to list, 1 to 14 (default: config seat_fill.lesson_days)}
                             {--json : Machine-readable output}';
 
     protected $description = 'Seat-fill proposals for open one-on-two / one-on-three seats (no writes, no messages).';
@@ -39,7 +40,14 @@ class PlanSeatFillCommand extends Command
             return self::INVALID;
         }
 
-        $reports = $planner->planCampuses($campuses, $date);
+        $days = $this->option('days') === null ? null : (int) $this->option('days');
+        if ($days !== null && ($days < 1 || $days > 14)) {
+            $this->error('--days 要是 1 到 14。');
+
+            return self::INVALID;
+        }
+
+        $reports = $planner->planCampuses($campuses, $date, $days);
         if ($this->option('json')) {
             $this->line((string) json_encode($reports, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
@@ -49,7 +57,7 @@ class PlanSeatFillCommand extends Command
             $this->info("分校 {$report['campus_id']}：空位 {$report['open_seats']} 個，建議 ".count($report['suggestions'])." 筆，被衝堂檢查擋下 {$report['refused']} 筆");
             foreach ($report['suggestions'] as $s) {
                 $who = $s['student_id'] !== null ? "學生 #{$s['student_id']}" : "詢問單 #{$s['source_id']}";
-                $this->line("  {$s['date']} {$s['start_time']}-{$s['end_time']} 老師 #{$s['teacher_id']} ← {$who}（".($s['income'] === 'owed' ? '還課' : '新收入').'）'.implode('；', $s['reasons']));
+                $this->line("  {$s['date']} {$s['start_time']}-{$s['end_time']} 老師 #{$s['teacher_id']} ← {$who}（".['owed' => '還課', 'trial' => '試聽，可能免費', 'paid_new' => '新收入'][$s['income']].'）'.implode('；', $s['reasons']));
             }
         }
 

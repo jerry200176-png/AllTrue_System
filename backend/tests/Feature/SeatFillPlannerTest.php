@@ -228,7 +228,7 @@ class SeatFillPlannerTest extends TestCase
         $trials = fn () => array_values(array_filter($this->plan()['suggestions'], fn ($s) => $s['kind'] === 'trial'));
         $found = $trials();
         $this->assertCount(1, $found);
-        $this->assertSame([$teacher, 'trial', 'paid_new', null, $inquiry->id], [$found[0]['teacher_id'], $found[0]['class_type'], $found[0]['income'], $found[0]['student_id'], $found[0]['source_id']]);
+        $this->assertSame([$teacher, 'trial', 'trial', null, $inquiry->id], [$found[0]['teacher_id'], $found[0]['class_type'], $found[0]['income'], $found[0]['student_id'], $found[0]['source_id']]);
 
         $inquiry->update(['preferred_slots' => ['週日上午']]);
         $this->assertSame([], $trials());
@@ -236,7 +236,7 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame([], $trials());
     }
 
-    public function test_student_who_tried_but_did_not_enrol_is_offered_a_weekly_seat(): void
+    public function test_enrolling_after_a_trial_is_a_paid_weekly_seat_not_another_trial(): void
     {
         [$teacher] = $this->openMathSeat();
         $student = $this->student();
@@ -245,7 +245,7 @@ class SeatFillPlannerTest extends TestCase
 
         $offer = $this->offerFor($this->plan(), $student);
         $this->assertNotNull($offer);
-        $this->assertSame([$teacher, 'trial', 'one_on_two', true, 'paid_new'], [$offer['teacher_id'], $offer['kind'], $offer['class_type'], $offer['weekly'], $offer['income']]);
+        $this->assertSame([$teacher, 'after_trial', 'one_on_two', true, 'paid_new'], [$offer['teacher_id'], $offer['kind'], $offer['class_type'], $offer['weekly'], $offer['income']]);
     }
 
     public function test_other_campuses_and_stopped_students_are_never_offered(): void
@@ -311,18 +311,47 @@ class SeatFillPlannerTest extends TestCase
         $this->assertSame([$teacher, $room, true], [$offer['teacher_id'], $offer['room_id'], $offer['room_checked']]);
     }
 
-    public function test_at_most_five_with_one_per_student_and_one_per_seat(): void
+    public function test_at_most_five_a_lesson_day_with_one_per_student_and_one_per_seat(): void
     {
-        foreach (range(1, 4) as $weekday) {
-            foreach (['14:00', '16:00', '18:00'] as $start) {
-                $this->weekly($this->student(), $this->teacher(), $weekday, $start, $weekday % 2 ? self::MATH : self::ENGLISH, 'one_on_three');
+        foreach ([2 => self::MATH, 4 => self::ENGLISH] as $weekday => $subject) {
+            foreach (['13:00', '15:00', '17:00', '19:00', '13:00', '15:00', '17:00', '19:00'] as $start) {
+                $this->weekly($this->student(), $this->teacher(), $weekday, $start, $subject, 'one_on_three');
             }
         }
-        $suggestions = $this->plan()['suggestions'];
-        $this->assertCount(5, $suggestions);
-        $this->assertCount(5, array_unique(array_column($suggestions, 'student_id')));
-        $this->assertCount(5, array_unique(array_map(fn ($s) => $s['teacher_id'].'|'.$s['weekday'].'|'.$s['start_time'], $suggestions)));
+        $report = $this->plan();
+        $suggestions = $report['suggestions'];
+        $this->assertSame(['2026-06-09', '2026-06-11', '2026-06-16'], $report['lesson_days']);
+        $this->assertSame(['2026-06-09' => 5, '2026-06-11' => 5], array_count_values(array_column($suggestions, 'date')));
+        $this->assertCount(10, array_unique(array_column($suggestions, 'student_id')));
+        $this->assertCount(10, array_unique(array_map(fn ($s) => $s['teacher_id'].'|'.$s['weekday'].'|'.$s['start_time'], $suggestions)));
         $this->assertPassesGuard($suggestions);
+
+        $tomorrow = app(SeatFillPlanner::class)->plan($this->campus, self::TODAY, [], 1);
+        $this->assertSame(['2026-06-09'], $tomorrow['lesson_days']);
+        $this->assertSame(['2026-06-09' => 5], array_count_values(array_column($tomorrow['suggestions'], 'date')));
+    }
+
+    public function test_seat_freed_by_one_leave_goes_only_to_a_one_off_lesson(): void
+    {
+        [$teacher, , $newcomer] = $this->openMathSeat();
+        $absent = $this->weekly($this->student(), $teacher, 3, '18:00', self::MATH);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'the lesson is full');
+
+        DB::table('ClassSession')->where(['StudentClassID' => $absent, 'SessionDate' => '2026-06-10'])->update(['Status' => 'leave']);
+        $this->assertNull($this->offerFor($this->plan(), $newcomer), 'a weekly place is not free, only one evening is');
+
+        $owed = $this->student();
+        $course = $this->weekly($owed, $this->teacher(), 4, '16:00', self::MATH, 'one_on_two');
+        $this->lesson($course, '2026-06-05', '16:00', '18:00', 'leave');
+        // Fill the other maths lessons, so only the freed evening is left for the makeup.
+        $other = (int) DB::table('StudentClass')->where('ID', $course)->value('TeacherID');
+        $this->weekly($this->student(), $other, 4, '16:00', self::MATH);
+        $report = $this->plan();
+        $offer = $this->offerFor($report, $owed);
+        $this->assertNotNull($offer);
+        $this->assertSame([$teacher, '2026-06-10', 'makeup', 'owed', false, true],
+            [$offer['teacher_id'], $offer['date'], $offer['kind'], $offer['income'], $offer['weekly'], $offer['freed_by_leave']]);
+        $this->assertPassesGuard($report['suggestions']);
     }
 
     public function test_command_is_read_only_and_quiet_when_switched_off(): void
@@ -339,6 +368,9 @@ class SeatFillPlannerTest extends TestCase
         $this->assertCount(1, $reports);
         $this->assertContains($newcomer, array_column($reports[0]['suggestions'], 'student_id'));
         $this->assertSame([], $written);
+        $this->assertSame(0, Artisan::call('seat-fill:plan', ['--days' => 1, '--json' => true]));
+        $this->assertCount(1, json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR)[0]['lesson_days']);
+        $this->assertSame(2, Artisan::call('seat-fill:plan', ['--days' => 0]));
 
         $this->assertSame(2, Artisan::call('seat-fill:plan', ['--date' => '2026-06-01']));
         config(['seat_fill.enabled' => false]);
@@ -381,13 +413,23 @@ class SeatFillPlannerTest extends TestCase
                         $away ? $elsewhere : $this->campus, $away ? null : $rooms[mt_rand(0, 1)], [90, 120][mt_rand(0, 1)]);
                 }
             }
+            $this->randomLeaves(12);
 
             $suggestions = $this->plan()['suggestions'];
             $offered += count($suggestions);
             $this->assertPassesGuard($suggestions);
             $this->assertNoClash($suggestions, "seed $seed");
         }
-        $this->assertGreaterThan(30, $offered, 'the run must really offer seats, or it proves nothing');
+        $this->assertGreaterThan(60, $offered, 'the run must really offer seats, or it proves nothing');
+    }
+
+    private function randomLeaves(int $count): void
+    {
+        foreach ((array) array_rand($this->lessons, $count) as $i) {
+            $lesson = $this->lessons[$i];
+            DB::table('ClassSession')->where(['StudentClassID' => $lesson['course'], 'SessionDate' => $lesson['date']])->update(['Status' => 'leave']);
+            unset($this->lessons[$i]);
+        }
     }
 
     /** @param list<array<string, mixed>> $suggestions */
@@ -418,7 +460,7 @@ class SeatFillPlannerTest extends TestCase
         $all = $this->lessons;
         foreach ($suggestions as $s) {
             foreach ($s['weekly'] ? range(0, 2) : [0] as $week) {
-                $all[] = ['course' => 0, 'student' => $s['student_id'], 'teacher' => $s['teacher_id'], 'campus' => $s['campus_id'], 'type' => $s['class_type'],
+                $all[] = ['course' => 0, 'first' => $week === 0, 'student' => $s['student_id'], 'teacher' => $s['teacher_id'], 'campus' => $s['campus_id'], 'type' => $s['class_type'],
                     'date' => Carbon::parse($s['date'])->addWeeks($week)->toDateString(), 'start' => $s['start_time'], 'end' => $s['end_time']];
             }
         }
@@ -427,7 +469,9 @@ class SeatFillPlannerTest extends TestCase
             $sameTime = array_filter($all, fn ($l) => $l['date'] === $new['date'] && $l['start'] < $new['end'] && $l['end'] > $new['start']);
             $this->assertCount(1, array_filter($sameTime, fn ($l) => $l['student'] === $new['student']), "$label: student in two places");
             $beside = array_filter($sameTime, fn ($l) => $l['teacher'] === $new['teacher']);
-            $this->assertGreaterThan(1, count($beside), "$label: the newcomer sits alone, so this was no open seat");
+            if ($new['first']) {
+                $this->assertGreaterThan(1, count($beside), "$label: the newcomer sits alone, so this was no open seat");
+            }
             $this->assertSame([$new['campus']], array_values(array_unique(array_column($beside, 'campus'))), "$label: teacher in two campuses");
             $this->assertNotContains('one_on_one', array_column($beside, 'type'), "$label: one-on-one shared");
             foreach (array_column($beside, 'start') as $begins) {

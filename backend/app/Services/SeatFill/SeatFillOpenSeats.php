@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * ABOUTME: Who occupies a seat is decided by SubstituteService (the same rule as the calendar), not here.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
- * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>}
+ * @phpstan-type Seat array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>,on_leave:list<int>}
  */
 final class SeatFillOpenSeats
 {
@@ -23,7 +23,8 @@ final class SeatFillOpenSeats
     }
 
     /**
-     * Reads a constant number of queries per teacher who has a shared lesson in the window.
+     * Reads a constant number of queries per teacher who has a shared lesson in the window. `on_leave` are students whose
+     * weekly place this is and who only miss that day.
      *
      * @param Snapshot $snapshot
      * @return list<Seat> earliest first
@@ -48,7 +49,14 @@ final class SeatFillOpenSeats
             }
         }
 
-        return $this->withCourseFacts($open, $campusId);
+        $seats = [];
+        foreach ($this->withCourseFacts($open, $campusId) as $seat) {
+            $away = array_filter($snapshot['leaves'], fn (array $leave): bool => $leave['date'] === $seat['date'] && $leave['teacher_id'] === $seat['teacher_id']
+                && SeatFillTime::overlap($leave, $seat) && !in_array($leave['student_id'], $seat['student_ids'], true));
+            $seats[] = $seat + ['on_leave' => array_values(array_unique(array_map('intval', array_column($away, 'student_id'))))];
+        }
+
+        return $seats;
     }
 
     /**
@@ -80,7 +88,7 @@ final class SeatFillOpenSeats
 
     /**
      * @param list<array{date:string,teacher_id:int,start_min:int,end_min:int,seats_left:int,students_present:int,course_ids:list<int>}> $open
-     * @return list<Seat>
+     * @return list<array{date:string,weekday:int,start_min:int,end_min:int,teacher_id:int,campus_id:int,room_id:int|null,seats_left:int,students_present:int,student_ids:list<int>}>
      */
     private function withCourseFacts(array $open, int $campusId): array
     {

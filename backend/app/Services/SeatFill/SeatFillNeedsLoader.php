@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * ABOUTME: Collects who could use an open shared seat: add a subject, a trial, a makeup owed, lessons left unscheduled.
- * ABOUTME: Each need says whether it would be new income or a lesson the company already owes, and never carries a name.
+ * ABOUTME: Each need says whether it is new income, a trial (may be free) or a lesson already owed, and carries no name.
  *
  * @phpstan-import-type Snapshot from SeatFillSnapshotLoader
  * @phpstan-type Block array{weekday:int,start_min:int,end_min:int}
@@ -29,8 +29,12 @@ use Illuminate\Support\Facades\DB;
 final class SeatFillNeedsLoader
 {
     public const PAID_NEW = 'paid_new';
+    public const TRIAL = 'trial';
     public const OWED = 'owed';
-    public const KINDS = ['trial', 'add_subject', 'makeup', 'unscheduled'];
+    public const KINDS = ['trial', 'after_trial', 'add_subject', 'makeup', 'unscheduled'];
+
+    /** Kinds that may take a seat which is free on one day only. */
+    public const ONE_DAY_KINDS = ['trial', 'makeup'];
 
     /** Older inquiries and leaves are a different conversation from "there is a seat this week". */
     private const RECENT_DAYS = 56;
@@ -95,7 +99,7 @@ final class SeatFillNeedsLoader
             $subject = $subjects[$name] ??= (int) FrontendSubjectIdResolver::resolve($name);
             if ($subject > 0) {
                 $grade = (string) $row->grade;
-                $needs[] = $this->need('trial', self::PAID_NEW, false, null, (int) $row->id, $subject, 'trial', null, '新生來問班，還沒安排試聽', [
+                $needs[] = $this->need('trial', self::TRIAL, false, null, (int) $row->id, $subject, 'trial', null, '新生來問班，還沒安排試聽', [
                     'grade' => SeatFillSnapshotLoader::grade((['P' => 0, 'J' => 6, 'H' => 9][substr($grade, 0, 1)] ?? 99) + (int) substr($grade, 1)),
                     'wanted' => self::wantedTimes((array) $row->preferred_slots),
                 ]);
@@ -141,7 +145,7 @@ final class SeatFillNeedsLoader
         $needs = [];
         foreach ($rows as $row) {
             if (!$courses->get($row->StudentID, collect())->contains('SubjectID', $row->SubjectID)) {
-                $needs[] = $this->need('trial', self::PAID_NEW, true, (int) $row->StudentID, (int) $row->ID, (int) $row->SubjectID, $row->trial_target_class_type, null, '試聽過這一科，還沒報名');
+                $needs[] = $this->need('after_trial', self::PAID_NEW, true, (int) $row->StudentID, (int) $row->ID, (int) $row->SubjectID, $row->trial_target_class_type, null, '試聽過這一科，還沒報名');
             }
         }
 
