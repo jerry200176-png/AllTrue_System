@@ -137,6 +137,12 @@ describe('SeasonPlanPage', () => {
       expect(student(1).text()).toContain(`會先用最後面的課：${text}`);
     });
 
+    it('leaves the sentence about the lessons used out when other rows already take them all', async () => {
+      await answered({ ...pull, pulls: [] });
+      expect(student(1).text()).not.toContain('會先用最後面的課');
+      expect(buttons(student(1))).toContain('排課');
+    });
+
     it('shows a date that has passed plainly, with nothing to press', async () => {
       const past = { ...first, date: '2026-01-20' };
       await answered({ ...pull, slots: [past, second] });

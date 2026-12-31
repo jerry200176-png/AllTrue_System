@@ -53,7 +53,7 @@
                     <Button v-else-if="windowOf(item) && isLeft(slot)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
                   </li>
                 </ul>
-                <p v-if="toBook(item) && item.book === 'pull'" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ pullsOf(item) }}</p>
+                <p v-if="toBook(item) && item.book === 'pull' && item.pulls.length" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ pullsOf(item) }}</p>
               </template>
             </div>
 
