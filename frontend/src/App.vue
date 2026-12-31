@@ -586,7 +586,7 @@
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
-      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-session-id="courseMgmtFocusSessionId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-session-id="courseMgmtFocusSessionId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" :initial-lesson-slot="courseMgmtFocusSlot" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <AdmissionInquiriesPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'admission-inquiries'" :branch-id="currentBranch" :token="session?.access_token ?? ''" />
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">
         <ClassroomManagement :branch-id="currentBranch" />
@@ -657,6 +657,7 @@
       <BugReportsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'bugs'" :branch-id="currentBranch" :user-role="role" :focus-bug-id="focusBugId" />
       <ScheduleDiscrepancyPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'schedule-discrepancy'" :branch-id="currentBranch" />
       <DuplicateSessionReviewPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'duplicate-review'" :branch-id="currentBranch" :user-role="role" />
+      <SeasonPlanPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'season-plan'" :branch-id="currentBranch" @navigate="onNavigateFromNotifications" />
       <ReleaseNotesPage v-if="!isPasswordChangeLocked && (isDirector || isTeacher) && active === 'release-notes'" :user-role="role" />
 
       <!-- 身分無法辨識時顯示說明，避免登入後一片空白 -->
@@ -966,6 +967,7 @@ const ReleaseNotesPage      = asyncPage(() => import('./pages/ReleaseNotesPage.v
 const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcilePanel.vue'));
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
+const SeasonPlanPage = asyncPage(() => import('./pages/SeasonPlanPage.vue'));
 import PinLockModal from './components/PinLockModal.vue';
 import ToastStack from './components/app-overlay/ToastStack.vue';
 import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
@@ -1108,7 +1110,7 @@ const directorBranchScopedPages = new Set([
   'parttime-payroll', 'teacher-eligibility', 'teachers', 'course-mgmt', 'admission-inquiries',
   'classroom', 'subject-settings', 'subject-units', 'attendance', 'learning',
   'exam-grades', 'line-integration', 'binding-management', 'binding-conflicts',
-  'binding-health', 'announcements', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
+  'binding-health', 'announcements', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review', 'season-plan',
 ]);
 let authRevision = 0;
 const beginAuthRevision = () => ++authRevision;
@@ -1556,6 +1558,7 @@ const courseMgmtFocusCourseId = ref(null);
 const courseMgmtFocusSessionId = ref(null);
 const courseMgmtFocusStudentName = ref('');
 const courseMgmtFocusIntent = ref('');
+const courseMgmtFocusSlot = ref(null); // 排課 opens on this { date, startTime }
 const bindingMgmtFocusStudentName = ref('');
 const unreadNotificationCount = ref(0);
 const urgentNotificationCount = ref(0);
@@ -1961,6 +1964,7 @@ function onNavigateFromNotifications(payload = {}) {
     courseMgmtFocusSessionId.value = intent === 'lessons' ? normalizeNavigationId(payload.sessionId) : null;
     courseMgmtFocusStudentName.value = typeof studentName === 'string' ? studentName.trim() : '';
     courseMgmtFocusIntent.value = typeof intent === 'string' ? intent : '';
+    courseMgmtFocusSlot.value = intent === 'manual-session' && date ? { date, startTime: payload.startTime } : null;
     if (teacherId != null && teacherId !== '') {
       initialTeacherIdForNav.value = normalizeNavigationId(teacherId);
     }
@@ -2026,6 +2030,7 @@ function clearCourseMgmtNavigationContext() {
   courseMgmtFocusSessionId.value = null;
   courseMgmtFocusStudentName.value = '';
   courseMgmtFocusIntent.value = '';
+  courseMgmtFocusSlot.value = null;
 }
 
 let skipNavSfxOnce = false;

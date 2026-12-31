@@ -57,7 +57,7 @@ export function getRoleFeatureMap(role, options = {}) {
   const roleLabel = isTeacher ? '老師' : (role === 'super_admin' ? '總部管理員' : '主任');
   const usages = FEATURE_USAGES[roleKey] || {};
   const toolbar = getToolbarItems(role);
-  const todo = getTodoPages(role);
+  const todo = getTodoPages(role).filter(item => !item.pilot);
   const navGroups = [
     ...getNavigationGroups(role, options),
     ...(toolbar.length ? [{ key: 'toolbar', title: '頂部工具列', primary: true, items: toolbar }] : []),

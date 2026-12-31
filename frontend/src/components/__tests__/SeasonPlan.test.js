@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import axe from 'axe-core';
+import SeasonPlanPage from '../../pages/SeasonPlanPage.vue';
+import SeasonPlanCard from '../SeasonPlanCard.vue';
+import { getRoleFeatureMap } from '../../lib/roleFeatureMap.js';
+
+const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const row = (id, over = {}) => ({
+  student_id: id, student_name: `測試${id}號`, grade_label: '國二', course_id: id * 10, subject: '數學', teacher_name: '測試老師', class_type_label: '一對一',
+  reasons: [{ kind: 'stuck', text: '應用題列式還要提示', on: '2026-12-19' }, { kind: 'exam', text: '五月會考', on: null }],
+  slots: [{ date: '2027-01-22', start_time: '14:00', end_time: '16:00', shared: false }, { date: '2027-01-26', start_time: '10:00', end_time: '12:00', shared: true }],
+  message: `您好，測試${id}號的寒假加課時間`, decision: null, parent_answer: null, ...over,
+});
+const season = { key: 'winter-2027', name: '寒假', starts_on: '2027-01-21', ends_on: '2027-02-10', closed_dates: ['2027-02-04'] };
+const plan = (items, over = {}) => ({ enabled: true, season, counts: { held_back: 3 }, items, ...over });
+
+let read;
+let save;
+let calls;
+let view;
+const buttons = (root = view) => root.findAll('button').map((b) => b.text());
+const press = async (text, root = view) => {
+  await root.findAll('button').find((b) => b.text() === text).trigger('click');
+  await flushPromises();
+};
+const student = (id) => view.findAll('[data-testid="season-row"]').find((li) => li.text().includes(`測試${id}號`));
+const chips = () => view.findAll('[data-slot="filter-chip"]').map((c) => c.text().replace(/\s+/g, ' '));
+async function open(component = SeasonPlanPage, props = {}) {
+  view = mount(component, { props: { branchId: 3, ...props }, attachTo: document.body });
+  await flushPromises();
+}
+
+beforeEach(() => {
+  read = () => reply(plan([row(1), row(2), row(3, { decision: 'approved' }), row(4, { decision: 'skipped' })]));
+  save = (body) => reply({ decision: body.decision, parent_answer: body.parent_answer });
+  calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    if ((options.method ?? 'GET') === 'GET') return read(String(url));
+    calls.push([options.method, String(url), JSON.parse(options.body)]);
+    return save(JSON.parse(options.body));
+  }));
+});
+afterEach(() => {
+  view?.unmount();
+  vi.unstubAllGlobals();
+});
+
+describe('SeasonPlanPage', () => {
+  it('lists the students to look at with the reason, dates and message, and counts simply', async () => {
+    await open();
+    expect(view.get('h2').text()).toBe('寒假加課');
+    expect(chips()).toEqual(['要看 2', '已核准 1', '略過 1']);
+    const text = student(1).text();
+    for (const part of ['國二', '數學', '12/19', '應用題列式還要提示', '五月會考', '1/22（五）14:00–16:00', '加入現有班', '您好，測試1號的寒假加課時間']) expect(text).toContain(part);
+    expect(buttons(student(1))).toEqual(['核准', '略過']);
+    expect(student(3)).toBeUndefined();
+    expect(view.text()).not.toMatch(/保留|對照/); // held-back students are the measurement's business, not the director's
+    expect((await axe.run(view.element)).violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it('approves in place, then copies on click, then takes the parent\'s answer', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await open();
+    await press('核准', student(1));
+    expect(calls).toEqual([['PUT', '/api/v1/season-plan/decision', { branch_id: 3, season_key: 'winter-2027', student_id: 1, course_id: 10, decision: 'approved', parent_answer: null }]]);
+    expect(chips()).toEqual(['要看 1', '已核准 2', '略過 1']);
+    expect(buttons(student(1))).toEqual(['復原', '複製訊息', '家長答應', '家長不要']); // the row stays where it was
+    expect(writeText).not.toHaveBeenCalled();
+    await press('複製訊息', student(1));
+    expect(writeText).toHaveBeenCalledWith('您好，測試1號的寒假加課時間');
+    expect(buttons(student(1))).toContain('已複製');
+    await press('家長答應', student(1));
+    expect(calls[1][2]).toMatchObject({ decision: 'approved', parent_answer: 'yes' });
+    await student(1).findAll('button').filter((b) => b.text() === '排課')[1].trigger('click');
+    expect(view.emitted('navigate')).toEqual([[{ target: 'course-mgmt', intent: 'manual-session', studentId: 1, courseId: 10, date: '2027-01-26', startTime: '10:00' }]]);
+  });
+
+  it('steps back one step at a time', async () => {
+    await open();
+    await press('核准', student(1));
+    await press('家長不要', student(1));
+    expect(buttons(student(1))).toEqual(['復原']);
+    await press('復原', student(1));
+    expect(calls.at(-1)[2]).toMatchObject({ decision: 'approved', parent_answer: null });
+    await press('復原', student(1));
+    expect(calls.at(-1)[2]).toMatchObject({ decision: null, parent_answer: null });
+    await press('略過', student(1));
+    expect(buttons(student(1))).toEqual(['復原']);
+  });
+
+  it('shows the decision at once and puts it back, with the reason, when it was not saved', async () => {
+    let answer;
+    save = () => new Promise((done) => { answer = done; });
+    await open();
+    await press('核准', student(1));
+    expect(chips()[1]).toBe('已核准 2');
+    expect(student(1).findAll('button').find((b) => b.text() === '家長答應').attributes('disabled')).toBeDefined();
+    answer(reply({ message: '這門課剛剛結束了。' }, 409));
+    await flushPromises();
+    expect(chips()).toEqual(['要看 2', '已核准 1', '略過 1']);
+    expect(buttons(student(1))).toEqual(['核准', '略過']);
+    expect(student(1).get('[role="alert"]').text()).toBe('這門課剛剛結束了。');
+    save = () => { throw new TypeError('Failed to fetch'); };
+    await press('核准', student(1));
+    expect(student(1).get('[role="alert"]').text()).toBe('沒有存到，請再按一次。');
+  });
+
+  it('says so when the browser did not copy', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('denied'); } } });
+    await open();
+    await press('核准', student(1));
+    await press('複製訊息', student(1));
+    expect(student(1).get('[role="alert"]').text()).toContain('沒有複製');
+    expect(buttons(student(1))).toContain('複製訊息');
+  });
+
+  it('opens on the approved ones when nothing is left to look at', async () => {
+    read = () => reply(plan([row(3, { decision: 'approved' })]));
+    await open();
+    expect(student(3)).toBeDefined();
+    await press('要看 0');
+    expect(view.text()).toContain('都看完了');
+  });
+
+  it('has a loading, an empty, a closed and an error state', async () => {
+    read = () => new Promise(() => {});
+    await open();
+    expect(view.find('[aria-busy="true"]').exists()).toBe(true);
+    view.unmount();
+    read = () => reply(plan([]));
+    await open();
+    expect(view.text()).toContain('目前沒有要加課的學生');
+    view.unmount();
+    read = () => reply({ enabled: false });
+    await open();
+    expect(view.text()).toContain('這間分校還沒有開放');
+    view.unmount();
+    read = () => reply({}, 500);
+    await open();
+    expect(view.get('[role="alert"]').text()).toContain('名單沒有載入');
+    read = () => reply(plan([row(1)]));
+    await press('再試一次');
+    expect(student(1)).toBeDefined();
+  });
+
+  it('never shows one campus\'s students under another, and saves to the campus the row came from', async () => {
+    let late;
+    read = (url) => (url.endsWith('=3') ? new Promise((done) => { late = () => done(reply(plan([row(1)]))); }) : reply(plan([row(2)])));
+    await open();
+    await view.setProps({ branchId: 4 });
+    await flushPromises();
+    late();
+    await flushPromises();
+    expect(student(1)).toBeUndefined();
+    await press('核准', student(2));
+    expect(calls[0][2].branch_id).toBe(4);
+  });
+});
+
+describe('SeasonPlanCard on 今日工作台', () => {
+  it('shows the counts and opens the page', async () => {
+    await open(SeasonPlanCard);
+    expect(view.text().replace(/\s+/g, '')).toBe('寒假加課要看2・已核准1');
+    await view.get('button').trigger('click');
+    expect(view.emitted('open')).toHaveLength(1);
+  });
+
+  it.each([
+    ['the campus is not switched on', () => reply({ enabled: false })],
+    ['there is nobody to act on', () => reply(plan([]))],
+    ['the list cannot be read', () => reply({}, 500)],
+    ['the server does not know the feature', () => reply({ data: [] })],
+  ])('is not there at all when %s', async (_, answer) => {
+    read = answer;
+    await open(SeasonPlanCard);
+    expect(view.find('button').exists()).toBe(false);
+    expect(view.text()).toBe('');
+  });
+
+  it('reads again when the home page refreshes', async () => {
+    await open(SeasonPlanCard);
+    read = () => reply(plan([row(3, { decision: 'approved' })]));
+    await view.setProps({ refreshing: true });
+    await flushPromises();
+    expect(view.text().replace(/\s+/g, '')).toContain('要看0・已核准1');
+  });
+});
+
+it('is not listed in the feature map while only some campuses have it', () => {
+  expect(getRoleFeatureMap('director').allItems.some((item) => item.page === 'season-plan')).toBe(false);
+});
