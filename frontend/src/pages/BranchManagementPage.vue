@@ -150,22 +150,8 @@
 
             <div class="form-section">
               <div class="form-section__title">刷卡機授權</div>
-              <label class="form-field">
-                <span class="form-label">授權碼</span>
-                <div class="token-field">
-                  <input
-                    v-model="form.Token"
-                    :type="showToken ? 'text' : 'password'"
-                    class="form-input"
-                    placeholder="留空則自動產生"
-                    autocomplete="off"
-                  />
-                  <AtButton type="button" shape="rect" size="sm" variant="ghost" class="btn-token-toggle" @click="showToken = !showToken">
-                    {{ showToken ? '隱藏' : '顯示' }}
-                  </AtButton>
-                </div>
-                <span class="form-hint">刷卡機連線用的授權碼，請妥善保管</span>
-              </label>
+              <ReaderAuthorization v-model="form.Token" v-model:acknowledged="readerAcknowledged"
+                :campus="editTarget" :branch-code="form.code" :api="api" :saving="submitting" />
             </div>
 
             <details class="form-advanced">
@@ -224,6 +210,7 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { notifyCampusPartnersUpdated } from '../composables/usePartnerCampuses';
+import ReaderAuthorization from '../components/ReaderAuthorization.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtIconButton from '../components/design-system/AtIconButton.vue';
@@ -253,7 +240,7 @@ const campusNameById = (id) => campuses.value.find((c) => Number(c.id) === Numbe
 
 const showModal  = ref(false);
 const editTarget = ref(null);
-const showToken  = ref(false);
+const readerAcknowledged = ref(false);
 const submitting = ref(false);
 const formError  = ref('');
 
@@ -370,7 +357,7 @@ const load = async () => {
 const openCreate = (event) => {
   editTarget.value = null;
   form.value       = emptyForm();
-  showToken.value  = false;
+  readerAcknowledged.value = false;
   formError.value  = '';
   modalTrigger.value = event?.currentTarget || null;
   showModal.value  = true;
@@ -381,24 +368,29 @@ const openEdit = (c, event) => {
   editTarget.value = c;
   form.value = {
     name: c.name, code: c.code, active: c.active,
-    SwipeWindowMinutes: c.SwipeWindowMinutes, Token: c.Token,
+    SwipeWindowMinutes: c.SwipeWindowMinutes, Token: '',
     LineNotifyID: c.LineNotifyID, TelegramToken: c.TelegramToken, TelegramChatID: c.TelegramChatID,
   };
-  showToken.value = false;
+  readerAcknowledged.value = false;
   formError.value = '';
   modalTrigger.value = event?.currentTarget || null;
   showModal.value = true;
   nextTick(() => modalCard.value?.focus());
 };
 
-const closeModal = () => {
-  if (submitting.value) return;
+const dismissEditor = () => {
+  form.value = emptyForm();
+  readerAcknowledged.value = false;
   showModal.value = false;
   nextTick(() => modalTrigger.value?.focus());
 };
 
+const closeModal = () => { if (!submitting.value) dismissEditor(); };
+
 const submitForm = async () => {
   formError.value = '';
+  if (submitting.value) return;
+  if (form.value.Token.trim() && !readerAcknowledged.value) { formError.value = '請先另存新授權碼並勾選確認'; return; }
   if (!form.value.name.trim()) { formError.value = '請填寫分校名稱'; return; }
   if (!form.value.code.trim()) { formError.value = '請填寫分校代碼'; return; }
   submitting.value = true;
@@ -410,8 +402,7 @@ const submitForm = async () => {
     );
     const json = await res.json();
     if (!res.ok) { formError.value = json.message || '操作失敗，請再試'; return; }
-    showModal.value = false;
-    nextTick(() => modalTrigger.value?.focus());
+    dismissEditor();
     await load();
   } catch {
     formError.value = '網路錯誤，請重試';
@@ -645,15 +636,6 @@ onMounted(load);
 .toggle-input { width: 18px; height: 18px; accent-color: var(--ds-ink-mute); cursor: pointer; }
 .toggle-label { font-size: 13px; color: var(--ds-ink); cursor: pointer; }
 
-.token-field { display: flex; gap: 8px; }
-.token-field .form-input { flex: 1; }
-.btn-token-toggle {
-  background: var(--ds-canvas-soft); border: 1px solid var(--ds-canvas-soft); border-radius: 8px;
-  padding: 0 12px; font-size: 12px; cursor: pointer; white-space: nowrap;
-  color: var(--ds-ink);
-}
-.btn-token-toggle:hover { background: var(--ds-canvas-soft); }
-
 .form-advanced {
   border: 1px solid var(--ds-canvas-soft); border-radius: 10px;
   margin-bottom: 16px; overflow: hidden;
@@ -681,18 +663,12 @@ onMounted(load);
 .branch-table td { overflow-wrap: anywhere; }
 .branch-table__actions { min-width: 160px; }
 .branch-table__actions .at-btn { flex: 0 0 auto; }
-.branch-mgmt .form-input,
-.branch-mgmt .btn-token-toggle {
+.branch-mgmt .form-input {
   min-height: var(--ds-control-height-touch, 44px);
   box-sizing: border-box;
 }
 .branch-mgmt .toggle-wrap,
 .branch-mgmt .toggle-label { min-height: var(--ds-control-height-touch, 44px); }
-.branch-mgmt .btn-token-toggle {
-  border-color: var(--ds-hairline);
-  background: transparent;
-  color: var(--ds-ink);
-}
 .branch-mgmt .modal {
   max-height: min(90vh, calc(100dvh - 32px));
 }
