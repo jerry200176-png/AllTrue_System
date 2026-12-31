@@ -35,15 +35,18 @@ final class SeasonPlanDecisionTest extends TestCase
         $course = $this->makeStuckCourse();
         $before = $this->rows();
 
-        $this->decide($course, 'approved')->assertOk()->assertExactJson(['decision' => 'approved', 'parent_answer' => null]);
-        $this->decide($course, 'approved', 'yes')->assertOk()->assertExactJson(['decision' => 'approved', 'parent_answer' => 'yes']);
+        $item = $this->plan()->json('items.0');
+        $this->assertCount(4, $item['slots']);
+        $answer = fn (?string $decision, ?string $parent) => ['decision' => $decision, 'parent_answer' => $parent, 'slots' => $item['slots'], 'message' => $item['message']];
+        $this->decide($course, 'approved')->assertOk()->assertExactJson($answer('approved', null));
+        $this->decide($course, 'approved', 'yes')->assertOk()->assertExactJson($answer('approved', 'yes'));
         $this->plan()->assertJsonPath('items.0.decision', 'approved')->assertJsonPath('items.0.parent_answer', 'yes')
             ->assertJsonPath('counts.approved', 1)->assertJsonPath('counts.skipped', 0);
         $this->assertDatabaseHas('season_plan_decisions', ['student_id' => $course->StudentID, 'season_key' => 'winter-2027', 'decided_by' => $this->director->id]);
 
         $this->decide($course, 'skipped')->assertOk();
         $this->plan()->assertJsonPath('items.0.decision', 'skipped')->assertJsonPath('counts.approved', 0)->assertJsonPath('counts.skipped', 1);
-        $this->decide($course, null)->assertOk()->assertExactJson(['decision' => null, 'parent_answer' => null]);
+        $this->decide($course, null)->assertOk()->assertExactJson($answer(null, null));
         $this->plan()->assertJsonPath('items.0.decision', null);
         $this->assertDatabaseCount('season_plan_decisions', 1);
         $this->assertSame($before, $this->rows(), 'no lesson, contract or message was made');
@@ -67,6 +70,11 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->decide($course, 'approved', null, ['season_key' => 'winter-2020'])->assertUnprocessable();
         $this->decide($course, 'maybe')->assertUnprocessable();
         $this->decide($course, 'approved', 'perhaps')->assertUnprocessable();
+        foreach ([null, [], 'x', [['date' => '2027-01-26']], [['date' => '1/26', 'start_time' => '9', 'end_time' => '10', 'shared' => false]]] as $slots) {
+            $this->decide($course, 'approved', null, ['slots' => $slots])->assertUnprocessable();
+        }
+        $this->as($this->director)->putJson('/api/v1/season-plan/decision', ['branch_id' => $this->campus, 'season_key' => 'winter-2027',
+            'student_id' => $course->StudentID, 'course_id' => $course->ID, 'decision' => 'approved', 'parent_answer' => null])->assertUnprocessable()->assertJsonValidationErrors('slots');
         config(['season_plan.holdout_percent' => 100]);
         $this->decide($course, 'approved')->assertNotFound(); // held back: same answer as "not on the list"
         config(['season_plan.campus_ids' => '']);
@@ -116,14 +124,74 @@ final class SeasonPlanDecisionTest extends TestCase
         unset($slots[1]);
         $this->assertSame(array_values($slots), $this->plan()->json('items.0.slots'));
 
-        // All approved dates are gone: new ones are offered, and the next answer keeps those.
+        // All approved dates are gone: nothing the director never saw takes their place. The parent's answer can still be noted; undoing offers new dates.
         foreach ($slots as $slot) {
             $this->makeLesson($this->makeCourse($this->makeStudent(), [], '數學', false), $slot['date'], '09:00', '21:30');
         }
-        $new = $this->plan()->json('items.0.slots');
+        $this->plan()->assertJsonPath('items.0.slots', [])->assertJsonPath('items.0.message', '')->assertJsonPath('items.0.decision', 'approved');
+        $this->decide($course, 'approved', 'no', ['slots' => []])->assertOk()->assertExactJson(['decision' => 'approved', 'parent_answer' => 'no', 'slots' => [], 'message' => '']);
+        $new = $this->decide($course, null)->assertOk()->json('slots');
         $this->assertNotSame([], $new);
-        $this->decide($course, 'approved', 'yes')->assertOk();
-        $this->assertSame(array_column($new, 'date'), array_column(json_decode((string) DB::table('season_plan_decisions')->value('slots'), true), 'date'));
+        $this->assertSame($new, $this->plan()->json('items.0.slots'));
+    }
+
+    public function test_an_approval_stores_the_dates_the_director_saw_or_nothing(): void
+    {
+        $course = $this->makeStuckCourse();
+        $seen = $this->plan()->json('items.0.slots');
+        // The list changes behind the open page: a lesson next to the teacher's day makes other hours the best ones.
+        $this->makeLesson($this->makeCourse($this->makeStudent(), [], '數學', false), $seen[1]['date'], '09:00', '10:30');
+        $this->assertNotSame($seen, $this->plan()->json('items.0.slots'));
+        $this->decide($course, 'approved', null, ['slots' => $seen])->assertOk()->assertJsonPath('slots', $seen);
+        $this->assertSame($seen, $this->plan()->json('items.0.slots'));
+        $this->assertStringContainsString($seen[1]['start_time'] . '–' . $seen[1]['end_time'], $this->plan()->json('items.0.message'));
+        $this->decide($course, null)->assertOk();
+
+        // One of them is taken: nothing is saved, and the answer carries the item as it is now.
+        $this->makeLesson($this->makeCourse($this->makeStudent(), [], '數學', false), $seen[2]['date'], '09:00', '21:30');
+        $body = $this->decide($course, 'approved', null, ['slots' => $seen])->assertConflict()->json();
+        $this->assertNotSame('', $body['message']);
+        $this->assertSame($this->plan()->json('items.0'), $body['item']);
+        $this->assertNull($body['item']['decision']);
+        $this->assertNotContains($seen[2], $body['item']['slots']);
+
+        // Dates that were never offered do not fit either.
+        $ok = $body['item']['slots'][0];
+        foreach ([['date' => '2027-02-05'], ['date' => '2027-02-20'], ['date' => '2027-01-04'], ['start_time' => '07:00', 'end_time' => '08:30'], ['end_time' => '21:00']] as $wrong) {
+            $this->decide($course, 'approved', null, ['slots' => [$wrong + $ok]])->assertConflict();
+        }
+        $this->decide($course, 'approved', null, ['slots' => [$ok, $ok]])->assertConflict();
+        $this->assertDatabaseMissing('season_plan_decisions', ['decision' => 'approved']);
+    }
+
+    public function test_two_directors_cannot_both_approve_the_last_seat(): void
+    {
+        [$a, $b] = [$this->makeStuckCourse(), $this->makeStuckCourse()];
+        $slots = $this->plan()->json('items.0.slots');
+        $this->decide($b, 'approved', null, ['slots' => $slots])->assertOk(); // only suggested to the other student, not approved yet
+        $this->decide($a, 'approved', null, ['slots' => $slots])->assertConflict()->assertJsonPath('item.course_id', $a->ID);
+    }
+
+    public function test_a_decision_stays_with_its_contract_while_that_contract_runs(): void
+    {
+        $first = $this->makeStuckCourse();
+        $slots = $this->decide($first, 'approved', 'yes')->assertOk()->json('slots');
+        $colleague = $this->makeStaff('T', $this->campus);
+        $second = $this->makeCourse(Student::findOrFail($first->StudentID), ['TeacherID' => $colleague->id], '數學', false);
+        $this->makeLesson($second, '2027-01-04', '18:00', '19:30', 'attended'); // a later lesson with another teacher
+
+        $item = $this->plan()->assertOk()->assertJsonCount(1, 'items')->json('items.0');
+        $this->assertSame([$first->ID, $this->teacher->Name, $slots, 'approved'], [$item['course_id'], $item['teacher_name'], $item['slots'], $item['decision']]);
+        $this->decide($second, 'skipped')->assertNotFound();
+        $this->decide($first, null)->assertOk();
+        $this->assertDatabaseCount('season_plan_decisions', 1);
+
+        $this->decide($first, 'approved')->assertOk();
+        DB::table('StudentClass')->where('ID', $first->ID)->update(['Stop' => 1, 'closed_reason' => 'completed']);
+        $this->plan()->assertJsonPath('items.0.course_id', $second->ID)->assertJsonPath('items.0.teacher_name', $colleague->Name)->assertJsonPath('items.0.decision', 'approved');
+        $this->decide($second, 'approved', 'yes')->assertOk();
+        $this->assertDatabaseHas('season_plan_decisions', ['student_class_id' => $second->ID, 'parent_answer' => 'yes']);
+        $this->assertDatabaseCount('season_plan_decisions', 1);
     }
 
     public function test_a_renewed_contract_keeps_the_decision(): void
@@ -203,6 +271,10 @@ final class SeasonPlanDecisionTest extends TestCase
 
     private function decide(StudentClass $course, ?string $decision, ?string $answer = null, array $with = [], ?User $user = null)
     {
+        if ($decision === 'approved' && !array_key_exists('slots', $with)) { // what the page shows, as the screen sends it
+            $with['slots'] = array_column($this->plan()->json('items') ?? [], 'slots', 'course_id')[$course->ID] ?? [['date' => '2027-01-26', 'start_time' => '14:00', 'end_time' => '15:30', 'shared' => false]];
+        }
+
         return $this->as($user ?? $this->director)->putJson('/api/v1/season-plan/decision', $with + [
             'branch_id' => $this->campus, 'season_key' => 'winter-2027', 'student_id' => $course->StudentID, 'course_id' => $course->ID,
             'decision' => $decision, 'parent_answer' => $answer,

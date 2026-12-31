@@ -43,7 +43,7 @@ final class SeasonPlanSlots
     public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
 
     /**
-     * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first; `keep` = dates approved before
+     * @param  list<array<string,mixed>>  $candidates  SeasonPlanCandidates rows, first served first; `keep` = approved dates (null = pick), `known` = those saved before
      * @return array<int,list<array{date:string,start_time:string,end_time:string,shared:bool}>> by the candidate's index
      */
     public function allocate(array $candidates, int $branch): array
@@ -56,19 +56,23 @@ final class SeasonPlanSlots
         return array_map(function (array $c) use ($branch, $dates) {
             $c['site'] = $this->site($c['course'], $branch);
 
-            return $this->keep($c) ?: ($c['teacher_active'] ? $this->pick($c, $dates) : []);
+            return $c['keep'] !== null ? $this->keep($c, $dates) : $this->pick($c, $dates);
         }, $candidates);
     }
 
-    /** The approved dates that are past, already booked for this course, or still possible. A date someone else took is dropped. */
-    private function keep(array $c): array
+    /** The approved dates that still fit. A saved one that is past or booked for this course stays; one that someone else took is dropped. */
+    private function keep(array $c, array $dates): array
     {
         $kept = [];
-        foreach ($c['keep'] ?? [] as $old) {
+        $time = fn (array $x): string => "{$x['date']}|{$x['start_time']}|{$x['end_time']}";
+        foreach ($c['keep'] as $old) {
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
-            $isBooked = array_filter($c['course_ids'], fn ($id) => isset($this->booked["{$id}|{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}"])) !== [];
-            if ($slot['date'] > SeasonPlanSettings::today() && !$isBooked) {
-                $shared = $c['teacher_active'] ? $this->fits($c, $slot['date'], self::minutes($slot['start_time']), self::minutes($slot['end_time'])) : null;
+            $isBooked = array_filter($c['course_ids'], fn ($id) => isset($this->booked["$id|" . $time($slot)])) !== [];
+            $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($isBooked || $slot['date'] <= SeasonPlanSettings::today());
+            if (!$isDone) {
+                [$s, $e] = [self::minutes($slot['start_time']), self::minutes($slot['end_time'])];
+                $shared = $this->isOpenDay($c, $slot['date'], $dates) && $e - $s === ManualSessionBookingService::durationForDate($c['course'], $slot['date'])
+                    ? $this->fits($c, $slot['date'], $s, $e) : null;
                 if ($shared === null) {
                     continue;
                 }
@@ -81,12 +85,17 @@ final class SeasonPlanSlots
         return $kept;
     }
 
+    private function isOpenDay(array $c, string $date, array $dates): bool
+    {
+        return $c['teacher_active'] && in_array($date, $dates, true) && !isset($this->added[$c['student_id'] . '|' . $date])
+            && !SeasonPlanSettings::isExamDay($c['grade'], $date);
+    }
+
     private function pick(array $c, array $dates): array
     {
         $best = [];
         foreach ($dates as $date) {
-            if ($date > ($c['next_exam']['ends_on'] ?? '') && !isset($this->added[$c['student_id'] . '|' . $date]) && !SeasonPlanSettings::isExamDay($c['grade'], $date)
-                && ($slot = $this->bestOn($c, $date)) !== null) {
+            if ($date > ($c['next_exam']['ends_on'] ?? '') && $this->isOpenDay($c, $date, $dates) && ($slot = $this->bestOn($c, $date)) !== null) {
                 $best[] = $slot;
             }
         }
