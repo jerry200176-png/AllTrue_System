@@ -507,6 +507,30 @@ final class ClassSessionCancelledDebitTest extends TestCase
         }
     }
 
+    /** #6933: the inbox names the waiting return without simulating it, so listing reports never locks a lesson. */
+    public function test_the_inbox_marks_the_waiting_return_without_running_its_preview(): void
+    {
+        [$service, $id, $actor] = $this->requestReturn();
+        $list = fn () => $this->getJson('/api/v1/bugs?branch_id='.$this->campus->id.'&status=awaiting_approval')->assertOk();
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+        $service->runDryRun($id, $actor, null, 'pop_machine', [$this->campus->id]);
+        $before = $this->state();
+        $simulated = 0;
+        DB::listen(function ($query) use (&$simulated): void {
+            if (str_starts_with(strtolower($query->sql), 'insert into `package_session_ledger`')) $simulated++;
+        });
+        $list()->assertJsonPath('total', 1)->assertJsonPath('awaiting_approval_count', 1)
+            ->assertJsonPath('data.0.id', $this->bugId)->assertJsonPath('data.0.awaiting_approval', true);
+        self::assertSame(0, $simulated);
+        self::assertSame($before, $this->state());
+
+        DB::table('pop_operation_requests')->where('id', $id)->decrement('catalog_version');
+        $list()->assertJsonPath('total', 0);
+        DB::table('pop_operation_requests')->where('id', $id)->increment('catalog_version');
+        DB::table('bug_reports')->where('id', $this->bugId)->update(['status' => 'closed']);
+        $list()->assertJsonPath('total', 0)->assertJsonPath('awaiting_approval_count', 0);
+    }
+
     public function test_machine_can_only_request_and_preview_the_exact_return_over_http(): void
     {
         [, , , $params, $key] = $this->requestReturn();

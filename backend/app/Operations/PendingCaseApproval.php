@@ -54,12 +54,8 @@ final class PendingCaseApproval
 
         $notice = null;
         foreach (self::KINDS as $operation => $kind) {
-            $request = DB::table('pop_operation_requests')->where('operation_id', $operation)->where('parameters->bug_id', $bugId)
-                ->whereNotIn('status', self::NEVER_OFFERED)->orderByDesc('created_at')->orderByDesc('id')->first();
-            if (!$request || $request->status !== 'awaiting_approval' || $request->actor === 'user:'.$actorId) continue;
-            $parameters = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
-            PopRequestScope::assertCampusScope($parameters, $role, $campusIds);
-            if ((int) $bug->getAttribute('CampusID') !== ($parameters['campus_id'] ?? null)) continue;
+            [$request, $parameters] = $this->newest($bug, $operation, $actorId, $role, $campusIds) ?? [null, null];
+            if ($request === null) continue;
 
             $review = $this->review($request, $parameters, $kind, $actorId);
             if ($review !== null && $review['state'] === 'ready') return $review;
@@ -67,6 +63,88 @@ final class PendingCaseApproval
         }
 
         return $notice;
+    }
+
+    /**
+     * Reports with a request this approver may be asked about, for the inbox list (#6933). Same selection as forReport(), but the
+     * preview is not run again: it locks the lesson. A listed report can therefore still open as expired; its card has the last word.
+     * @param array<int,int> $campusIds
+     * @return list<int>
+     */
+    public function waitingReportIds(int $actorId, string $role, array $campusIds): array
+    {
+        if ($role !== 'super_admin' || $actorId <= 0) return [];
+        $requests = DB::table('pop_operation_requests')->where('status', 'awaiting_approval')
+            ->whereIn('operation_id', [...array_keys(self::KINDS), ...PopOperationService::LOGGED_REVIEW_OPERATIONS])
+            ->where('catalog_version', $this->catalog->version())->where('actor', '<>', 'user:'.$actorId)
+            ->get(['operation_id', 'parameters']);
+        $bugIds = [];
+        foreach ($requests as $request) {
+            try {
+                $parameters = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
+                // An expired reply stays in this table for good; drop it before reading its report.
+                if ($request->operation_id === InappReportFollowupCommentStrategy::OPERATION && !$this->replyDeadline($parameters)->isFuture()) continue;
+                $bugIds[(int) ($parameters['bug_id'] ?? 0)] = true;
+            } catch (Throwable) {
+                continue;
+            }
+        }
+        $waiting = [];
+        foreach (BugReport::query()->whereKey(array_keys($bugIds))->orderBy('id')->get() as $bug) {
+            try {
+                if ($this->waits($bug, $actorId, $role, $campusIds)) $waiting[] = (int) $bug->getKey();
+            } catch (Throwable) {
+                // One unreadable request must not empty the inbox. Its report shows the problem when it is opened.
+            }
+        }
+
+        return $waiting;
+    }
+
+    /** @param array<int,int> $campusIds */
+    private function waits(BugReport $bug, int $actorId, string $role, array $campusIds): bool
+    {
+        if ($bug->status === 'closed') return $this->service->pendingLoggedReview((int) $bug->getKey(), $actorId, $role, $campusIds) !== null;
+        if (InappSafetyHold::held($bug)) return false;
+        foreach (self::KINDS as $operation => $kind) {
+            [$request, $parameters] = $this->newest($bug, $operation, $actorId, $role, $campusIds) ?? [null, null];
+            if ($request === null || $this->entry($request) === null) continue;
+            if (FirstAnswerReview::required($request, $parameters) && $this->requester->attributionUserId($request) !== $actorId) continue;
+            if ($kind !== 'public_reply' || $this->replyDeadline($parameters)->isFuture()) return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * The newest request of one kind on this report, when it waits for this approver.
+     * @param array<int,int> $campusIds
+     * @return array{0:object,1:array<string,mixed>}|null
+     */
+    private function newest(BugReport $bug, string $operation, int $actorId, string $role, array $campusIds): ?array
+    {
+        $request = DB::table('pop_operation_requests')->where('operation_id', $operation)->where('parameters->bug_id', (int) $bug->getKey())
+            ->whereNotIn('status', self::NEVER_OFFERED)->orderByDesc('created_at')->orderByDesc('id')->first();
+        if (!$request || $request->status !== 'awaiting_approval' || $request->actor === 'user:'.$actorId) return null;
+        $parameters = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        PopRequestScope::assertCampusScope($parameters, $role, $campusIds);
+
+        return (int) $bug->getAttribute('CampusID') === ($parameters['campus_id'] ?? null) ? [$request, $parameters] : null;
+    }
+
+    /** The catalog entry while this request can still be approved. @return array<string,mixed>|null */
+    private function entry(object $request): ?array
+    {
+        if ((int) $request->catalog_version !== $this->catalog->version()) return null;
+        $entry = $this->catalog->operation((string) $request->operation_id);
+
+        return ($entry['lifecycle'] ?? null) === 'active' ? $entry : null;
+    }
+
+    /** @param array<string,mixed> $parameters */
+    private function replyDeadline(array $parameters): Carbon
+    {
+        return Carbon::parse($parameters['writeback_proof']['captured_at'])->addMinutes(self::APPROVE_WITHIN_MINUTES);
     }
 
     /** @param array<string,mixed> $parameters @return array<string,mixed>|null */
@@ -98,10 +176,9 @@ final class PendingCaseApproval
      */
     private function currentPlan(object $request, array $parameters): ?array
     {
-        if ((int) $request->catalog_version !== $this->catalog->version()) return null;
-        $entry = $this->catalog->operation((string) $request->operation_id);
-        $reviewed = $this->previewed($request)['digest'] ?? null;
-        if (($entry['lifecycle'] ?? null) !== 'active' || !is_string($reviewed)) return null;
+        $entry = $this->entry($request);
+        $reviewed = $entry === null ? null : ($this->previewed($request)['digest'] ?? null);
+        if ($entry === null || !is_string($reviewed)) return null;
         $configured = (int) DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS seconds', [], false)->seconds;
         DB::statement('SET SESSION innodb_lock_wait_timeout = '.self::LOCK_WAIT_SECONDS);
         try {
@@ -132,7 +209,7 @@ final class PendingCaseApproval
     /** @param array<string,mixed> $parameters @return array<string,mixed>|null */
     private function publicReply(array $parameters): ?array
     {
-        $deadline = Carbon::parse($parameters['writeback_proof']['captured_at'])->addMinutes(self::APPROVE_WITHIN_MINUTES);
+        $deadline = $this->replyDeadline($parameters);
         if (!$deadline->isFuture()) return null;
 
         return ['reissue' => $parameters['expected_status'] === 'resolved', 'public_reply' => $parameters['public_reply'],

@@ -24,7 +24,7 @@ use Throwable;
 final class PopOperationService
 {
     /** Manual review spans both decisions. Only decline has a standing policy. */
-    private const LOGGED_REVIEW_OPERATIONS = [
+    public const LOGGED_REVIEW_OPERATIONS = [
         InappReportDeclineLoggedStrategy::OPERATION,
         InappReportMarkAnsweredStrategy::OPERATION,
     ];

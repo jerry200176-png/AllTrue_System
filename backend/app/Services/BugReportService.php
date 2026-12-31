@@ -964,6 +964,7 @@ class BugReportService
 
     private static function applyFilters($query, array $filters): void
     {
+        if (array_key_exists('ids', $filters)) $query->whereIn('id', $filters['ids']);
         if (!empty($filters['status'])) {
             // `logged` = written down, not built; `closed` no longer includes those.
             $statuses = array_intersect(explode(',', $filters['status']), ['new', 'triaged', 'in_progress', 'resolved', 'closed', 'logged']);
@@ -997,6 +998,7 @@ class BugReportService
                 $q->where('title', 'like', "%{$kw}%")
                   ->orWhere('description', 'like', "%{$kw}%")
                   ->orWhere('page_key', 'like', "%{$kw}%");
+                if (preg_match('/^#?(\d{1,9})$/D', trim((string) $kw), $m) === 1) $q->orWhere('id', (int) $m[1]); // "687" or "#687": a report quoted by its number (#6933)
             });
         }
         if (!empty($filters['date_from'])) {

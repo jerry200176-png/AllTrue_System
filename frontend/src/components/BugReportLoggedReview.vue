@@ -6,6 +6,8 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 
 const props = defineProps({ bugId: { type: [String, Number], required: true }, selfFiled: Boolean });
+// The inbox counts what still waits, so it reads again once this one is approved.
+const emit = defineEmits(['approved']);
 const draft = ref(null);
 const reference = ref('');
 const confirming = ref(false);
@@ -144,6 +146,7 @@ async function approve() {
       });
     if (sequence !== current) return;
     phase.value = result?.status === 'approved' && result.request_id === request_id ? 'approved' : 'failed';
+    if (phase.value === 'approved') emit('approved');
   } catch {
     if (current === sequence) phase.value = 'failed';
   } finally {
