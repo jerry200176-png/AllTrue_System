@@ -17,8 +17,8 @@ afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); document.body.inner
 describe('主任審核家長的綁定申請 (#1442)', () => {
   async function open(rows, results = []) {
     vi.stubGlobal('fetch', vi.fn(async (url, o) => {
-      if (o?.method === 'POST') return reply({ results });
-      return reply(String(url).includes('/students?') ? { data: [{ id: 900, name: '正確名字', school: '大直國小', grade: 'J1' }] } : { enabled: true, data: rows });
+      if (String(url).endsWith('/binding-requests/students')) return reply({ data: [{ id: 900, name: '正確名字', school: '大直國小', grade_id: 7 }] });
+      return reply(o?.method === 'POST' ? { results } : { enabled: true, data: rows });
     }));
     wrapper = mount(BindingRequestsReview, { props: { campusId: 3 }, attachTo: document.body });
     await flushPromises();
@@ -71,7 +71,10 @@ describe('主任審核家長的綁定申請 (#1442)', () => {
     await flushPromises();
     button('核准').click();
     await flushPromises();
-    expect(posted()).toEqual([{ campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900, check: 'not_found' }] }]);
+    expect(posted()).toEqual([{ campus_id: 3, name: '正確' },
+      { campus_id: 3, action: 'approve', confirmed: true, items: [{ id: 4, student_id: 900, check: 'not_found' }] }]);
+    // The child's name travels in the body only: addresses end up in access logs.
+    for (const [url] of fetch.mock.calls) expect(decodeURIComponent(String(url))).not.toMatch(/正確|name/);
     expect(wrapper.text()).toContain('通知未確認，請聯絡：學生4的媽媽。');
   });
 

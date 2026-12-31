@@ -561,6 +561,28 @@ class BindingRequestTest extends TestCase
         $this->getJson("/api/v1/binding-requests/pending-count?campus_id={$this->campus->id}", $this->hdr())->assertJsonPath('pending', 1);
     }
 
+    public function test_the_reviewer_finds_only_this_campus_students_without_a_name_in_the_address(): void
+    {
+        $other = $this->campusWithLine();
+        $child = $this->student('王小明');
+        $this->student('王小華')->update(['enable' => 0]);
+        $this->student('王小美', null, $other);
+        $find = fn (string $name, ?User $as = null, ?int $campusId = null) => $this->postJson('/api/v1/binding-requests/students',
+            ['campus_id' => $campusId ?? $this->campus->id, 'name' => $name], $this->hdr($as));
+
+        $this->assertSame([['id', 'name', 'school', 'grade_id'], $child->id], [array_keys($find('王小')->assertOk()->json('data.0')), $find('王小')->json('data.0.id')]);
+        $find('王小')->assertJsonCount(1, 'data');
+        $find(' ')->assertStatus(422);
+        $find('王小', $this->directorOf($other))->assertStatus(403);
+        $teacher = UserFactory::new()->teacher()->create();
+        UserCampusFactory::new()->create(['UserID' => $teacher->id, 'CampusID' => $this->campus->id, 'Approved' => true]);
+        $find('王小', $teacher)->assertStatus(403);
+        $this->getJson('/api/v1/binding-requests/students?campus_id=' . $this->campus->id . '&name=x', $this->hdr())->assertStatus(405);
+
+        config(['feature_flags.values' => []]);
+        $find('王小')->assertExactJson(['data' => []]);
+    }
+
     public function test_reject_tells_the_parent_and_the_decision_stands_when_line_is_down(): void
     {
         $child = $this->student('王小明');

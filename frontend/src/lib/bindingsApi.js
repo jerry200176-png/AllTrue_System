@@ -1,5 +1,4 @@
 import { trackedFetch as fetch } from './loadingBar.js';
-import { GRADES } from './constants.js';
 const API = '/api/v1';
 
 function getToken() {
@@ -98,12 +97,13 @@ export async function reviewBindingRequests({ campusId, action, items, confirmed
   return body;
 }
 
+/** 姓名放在內文，不進網址。 */
 export async function findStudentsByName(campusId, name) {
-  const params = new URLSearchParams({ campus_id: String(campusId), name__ilike: name, per_page: '20' });
-  const body = await parse(await fetch(`${API}/students?${params}`, { headers: headers() }));
-  const rows = Array.isArray(body) ? body : body?.data;
-  if (!Array.isArray(rows)) throw new Error('Invalid student list');
-  return rows.map((s) => ({ id: Number(s.id), name: s.name, school: s.school || '', grade_id: GRADES.findIndex((g) => g.value === s.grade) + 1 }));
+  const body = await parse(await fetch(`${API}/binding-requests/students`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ campus_id: campusId, name }),
+  }));
+  if (!Array.isArray(body?.data)) throw new Error('Invalid student list');
+  return body.data;
 }
 
 /* ── P2-2：衝突審查 ───────────────────────────────────────────── */

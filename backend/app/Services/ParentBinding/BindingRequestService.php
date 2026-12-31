@@ -91,11 +91,28 @@ final class BindingRequestService
                     'created_at' => $r->created_at?->toIso8601String(),
                     'check' => $verdict,
                     'ready' => in_array($verdict, self::READY, true),
-                    'candidates' => $same->map(fn (Student $s) => [
-                        'id' => (int) $s->id, 'name' => $s->name, 'school' => (string) $s->SchoolName, 'grade_id' => (int) $s->ClassID,
-                    ])->values()->all(),
+                    'candidates' => $this->choices($same),
                 ];
             })->all());
+    }
+
+    /** The reviewer looks for the right child when the typed name matches nobody. @return list<array<string,mixed>> */
+    public function searchStudents(int $campusId, #[SensitiveParameter] string $name): array
+    {
+        return $this->withoutValues($campusId, function () use ($campusId, $name) {
+            $query = Student::query()->where('CampusID', $campusId)->where('enable', 1);
+            Utf8mb3SearchSanitizer::applyLike($query, 'name', $name);
+
+            return $this->choices($query->orderBy('id')->limit(20)->get());
+        });
+    }
+
+    /** @param Collection<int, Student> $students @return list<array<string,mixed>> */
+    private function choices(Collection $students): array
+    {
+        return $students->map(fn (Student $s) => [
+            'id' => (int) $s->id, 'name' => $s->name, 'school' => (string) $s->SchoolName, 'grade_id' => (int) $s->ClassID,
+        ])->values()->all();
     }
 
     /**
