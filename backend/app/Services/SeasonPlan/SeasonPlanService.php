@@ -29,6 +29,25 @@ final class SeasonPlanService
     }
 
     /**
+     * Only the counts of the page's filters, for a badge. Kept ten minutes or until the next decision; the cache holds no names.
+     *
+     * @return array{enabled:bool,season:array<string,mixed>,counts:array<string,int>}
+     */
+    public function summary(int $branch): array
+    {
+        $filters = ['open' => 0, 'closure_only' => 0, 'approved' => 0, 'skipped' => 0];
+        $enabled = SeasonPlanSettings::enabledFor($branch);
+        $counts = $enabled ? Cache::remember(self::summaryKey($branch), 600, fn () => array_intersect_key($this->plan($branch)['counts'], $filters)) : $filters;
+
+        return ['enabled' => $enabled, 'season' => SeasonPlanSettings::season(), 'counts' => $counts];
+    }
+
+    private static function summaryKey(int $branch): string
+    {
+        return 'season-plan:summary:' . SeasonPlanSettings::season()['key'] . ":$branch";
+    }
+
+    /**
      * Saves the director's answer. It books and sends nothing. An approval keeps exactly the dates the director saw, or, when one
      * of them no longer fits, saves nothing and returns the item as it is now. 404: not on the list (held back or not).
      *
@@ -53,6 +72,7 @@ final class SeasonPlanService
                 return [409, ['message' => '有時段剛被排走，沒有儲存。請看新的日期再決定。', 'item' => $now ? $this->item($now) : null]];
             }
             $row['saved']->fill(['decided_by' => $userId])->save();
+            Cache::forget(self::summaryKey($branch));
             $slots = $approved && $change['slots'] !== [] ? $change['slots'] : $row['slots'];
 
             return [200, ['decision' => $change['decision'], 'parent_answer' => $change['parent_answer'], 'slots' => $slots, 'message' => $this->message($row, $slots)]];
