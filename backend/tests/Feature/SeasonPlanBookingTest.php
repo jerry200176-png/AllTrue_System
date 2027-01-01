@@ -400,6 +400,24 @@ final class SeasonPlanBookingTest extends TestCase
         }
     }
 
+    public function test_dates_that_share_a_class_can_be_booked_in_any_order(): void
+    {
+        // A one-on-three lesson with one student. A one-on-two student may join it, and then a one-on-three student too (§R116),
+        // but with the last one booked first the one-on-two student would be refused.
+        $this->makeLesson($this->makeCourse($this->makeStudent(), ['ClassType' => 'one_on_three'], '英文', false), '2027-01-26', '17:00', '18:30');
+        $pair = $this->makeStuckCourse(9, ['ClassType' => 'one_on_two']);
+        $trio = $this->makeStuckCourse(7, ['ClassType' => 'one_on_three']);
+
+        $slots = array_column($this->plan()->assertOk()->assertJsonCount(2, 'items')->json('items'), 'slots', 'course_id');
+        $this->assertSame([$pair->ID, $trio->ID], array_keys($slots));
+        $this->assertContains(['2027-01-26', '17:00', true], array_map(fn ($s) => [$s['date'], $s['start_time'], $s['shared']], $slots[$pair->ID]));
+        foreach ([$trio, $pair] as $course) {
+            foreach ($slots[$course->ID] as $slot) {
+                $this->manual($course, $slot)->assertCreated();
+            }
+        }
+    }
+
     private function addSession(StudentClass $course, array $slot)
     {
         return $this->as($this->director)->postJson("/api/v1/student-classes/{$course->ID}/add-session", ['session_date' => $slot['date'], 'start_time' => $slot['start_time']]);

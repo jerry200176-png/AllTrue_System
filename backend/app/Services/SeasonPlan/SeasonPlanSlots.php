@@ -209,7 +209,7 @@ final class SeasonPlanSlots
             return null;
         }
         $slot = ['day_of_week' => (int) date('N', strtotime($date)), 'schedule_date' => $date, 'start_time' => self::clock($s), 'end_time' => self::clock($e)];
-        if (!$this->guard->teacherCapacityDecision($type, $slot, $with)['allowed']) {
+        if (!$this->guard->teacherCapacityDecision($type, $slot, $with)['allowed'] || $this->shutsOut($c, $date, $slot, $with)) {
             return null;
         }
         if ($course->room_id) {
@@ -229,20 +229,37 @@ final class SeasonPlanSlots
         return $with !== [];
     }
 
+    /**
+     * Would an added lesson in $with that is still to be booked be refused, if this one is booked first? The joining type's
+     * capacity counts (§R116), so the order matters, and directors book in any order.
+     */
+    private function shutsOut(array $c, string $date, array $slot, array $with): bool
+    {
+        $me = ['class_type' => (string) $c['course']->ClassType, 'student_id' => $c['student_id']] + $slot;
+        foreach (array_filter($with, fn (array $x) => $x['to_book']) as $x) {
+            $others = array_filter($this->teacherDay[$date][$c['course']->TeacherID], fn (array $y) => $y['student_id'] !== $x['student_id'] && $y['s'] < $x['e'] && $x['s'] < $y['e']);
+            if (!$this->guard->teacherCapacityDecision($x['class_type'], $x + $slot, [...$others, $me])['allowed']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function take(array $c, array $slot): void
     {
         $course = $c['course'];
         $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
-            $c['site'][0], $c['student_id'], (int) $course->room_id, false);
+            $c['site'][0], $c['student_id'], (int) $course->room_id, false, toBook: true);
         $this->added[$c['student_id'] . '|' . $slot['date']] = true;
     }
 
-    private function occupy(string $date, int $teacher, string $start, string $end, string $type, int $campus, int $student, int $room, bool $running, string $anonymous = ''): void
+    private function occupy(string $date, int $teacher, string $start, string $end, string $type, int $campus, int $student, int $room, bool $running, string $anonymous = '', bool $toBook = false): void
     {
         [$s, $e] = [self::minutes($start), self::minutes($end)];
         $this->teacherDay[$date][$teacher][] = [
             's' => $s, 'e' => $e, 'start_time' => self::clock($s), 'end_time' => self::clock($e), 'class_type' => $type,
-            'campus_id' => $campus, 'student_id' => $student, 'source_id' => $anonymous, 'running' => $running, 'room_id' => $room,
+            'campus_id' => $campus, 'student_id' => $student, 'source_id' => $anonymous, 'running' => $running, 'to_book' => $toBook, 'room_id' => $room,
             // A string on purpose: the room rule counts it as this teacher, but skips the name lookups of its refusal text (no query per try).
             'room_teacher_id' => (string) $teacher,
         ];
@@ -350,7 +367,7 @@ final class SeasonPlanSlots
                 $isGone = $same->contains(fn (StudentClass $c) => ($this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0) === 1);
                 if (in_array($slot['date'], $dates, true) && !$isGone) {
                     $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
-                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false);
+                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false, toBook: true);
                 }
             }
         }
