@@ -196,6 +196,112 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->assertDatabaseCount('season_plan_decisions', 1);
     }
 
+    public function test_a_decided_student_without_recent_lessons_stays_listed_until_the_contract_or_the_student_stops(): void
+    {
+        $approved = $this->makeStuckCourse();
+        $skipped = $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id]);
+        $undone = $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id]);
+        $slots = [['date' => '2027-02-02', 'start_time' => '14:00', 'end_time' => '15:30', 'shared' => false]];
+        $this->decide($approved, 'approved', null, ['slots' => $slots])->assertOk()->assertJsonPath('slots', $slots);
+        $this->decide($skipped, 'skipped')->assertOk();
+        $this->decide($undone, 'skipped')->assertOk();
+        $this->decide($undone, null)->assertOk();
+
+        // No lesson since 12/29: 28 days later nobody is active any more. Another student wants the same teacher.
+        Carbon::setTestNow(Carbon::parse('2027-01-27 10:00:00', 'Asia/Taipei'));
+        $other = $this->makeStuckCourse();
+        $this->makeLesson($other, '2027-01-20', '18:00', '19:30', 'attended');
+        for ($day = Carbon::parse('2027-01-28'); $day->lt('2027-02-04'); $day->addDay()) { // only that hour is left
+            $this->makeLesson($other, $day->toDateString(), '09:00', $day->toDateString() === '2027-02-02' ? '14:00' : '21:30');
+        }
+        $this->makeLesson($other, '2027-02-02', '15:30', '21:30');
+        $body = $this->plan()->assertOk()->json();
+        $items = array_column($body['items'], null, 'course_id');
+        $this->assertEqualsCanonicalizing([$approved->ID, $skipped->ID], array_keys($items), 'the approved hour is not given to someone else');
+        $this->assertSame([1, 1], [$body['counts']['approved'], $body['counts']['skipped']]);
+        $this->assertSame($slots, $items[$approved->ID]['slots']);
+        $this->decide($approved, 'approved', 'yes', ['slots' => $slots])->assertOk()->assertJsonPath('slots', $slots);
+
+        DB::table('StudentClass')->where('ID', $approved->ID)->update(['Stop' => 1]);
+        DB::table('Student')->where('id', $skipped->StudentID)->update(['enable' => 0]);
+        $this->assertSame([$other->ID], array_column($this->plan()->json('items'), 'course_id'));
+    }
+
+    public function test_an_approval_at_another_campus_takes_the_teacher(): void
+    {
+        [$campus, $director, $here, $there, $slots] = $this->oneHourForTwoCampuses();
+        $this->assertSame($slots, $this->plan($director, $campus)->assertOk()->json('items.0.slots'));
+        $this->decide($here, 'approved')->assertOk();
+
+        $answer = fn (?string $parent = null) => $this->decide($there, 'approved', $parent, ['branch_id' => $campus, 'slots' => $slots], $director);
+        $refused = $answer()->assertStatus(409)->assertJsonPath('item', null);
+        $this->assertDatabaseCount('season_plan_decisions', 1);
+        $page = $this->plan($director, $campus)->assertOk()->assertJsonPath('items', [])->assertJsonPath('counts.approved', 0);
+        foreach ([$refused, $page] as $response) {
+            $this->assertStringNotContainsString(Student::findOrFail($here->StudentID)->name, json_encode($response->json(), JSON_UNESCAPED_UNICODE));
+        }
+
+        // The parent says no: the hour is free for the other campus, and cannot be taken back after that.
+        $this->decide($here, 'approved', 'no', ['slots' => $slots])->assertOk();
+        $answer('yes')->assertOk()->assertJsonPath('slots', $slots);
+        $this->decide($here, 'approved', 'yes', ['slots' => $slots])->assertStatus(409);
+    }
+
+    public function test_an_approval_at_another_campus_takes_the_time_of_the_same_child(): void
+    {
+        [$campus, $director, $here, $there, $slots] = $this->oneHourForTwoCampuses();
+        $english = $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id], '英文');
+        $this->decide($english, 'approved', null, ['slots' => $slots])->assertOk();
+        $this->assertSame($slots, $this->plan($director, $campus)->json('items.0.slots'), 'another student with another teacher');
+        $group = DB::table('student_identity_groups')->insertGetId(['status' => 'active']);
+        foreach ([$english->StudentID => $this->campus, $there->StudentID => $campus] as $id => $at) {
+            DB::table('student_identity_members')->insert(['identity_group_id' => $group, 'student_id' => $id, 'campus_id' => $at]);
+        }
+        $this->assertSame([], $this->plan($director, $campus)->json('items'));
+    }
+
+    public function test_an_approval_at_another_campus_follows_its_contract(): void
+    {
+        [$campus, $director, $here, , $slots] = $this->oneHourForTwoCampuses();
+        $this->decide($here, 'approved')->assertOk();
+        $offered = fn () => $this->plan($director, $campus)->json('items.0.slots');
+        $this->assertNull($offered());
+
+        // Renewed with the same teacher: still taken. With another teacher, or stopped: free.
+        DB::table('StudentClass')->where('ID', $here->ID)->update(['Stop' => 1]);
+        $this->assertSame($slots, $offered());
+        $this->makeCourse(Student::findOrFail($here->StudentID), ['ClassType' => 'tutoring'], '數學', false);
+        $this->assertSame($slots, $offered(), 'tutoring does not take over the decision');
+        $new = $this->makeCourse(Student::findOrFail($here->StudentID), [], '數學', false);
+        $this->assertNull($offered());
+        DB::table('StudentClass')->where('ID', $new->ID)->update(['TeacherID' => $this->makeStaff('T', $this->campus)->id]);
+        $this->assertSame($slots, $offered());
+
+        DB::table('StudentClass')->where('ID', $here->ID)->update(['Stop' => 0]);
+        $this->assertNull($offered());
+        config(['season_plan.campus_ids' => (string) $campus]);
+        $this->assertSame($slots, $offered(), 'the plan is closed there');
+        config(['season_plan.campus_ids' => '*']);
+        DB::table('Student')->where('id', $here->StudentID)->update(['enable' => 0]);
+        $this->assertSame($slots, $offered(), 'the student left');
+    }
+
+    /** One teacher at two campuses with one hour left in the season. @return array{int,User,StudentClass,StudentClass,list<array<string,mixed>>} */
+    private function oneHourForTwoCampuses(): array
+    {
+        $campus = $this->makeCampus();
+        config(['season_plan.campus_ids' => "{$this->campus},$campus"]);
+        $busy = $this->makeCourse($this->makeStudent(), [], '數學', false);
+        for ($day = Carbon::parse('2027-01-21'); $day->lt('2027-02-04'); $day->addDay()) {
+            $this->makeLesson($busy, $day->toDateString(), '09:00', $day->toDateString() === '2027-01-27' ? '20:00' : '21:30');
+        }
+        $here = $this->makeStuckCourse();
+        $there = $this->makeCourse($this->makeStudent(7, $campus));
+        $this->makeRecord($there, '2026-12-22', ['StuckPoints' => '通分時分母直接相加']);
+
+        return [$campus, $this->makeStaff('D', $campus), $here, $there, $this->plan()->assertOk()->json('items.0.slots')];
+    }
+
     public function test_a_renewed_contract_keeps_the_decision(): void
     {
         $old = $this->makeStuckCourse();

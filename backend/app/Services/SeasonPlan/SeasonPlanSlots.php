@@ -2,11 +2,13 @@
 
 namespace App\Services\SeasonPlan;
 
+use App\Models\SeasonPlanDecision;
 use App\Models\StudentClass;
 use App\Services\ManualSessionBookingService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SubstituteService;
+use App\Services\TeacherScopeService;
 use App\Support\AttendanceStatus;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
@@ -274,15 +276,43 @@ final class SeasonPlanSlots
             $this->studentBusy($date, (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
         }
         $this->loadWeeklyLessons($teachers, $students->all(), $dates);
+        $this->loadOtherCampuses($branch, $dates);
+    }
+
+    /**
+     * Dates approved at the other campuses, unless the parent said no: their teacher, and the same child, are taken. They follow
+     * the contract, or the one that replaced it. Only the time is used here; nothing of another campus is shown.
+     */
+    private function loadOtherCampuses(int $branch, array $dates): void
+    {
+        $decisions = SeasonPlanDecision::query()->where('season_key', SeasonPlanSettings::season()['key'])->where('campus_id', '<>', $branch)
+            ->where('decision', SeasonPlanDecision::APPROVED)->where(fn ($q) => $q->whereNull('parent_answer')->orWhere('parent_answer', '<>', 'no'))
+            ->get()->filter(fn (SeasonPlanDecision $d) => SeasonPlanSettings::enabledFor($d->campus_id));
+        $campusOf = DB::table('Student')->whereIn('id', $decisions->pluck('student_id'))->where('enable', 1)->pluck('CampusID', 'id');
+        $courses = StudentClass::query()->whereIn('StudentID', $campusOf->keys())->orderByDesc('ID')->get();
+        $subject = fn (?StudentClass $c) => $c ? $c->StudentID . '|' . TeacherScopeService::normalizeSubjectName($c->displaySubjectName()) : null;
+        foreach ($decisions as $d) {
+            $own = $courses->firstWhere('ID', $d->student_class_id);
+            $course = $own?->Stop ? $courses->first(fn (StudentClass $c) => !$c->Stop && !in_array($c->ClassType, SeasonPlanCandidates::OTHER_TYPES, true) && $subject($c) === $subject($own)) : $own;
+            if ($course === null || (int) $campusOf[$d->student_id] !== $d->campus_id) {
+                continue;
+            }
+            foreach ($d->slots ?? [] as $slot) {
+                if (in_array($slot['date'], $dates, true)) {
+                    $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
+                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false);
+                }
+            }
+        }
     }
 
     /**
      * A contract that is not renewed yet has no lessons on the calendar for the coming weeks, but the student will most likely
-     * keep the weekly time. After the last live lesson on the calendar, that time counts as taken.
+     * keep the weekly time. After the last live lesson on the calendar (by its first date when it was moved), that time counts as taken.
      */
     private function loadWeeklyLessons(array $teachers, array $students, array $dates): void
     {
-        $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID')
+        $last = DB::table('ClassSession')->selectRaw('MAX(COALESCE(OriginalSessionDate, SessionDate))')->whereColumn('StudentClassID', 'sc.ID')
             ->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses());
         $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
             ->where(fn ($q) => $q->whereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))

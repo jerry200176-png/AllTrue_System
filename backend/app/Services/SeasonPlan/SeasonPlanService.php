@@ -29,7 +29,7 @@ final class SeasonPlanService
     }
 
     /**
-     * Only the counts of the page's filters, for a badge. Kept ten minutes or until the next decision; the cache holds no names.
+     * Only the counts of the page's filters, for a badge. Kept ten minutes or until the next decision of this campus; the cache holds no names.
      *
      * @return array{enabled:bool,season:array<string,mixed>,counts:array<string,int>}
      */
@@ -56,8 +56,8 @@ final class SeasonPlanService
      */
     public function decide(int $branch, array $change, int $userId): array
     {
-        // One at a time per campus: two directors must not both approve the last seat.
-        return Cache::lock("season-plan:$branch", 30)->block(10, function () use ($branch, $change, $userId): array {
+        // One at a time for all campuses, because they share teachers: two directors must not both approve the last seat.
+        return Cache::lock('season-plan:' . SeasonPlanSettings::season()['key'], 30)->block(10, function () use ($branch, $change, $userId): array {
             $row = collect($this->rows($branch, $change))->first($this->isChanged($change));
             if ($row === null) {
                 return [404, ['message' => '這位學生的這一科不在目前的建議名單，請重新整理。']];
@@ -119,7 +119,7 @@ final class SeasonPlanService
     {
         $key = ['campus_id' => $branch, 'season_key' => SeasonPlanSettings::season()['key']];
         $decisions = SeasonPlanDecision::query()->where($key)->orderBy('updated_at')->orderBy('id')->get()->toBase()->keyBy('student_class_id');
-        $rows = $this->candidates->at($branch, $this->tomorrow(), $decisions->keys()->all());
+        $rows = $this->candidates->at($branch, $this->tomorrow(), $decisions->keys()->all(), $decisions->whereNotNull('decision')->keys()->all());
         $all = collect($rows)->map(function (array $c) use ($decisions, $change, $key) {
             // The contract's own decision; a renewed contract takes over the one of the contract before it.
             $saved = $decisions->get($c['course']->ID) ?? $decisions->only($c['course_ids'])->last();
