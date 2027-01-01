@@ -7,6 +7,7 @@ use App\Http\Controllers\CurriculumTemplateController;
 use App\Http\Controllers\ExamRoundController;
 use App\Http\Controllers\SchoolExamPeriodController;
 use App\Http\Controllers\SchoolMergeController;
+use App\Http\Controllers\SeasonPlanController;
 use App\Http\Controllers\StudentLearningPlanController;
 use App\Http\Controllers\StudentPlanUnitLessonController;
 use App\Http\Controllers\StudentStudyTaskBulkController;
@@ -48,6 +49,8 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
 });
 
 Route::middleware(['role:director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
+    // 寒假加課: read-only suggestions, off per campus (config/season_plan.php).
+    Route::get('season-plan', [SeasonPlanController::class, 'index']);
     Route::post('exam-rounds', [ExamRoundController::class, 'store']);
     Route::patch('exam-rounds/{examRound}', [ExamRoundController::class, 'update'])->whereNumber('examRound');
     Route::delete('exam-rounds/{examRound}', [ExamRoundController::class, 'destroy'])->whereNumber('examRound');
