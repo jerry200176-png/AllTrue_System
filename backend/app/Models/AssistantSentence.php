@@ -30,7 +30,7 @@ class AssistantSentence extends Model
     public const KEEP_DAYS = 180;
 
     /** Actions that open a dialog the director confirms, and so have an outcome. */
-    public const DIALOGS = ['leave', 'reschedule', 'substitute', 'add-lesson', 'teacher-leave'];
+    public const DIALOGS = ['leave', 'reschedule', 'substitute', 'add-lesson', 'teacher-leave', 'mark-attendance'];
 
     public const PAGES = ['leave-list', 'attendance', 'calendar', 'tuition-collect'];
 

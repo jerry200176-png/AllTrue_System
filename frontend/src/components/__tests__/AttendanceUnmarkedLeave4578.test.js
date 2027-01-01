@@ -21,7 +21,7 @@ function setup({ role = 'director', preview = plan, accepted = true } = {}) {
     leaveBlockers: { value: [] }, leaveBlockerDate: { value: '' }, pendingMarkMsg: { value: '' }, pendingMarkMsgType: { value: '' }, pendingMarkSubmitting: { value: {} },
     confirmSuccessorLeave: vi.fn().mockResolvedValue(accepted), leaveWithRenewalShift, statusLabelMap: { leave: '請假', present: '出席' },
     trackAdoptionEvent: vi.fn(), fetchPendingSessions: vi.fn(), fetchRecords: vi.fn(), extractApiError: e => e.message, withPoolNotice,
-    marking: () => false, retireMakeup: vi.fn(), matchesAttendanceReceipt,
+    marking: () => false, retireMakeup: vi.fn(), matchesAttendanceReceipt, fromSentence: { saved: vi.fn() },
   };
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200, json: async () => url.endsWith('/preview') ? preview : url.endsWith('/apply') ? { applied: true } : {} })));
   const names = Object.keys(deps);
