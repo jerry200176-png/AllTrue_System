@@ -183,9 +183,10 @@ describe('navigation registry', () => {
     expect(getTodoPages('director').map(i => [i.page, i.label, i.badgeTypes || []])).toEqual([
       ['schedule-discrepancy', '課表回報管理', ['schedule_discrepancy']],
       ['duplicate-review', '重疊課程審核', []],
+      ['season-plan', '假期加課', []],
     ]);
     expect(getTodoPages('teacher')).toEqual([]);
-    for (const page of ['schedule-discrepancy', 'duplicate-review']) {
+    for (const page of ['schedule-discrepancy', 'duplicate-review', 'season-plan']) {
       expect(pages('director')).not.toContain(page);
       expect(requiredContextForPage(page)).toBe('director');
     }
