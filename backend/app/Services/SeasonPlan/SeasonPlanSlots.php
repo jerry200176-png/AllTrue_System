@@ -54,6 +54,11 @@ final class SeasonPlanSlots
         if ($candidates !== [] && $dates !== []) {
             $this->load($candidates, $branch, $dates);
         }
+        foreach ($candidates as $c) { // a booked date is the student's added lesson of that day, also when the parent said no since
+            foreach (array_filter($c['known'], fn (array $slot) => $this->isBooked($c, $slot)) as $slot) {
+                $this->added[$c['student_id'] . '|' . $slot['date']] = true;
+            }
+        }
 
         return array_map(function (array $c) use ($branch, $dates) {
             $c['site'] = $this->site($c['course'], $branch);
@@ -69,8 +74,7 @@ final class SeasonPlanSlots
         $time = fn (array $x): string => "{$x['date']}|{$x['start_time']}|{$x['end_time']}";
         foreach ($c['keep'] as $old) {
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
-            $isBooked = array_filter($c['course_ids'], fn ($id) => isset($this->booked["$id|" . $time($slot)])) !== [];
-            $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($isBooked || $slot['date'] <= SeasonPlanSettings::today());
+            $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($this->isBooked($c, $slot) || $slot['date'] <= SeasonPlanSettings::today());
             if (!$isDone) {
                 [$s, $e] = [self::minutes($slot['start_time']), self::minutes($slot['end_time'])];
                 $shared = $this->isOpenDay($c, $slot['date'], $dates) && $e - $s === ManualSessionBookingService::durationForDate($c['course'], $slot['date'])
@@ -85,6 +89,11 @@ final class SeasonPlanSlots
         }
 
         return $kept;
+    }
+
+    private function isBooked(array $c, array $slot): bool
+    {
+        return array_filter($c['course_ids'], fn ($id) => isset($this->booked["$id|{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}"])) !== [];
     }
 
     private function isOpenDay(array $c, string $date, array $dates): bool
