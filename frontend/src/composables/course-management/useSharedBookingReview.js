@@ -3,7 +3,7 @@ import { bookingReviewLinks, sharedCourses } from '../../lib/sharedBookingReview
 
 // A deep link or a filtered table can contain just one class. The regular
 // student-scoped index keeps its server-side role and campus filters.
-export function useSharedBookingReview({ scope, sessionRows, today, getToken, request }) {
+export function useSharedBookingReview({ scope, sessionRows, today, getToken, request, navigation }) {
   const current = computed(scope);
   const extra = shallowRef(null);
   const state = ref('');
@@ -67,5 +67,20 @@ export function useSharedBookingReview({ scope, sessionRows, today, getToken, re
       || live.branchId !== all.value.branchId || !sharedCourses(live).length) return;
     return sharedCourses(all.value).find(c => Number(c.id) === id);
   }
-  return { links, state, find };
+  function open(id) {
+    const course = find(id);
+    if (!course) return;
+    // The student lookup can contain siblings outside the original table.
+    // Decide before closing the modal invalidates the current lookup.
+    const { narrowed, managerOpen, deferRestore, close, openManager, openList } = navigation;
+    const useDialog = managerOpen() || narrowed.value || !current.value.courses.some(c => c.id === id);
+    if (narrowed.value) {
+      // Restoring the original filters here would immediately close the sibling drawer.
+      deferRestore();
+      narrowed.value = false;
+    }
+    close();
+    return useDialog ? openManager(course) : openList(course);
+  }
+  return { links, state, find, open };
 }

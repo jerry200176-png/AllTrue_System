@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { httpFailureMessage } from '../../lib/humanizeApiErrorMessage.js';
+import { httpFailureMessage, humanizeApiErrorMessage } from '../../lib/humanizeApiErrorMessage.js';
 
 // in-app #375 family: a rejected request must name the reason or the HTTP status,
 // never "網路錯誤" / "未知錯誤".
@@ -23,5 +23,15 @@ describe('httpFailureMessage', () => {
   it('maps the next wave of common backend English messages (TD-082)', () => {
     expect(httpFailureMessage(422, { message: 'Invalid request' })).toBe('資料有誤，請檢查後再試');
     expect(httpFailureMessage(404, { message: 'Package not found' })).toBe('找不到課程包');
+  });
+});
+
+// TD-082: backend English messages that reach staff screens must read as plain Chinese.
+describe('humanizeApiErrorMessage (TD-082 wave 3)', () => {
+  it.each([
+    'Entry deadline has passed',
+    'Candidate expired. Please regenerate candidates.',
+  ])('translates %s', (msg) => {
+    expect(humanizeApiErrorMessage(msg)).toMatch(/[\u4e00-\u9fff]/);
   });
 });

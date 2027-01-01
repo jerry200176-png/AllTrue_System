@@ -601,8 +601,8 @@ final class SchedulerEvidence
     {
         $n = '0|[1-9][0-9]{0,8}';
         $warning = $failed ? '(?:Legacy attachment failures: (?<reasons>[a-z0-9_=, ]+)\r?\n)?' : '';
-        // no assistant= before #6468, no line= before #6440
-        $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), (?:assistant=(?<assistant>$n), )?reset=(?<reset>$n), binding=(?<binding>$n), (?:line=(?<line>$n), )?chat=(?<chat>$n)\)\.\r?\n";
+        // no assistant= before #6468, no line= before #6440, no binding_requests= before #1442
+        $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), (?:assistant=(?<assistant>$n), )?reset=(?<reset>$n), binding=(?<binding>$n), (?:line=(?<line>$n), )?(?:binding_requests=(?<binding_requests>$n), )?chat=(?<chat>$n)\)\.\r?\n";
         $storage = "(?:Storage privacy cleanup: migrated_attachments=(?<moved>$n), orphan_avatars=(?<pruned>$n)\.\r?\n)?";
         $error = $failed ? "Could not complete (?<stuck>$n) file operation\(s\) "
             . "\(chat=(?<chat_fail>$n), migrate=(?<move_fail>$n), avatars=(?<avatar_fail>$n)\); kept for the next run\.\r?\n" : '';
@@ -610,7 +610,7 @@ final class SchedulerEvidence
             return null;
         }
         $total = (int) $parts['total'];
-        if ($total !== (int) $parts['login'] + (int) $parts['assistant'] + (int) $parts['reset'] + (int) $parts['binding'] + (int) $parts['line'] + (int) $parts['chat']) {
+        if ($total !== (int) $parts['login'] + (int) $parts['assistant'] + (int) $parts['reset'] + (int) $parts['binding'] + (int) $parts['line'] + (int) $parts['binding_requests'] + (int) $parts['chat']) {
             return null;
         }
         $result = ['affected_rows' => $total];

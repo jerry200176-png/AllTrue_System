@@ -97,16 +97,47 @@ class ExamRoundApiTest extends TestCase
         ]);
     }
 
-    public function test_round_without_subjects_gets_the_split_default_list(): void
+    public function test_new_round_uses_the_displayed_defaults_for_the_selected_grades(): void
     {
         $campus = (int) CampusFactory::new()->create(['name' => '段考分校 ' . Str::random(5)])->id;
         $director = $this->makeStaff('A', 'exam-default@example.com', $campus);
+        $presets = $this->withAuth($director['token'])->getJson("/api/v1/exam-rounds?campus_id={$campus}")
+            ->assertOk()->assertJsonStructure(['meta' => ['subject_presets']])->json('meta.subject_presets');
 
-        // in-app #634, #656: social studies and science are split by default.
-        $this->withAuth($director['token'])->postJson('/api/v1/exam-rounds', [
-            'campus_id' => $campus, 'title' => '預設科目', 'grade_ids' => [3],
-        ])->assertCreated()->assertJsonPath('data.subjects.*.name',
-            ['國文', '英文', '數學', '地理', '歷史', '公民', '物理', '化學', '理化', '生物', '地科']);
+        foreach ([
+            [[1, 2], ['國語', '數學']],
+            [[3], ['國語', '英文', '數學', '社會', '自然']],
+            [[6, 4, 5], ['國語', '英文', '數學', '社會', '自然']],
+            [[7, 8, 9], ['國文', '英文', '數學', '社會', '自然']],
+            [[12, 10, 11], ['國文', '英文', '數學']],
+            [[5, 1], ['國語', '數學']],
+            [[8, 3], ['國文', '英文', '數學', '社會', '自然']],
+            [[10, 7], ['國文', '英文', '數學']],
+            [[12, 1], ['國文', '數學']],
+        ] as $index => [$grades, $expected]) {
+            $match = collect($presets)->first(fn ($rule) => min($grades) >= $rule['from'] && max($grades) <= $rule['through']);
+            $this->assertSame($expected, $match['names']);
+            $this->withAuth($director['token'])->postJson('/api/v1/exam-rounds', [
+                'campus_id' => $campus, 'title' => "預設科目 {$index}", 'grade_ids' => $grades,
+            ] + ($index % 2 ? ['subjects' => []] : []))->assertCreated()
+                ->assertJsonPath('data.subjects.*.name', $expected);
+        }
+    }
+
+    public function test_explicit_split_and_custom_subjects_override_defaults_and_survive_a_grade_edit(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $director = $this->makeStaff('A', 'exam-extra@example.com', $campus);
+        $names = ['歷史', '地理', '公民', '物理', '化學', '理化', '生物', '地科', '校訂科目'];
+        $response = $this->withAuth($director['token'])->postJson('/api/v1/exam-rounds', [
+            'campus_id' => $campus, 'title' => '分科', 'grade_ids' => [8],
+            'subjects' => array_map(fn ($name) => ['name' => $name, 'max_score' => 80], $names),
+        ])->assertCreated()->assertJsonPath('data.subjects.*.name', $names);
+        $old = $response->json('data.subjects');
+        $id = $response->json('data.id');
+        $this->withAuth($director['token'])->patchJson("/api/v1/exam-rounds/{$id}", [
+            'grade_ids' => [10],
+        ])->assertOk()->assertJsonPath('data.subjects', $old);
     }
 
     public function test_delete_without_scores_hard_deletes_round_and_subjects(): void

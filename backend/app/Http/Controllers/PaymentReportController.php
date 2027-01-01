@@ -26,6 +26,7 @@ use App\Services\Billing\PackageMonthBill;
 use App\Services\Billing\PaymentReceiptDelivery;
 use App\Services\Billing\RecordGate;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\LessonBalance;
 use App\Services\MonthlyBillingService;
 use App\Services\PaymentReportTokenService;
 use App\Services\BillingPayableResolver;
@@ -2230,8 +2231,10 @@ class PaymentReportController extends Controller
             ];
         }
         $course = $sc instanceof StudentClass ? $sc : null;
-        $life = AccountingCourseClarity::lifecycle($course);
-        $first = AccountingCourseClarity::firstSession($sessionMeta, $course);
+        // #6612: a shared plan's course is finished when the plan is used up, not when its own column says so.
+        $planBalance = $course !== null && (int) $course->PackageID > 0 ? (app(LessonBalance::class)->forCourses([(int) $course->ID])[(int) $course->ID] ?? null) : null;
+        $life = AccountingCourseClarity::lifecycle($course, null, $planBalance);
+        $first = AccountingCourseClarity::firstSession($sessionMeta, $course, $planBalance);
         $classType = $course !== null ? (string) $course->getAttribute('ClassType') : '';
         $amount = (float) $report->reported_amount;
 

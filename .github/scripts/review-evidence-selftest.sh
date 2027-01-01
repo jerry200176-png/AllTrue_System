@@ -34,13 +34,34 @@ expect_line() { # $1 = run id, $2 = text the evidence line of that run must cont
   echo "ok: run $1 says: $2"
 }
 
-# 1. A fix with tests that need it, in all three suites, next to known-good tests that do not.
+# 1. A fix with tests that need it, in all four suites, next to known-good tests that do not.
 for f in scripts/tests/pr-overlap.test.mjs backend/tests/Unit/BugSafetyScreenTest.php \
   backend/tests/Feature/ExistingCourseCreditAllocationStorageTest.php backend/tests/Feature/SwipePhotoTest.php \
   frontend/src/components/__tests__/KeptPageCampus.test.js frontend/src/composables/__tests__/supabaseMutationContract.test.js; do
   [ -f "$f" ] || { echo "::error::review-evidence self-test: $f is gone; pick another known-good test in $0"; exit 1; }
   printf '\n// review-evidence self-test\n' >> "$f"
 done
+py_known=scripts/tests/test_deploy_activation_state.py
+[ -f "$py_known" ] || { echo "::error::review-evidence self-test: $py_known is gone; pick another known-good test in $0"; exit 1; }
+printf '\n# review-evidence self-test\n' >> "$py_known"
+cat > scripts/review_evidence_selftest_lib.py <<'PY'
+ANSWER = 42
+PY
+cat > scripts/tests/test_review_evidence_selftest.py <<'PY'
+import importlib.util
+import pathlib
+import unittest
+
+LIB = pathlib.Path(__file__).resolve().parents[1] / "review_evidence_selftest_lib.py"
+
+
+class ReviewEvidenceSelftest(unittest.TestCase):
+    def test_the_fix_is_there(self):
+        spec = importlib.util.spec_from_file_location("review_evidence_selftest_lib", LIB)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.ANSWER, 42)
+PY
 cat > scripts/review-evidence-selftest-lib.mjs <<'JS'
 export const answer = () => 42;
 JS
@@ -92,7 +113,7 @@ JS
 git add -A
 git commit -qm "self-test: a fix and tests that need it"
 expect "a fix with tests that need it" pass "$(run_evidence 1)"
-expect_line 1 "revert-to-red=red (node --test red, phpunit red, vitest red)"
+expect_line 1 "revert-to-red=red (node --test red, phpunit red, vitest red, python unittest red)"
 
 # 2. The same, plus a test that fails on the head.
 cat > backend/tests/Unit/ReviewEvidenceSelftestRedTest.php <<'PHP'
@@ -143,14 +164,23 @@ import { expect, it } from 'vitest';
 
 it('passes with or without the fix', () => { expect(1 + 1).toBe(2); });
 JS
+cat > scripts/tests/test_review_evidence_selftest.py <<'PY'
+import unittest
+
+
+class ReviewEvidenceSelftest(unittest.TestCase):
+    def test_passes_with_or_without_the_fix(self):
+        self.assertEqual(1 + 1, 2)
+PY
 git add -A
 git commit -qm "self-test: tests that do not need the fix"
 expect "tests that pass without the fix" unverified "$(run_evidence 3)"
 expect_line 3 "reason=revert-stayed-green"
 
-# 4. Test files that check nothing, one for node and one for vitest (which would otherwise count as a failure).
+# 4. Test files that check nothing: node, vitest (which would otherwise count as a failure) and Python.
 printf '\n// no test here\n' > scripts/tests/review-evidence-selftest-empty.test.mjs
 printf '// no test here\n' > frontend/src/composables/__tests__/reviewEvidenceSelftestEmpty.test.js
+printf '# no test here\n' > scripts/tests/test_review_evidence_selftest_empty.py
 git add -A
 git commit -qm "self-test: add a test file that checks nothing"
 expect "a test file that checks nothing" unverified "$(run_evidence 4)"

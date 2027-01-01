@@ -55,6 +55,18 @@ same_commit() {
   [[ "$a" =~ ^[0-9a-f]{7,40}$ && "$b" =~ ^[0-9a-f]{7,40}$ ]] || return 1
   [[ "$a" == "$b"* || "$b" == "$a"* ]]
 }
+# #6912: the built frontend must carry the backend's feature-flag values. $1 frontend commit, $2 backend commit.
+# Only a frontend built by this deploy fails: a backend-only deploy cannot repair an older bundle.
+check_frontend_flags() {
+  local detail
+  if detail="$(pi_sh "python3 -I ${PI_BACKEND%/*}/scripts/post-deploy-verify.py frontend-flags --backend-env ${PI_BACKEND}/.env --public-dir ${PI_BACKEND}/public")"; then
+    pass "frontend bundle flags match the backend settings"
+  elif same_commit "$1" "$2"; then
+    fail "frontend bundle flags differ from the backend settings: ${detail//$'\n'/; }"
+  else
+    warn "frontend bundle flags differ from the backend settings (older bundle): ${detail//$'\n'/; }"
+  fi
+}
 [[ "${SMOKE_SOURCE_ONLY:-}" == "1" ]] && return 0 2>/dev/null
 
 echo "== Post-merge smoke =="
@@ -150,6 +162,8 @@ if [[ "${SMOKE_ON_PI:-}" == "1" ]] || ssh -o BatchMode=yes -o ConnectTimeout=8 "
   else
     fail "DirectorDashboard bundle missing director-trust-note"
   fi
+
+  check_frontend_flags "$ver_hash" "$pi_commit"
 else
   warn "Skip Pi artifact checks (SSH unavailable)"
 fi

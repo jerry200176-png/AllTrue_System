@@ -16,7 +16,9 @@
   </Transition>
 
   <!-- Standalone parent portal (accessible without login via #/parent or ?parent=1) -->
-  <div v-if="isStandaloneAdmission" class="standalone-admission-shell">
+  <ParentBindPage v-if="isStandaloneBind" />
+
+  <div v-else-if="isStandaloneAdmission" class="standalone-admission-shell">
     <AdmissionInquiriesPage :standalone="true" :branch-id="publicAdmissionBranchId" />
   </div>
 
@@ -888,7 +890,7 @@ import { getActiveSpan, getRootSpan } from '@sentry/vue';
 import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
-import { shouldForceParent } from './lib/lineEntry.js';
+import { isBindPath, shouldForceParent } from './lib/lineEntry.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
 import { defineAsyncControl, defineAsyncPage } from './components/defineAsyncPage.js';
 import { supabase } from './supabase';
@@ -927,6 +929,7 @@ const AmbientMusicPlayer = defineAsyncControl(() => import('./components/Ambient
 const reportAttempt = ref(0);
 const BugReportLauncher = defineAsyncControl(() => import('./components/BugReportLauncher.vue'), { retryLabel: '回報工具', retryChunk: 'BugReportLauncher', onRetry: () => reportAttempt.value++ });
 const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
+const ParentBindPage = asyncPage(() => import('./pages/ParentBindPage.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
@@ -1019,6 +1022,7 @@ const isStandaloneParent = computed(() => {
   const params = new URLSearchParams(window.location.search);
   return hash === '#/parent' || params.get('parent') === '1' || liffParentOverride.value;
 });
+const isStandaloneBind = isBindPath(window.location.hash); // read once: this page never navigates
 const isStandaloneAdmission = computed(() => {
   const hash = window.location.hash || '';
   const params = new URLSearchParams(window.location.search);
@@ -2736,7 +2740,7 @@ function sessionCurrent(candidate = session.value) {
 function ownerCurrent(owner, stored = storedPageOwner()) {
   if (retiredTab.value) return false;
   if (!changedPageOwner(owner, stored)) return true;
-  if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return false;
+  if (isStandaloneBind || isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return false;
   retireTab();
   return false;
 }
@@ -2760,7 +2764,7 @@ function retireTab() {
 
 function canSendFromTab() {
   if (retiredTab.value) return false;
-  if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return true;
+  if (isStandaloneBind || isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return true;
   if (!session.value) return ownerCurrent(loading.value ? initialOwner : pageOwner(null));
   return sessionCurrent();
 }

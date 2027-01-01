@@ -8,7 +8,7 @@ const sister = { ...source, id: 9, subject: '數學' };
 const good = { ok: true, json: async () => ({ data: [source, sister], last_page: 1 }) };
 const current = () => ({ source, courses: [source], branchId: 2 });
 const mounted = [];
-function render(reply = async () => good, initial = current()) {
+function render(reply = async () => good, initial = current(), navigation) {
   const context = ref(initial);
   const request = vi.fn(reply);
   const getToken = vi.fn(async () => 'test');
@@ -16,7 +16,7 @@ function render(reply = async () => good, initial = current()) {
   const wrapper = mount(defineComponent({
     setup() {
       review = useSharedBookingReview({
-        scope: () => context.value, sessionRows: () => ({}), today: () => '2026-12-28', request, getToken,
+        scope: () => context.value, sessionRows: () => ({}), today: () => '2026-12-28', request, getToken, navigation,
       });
       return () => h('div');
     },
@@ -29,6 +29,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('#6781 single-course links', () => {
+  it.each([
+    ['visible sibling', true, false, false, 'list'],
+    ['filtered sibling', false, false, false, 'dialog'],
+    ['already in manager', true, true, false, 'dialog'],
+    ['temporary handoff filters', true, false, true, 'dialog'],
+  ])('opens a %s in the correct place and defers restoration only for a handoff', async (_, listed, manager, handoff, target) => {
+    const calls = [];
+    const narrowed = ref(handoff);
+    const navigation = {
+      narrowed, managerOpen: () => manager,
+      deferRestore: () => calls.push('defer'),
+      close() {
+        expect(narrowed.value).toBe(false);
+        calls.push('close');
+        r.context.value = null;
+      },
+      openManager: c => calls.push('dialog ' + c.id),
+      openList: c => calls.push('list ' + c.id),
+    };
+    const r = render(undefined, listed ? { ...current(), courses: [source, sister] } : current(), navigation);
+    await flushPromises();
+    r.open(999);
+    expect(calls).toEqual([]);
+    r.open(9);
+    r.open(9); // Context has closed, even if the view has not rendered again yet.
+    expect(calls).toEqual([...(handoff ? ['defer'] : []), 'close', target + ' 9']);
+  });
   it('queries one student with the campus filter, leaves the original list intact and drops other pools', async () => {
     const bad = [
       { student_id: 63 }, { PackageID: 27 }, { branch_id: 4 }, { id: [27] }, { Stop: 1 }, { status: 'inactive' },

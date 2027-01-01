@@ -1,6 +1,6 @@
 <script setup>
-// #1139: parent asks for a one-time Telegram bind code; the bot accepts `/start <code>` only.
-import { ref } from 'vue';
+// #1139, AT#6818. Use the same private chat to reverify an existing Telegram binding.
+import { ref, watch } from 'vue';
 import { Button } from '@/components/ui/button';
 import { createParentTelegramBindCode } from '../api';
 
@@ -10,23 +10,36 @@ const error = ref('');
 const busy = ref(false);
 const copied = ref(false);
 
+let version = 0;
+watch(() => props.token, () => {
+  version++;
+  code.value = '';
+  error.value = '';
+  copied.value = false;
+  busy.value = false;
+});
+
 async function request() {
+  const current = ++version;
   busy.value = true;
+  code.value = '';
   error.value = '';
   copied.value = false;
   try {
-    code.value = (await createParentTelegramBindCode(props.token)).code;
+    const result = await createParentTelegramBindCode(props.token);
+    if (version === current) code.value = result.code;
   } catch (e) {
-    error.value = e?.message || '綁定碼還沒準備好，請再試一次';
+    if (version === current) error.value = e?.message || '綁定碼還沒準備好，請再試一次';
   } finally {
-    busy.value = false;
+    if (version === current) busy.value = false;
   }
 }
 
 async function copy() {
   try {
+    const current = version;
     await navigator.clipboard.writeText(code.value);
-    copied.value = true;
+    if (version === current) copied.value = true;
   } catch {
     // clipboard unavailable: the code stays selectable on screen
   }
@@ -36,11 +49,12 @@ async function copy() {
 <template>
   <div class="tg-bind">
     <Button type="button" class="tg-bind__btn" :disabled="busy" @click="request">綁定 Telegram 通知</Button>
+    <p class="tg-bind__hint">已綁定的家長可在原本的私人對話重新驗證，不用先解除綁定。</p>
     <p v-if="error" class="tg-bind__error" role="alert">{{ error }}</p>
     <div v-if="code" class="tg-bind__result">
       <button type="button" class="tg-bind__code tw:text-3xl" data-testid="tg-code" aria-label="複製綁定碼" @click="copy">{{ code }}</button>
       <span v-if="copied" class="tg-bind__ok">已複製</span>
-      <p class="tg-bind__hint">在 Telegram 搜尋本校機器人，傳送 /start 加上這組代碼，10 分鐘內有效</p>
+      <p class="tg-bind__hint">請私訊本校 Telegram 機器人，傳送 /start 加上這組代碼，10 分鐘內有效。請勿貼到群組。</p>
     </div>
   </div>
 </template>

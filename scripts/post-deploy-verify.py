@@ -27,6 +27,8 @@ Read-only. Used by `.github/workflows/deploy.yml`:
                 rollback-or-hold decision as a failed verify.
 * `range-additive PREV TARGET` — prints 1 when every migration in the range is a new,
                 additive-only file per the previous commit's classifier, else 0.
+* `frontend-flags` — compares the built frontend's feature flags with the backend
+                settings; exit 1 when they differ (#6912).
 * `summarize` — the step summary for a failed production executor exit code.
 
 Stdlib only: it runs on the Pi and on a bare GitHub-hosted runner.
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import glob
 import json
 import os
 import re
@@ -60,6 +63,10 @@ RC_GATE_ROLLBACK = 20  # gate -> executor: run rollback_deploy (distinct from a 
 RC_GATE_HELD_VERIFIED = 21  # gate -> executor: verified runtime held on a Sentry-only breach; exit 12, flags stay (#4478)
 RC_SSH_LOST = 255
 USER_AGENT = "AllTrue-post-deploy-verify/1"
+
+# Flags that the production deploy script builds into the frontend (VITE_<key>) from the backend settings.
+FRONTEND_FLAGS = ("ADMISSIONS_FUNNEL_V1", "COURSE_SESSION_CALENDAR_V1", "COURSE_MANAGER_V1")
+_BUILT_FLAG_RE = re.compile(rf"\b({'|'.join(FRONTEND_FLAGS)})\s*:\s*(!0|!1|true|false)")
 
 
 def _fetch(url: str, timeout: float, insecure: bool) -> tuple[int, bytes]:
@@ -227,6 +234,35 @@ def pending_in_range(status: str, previous_sha: str, target_sha: str, run=subpro
         return "0"
     added = {line.strip().rsplit("/", 1)[-1] for line in result.stdout.splitlines() if line.strip()}
     return "1" if all(f"{name}.php" in added for name in names) else "0"
+
+
+def frontend_flag_problems(backend_env: str, public_dir: str) -> list[str]:
+    """Differences between the built frontend's feature flags and the backend settings (#6912).
+
+    Only the FRONTEND_FLAGS lines of the settings file are looked at; no other line is kept or printed.
+    The value is read as pi-remote-deploy.sh reads it: last line wins, anything but true is off.
+    """
+    wanted = dict.fromkeys(FRONTEND_FLAGS, "false")
+    built: dict[str, set[str]] = {key: set() for key in FRONTEND_FLAGS}
+    try:
+        with open(backend_env, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                key, sep, value = line.partition("=")
+                if sep and key in wanted:
+                    wanted[key] = "true" if "".join(value.split()).lower() == "true" else "false"
+        for path in sorted(glob.glob(os.path.join(glob.escape(public_dir), "assets", "*.js"))):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for key, value in _BUILT_FLAG_RE.findall(handle.read()):
+                    built[key].add("true" if value in ("!0", "true") else "false")
+    except OSError as exc:
+        return [f"cannot compare the frontend flags: {type(exc).__name__}"]
+    problems = []
+    for key in FRONTEND_FLAGS:
+        if not built[key]:
+            problems.append(f"{key}: not found in the frontend bundle")
+        elif built[key] != {wanted[key]}:
+            problems.append(f"{key}: frontend bundle={'/'.join(sorted(built[key]))}, backend={wanted[key]}")
+    return problems
 
 
 def range_migrations(previous_sha: str, target_sha: str, run=subprocess.run) -> str:
@@ -527,6 +563,10 @@ def main(argv=None) -> int:
     r.add_argument("previous_sha")
     r.add_argument("target_sha")
 
+    f = sub.add_parser("frontend-flags")
+    f.add_argument("--backend-env", required=True)
+    f.add_argument("--public-dir", required=True)
+
     s = sub.add_parser("summarize")
     s.add_argument("--rc", type=int, required=True)
     s.add_argument("--target-sha", required=True)
@@ -550,6 +590,10 @@ def main(argv=None) -> int:
     if args.command == "range-additive":
         print(range_additive(args.previous_sha, args.target_sha))
         return 0
+    if args.command == "frontend-flags":
+        problems = frontend_flag_problems(args.backend_env, args.public_dir)
+        print("\n".join(problems) if problems else "frontend flags match the backend settings")
+        return 1 if problems else 0
     sys.stdout.write(summarize(args.rc, args.target_sha, args.previous_sha, args.runner_verify))
     return 0
 

@@ -11,6 +11,7 @@ use App\Operations\Strategies\CancelledLessonDebitReturnStrategy;
 use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportMarkAnsweredStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
+use App\Operations\Strategies\LessonDateCorrectionStrategy;
 use App\Services\BugReportService;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
@@ -23,7 +24,7 @@ use Throwable;
 final class PopOperationService
 {
     /** Manual review spans both decisions. Only decline has a standing policy. */
-    private const LOGGED_REVIEW_OPERATIONS = [
+    public const LOGGED_REVIEW_OPERATIONS = [
         InappReportDeclineLoggedStrategy::OPERATION,
         InappReportMarkAnsweredStrategy::OPERATION,
     ];
@@ -33,6 +34,12 @@ final class PopOperationService
         Strategies\InappReportFollowupCommentStrategy::class,
         InappReportDeclineLoggedStrategy::class,
         InappReportMarkAnsweredStrategy::class,
+    ];
+
+    /** One lesson per request: an in-app agent proposes, one head-office administrator approves that exact request (#6663, #6921). */
+    private const HQ_LESSON_CASES = [
+        CancelledLessonDebitReturnStrategy::OPERATION => CancelledLessonDebitReturnStrategy::class,
+        LessonDateCorrectionStrategy::OPERATION => LessonDateCorrectionStrategy::class,
     ];
 
     private const COMMIT_SHA_PATTERN = '/^[0-9a-f]{40}$/i';
@@ -105,8 +112,8 @@ final class PopOperationService
             throw new RuntimeException('Past scheduled cancel decision_reference must equal its operation id.');
         }
         PopRequestScope::assertCampusScope($normalized, $actorRole, $actorCampusIds);
-        if ($operationId === CancelledLessonDebitReturnStrategy::OPERATION) {
-            CancelledLessonDebitReturnStrategy::requester($actor, $actorRole, $normalized);
+        if ($case = self::HQ_LESSON_CASES[$operationId] ?? null) {
+            $case::requester($actor, $actorRole, $normalized);
         }
         if ($operationId === InappReportMarkAnsweredStrategy::OPERATION) {
             InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $normalized);
@@ -804,6 +811,7 @@ final class PopOperationService
             Strategies\TaughtLessonSignInRepairStrategy::class, Strategies\ForwardExtraCancelStrategy::class,
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
             Strategies\BackfilledPastLessonsRemovalStrategy::class, CancelledLessonDebitReturnStrategy::class,
+            LessonDateCorrectionStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
             Strategies\ExactPackageSubjectCorrectionStrategy::class,
             Strategies\ExactPackageReassign2219Strategy::class, Strategies\PackageTotalSessionsAdjustStrategy::class,
@@ -912,9 +920,8 @@ final class PopOperationService
             $retry = $requestId !== null && $this->retryableFinancialExecute($request);
             $records = DB::table('pop_execution_records')->where('operation_id', $request->id);
             // #6663: explicit verify/undo with the same live approval, never the financial reapproval or retry path.
-            $debit = $request->operation_id === CancelledLessonDebitReturnStrategy::OPERATION
-                && $request->strategy_id === CancelledLessonDebitReturnStrategy::class;
-            $recover = $requestId !== null && ($debit || $this->nativeSnapshotRecovery($request))
+            $case = (self::HQ_LESSON_CASES[$request->operation_id] ?? null) === $request->strategy_id;
+            $recover = $requestId !== null && ($case || $this->nativeSnapshotRecovery($request))
                 && ((clone $records)->where('phase', 'execute')->where('result', 'succeeded')->exists() || ($phase === 'rollback' && $this->hasRekeyJournal($request)))
                 && !(clone $records)->where('phase', 'rollback')->when($phase === 'rollback', fn ($q) => $q->where('result', 'rolled_back'))->exists();
             if ($phase === 'execute' ? ((string) $request->status !== 'approved' && !$retry) : !$recover) {
@@ -1104,9 +1111,9 @@ final class PopOperationService
     {
         $policy = $this->catalog->approvalPolicy($entry);
         $roles = $this->catalog->requiredApprovalRoles($entry);
-        if (($entry['id'] ?? null) === CancelledLessonDebitReturnStrategy::OPERATION
-            || ($entry['strategy_class'] ?? null) === CancelledLessonDebitReturnStrategy::class) {
-            return CancelledLessonDebitReturnStrategy::requiredRoles($entry);
+        // By name or by class: an entry that pairs one with something else still meets the exact contract, and fails it.
+        foreach (self::HQ_LESSON_CASES as $operation => $case) {
+            if (($entry['id'] ?? null) === $operation || ($entry['strategy_class'] ?? null) === $case) return $case::requiredRoles($entry);
         }
         if ($policy === 'critical-dual-approval'
             && in_array('director', $roles, true)
@@ -2050,7 +2057,7 @@ final class PopOperationService
         }
     }
 
-    private function localDeploymentSha(): string
+    public function localDeploymentSha(): string
     {
         $deployedSha = (string) (new DeploymentManifest($this->deploymentManifestPath ?? base_path(DeploymentManifest::RELATIVE_PATH)))->read()['backend_sha'];
         if (!preg_match(self::COMMIT_SHA_PATTERN, $deployedSha)) {
@@ -2142,8 +2149,8 @@ final class PopOperationService
         float $startedAt
     ): array {
         $this->assertActor($actor);
-        if ($request->operation_id === CancelledLessonDebitReturnStrategy::OPERATION) {
-            CancelledLessonDebitReturnStrategy::requester($actor, $actorRole, $parameters, (string) $request->actor);
+        if ($case = self::HQ_LESSON_CASES[$request->operation_id] ?? null) {
+            $case::requester($actor, $actorRole, $parameters, (string) $request->actor);
         }
         if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION) {
             InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $parameters, (string) $request->actor);

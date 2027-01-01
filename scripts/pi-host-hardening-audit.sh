@@ -44,13 +44,27 @@ elif "$summary"; then
   failed ssh-context
 fi
 
+# Extra ports the owner accepts live only on the host: root-owned, not writable by others, one port number per line.
+# No file keeps the strict default. A file that fails any check allows nothing and fails the audit.
+port_list=/etc/alltrue-audit-ports
+extra_ports=""
+if [[ -e "$port_list" || -L "$port_list" ]]; then
+  if [[ "$(stat -c '%u %a %F' "$port_list" 2>/dev/null)" =~ ^0\ [0-7]?[0-7][0145][0145]\ regular\ file$ ]] &&
+     ports=$(cat "$port_list" 2>/dev/null) && [[ "$ports" =~ ^[1-9][0-9]{0,4}($'\n'[1-9][0-9]{0,4})*$ ]]; then
+    extra_ports=${ports//$'\n'/ }
+  else
+    failed port-list
+  fi
+fi
+
 listeners="$(ss -tlnH 2>/dev/null)" || listeners=""
-if ! awk -v expected="${local_port:-22}" '
+if ! awk -v expected="${local_port:-22}" -v extra="$extra_ports" '
+  BEGIN { split("22 80 443 " extra, list, " "); for (i in list) allowed[list[i]]=1 }
   NF < 5 || $1 != "LISTEN" { bad=1; next }
   $4 ~ /^(127[.]|[[]::1[]]:)/ { next }
   {
     n=split($4, parts, ":"); port=parts[n]
-    if (n<2 || port !~ /^(22|80|443)$/) bad=1
+    if (n<2 || !(port in allowed)) bad=1
     if (port == expected) seen++
   }
   END { exit ((bad || !seen) ? 1 : 0) }

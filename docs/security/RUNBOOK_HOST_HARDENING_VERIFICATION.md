@@ -12,6 +12,8 @@ last_reviewed: 2026-12-30
 
 [Pi Health Monitor](../../.github/workflows/pi-health.yml) is scheduled daily at 09:00 Asia/Taipei (01:00 UTC). Its read-only [host controls check](../../scripts/pi-host-hardening-audit.sh) covers firewall, SSH policy, login protection and listener policy in the evaluated context. It does not establish external reachability.
 
+The listener policy accepts the standard ports plus any the owner lists on the host in `/etc/alltrue-audit-ports`: a regular file owned by root, mode `644`, one port number per line and nothing else. Without the file the policy is strict, and an unreadable, writable-by-others or malformed file fails the check. Only the owner edits it. Never put its contents in this repository or a public ticket. To undo, remove the file.
+
 | Evidence from the same run | Interpretation |
 |---|---|
 | `Host hardening audit (read-only)` succeeds with the expected `OK` summary | The evaluated controls passed for that run. Record the run link, time and revision. |

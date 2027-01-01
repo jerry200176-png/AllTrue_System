@@ -548,6 +548,7 @@ class SubstituteService
                 'one_on_three'       => $oneOnThree,
                 // This row's own occupant, keyed like $occupants above (#4368: the picker counts them per requested span).
                 'occupant_key'       => (int) $slot['student_id'] > 0 ? 'student:' . (int) $slot['student_id'] : 'row:' . $slot['occupancy_key'],
+                'own_course_id'      => (int) $slot['course_id'], // internal, like the id lists below
                 'course_ids'         => $this->uniquePositiveIds($overlappingSources, 'course_id'),
                 'class_session_ids'  => $this->uniquePositiveIds($overlappingSources, 'class_session_id'),
                 'schedule_ids'       => $this->uniquePositiveIds($overlappingSources, 'schedule_id'),

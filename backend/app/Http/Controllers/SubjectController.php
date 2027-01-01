@@ -56,7 +56,7 @@ class SubjectController extends Controller
             return response()->json([]);
         }
         $this->bootstrapCanonical();
-        return response()->json($this->buildList(null));
+        return response()->json($this->buildList([]));
     }
 
     /**
@@ -220,13 +220,13 @@ class SubjectController extends Controller
 
     /**
      * Build the subject list array for JSON response.
-     * @param array|null $campusIds  null = all (super_admin or public shared-only)
+     * @param array|null $campusIds  null = all (super_admin); [] = shared only (CampusID IS NULL); non-empty = shared + specified campuses
      */
     private function buildList(?array $campusIds): array
     {
         $query = DB::table('Subject');
         if ($campusIds === null) {
-            // super_admin or public: all rows
+            // super_admin without branch filter: all rows
         } else {
             $query->where(function ($q) use ($campusIds) {
                 $q->whereNull('CampusID');
@@ -236,13 +236,14 @@ class SubjectController extends Controller
             });
         }
 
-        return $query->get(['id', 'Subject_Name', 'CampusID'])
+        return $query->orderBy('id')->get(['id', 'Subject_Name', 'CampusID'])
             ->map(fn ($r) => [
                 'id' => (int) $r->id,
                 'name' => self::normalizeSubjectName($r->Subject_Name),
                 'campus_id' => $r->CampusID !== null ? (int) $r->CampusID : null,
             ])
             ->filter(fn ($r) => $r['name'] !== '')
+            ->unique(fn ($r) => ($r['campus_id'] === null ? 'shared' : (string) $r['campus_id']) . '|' . mb_strtolower($r['name']))
             ->sortBy('name')
             ->values()
             ->all();

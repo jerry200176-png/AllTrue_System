@@ -145,12 +145,12 @@
             <label>可授課科目</label>
             <div class="chip-wrap">
               <label
-                v-for="s in subjects"
+                v-for="s in displaySubjects"
                 :key="'tb-subj-'+s.id"
                 :class="['chip', { selected: teachingForm.subject_ids.includes(s.id) }]"
               >
                 <input type="checkbox" :value="s.id" v-model="teachingForm.subject_ids" />
-                <span>{{ s.name }}</span>
+                <span>{{ s.displayName }}</span>
               </label>
             </div>
           </div>
@@ -166,11 +166,11 @@
               </thead>
               <tbody>
                 <tr v-for="subject in selectedTeachingSubjects" :key="'tb-scope-'+subject.id">
-                  <td>{{ subject.name }}</td>
+                  <td>{{ subject.displayName }}</td>
                   <td v-for="lv in LEVEL_OPTIONS" :key="'tb-scope-'+subject.id+'-'+lv.value">
                     <input
                       type="checkbox"
-                      :aria-label="`${subject.name} ${lv.label}`"
+                      :aria-label="`${subject.displayName} ${lv.label}`"
                       :checked="hasScope(subject.id, lv.value)"
                       @change="toggleScope(subject.id, lv.value)"
                     />
@@ -399,6 +399,7 @@ import {
   setTeacherStreakDisplayEnabled,
   notifyTeacherStreakRefresh,
 } from '../lib/teacherLoginStreak';
+import { formatSubjectOptions } from '../lib/subjectLabels';
 
 const props = defineProps({
   token: {
@@ -494,8 +495,11 @@ const teachingForm = ref({
 const pendingBranchIds = ref([]);
 const isPendingBranch = (id) => pendingBranchIds.value.includes(Number(id));
 
+const displaySubjects = computed(() =>
+  formatSubjectOptions(subjects.value, branchOptions.value)
+);
 const selectedTeachingSubjects = computed(() =>
-  subjects.value.filter((s) => teachingForm.value.subject_ids.includes(s.id))
+  displaySubjects.value.filter((s) => teachingForm.value.subject_ids.includes(s.id))
 );
 
 const avatarLetter = computed(() => {
@@ -641,7 +645,9 @@ async function loadTeachingOptions() {
       ? branchJson.map((b) => ({ id: Number(b.id), name: b.name })).filter((b) => Number.isFinite(b.id))
       : [];
     subjects.value = Array.isArray(subjectJson)
-      ? subjectJson.map((s) => ({ id: Number(s.id), name: s.name || s.Subject_Name || String(s.id) })).filter((s) => Number.isFinite(s.id))
+      ? subjectJson
+          .map((s) => ({ id: Number(s.id), name: s.name || s.Subject_Name || String(s.id), campus_id: s.campus_id ?? null }))
+          .filter((s) => Number.isFinite(s.id))
       : [];
   } catch {
     if (!viewingProfile()) return;

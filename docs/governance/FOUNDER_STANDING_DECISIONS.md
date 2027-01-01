@@ -3,6 +3,16 @@
 > 本 repo 對 Founder 常設決定的**唯一**定義。`AGENTS.md`、`CLAUDE.md` 只放指向本檔的連結，不得另寫摘要或複本。
 > 艦隊層權威表：portfolio-ops `governance/AUTONOMY_POLICY.md`（portfolio-ops#134）。兩者不一致時開 PR 修正本檔；**較嚴格的規則優先**：艦隊層只能放寬本檔未另加限制之處，不得削弱本 repo 較嚴格的本地規則或安全規則（例如聚焦回歸測試、權威紀錄核對、產品 P0／紅線）。
 
+<a id="inapp-reissue-standing-2026-12-30"></a>
+## 2026-12-30（四）（站內回報：補發確認邀請免逐筆按、總部自報的回報也會逾時結案；FSD-2026-12-30-INAPP-REISSUE）
+
+Founder 原話：「三條都同意」（回覆協調者列出的三條建議；與本條有關的兩條記在 [#6886 留言](https://github.com/jerry200176-png/AllTrue_System/issues/6886#issuecomment-8214514989)）。
+
+1. **補發確認邀請**：`inapp-report-followup-comment` 的 `expected_status=resolved` 可由 `founder-standing-inapp-lifecycle`（policy11）自動核准，不用逐筆按。只能送合格的確認邀請用字、不改狀態、計入既有每日上限；其他檢查一條都不放寬，任一條不符就不送。`new` 的第一次答覆仍由簽發要求端的超級管理員逐筆核准。
+2. **總部帳號自己報的回報**：有合格的正式環境驗證證據、最新客服回覆是合格確認邀請、起算後沒有其他回報人留言，3 天後一樣自動結案。只改「回報人與回覆人同帳號就跳過」這一點。實作另開 PR，合併上線前不生效。
+
+停用方式：Founder 說停用即停；或把 policy 設為 `frozen`、關閉 `POP_INAPP_STANDING_POLICY`、撤銷要求端金鑰。
+
 <a id="all-ai-operation-2026-12-30"></a>
 ## 2026-12-30（三）之二（全 AI 運作：同廠牌乾淨上下文可覆核、資料更正走受管操作、結案不必等主任按；FSD-2026-12-30-ALL-AI）
 

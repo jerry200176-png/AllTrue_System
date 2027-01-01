@@ -242,8 +242,33 @@ class SubjectApiTest extends TestCase
 
         $res = $this->getJson('/api/v1/subjects-public');
         $res->assertOk();
-        $names = collect($res->json())->pluck('name')->all();
+        $rows = collect($res->json());
+        $names = $rows->pluck('name')->all();
         $this->assertContains('公開科', $names);
+        $this->assertNotContains('私有科', $names);
+        $this->assertTrue($rows->every(fn ($r) => $r['campus_id'] === null));
+    }
+
+    public function test_public_endpoint_excludes_duplicate_campus_subjects_and_deduplicates_shared_aliases(): void
+    {
+        DB::table('Subject')->insert([
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '自然', 'CampusID' => 2],
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '自然', 'CampusID' => 11],
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '地科', 'CampusID' => 2],
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '地科', 'CampusID' => 13],
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => 'Math', 'CampusID' => null],
+            ['School_id' => 0, 'Grade_no' => 0, 'Subject_Name' => '數學', 'CampusID' => null],
+        ]);
+
+        $res = $this->getJson('/api/v1/subjects-public');
+        $res->assertOk();
+        $rows = collect($res->json());
+        $names = $rows->pluck('name')->all();
+
+        $this->assertNotContains('自然', $names);
+        $this->assertNotContains('地科', $names);
+        $this->assertSame(1, $rows->where('name', '數學')->count());
+        $this->assertSame(count($names), count(array_unique($names)));
     }
 
     public function test_a_director_cannot_create_rename_or_delete_another_campus_subject(): void

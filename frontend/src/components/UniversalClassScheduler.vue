@@ -108,7 +108,6 @@
                   <option value="tutoring">輔導</option>
                 </select>
               </div>
-              <CoursePaymentDateField v-model="pkgForm.paid_at" />
 
               <transition name="pkg-fade-slide">
                 <div v-if="pkgForm.payment_type === 'monthly'" class="form-group">
@@ -907,7 +906,6 @@ import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { TRIAL_TARGET_CLASS_TYPE_OPTIONS, trialTargetPayload } from '../lib/trialTarget.js';
 import SearchableSelect from './SearchableSelect.vue';
 import TeacherAvailabilityPlanner from './TeacherAvailabilityPlanner.vue';
-import CoursePaymentDateField from './CoursePaymentDateField.vue';
 
 const weekdayOptions = [
   { value: 1, label: '週一' },
@@ -1088,7 +1086,6 @@ const pkgForm = reactive({
   rate: DEFAULT_PRICE_PER_SESSION,
   settlement_day: 5,
   class_type: 'one_on_one',
-  paid_at: '',
   end_date: '',
   subjects: [
     { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' },
@@ -2322,7 +2319,7 @@ async function submitPackage() {
       name: pkgForm.name.trim(),
       payment_type: isMonthly ? 'monthly' : 'session',
       class_type: pkgForm.class_type || 'one_on_one',
-      paid_at: pkgForm.paid_at || null,
+      paid_at: null, // collected in 帳務中心, not here (#6884 Q6)
       subjects: pkgForm.subjects.map((s) => ({
         subject_name: s.subject,
         teacher_id: Number(s.teacher_id),
