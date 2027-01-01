@@ -2,15 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Models\SeasonPlanDecision;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
+use App\Services\SeasonPlan\SeasonPlanService;
 use App\Services\SeasonPlan\SeasonPlanSettings;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 use Tests\Concerns\BuildsSeasonPlan;
 use Tests\TestCase;
 
@@ -297,6 +300,147 @@ final class SeasonPlanDecisionTest extends TestCase
         config(['season_plan.campus_ids' => '*']);
         DB::table('Student')->where('id', $here->StudentID)->update(['enable' => 0]);
         $this->assertSame($slots, $offered(), 'the student left');
+    }
+
+    public function test_dates_given_back_are_not_taken_again_from_who_got_them(): void
+    {
+        [$campus, $director, $first, $there, $slots] = $this->oneHourForTwoCampuses();
+        $near = $this->makeStuckCourse();
+        $this->decide($first, 'approved')->assertOk();
+        $this->decide($first, 'approved', 'no')->assertOk()->assertJsonPath('slots', $slots);
+        $stored = fn () => SeasonPlanDecision::query()->where('student_class_id', $first->ID)->sole()->slots;
+        $no = $stored();
+
+        foreach ([[$near, $this->campus, $this->director], [$there, $campus, $director]] as [$other, $branch, $user]) {
+            DB::beginTransaction();
+            $this->decide($other, 'approved', null, ['branch_id' => $branch, 'slots' => $slots], $user)->assertOk();
+            $this->decide($first, 'approved', 'yes', ['slots' => $slots])->assertStatus(409)->assertJsonPath('item.slots', []);
+            $this->assertSame($no, $stored());
+            // The page shows no date any more: the answer is noted without the old one.
+            $this->decide($first, 'approved', 'yes', ['slots' => []])->assertOk()->assertJsonPath('slots', [])->assertJsonPath('message', '');
+            $this->assertSame([], $stored());
+            $this->assertSame($slots, array_column($this->plan($user, $branch)->json('items'), 'slots', 'course_id')[$other->ID]);
+            DB::rollBack();
+        }
+
+        // Nobody took it: the date is back.
+        $this->decide($first, 'approved', 'yes', ['slots' => []])->assertOk()->assertJsonPath('slots', $slots);
+        $this->assertEquals(array_map(fn ($s) => array_diff_key($s, ['booked' => 1]), $slots), $stored());
+    }
+
+    public function test_a_student_gets_one_added_lesson_a_day_also_when_it_is_booked(): void
+    {
+        $math = $this->makeStuckCourse();
+        $english = $this->makeCourse(Student::findOrFail($math->StudentID), ['TeacherID' => $this->makeStaff('T', $this->campus)->id], '英文');
+        $this->makeRecord($english, '2026-12-22', ['StuckPoints' => '時態混用']);
+        $slots = $this->decide($math, 'approved')->assertOk()->json('slots');
+        $this->makeLesson($math, $slots[0]['date'], $slots[0]['start_time'], $slots[0]['end_time']);
+
+        foreach ([null, 'no'] as $answer) { // the parent's no does not take the lesson off the calendar
+            $this->decide($math, 'approved', $answer, ['slots' => $slots])->assertOk();
+            $offered = array_column($this->plan()->json('items'), 'slots', 'course_id')[$english->ID];
+            $this->assertNotSame([], $offered);
+            $this->assertNotContains($slots[0]['date'], array_column($offered, 'date'));
+            $this->decide($english, 'approved', null, ['slots' => [['start_time' => '09:00', 'end_time' => '10:30'] + $slots[0]]])->assertStatus(409);
+        }
+    }
+
+    /** Every state of a decision, whatever happened to its date, and every answer the page can send next. */
+    public function test_every_change_keeps_the_dates_consistent(): void
+    {
+        config(['season_plan.active_days' => 56, 'season_plan.seasons.winter-2027.starts_on' => '2027-01-26', 'season_plan.seasons.winter-2027.ends_on' => '2027-01-29',
+            'season_plan.seasons.winter-2027.closed_dates' => []]);
+        [$campus, , $first, $there, $hour] = $this->oneHourForTwoCampuses();
+        $near = $this->makeStuckCourse();
+        $english = $this->makeCourse(Student::findOrFail($first->StudentID), ['TeacherID' => $this->makeStaff('T', $this->campus)->id], '英文');
+        $this->makeRecord($english, '2026-12-22', ['StuckPoints' => '時態混用']);
+        $sameDay = [['start_time' => '09:00', 'end_time' => '10:30'] + $hour[0]];
+        $branchOf = fn (StudentClass $c) => $c->ID === $there->ID ? $campus : $this->campus;
+        $list = fn (int $branch) => array_column(app(SeasonPlanService::class)->plan($branch)['items'], null, 'course_id');
+        $save = function (StudentClass $c, ?string $decision, ?string $answer, array $slots) use ($branchOf): array {
+            try {
+                return app(SeasonPlanService::class)->decide($branchOf($c), ['student_id' => (int) $c->StudentID, 'course_id' => (int) $c->ID, 'decision' => $decision, 'parent_answer' => $answer,
+                    'slots' => $slots], (int) $this->director->id);
+            } catch (ValidationException) {
+                return [422, []];
+            }
+        };
+        $time = fn (array $s) => [$s['date'], $s['start_time'], $s['end_time']];
+        $states = [[null, null], ['skipped', null], ['approved', null], ['approved', 'yes'], ['approved', 'no']];
+        $events = [
+            'nothing' => fn () => null,
+            'booked' => fn () => $this->makeLesson($first, $hour[0]['date'], $hour[0]['start_time'], $hour[0]['end_time']),
+            'passed' => fn () => Carbon::setTestNow(Carbon::parse('2027-01-28 10:00:00', 'Asia/Taipei')),
+            'a lesson there' => fn () => $this->makeLesson($this->makeCourse($this->makeStudent(), [], '數學', false), $hour[0]['date'], $hour[0]['start_time'], $hour[0]['end_time']),
+            'near approved' => fn () => $save($near, 'approved', null, $hour),
+            'other campus approved' => fn () => $save($there, 'approved', 'yes', $hour),
+            'other subject approved' => fn () => $save($english, 'approved', null, $sameDay),
+        ];
+        $seen = [];
+        foreach ($states as [$decision, $answer]) {
+            foreach ($events as $event => $happens) {
+                DB::beginTransaction();
+                if ($decision !== null) {
+                    $this->assertSame(200, $save($first, $decision, $answer, $decision === 'approved' ? $hour : [])[0]);
+                }
+                $happens();
+                foreach ($states as [$next, $reply]) {
+                    $shown = $list($this->campus)[$first->ID]['slots'] ?? [];
+                    foreach ($next === 'approved' ? array_unique([$shown, $hour, []], SORT_REGULAR) : [[]] as $sent) {
+                        $case = json_encode([$decision, $answer, $event, $next, $reply, array_map($time, $sent)]);
+                        DB::beginTransaction();
+                        $before = SeasonPlanDecision::query()->orderBy('id')->get()->toArray();
+                        [$status, $body] = $save($first, $next, $reply, $sent);
+                        $seen[$status] = ($seen[$status] ?? 0) + 1;
+                        $saved = SeasonPlanDecision::query()->orderBy('id')->get();
+                        $page = $list($this->campus) + $list($campus);
+                        if ($status !== 200) {
+                            $this->assertSame($before, $saved->toArray(), $case);
+                            if ($status === 409) {
+                                $this->assertEquals($page[$first->ID] ?? null, $body['item'], $case);
+                            }
+                        } elseif ($next === 'approved') {
+                            // What is stored is what is shown, and what the director saw.
+                            $stored = array_map($time, $saved->firstWhere('student_class_id', $first->ID)->slots);
+                            $this->assertSame($stored, array_map($time, $body['slots']), $case);
+                            $this->assertTrue($sent === [] || $stored === array_map($time, $sent), $case);
+                            if ($reply !== 'no') {
+                                $this->assertSame($stored, array_map($time, $page[$first->ID]['slots']), $case);
+                            }
+                        } else {
+                            $this->assertSame([], $saved->firstWhere('student_class_id', $first->ID)->slots ?? [], $case);
+                        }
+
+                        // Per campus: its page, and everything approved anywhere. A one-to-one teacher is with one student, a student has one added lesson a day.
+                        $isLive = fn ($d) => $d['decision'] === 'approved' && $d['parent_answer'] !== 'no';
+                        $approved = $saved->filter($isLive)->mapWithKeys(fn ($d) => [$d->student_class_id => $d->slots])->all();
+                        if ($status !== 200) {
+                            unset($approved[$first->ID]); // not touched: its page drops what was taken since
+                        }
+                        foreach ([$this->campus, $campus] as $branch) {
+                            $rows = $approved + array_map(fn ($i) => $i['slots'], array_filter($list($branch), fn ($i) => $i['decision'] === null || $isLive($i)));
+                            if ($event === 'booked') {
+                                $rows[$first->ID] = $hour; // on the calendar, whatever was decided
+                            }
+                            $seats = $event === 'a lesson there' ? [$time($hour[0])] : [];
+                            foreach (array_diff_key($rows, [$english->ID => 1]) as $slots) {
+                                array_push($seats, ...array_map($time, $slots));
+                            }
+                            $this->assertLessThanOrEqual(1, count($seats), "$case: one teacher, two students");
+                            if ($event === 'booked' && $saved->firstWhere('student_class_id', $first->ID)?->decision !== 'approved') {
+                                unset($rows[$first->ID]); // without an approval it is a lesson like any other, not an added one
+                            }
+                            $days = array_column(array_merge($rows[$first->ID] ?? [], $rows[$english->ID] ?? []), 'date');
+                            $this->assertSame(array_unique($days), $days, "$case: one student, two added lessons a day");
+                        }
+                        DB::rollBack();
+                    }
+                }
+                DB::rollBack();
+                Carbon::setTestNow(Carbon::parse('2027-01-05 10:00:00', 'Asia/Taipei'));
+            }
+        }
+        $this->assertEqualsCanonicalizing([200, 409, 422], array_keys($seen), 'each kind of answer is covered');
     }
 
     /** One teacher at two campuses with one hour left in the season. @return array{int,User,StudentClass,StudentClass,list<array<string,mixed>>} */

@@ -56,6 +56,11 @@ final class SeasonPlanSlots
         if ($candidates !== []) {
             $this->load($candidates, $branch, $dates);
         }
+        foreach ($candidates as $c) { // a booked date is the student's added lesson of that day, also when the parent said no since
+            foreach (array_filter($c['known'], fn (array $slot) => $this->lessonAt($c, $slot) === 2) as $slot) {
+                $this->added[$c['student_id'] . '|' . $slot['date']] = true;
+            }
+        }
 
         return array_map(function (array $c) use ($branch, $dates) {
             $c['site'] = $this->site($c['course'], $branch);
@@ -71,7 +76,7 @@ final class SeasonPlanSlots
         $time = fn (array $x): string => "{$x['date']}|{$x['start_time']}|{$x['end_time']}";
         foreach ($c['keep'] as $old) {
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
-            $lesson = max(array_map(fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? 0, $c['course_ids']));
+            $lesson = $this->lessonAt($c, $slot);
             if ($lesson === 1) {
                 continue; // the lesson exists already (booking it again adds nothing on a leave), or is on another day now
             }
@@ -91,6 +96,12 @@ final class SeasonPlanSlots
         }
 
         return $kept;
+    }
+
+    /** The lesson of this subject that starts then, as in $booked. */
+    private function lessonAt(array $c, array $slot): int
+    {
+        return max(array_map(fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? 0, $c['course_ids']));
     }
 
     private function isOpenDay(array $c, string $date, array $dates): bool

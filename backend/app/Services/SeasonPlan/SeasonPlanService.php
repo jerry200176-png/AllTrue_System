@@ -72,10 +72,12 @@ final class SeasonPlanService
 
                 return [409, ['message' => '有時段剛被排走，沒有儲存。請看新的日期再決定。', 'item' => $now ? $this->item($now) : null]];
             }
-            $row['saved']->fill(['decided_by' => $userId])->save();
-            Cache::forget(self::summaryKey($branch));
-            // The dates as the director saw them, with today's `booked` mark.
+            // The dates as the director saw them, with today's `booked` mark. Without dates in the request, the saved ones that still
+            // fit: what someone else got in the meantime does not come back.
             $slots = $approved && $change['slots'] !== [] ? array_map(fn (array $seen, array $now) => $seen + $now, $change['slots'], $row['slots']) : $row['slots'];
+            $stored = array_map(fn (array $s) => array_diff_key($s, ['booked' => true]), $slots);
+            $row['saved']->fill(['decided_by' => $userId, 'slots' => $approved ? $stored : null])->save();
+            Cache::forget(self::summaryKey($branch));
 
             return [200, ['decision' => $change['decision'], 'parent_answer' => $change['parent_answer'], 'slots' => $slots, 'message' => $this->message($row, $slots)]];
         });
@@ -132,8 +134,7 @@ final class SeasonPlanService
             if ($changed = $change && $this->isChanged($change)($c)) {
                 $keep = $change['slots'] ?: $known;
                 $saved ??= new SeasonPlanDecision($key + ['student_id' => $c['student_id']]);
-                $saved->fill(['student_class_id' => $c['course']->ID, 'decision' => $change['decision'], 'parent_answer' => $change['parent_answer'],
-                    'slots' => $change['decision'] === SeasonPlanDecision::APPROVED ? $keep : null]);
+                $saved->fill(['student_class_id' => $c['course']->ID, 'decision' => $change['decision'], 'parent_answer' => $change['parent_answer']]);
             }
             $approved = $saved?->decision === SeasonPlanDecision::APPROVED;
 
