@@ -24,19 +24,22 @@ final class SeasonPlanCandidates
     public function __construct(private readonly ExtraLessonRoom $room) {}
 
     /** Not regular lessons: a trial student is not enrolled yet, 輔導 is not a course. */
-    private const OTHER_TYPES = ['trial', 'tutoring'];
+    public const OTHER_TYPES = ['trial', 'tutoring'];
 
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
      * @param  array<int,?string>  $pinned  Contracts with a saved decision, newest last, with their first approved date to come.
+     * @param  list<int>  $decided  Those approved or skipped: they stay on the list without a recent lesson.
      * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,room:array{open_lessons:?int,book:string,via:?string,pulls:array<string,array{date:string,start_time:string,subject:string}>},decided_id:int,course_ids:list<int>}>
      */
-    public function at(int $branch, string $before, array $pinned = []): array
+    public function at(int $branch, string $before, array $pinned = [], array $decided = []): array
     {
         $recent = $this->recentLessons($branch, $before);
         $lastHeld = $recent->groupBy('StudentClassID')->map(fn ($rows) => $rows->max('last_on'))
             ->filter(fn ($on) => $on >= $this->daysBefore($before, 'active_days'));
-        $studentIds = $recent->whereIn('StudentClassID', $lastHeld->keys())->pluck('StudentID')->unique()->values()->all();
+        $kept = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->whereIn('sc.ID', $decided)
+            ->where('st.CampusID', $branch)->where('st.enable', 1)->pluck('sc.StudentID');
+        $studentIds = $recent->whereIn('StudentClassID', $lastHeld->keys())->pluck('StudentID')->merge($kept)->unique()->values()->all();
         $recentLessons = $recent->groupBy('StudentID')->map(fn ($rows) => (int) $rows->sum('held'));
         if ($studentIds === []) {
             return [];
@@ -61,18 +64,18 @@ final class SeasonPlanCandidates
         $openDates = SeasonPlanSettings::openDates();
         $out = [];
         foreach ($courses->groupBy(fn (StudentClass $c) => $keyOf[$c->ID]) as $key => $group) {
-            $held = $group->filter(fn ($c) => isset($lastHeld[$c->ID]));
+            $isListed = $group->contains(fn ($c) => isset($lastHeld[$c->ID]) || in_array($c->ID, $decided, true));
             // A contract with a decision is used as long as it runs, whatever was taught last.
             $running = $group->filter(fn ($c) => !$c->Stop)
                 ->sortBy([fn ($a, $b) => ($order[$b->ID] ?? -1) <=> ($order[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID]);
-            $course = $decided = $running->first();
+            $course = $first = $running->first();
             // Fully planned: another contract may have room, or at least a lesson to use. Same teacher, and begun by the date.
             foreach (['open', 'pull'] as $way) {
                 if ($course === null || $room[$course->ID]['book'] === $way) {
                     break;
                 }
                 $from = $pinned[$course->ID] ?? (end($openDates) ?: '');
-                $other = $running->first(fn (StudentClass $c) => $room[$c->ID]['book'] === $way && $c->TeacherID === $decided->TeacherID
+                $other = $running->first(fn (StudentClass $c) => $room[$c->ID]['book'] === $way && $c->TeacherID === $first->TeacherID
                     && !isset($order[$c->ID]) && SeasonPlanSlots::isInContract($c, $from));
                 if ($other !== null) {
                     $course = $other;
@@ -80,7 +83,7 @@ final class SeasonPlanCandidates
                 }
             }
             $student = $students->get($course->StudentID ?? 0);
-            if ($held->isEmpty() || $course === null || $student === null) {
+            if (!$isListed || $course === null || $student === null) {
                 continue;
             }
             $grade = (int) $student->ClassID;
@@ -102,7 +105,7 @@ final class SeasonPlanCandidates
                 'teacher_active' => $teacher !== null && !in_array(strtolower((string) $teacher->status), ['inactive', 'suspended'], true),
                 'recent_lessons' => $recentLessons[$student->id] ?? 0,
                 'reasons' => $reasons, 'units' => array_column($units, 'title'), 'closed' => $days, 'next_exam' => $next,
-                'room' => $room[$course->ID], 'decided_id' => (int) $decided->ID,
+                'room' => $room[$course->ID], 'decided_id' => (int) $first->ID,
                 'course_ids' => $sameSubject[$key]->map(fn ($id) => (int) $id)->values()->all(),
             ];
         }
@@ -254,7 +257,8 @@ final class SeasonPlanCandidates
 
     /**
      * Closed days with a lesson of the contract's fixed weekly time, or a lesson on the calendar (leave counts: closing a day
-     * is often entered as leave). A lesson that was already moved to another day is not lost.
+     * is often entered as leave). A lesson that was already moved to an open day is not lost; one moved to another closed day is,
+     * once. A contract that starts later lost nothing.
      *
      * @param  Collection<int,StudentClass>  $courses
      * @param  array<int,string>  $keyOf
@@ -269,15 +273,16 @@ final class SeasonPlanCandidates
             ->whereNotIn('Status', [SessionStatus::CANCELLED, SessionStatus::VOIDED])->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate']);
         foreach ($lessons as $l) {
             [$on, $from] = [substr((string) $l->SessionDate, 0, 10), substr((string) $l->OriginalSessionDate, 0, 10)];
-            if ($from !== '' && $from !== $on) {
-                $moved[$l->StudentClassID][$from] = true;
+            if (in_array($on, $closed, true)) {
+                $lost = in_array($from, $closed, true) ? $from : $on;
+                $days[$keyOf[$l->StudentClassID]][$lost] = $lost;
             } else {
-                $days[$keyOf[$l->StudentClassID]][$on] = $on;
+                $moved[$keyOf[$l->StudentClassID]][$from] = true;
             }
         }
         foreach ($courses as $course) {
             foreach ($closed as $date) {
-                if (SeasonPlanSlots::weeklyTimes($course, $date) !== [] && !isset($moved[$course->ID][$date])) {
+                if ($date >= substr((string) $course->StartDate, 0, 10) && SeasonPlanSlots::weeklyTimes($course, $date) !== [] && !isset($moved[$keyOf[$course->ID]][$date])) {
                     $days[$keyOf[$course->ID]][$date] = $date;
                 }
             }

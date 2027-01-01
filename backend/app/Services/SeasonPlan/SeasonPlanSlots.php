@@ -2,15 +2,19 @@
 
 namespace App\Services\SeasonPlan;
 
+use App\Models\SeasonPlanDecision;
 use App\Models\StudentClass;
 use App\Services\ManualSessionBookingService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SubstituteService;
+use App\Services\TeacherClassCalendar;
+use App\Services\TeacherScopeService;
 use App\Support\AttendanceStatus;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,7 +41,7 @@ final class SeasonPlanSlots
     /** @var array<string,true> student|date that already got an added lesson */
     private array $added = [];
 
-    /** @var array<string,int> contract|date|start => lesson there: 2 = on the calendar, 1 = on leave, 0 = cancelled */
+    /** @var array<string,int> contract|date|start => lesson there: 2 = on the calendar, 1 = on leave or moved away, 0 = cancelled */
     private array $booked = [];
 
     public function __construct(private readonly SubstituteService $substitutes, private readonly ScheduleGuardService $guard) {}
@@ -69,7 +73,7 @@ final class SeasonPlanSlots
             $slot = ['date' => $old['date'], 'start_time' => $old['start_time'], 'end_time' => $old['end_time'], 'shared' => $old['shared']];
             $lesson = max(array_map(fn ($id) => $this->booked["$id|{$slot['date']}|{$slot['start_time']}"] ?? 0, $c['course_ids']));
             if ($lesson === 1) {
-                continue; // booking answers that this lesson exists already, and adds nothing
+                continue; // the lesson exists already (booking it again adds nothing on a leave), or is on another day now
             }
             $slot['booked'] = $lesson === 2;
             $isDone = in_array($time($slot), array_map($time, $c['known']), true) && ($slot['booked'] || $slot['date'] <= SeasonPlanSettings::today());
@@ -281,9 +285,10 @@ final class SeasonPlanSlots
             }
         }
 
+        $elsewhere = $this->approvedElsewhere($branch);
         $season = SeasonPlanSettings::season(); // the whole season: a booked date that is past still shows as booked
         $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->whereIn('sc.StudentID', $students)->whereBetween('cs.SessionDate', [$season['starts_on'], $season['ends_on']])
+            ->whereIn('sc.StudentID', $students->merge($elsewhere->pluck('student_id')))->whereBetween('cs.SessionDate', [$season['starts_on'], $season['ends_on']])
             ->get(['sc.ID', 'sc.StudentID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status']);
         foreach ($lessons as $l) {
             $date = substr((string) $l->SessionDate, 0, 10);
@@ -299,16 +304,54 @@ final class SeasonPlanSlots
             }
             $this->studentBusy($date, (int) $l->StudentID, self::minutes($l->StartTime), self::minutes($l->EndTime));
         }
+        foreach (TeacherClassCalendar::movedAwaySlots($students->merge($elsewhere->pluck('student_id'))->all(), $season['starts_on'], $season['ends_on']) as $key) {
+            $this->booked[$key] = max(1, $this->booked[$key] ?? 0);
+        }
         $this->loadWeeklyLessons($teachers, $students->all(), $dates);
+        $this->loadOtherCampuses($elsewhere, $dates);
+    }
+
+    /** @return Collection<int,SeasonPlanDecision> approved at the other campuses, and not turned down by the parent */
+    private function approvedElsewhere(int $branch): Collection
+    {
+        return SeasonPlanDecision::query()->where('season_key', SeasonPlanSettings::season()['key'])->where('campus_id', '<>', $branch)
+            ->where('decision', SeasonPlanDecision::APPROVED)->where(fn ($q) => $q->whereNull('parent_answer')->orWhere('parent_answer', '<>', 'no'))
+            ->get()->toBase()->filter(fn (SeasonPlanDecision $d) => SeasonPlanSettings::enabledFor($d->campus_id));
+    }
+
+    /**
+     * Dates approved at the other campuses, unless the parent said no: their teacher, and the same child, are taken. They follow
+     * the contract, or the one that replaced it; a booked one that is now on leave or moved away is free. Only the time is used here; nothing of another campus is shown.
+     */
+    private function loadOtherCampuses(Collection $decisions, array $dates): void
+    {
+        $campusOf = DB::table('Student')->whereIn('id', $decisions->pluck('student_id'))->where('enable', 1)->pluck('CampusID', 'id');
+        $courses = StudentClass::query()->whereIn('StudentID', $campusOf->keys())->orderByDesc('ID')->get();
+        $subject = fn (?StudentClass $c) => $c ? $c->StudentID . '|' . TeacherScopeService::normalizeSubjectName($c->displaySubjectName()) : null;
+        foreach ($decisions as $d) {
+            $own = $courses->firstWhere('ID', $d->student_class_id);
+            $course = $own?->Stop ? $courses->first(fn (StudentClass $c) => !$c->Stop && !in_array($c->ClassType, SeasonPlanCandidates::OTHER_TYPES, true) && $subject($c) === $subject($own)) : $own;
+            if ($course === null || (int) $campusOf[$d->student_id] !== $d->campus_id) {
+                continue;
+            }
+            $same = $courses->filter(fn (StudentClass $c) => $subject($c) === $subject($own));
+            foreach ($d->slots ?? [] as $slot) {
+                $isGone = $same->contains(fn (StudentClass $c) => ($this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0) === 1);
+                if (in_array($slot['date'], $dates, true) && !$isGone) {
+                    $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
+                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false);
+                }
+            }
+        }
     }
 
     /**
      * A contract that is not renewed yet has no lessons on the calendar for the coming weeks, but the student will most likely
-     * keep the weekly time. After the last live lesson on the calendar, that time counts as taken.
+     * keep the weekly time. After the last live lesson on the calendar (by its first date when it was moved), that time counts as taken.
      */
     private function loadWeeklyLessons(array $teachers, array $students, array $dates): void
     {
-        $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID')
+        $last = DB::table('ClassSession')->selectRaw('MAX(COALESCE(OriginalSessionDate, SessionDate))')->whereColumn('StudentClassID', 'sc.ID')
             ->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses());
         $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
             ->where(fn ($q) => $q->whereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))

@@ -314,6 +314,30 @@ final class SeasonPlanBookingTest extends TestCase
             ->assertStatus(409)->assertJsonPath('item.slots', array_slice($slots, 1));
     }
 
+    public function test_a_booked_date_that_was_moved_is_not_to_book_again_and_is_free_for_another_campus(): void
+    {
+        $campus = $this->makeCampus();
+        config(['season_plan.campus_ids' => "{$this->campus},$campus"]);
+        $course = $this->makeStuckCourse();
+        $slots = $this->approve($course)->json('slots');
+        $there = $this->makeCourse($this->makeStudent(7, $campus));
+        $this->makeRecord($there, '2026-12-22', ['StuckPoints' => '通分時分母直接相加']);
+        $director = $this->makeStaff('D', $campus);
+        $approveThere = fn (array $slot) => $this->as($director)->putJson('/api/v1/season-plan/decision', ['branch_id' => $campus, 'slots' => [$slot]] + $this->body($there, 'approved'));
+        $this->manual($course, $slots[1])->assertCreated();
+        $approveThere($slots[1])->assertStatus(409);
+
+        $this->as($this->director)->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $course->ID, 'old_date' => $slots[1]['date'], 'old_start_time' => $slots[1]['start_time'],
+            'new_date' => '2027-02-17', 'start_time' => '10:00', 'end_time' => '11:30', 'ensure_schedule_exception' => true,
+        ])->assertOk();
+        $left = $slots;
+        unset($left[1]);
+        $this->assertSame(array_values($left), $this->onlyItem()['slots']);
+        $approveThere($slots[0])->assertStatus(409);
+        $approveThere($slots[1])->assertOk();
+    }
+
     public function test_a_lesson_of_the_same_subject_with_another_teacher_counts_as_booked(): void
     {
         $course = $this->makeStuckCourse();

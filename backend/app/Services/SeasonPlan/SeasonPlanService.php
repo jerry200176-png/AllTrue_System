@@ -30,7 +30,7 @@ final class SeasonPlanService
     }
 
     /**
-     * Only the counts of the page's filters, for a badge. Kept ten minutes or until the next decision; the cache holds no names.
+     * Only the counts of the page's filters, for a badge. Kept ten minutes or until the next decision of this campus; the cache holds no names.
      *
      * @return array{enabled:bool,season:array<string,mixed>,counts:array<string,int>}
      */
@@ -57,8 +57,8 @@ final class SeasonPlanService
      */
     public function decide(int $branch, array $change, int $userId): array
     {
-        // One at a time per campus: two directors must not both approve the last seat.
-        return Cache::lock("season-plan:$branch", 30)->block(10, function () use ($branch, $change, $userId): array {
+        // One at a time for all campuses, because they share teachers: two directors must not both approve the last seat.
+        return Cache::lock('season-plan:' . SeasonPlanSettings::season()['key'], 30)->block(10, function () use ($branch, $change, $userId): array {
             $row = collect($this->rows($branch, $change))->first($this->isChanged($change));
             if ($row === null) {
                 return [404, ['message' => '這位學生的這一科不在目前的建議名單，請重新整理。']];
@@ -124,7 +124,7 @@ final class SeasonPlanService
         $key = ['campus_id' => $branch, 'season_key' => SeasonPlanSettings::season()['key']];
         $decisions = SeasonPlanDecision::query()->where($key)->orderBy('updated_at')->orderBy('id')->get()->toBase()->keyBy('student_class_id');
         $pinned = $decisions->map(fn (SeasonPlanDecision $d) => collect($d->slots)->pluck('date')->filter(fn ($on) => $on > SeasonPlanSettings::today())->min())->all();
-        $rows = $this->candidates->at($branch, $this->tomorrow(), $pinned);
+        $rows = $this->candidates->at($branch, $this->tomorrow(), $pinned, $decisions->whereNotNull('decision')->keys()->all());
         $all = collect($rows)->map(function (array $c) use ($decisions, $change, $key) {
             // The contract's own decision; a contract that took its place (renewed, or bought since) takes it over.
             $saved = $decisions->get($c['decided_id']) ?? $decisions->only($c['course_ids'])->last();

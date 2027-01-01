@@ -228,6 +228,28 @@ final class SeasonPlanTest extends TestCase
         $this->assertSame([6, 1], [$body['counts']['open'], $body['counts']['closure_only']]);
     }
 
+    public function test_a_closed_day_is_lost_once_wherever_its_lesson_went(): void
+    {
+        $own = fn (array $with = []) => $with + ['TeacherID' => $this->makeStaff('T', $this->campus)->id];
+        $move = fn (StudentClass $c, string $from, string $to) => DB::table('ClassSession')->where('id', $this->makeLesson($c, $to, '18:00', '19:30'))->update(['OriginalSessionDate' => $from]);
+        $fridays = ['week' => 5, 'time' => '18:00:00'];
+        $toClosed = $this->makeCourse($this->makeStudent(), $own($fridays));
+        $move($toClosed, '2027-02-05', '2027-02-06');
+        $intoClosed = $this->makeCourse($this->makeStudent(), $own());
+        $move($intoClosed, '2027-01-29', '2027-02-06');
+        $toOpen = $this->makeCourse($this->makeStudent(), $own($fridays));
+        $move($toOpen, '2027-02-05', '2027-02-12');
+        // The next contract with the same weekly time is bought already: the one lesson that moved is still not lost.
+        $this->makeCourse(Student::findOrFail($toOpen->StudentID), ['TeacherID' => $toOpen->TeacherID, 'StartDate' => '2027-01-15'] + $fridays, '數學', false);
+        // This one starts after the closed days, so its weekly time says nothing about them.
+        $later = $this->makeCourse($this->makeStudent(), $own());
+        $this->makeCourse(Student::findOrFail($later->StudentID), ['TeacherID' => $later->TeacherID, 'StartDate' => '2027-02-12'] + $fridays, '數學', false);
+
+        $items = array_column($this->plan()->assertOk()->json('items'), 'reasons', 'student_id');
+        $this->assertSame([$toClosed->StudentID => ['2/5（五）固定的課遇到過年停課'], $intoClosed->StudentID => ['2/6（六）固定的課遇到過年停課']],
+            array_map(fn ($r) => array_column($r, 'text'), $items));
+    }
+
     public function test_slots_stay_inside_the_open_season_days_and_keep_the_usual_length(): void
     {
         $course = $this->makeStuckCourse(12);
@@ -328,6 +350,20 @@ final class SeasonPlanTest extends TestCase
         $slots = $this->plan()->assertOk()->json('items.0.slots');
         $this->assertSame([['2027-01-28', '19:30']], array_map(fn ($s) => [$s['date'], $s['start_time']], $slots));
         $this->assertPassesTheGuard($course, $slots);
+    }
+
+    public function test_a_moved_lesson_does_not_free_the_weekly_time_before_it(): void
+    {
+        $busy = $this->makeCourse($this->makeStudent(), [], '英文', false);
+        for ($day = Carbon::parse('2027-01-21'); $day->lt('2027-02-04'); $day->addDay()) {
+            $this->makeLesson($busy, $day->toDateString(), '09:00', $day->toDateString() === '2027-01-28' ? '18:00' : '21:30');
+        }
+        $weekly = $this->makeCourse($this->makeStudent(), ['week' => 4, 'time' => '18:00:00']);
+        // Its calendar ends on 1/14; that lesson was moved to 2/2.
+        DB::table('ClassSession')->where('id', $this->makeLesson($weekly, '2027-02-02', '21:30', '23:00'))->update(['OriginalSessionDate' => '2027-01-14']);
+        $this->makeStuckCourse();
+
+        $this->assertSame([['2027-01-28', '19:30']], array_map(fn ($s) => [$s['date'], $s['start_time']], $this->plan()->assertOk()->json('items.0.slots')));
     }
 
     public function test_a_class_of_mixed_types_follows_the_capacity_rule_of_booking(): void
