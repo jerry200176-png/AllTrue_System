@@ -132,11 +132,10 @@ final class SeasonPlanSlots
         $type = (string) $course->ClassType;
         $meets = fn (array $x): bool => $s < $x['e'] && $x['s'] < $e;
         $with = array_values(array_filter($this->teacherDay[$date][$course->TeacherID] ?? [], $meets));
-        if (array_filter($with, fn ($x) => !in_array($x['campus_id'], $c['site'], true) || $x['class_type'] !== $type)) {
-            return null; // the teacher is at another campus, or teaches another type of class
+        if (array_filter($with, fn ($x) => !in_array($x['campus_id'], $c['site'], true))) {
+            return null; // the teacher is at another campus; which types may sit together is the guard's answer below (§R116)
         }
-        $running = array_filter($with, fn ($x) => $x['running'] && $x['s'] === $s);
-        if ($with !== [] && ($running === [] || $type === 'one_on_one')) {
+        if ($with !== [] && array_filter($with, fn ($x) => $x['running'] && $x['s'] === $s) === []) {
             return null;
         }
         $slot = ['day_of_week' => (int) date('N', strtotime($date)), 'schedule_date' => $date, 'start_time' => self::clock($s), 'end_time' => self::clock($e)];
@@ -239,12 +238,13 @@ final class SeasonPlanSlots
 
     /**
      * A contract that is not renewed yet has no lessons on the calendar for the coming weeks, but the student will most likely
-     * keep the weekly time. After the last lesson on the calendar, that time counts as taken.
+     * keep the weekly time. After the last live lesson on the calendar, that time counts as taken.
      */
     private function loadWeeklyLessons(array $teachers, array $students, array $dates): void
     {
         $days = ['', '1', '2', '3', '4', '5', '6'];
-        $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID');
+        $last = DB::table('ClassSession')->selectRaw('MAX(SessionDate)')->whereColumn('StudentClassID', 'sc.ID')
+            ->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses());
         $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
             ->where(fn ($q) => $q->whereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))
             ->whereExists(fn ($q) => $q->from('ClassSession as h')->whereColumn('h.StudentClassID', 'sc.ID')

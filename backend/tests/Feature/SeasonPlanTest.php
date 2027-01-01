@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Student;
 use App\Models\StudentClass;
 use Database\Factories\UserCampusFactory;
 use App\Services\ScheduleGuardService;
@@ -218,6 +219,18 @@ final class SeasonPlanTest extends TestCase
         }
     }
 
+    public function test_only_the_newest_running_plan_of_the_subject_is_read_for_overdue_units(): void
+    {
+        $old = $this->makeStuckCourse(7, ['Stop' => 1]);
+        $this->makeUnit($old, '舊計畫單元', '2026-12-01');
+        $new = $this->makeCourse(Student::findOrFail($old->StudentID));
+        $this->makeUnit($new, '新計畫單元', '2027-01-25'); // nothing overdue
+
+        $item = $this->plan()->assertOk()->assertJsonCount(1, 'items')->json('items.0');
+        $this->assertSame([$new->ID, ['stuck']], [$item['course_id'], array_column($item['reasons'], 'kind')]);
+        $this->assertStringNotContainsString('舊計畫單元', json_encode($item, JSON_UNESCAPED_UNICODE));
+    }
+
     public function test_a_busy_teacher_gives_no_slot_and_other_campuses_and_weekly_lessons_count_as_busy(): void
     {
         $other = $this->makeCampus();
@@ -243,6 +256,47 @@ final class SeasonPlanTest extends TestCase
         $body = $this->plan()->assertOk()->json();
         $this->assertSame([], $body['items']);
         $this->assertSame(1, $body['counts']['no_slot']);
+    }
+
+    public function test_the_weekly_time_stays_taken_after_the_last_live_lesson_when_later_ones_were_cancelled(): void
+    {
+        $busy = $this->makeCourse($this->makeStudent(), [], '英文', false);
+        for ($day = Carbon::parse('2027-01-21'); $day->lt('2027-02-04'); $day->addDay()) {
+            $this->makeLesson($busy, $day->toDateString(), '09:00', $day->toDateString() === '2027-01-28' ? '18:00' : '21:30');
+        }
+        $weekly = $this->makeCourse($this->makeStudent(), ['week' => 4, 'time' => '18:00:00']); // 18:00-19:30
+        $this->makeLesson($weekly, '2027-01-28', '18:00', '19:30', 'cancelled');
+        $this->makeLesson($weekly, '2027-02-11', '18:00', '19:30', 'voided');
+        $course = $this->makeStuckCourse();
+
+        $slots = $this->plan()->assertOk()->json('items.0.slots');
+        $this->assertSame([['2027-01-28', '19:30']], array_map(fn ($s) => [$s['date'], $s['start_time']], $slots));
+        $this->assertPassesTheGuard($course, $slots);
+    }
+
+    public function test_a_class_of_mixed_types_follows_the_capacity_rule_of_booking(): void
+    {
+        // One teacher: a one-on-two and a one-on-three student together (one seat left for a one-on-three, §R116), and a one-on-one lesson.
+        foreach (['one_on_two' => '2027-01-26', 'one_on_three' => '2027-01-26', 'one_on_one' => '2027-01-27'] as $type => $date) {
+            $this->makeLesson($this->makeCourse($this->makeStudent(), ['ClassType' => $type], '英文', false), $date, '17:00', '18:30');
+        }
+        $courses = [];
+        foreach (['one_on_one', 'one_on_two', 'one_on_three'] as $type) {
+            $courses[$type] = $this->makeStuckCourse(7, ['ClassType' => $type]);
+        }
+
+        $items = array_column($this->plan()->assertOk()->assertJsonCount(3, 'items')->json('items'), 'slots', 'course_id');
+        foreach ($courses as $type => $course) {
+            $this->assertPassesTheGuard($course, $items[$course->ID]);
+            $met = array_values(array_filter($items[$course->ID], fn ($s) => $s['shared']
+                || (in_array($s['date'], ['2027-01-26', '2027-01-27'], true) && $s['start_time'] < '18:30' && $s['end_time'] > '17:00')));
+            $seat = ['date' => '2027-01-26', 'start_time' => '17:00', 'end_time' => '18:30', 'shared' => true];
+            $this->assertSame($type === 'one_on_three' ? [$seat] : [], $met, $type);
+        }
+        $book = fn (StudentClass $c) => $this->as($this->director)->postJson("/api/v1/student-classes/{$c->ID}/manual-sessions", ['session_date' => '2027-01-26', 'start_time' => '17:00']);
+        $book($courses['one_on_one'])->assertStatus(409);
+        $book($courses['one_on_two'])->assertStatus(409);
+        $book($courses['one_on_three'])->assertCreated();
     }
 
     public function test_the_students_own_lessons_at_any_campus_are_never_overlapped(): void

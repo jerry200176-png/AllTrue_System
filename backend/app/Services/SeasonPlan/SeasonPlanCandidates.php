@@ -137,17 +137,17 @@ final class SeasonPlanCandidates
      */
     private function overdueUnits(array $keyOf, string $before): array
     {
-        $rows = DB::table('student_learning_plans as p')->join('student_plan_units as u', 'u.plan_id', '=', 'p.id')
-            ->whereIn('p.student_class_id', array_keys($keyOf))->where('p.status', 'active')
+        $newest = DB::table('student_learning_plans')->whereIn('student_class_id', array_keys($keyOf))->where('status', 'active')
+            ->orderBy('id')->get(['id', 'student_class_id'])->keyBy(fn ($p) => $keyOf[$p->student_class_id]);
+        $rows = DB::table('student_learning_plans as p')->join('student_plan_units as u', 'u.plan_id', '=', 'p.id')->whereIn('p.id', $newest->pluck('id'))
             ->where('u.planned_end', '<', Carbon::parse($before)->subDay()->toDateString())
             ->where(fn ($q) => $q->whereNull('u.completed_at')->orWhere('u.completed_at', '>=', $before))
-            ->orderByDesc('p.id')->orderBy('u.planned_end')->orderBy('u.sort_order')
-            ->get(['p.id', 'p.student_class_id', 'u.title', 'u.planned_end']);
-        $out = $planOf = [];
+            ->orderBy('u.planned_end')->orderBy('u.sort_order')
+            ->get(['p.student_class_id', 'u.title', 'u.planned_end']);
+        $out = [];
         foreach ($rows as $row) {
             $key = $keyOf[$row->student_class_id];
-            $planOf[$key] ??= $row->id;
-            if ($planOf[$key] === $row->id && count($out[$key] ?? []) < 2) {
+            if (count($out[$key] ?? []) < 2) {
                 $title = trim((string) preg_replace('/\s+/u', ' ', $row->title));
                 $on = substr((string) $row->planned_end, 0, 10);
                 $out[$key][] = ['title' => $title, 'reason' => ['kind' => 'overdue', 'text' => "「{$title}」過了預定日期還沒上完", 'on' => $on]];
