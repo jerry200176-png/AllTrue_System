@@ -2943,6 +2943,50 @@ class PaymentReportApiTest extends TestCase
         $this->assertStringContainsString('歷史', $histRow['first_session_note']);
     }
 
+    /**
+     * #6612: a stopped, paid course of a shared plan is 已完課 when the plan's ledger is used up, not when the course's own
+     * column (or the plan's cached counter) says 0. The receipt list and the single receipt must agree.
+     */
+    public function test_receipts_call_a_shared_plan_course_finished_only_when_the_plan_is_used_up(): void
+    {
+        $auth = ['Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json'];
+        $student = $this->createStudent(1);
+        $plan = fn (int $studentId): int => (int) CoursePackage::create(['student_id' => $studentId, 'campus_id' => 1, 'name' => 'P',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10, 'remaining_sessions' => 0, 'used_sessions' => 10,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true])->id;
+        $own = $plan($student->id);
+        $stopped = ['Stop' => 1, 'Paid' => 1, 'StartDate' => '2026-03-01'];
+        $courses = [
+            'zero' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => 0]),
+            'unknown' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => null, 'SubjectID' => 2]),
+            'stale' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => 4, 'SubjectID' => 3]),
+            // Another student's plan is never read, and a single contract keeps its own count.
+            'foreign' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $plan($this->createStudent(1)->id), 'RemainingSessions' => 0, 'SubjectID' => 4]),
+            'single_zero' => $this->createCountModeClass($student->id, $stopped + ['RemainingSessions' => 0, 'SubjectID' => 5]),
+            'single_left' => $this->createCountModeClass($student->id, $stopped + ['RemainingSessions' => 5, 'SubjectID' => 6]),
+        ];
+        $reports = array_map(fn (StudentClass $c) => $this->createConfirmedReport($student, $c), $courses);
+        $use = fn (int $lessons) => \App\Models\PackageSessionLedger::create(['package_id' => $own, 'student_class_id' => $courses['zero']->ID, 'delta' => -$lessons, 'reason' => 'attendance']);
+        $assertShown = function (array $expected) use ($auth, $reports): void {
+            $rows = collect($this->withHeaders($auth)->getJson('/api/v1/accounting/payments?branch_id=1&start=2026-04-01&end=2026-04-30')->assertOk()->json('data'))->keyBy('report_id');
+            foreach ($expected as $key => [$code, $remaining]) {
+                $row = $rows[$reports[$key]->id];
+                $this->assertSame([$code, $remaining], [$row['course_lifecycle'], $row['remaining_sessions']], "list: {$key}");
+                $receipt = $this->withHeaders($auth)->getJson("/api/v1/payment-reports/{$reports[$key]->id}/receipt")->assertOk()->json();
+                $this->assertSame($code, $receipt['course_lifecycle'], "receipt: {$key}");
+                $this->assertSame($code === 'history_completed', str_contains($row['first_session_note'], '歷史'), "list note: {$key}");
+                $this->assertSame($row['first_session_note'], $receipt['first_session_note'], "receipt note: {$key}");
+            }
+        };
+        $unchanged = ['foreign' => ['history_completed', 0], 'single_zero' => ['history_completed', 0], 'single_left' => ['paused', 5]];
+
+        $use(3);
+        $assertShown(['zero' => ['paused', 7], 'unknown' => ['paused', 7], 'stale' => ['paused', 7]] + $unchanged);
+
+        $use(7);
+        $assertShown(['zero' => ['history_completed', 0], 'unknown' => ['history_completed', 0], 'stale' => ['history_completed', 0]] + $unchanged);
+    }
+
     /** #4847 review: a confirmed report without InvoiceID whose Payment is on this student's bill is not a mismatch. */
     public function test_ledger_receipt_linked_only_by_payment_is_on_the_bill(): void
     {

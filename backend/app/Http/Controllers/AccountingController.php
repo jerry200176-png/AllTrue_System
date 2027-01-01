@@ -1081,7 +1081,11 @@ class AccountingController extends Controller
             ->limit($export ? 5000 : 10000)
             ->get();
         $firstSessionMap = $this->firstSessionMetaMap($allRows->pluck('StudentClassID')->all());
-        $transformed = $allRows->map(fn (PaymentReport $report) => $this->transformPaymentReport($report, $firstSessionMap))->values();
+        // #6612: a shared plan's course says what the plan has left. A course since moved to another student keeps its own column.
+        $planBalances = app(LessonBalance::class)->forCourses($allRows->map(fn (PaymentReport $report) => $report->studentClass)->filter()
+            ->filter(fn (StudentClass $sc) => (int) $sc->PackageID > 0)->pluck('ID')->unique()->all());
+        $transformed = $allRows->map(fn (PaymentReport $report) => $this->transformPaymentReport($report, $firstSessionMap,
+            (int) $report->studentClass?->StudentID === (int) $report->StudentID ? ($planBalances[(int) $report->StudentClassID] ?? null) : null))->values();
         $summary = $this->summarize($transformed);
 
         if ($export) {
@@ -1401,7 +1405,7 @@ class AccountingController extends Controller
         return $map;
     }
 
-    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap): array
+    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap, ?array $planBalance): array
     {
         $method = (string) ($report->payment_method ?? 'cash');
         $amount = (int) round((float) $report->reported_amount);
@@ -1409,13 +1413,13 @@ class AccountingController extends Controller
         $sc = $report->getRelationValue('studentClass');
         $sc = $sc instanceof StudentClass ? $sc : null;
         $meta = $firstSessionMap[(int) $report->StudentClassID] ?? ['first_live' => null, 'first_any' => null];
-        $first = AccountingCourseClarity::firstSession($meta, $sc);
+        $first = AccountingCourseClarity::firstSession($meta, $sc, $planBalance);
         $firstSessionDate = $first['date'];
         $isConfirmed = $report->status === 'confirmed';
         $classType = $sc !== null ? (string) $sc->getAttribute('ClassType') : '';
-        $life = AccountingCourseClarity::lifecycle($sc);
+        $life = AccountingCourseClarity::lifecycle($sc, null, $planBalance);
         $sessionCount = $sc?->getAttribute('SessionCount');
-        $remaining = $sc?->getAttribute('RemainingSessions');
+        $remaining = $planBalance !== null ? $planBalance['remaining'] : $sc?->getAttribute('RemainingSessions');
 
         return [
             'report_id' => (int) $report->id,
