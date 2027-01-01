@@ -1405,7 +1405,7 @@ class AccountingController extends Controller
         return $map;
     }
 
-    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap, ?array $planBalance): array
+    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap, ?array $planBalance = null): array
     {
         $method = (string) ($report->payment_method ?? 'cash');
         $amount = (int) round((float) $report->reported_amount);

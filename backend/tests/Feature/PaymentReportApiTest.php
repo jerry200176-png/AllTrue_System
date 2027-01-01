@@ -2985,6 +2985,13 @@ class PaymentReportApiTest extends TestCase
 
         $use(7);
         $assertShown(['zero' => ['history_completed', 0], 'unknown' => ['history_completed', 0], 'stale' => ['history_completed', 0]] + $unchanged);
+
+        // A course since moved to another student: this student's receipt row does not show the new student's plan.
+        $other = $this->createStudent(1);
+        $moved = $this->createCountModeClass($other->id, $stopped + ['PackageID' => $plan($other->id), 'RemainingSessions' => 0, 'SubjectID' => 7]);
+        $report = $this->createConfirmedReport($student, $moved);
+        $row = collect($this->withHeaders($auth)->getJson('/api/v1/accounting/payments?branch_id=1&start=2026-04-01&end=2026-04-30')->assertOk()->json('data'))->firstWhere('report_id', $report->id);
+        $this->assertSame(['history_completed', 0], [$row['course_lifecycle'], $row['remaining_sessions']]);
     }
 
     /** #4847 review: a confirmed report without InvoiceID whose Payment is on this student's bill is not a mismatch. */
