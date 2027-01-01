@@ -114,4 +114,9 @@ Route::middleware(['require_auth', 'role:director,super_admin', 'require_campus'
     Route::get('bindings/{id}', [BindingController::class, 'show'])->whereNumber('id');
     Route::post('bindings', [BindingController::class, 'store']);
     Route::delete('bindings/{id}', [BindingController::class, 'destroy'])->whereNumber('id');
+    // PB-06 (#1442): parents' own requests, decided by their campus.
+    Route::get('binding-requests', [\App\Http\Controllers\BindingRequestController::class, 'index']);
+    Route::get('binding-requests/pending-count', [\App\Http\Controllers\BindingRequestController::class, 'pendingCount']);
+    Route::post('binding-requests/students', [\App\Http\Controllers\BindingRequestController::class, 'students']);
+    Route::post('binding-requests/review', [\App\Http\Controllers\BindingRequestController::class, 'review']);
 });

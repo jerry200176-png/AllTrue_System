@@ -110,6 +110,10 @@ class StudentController extends Controller
             $query->whereIn('CampusID', $campusIds);
         }
 
+        if ($request->filled('siblings_of')) {
+            $query->siblingsOf((int) $request->input('siblings_of'));
+        }
+
         if ($request->filled('name')) {
             Utf8mb3SearchSanitizer::applyLike($query, 'name', $request->input('name'));
         }
@@ -513,6 +517,11 @@ class StudentController extends Controller
                 $deleted['student_line_bindings'] = DB::table('student_line_bindings')
                     ->where('student_id', $studentId)
                     ->delete();
+            }
+
+            // The parent's request holds their phone number and this child's name (#1442).
+            if (Schema::hasTable('binding_requests')) {
+                DB::table('binding_requests')->where('student_id', $studentId)->delete();
             }
 
             // A message may name any of the sender's children, so it is emptied with the first one deleted (#6440).

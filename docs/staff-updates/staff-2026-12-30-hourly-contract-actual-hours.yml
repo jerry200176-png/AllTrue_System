@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-30-hourly-contract-actual-hours
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 按小時計價的課，學費照各堂實際時數算
+    summary: 還沒開帳單的堂數制課程，某一堂改短或改長後，學費會跟著實際總時數更新。
+    items:
+      - category: fixed
+        text: 每小時 NT$825、買八堂而其中一堂只上一小時，學費照十五小時算，是 NT$12,375。
+      - category: fixed
+        text: 每堂 1.5 小時的課照 1.5 小時算，不再進位成整數小時。
+      - category: improved
+        text: 已開帳單、已收款或家長已回報繳費的課程金額不會自動變動。
+    source_refs:
+      - "changelog:2026-12-30:hourly-contract-actual-hours"

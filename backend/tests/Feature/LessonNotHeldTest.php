@@ -6,6 +6,7 @@ use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\LearningRecord;
 use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
 use App\Models\SecurityAuditEvent;
@@ -13,6 +14,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\ForwardSessionGenerator;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
@@ -70,10 +72,10 @@ final class LessonNotHeldTest extends TestCase
 
     public function test_an_open_count_contract_gets_no_make_up_lesson_and_keeps_its_numbers(): void
     {
-        // The ordinary cancel of the same lesson does add one at the tail, so the comparison below is a real one.
+        // A leave on the same lesson does add one at the tail, so the comparison below is a real one.
         [$ordinary, $past] = $this->runningContract();
         $rows = ClassSession::where('StudentClassID', $ordinary->ID)->count();
-        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'cancelled'])->assertOk();
+        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'leave'])->assertOk();
         $this->assertSame($rows + 1, ClassSession::where('StudentClassID', $ordinary->ID)->count());
 
         // Stored numbers that a recount would change: they must stay exactly as they are.
@@ -121,7 +123,7 @@ final class LessonNotHeldTest extends TestCase
             $this->assertSame($before, $this->planned($planner, $marked), $planner);
             $this->assertSame($extra, $before, $planner);
 
-            // The same row cancelled the ordinary way is owed a lesson again, so the comparison is a real one.
+            // The same row without a mark (cancelled before #6627 and #6686) is owed a lesson again, so the comparison is a real one.
             $this->unmark($last);
             $this->assertSame($extra + 1, $this->planned($planner, $marked), $planner);
         }
@@ -256,7 +258,7 @@ final class LessonNotHeldTest extends TestCase
         $this->restore($again);
         $this->write($again, null);
         $this->assertTrue($this->isMarked($again));
-        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->reject->releaseMark->pluck('id')->all());
     }
 
     /** The preview only lists candidates: a write takes its token and a basis per lesson, and leaves every other row alone. */
@@ -536,7 +538,10 @@ final class LessonNotHeldTest extends TestCase
 
         $want = [$marked->id, $edited->id];
         $this->assertSame($want, array_column(array_values(array_filter($lessons, $this->isMarked(...))), 'id'));
-        $this->assertEqualsCanonicalizing($want, LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
+        // The other cancelled ones are released (#6686): held back as well, under their own mark.
+        [$released, $notHeld] = LessonNotHeld::rowsOf([(int) $course->ID])->partition->releaseMark;
+        $this->assertEqualsCanonicalizing($want, $notHeld->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$ordinary->id, $lookalike->id, $recancelled->id], $released->pluck('id')->all());
     }
 
     /** Cancelling this lesson also cancels its one-off schedule row, and restore does not bring that row back. */
@@ -652,6 +657,57 @@ final class LessonNotHeldTest extends TestCase
             $this->learningRecord($course, $written, (int) $this->student->id, $voidedAt);
             $this->write($written, LessonNotHeld::LEARNING_RECORD);
         }
+
+        // HB#223: the form every past lesson once got by itself, voided by the sweep, is not evidence; any trace of a person is.
+        $form = fn (int $day, array $trace = []): LearningRecord => $this->voidedForm($course, $this->lesson($course, $day), $trace);
+        foreach ([['Content' => '（評量表）'], ['Progress' => 'Synthetic'], ['QuizScore' => '0'], ['StuckPoints' => 'Synthetic'], ['CheckedText' => 'Synthetic'],
+            ['AttachmentUrl' => 'synthetic.pdf'], ['ReviewNote' => 'Synthetic'], ['CreatedByUserID' => 1], ['ApprovedBy' => 1], ['ApprovedAt' => now()],
+            ['SessionDeducted' => 1], ['ExcludeFromSubjectCount' => 1], ['Status' => 'changes_requested'], ['VoidReason' => 'Synthetic'], ['VoidReason' => null],
+            ['VoidedAt' => null]] as $i => $trace) {
+            $this->write(ClassSession::findOrFail($form(-20 - $i, $trace)->ClassSessionID), LessonNotHeld::LEARNING_RECORD);
+        }
+
+        // The row itself is blank, what hangs on it is not: written once and cleared, a parent's or director's words, a finished unit.
+        $record = $form(-40, ['VoidedAt' => null]);
+        $record->update(['Progress' => 'Synthetic']);
+        $record->update(['Progress' => null]);
+        $record->update(['VoidedAt' => now()]);
+        $blank = ClassSession::findOrFail($record->ClassSessionID);
+        $words = ['learning_record_id' => $record->id, 'student_id' => $this->student->id, 'student_class_id' => $course->ID, 'teacher_id' => 1, 'campus_id' => 1, 'content' => 'Synthetic'];
+        $unit = ['plan_id' => 1, 'title' => 'Synthetic', 'planned_start' => '2026-12-01', 'planned_end' => '2026-12-02', 'completed_session_id' => $blank->id];
+        foreach (['learning_record_author_snapshots' => null, 'learning_record_feedbacks' => $words,
+            'learning_record_teacher_comments' => $words + ['author_user_id' => 1], 'student_plan_units' => $unit] as $table => $row) {
+            $row !== null && DB::table($table)->insert($row);
+            $this->assertSame(1, DB::table($table)->count());
+            $this->write($blank, LessonNotHeld::LEARNING_RECORD);
+            DB::table($table)->delete();
+        }
+
+        // The lesson was once taken as held and that was undone: people's undo writes the same void reason, so the form stays evidence.
+        $undone = fn (int $day): ClassSession => ClassSession::findOrFail($form($day)->ClassSessionID);
+        $this->signIn($course, $wasPresent = $undone(-41), ['SessionDeducted' => 0, 'VoidedAt' => now()]);
+        $this->debit($course, $wasDebited = $undone(-42), 'deduct');
+        $this->debit($course, $wasDebited, 'reverse');
+        $wasPlanDebited = $undone(-43);
+        foreach (['attendance' => -1, 'reversal' => 1] as $reason => $delta) {
+            DB::table('package_session_ledger')->insert(['package_id' => 1, 'student_class_id' => $course->ID, 'class_session_id' => $wasPlanDebited->id,
+                'delta' => $delta, 'reason' => $reason]);
+        }
+        foreach ([$wasPresent, $wasDebited, $wasPlanDebited] as $lesson) {
+            $this->write($lesson, LessonNotHeld::LEARNING_RECORD);
+        }
+
+        // Nothing left on it: eligible, and a form touched after the preview needs a new preview.
+        $token = $this->mark([$blank->id])->assertJsonPath('data.0.eligible', true)->json('preview_token');
+        DB::table('LearningRecord')->where('id', $record->id)->update(['updated_at' => now()->addMinute()]);
+        $this->mark([$blank->id], ['dry_run' => false, 'preview_token' => $token, 'confirmations' => [$this->confirmation($blank->id)]])->assertOk()->assertJsonPath('data.0.refusal', LessonNotHeld::CHANGED);
+
+        // Marking and undoing leave the form as it was, and the teacher can still fill it in afterwards.
+        $before = $record->refresh()->getAttributes();
+        $this->write($blank, null);
+        $this->restore($blank);
+        $this->assertSame($before, $record->refresh()->getAttributes());
+        $this->assertTrue(LearningRecordResurrectionPolicy::restoreEligibleForSession($blank->refresh()));
 
         $debited = $this->lesson($course, -7);
         $this->debit($course, $debited, 'deduct');
@@ -815,7 +871,7 @@ final class LessonNotHeldTest extends TestCase
         $row = ClassSession::findOrFail($lesson->id);
         LessonNotHeld::flag([$row]);
 
-        return (bool) $row->notHeld;
+        return $row->notHeld && $row->releaseMark === null;
     }
 
     /** The same cancelled row as an ordinary cancel would have left it. */
@@ -934,6 +990,16 @@ final class LessonNotHeldTest extends TestCase
     {
         DB::table('LearningRecord')->insert(['StudentID' => $studentId, 'StudentClassID' => $course->ID, 'TeacherID' => 1, 'ClassSessionID' => $lesson->id,
             'SessionDate' => $lesson->SessionDate, 'Status' => 'draft', 'Content' => '', 'VoidedAt' => $voidedAt, 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    /** An automatic form as the integrity sweep of 2026-08-28 left it, with $trace on top. */
+    private function voidedForm(StudentClass $course, ClassSession $lesson, array $trace): LearningRecord
+    {
+        $this->learningRecord($course, $lesson, (int) $this->student->id, now());
+        DB::table('LearningRecord')->where('ClassSessionID', $lesson->id)
+            ->update($trace + ['Status' => 'pending', 'VoidReason' => LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST]);
+
+        return LearningRecord::query()->where('ClassSessionID', $lesson->id)->firstOrFail();
     }
 
     private function debit(StudentClass $course, ClassSession $lesson, string $event, ?int $minutes = null): void

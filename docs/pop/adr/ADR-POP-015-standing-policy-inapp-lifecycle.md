@@ -205,10 +205,17 @@ deadline. A closed report is ineligible.
 
 Use the current resolution wording checks, both outcome buttons and the
 trusted issue link. Legacy templates cannot establish delivery on this path.
-The issuing super admin reviews this exact reply individually. The same daily
-budget applies to first replies, replacement invitations and regular replies.
-Standing approval cannot authorize a replacement. Execution checks the live
-approval, issuer, scope and source again before publishing.
+Since policy 11 (`FSD-2026-12-30-INAPP-REISSUE`) the standing policy approves a
+replacement that passes every check above. If it denies one, the issuing super
+admin may review that exact reply individually. The same daily budget applies to
+first replies, replacement invitations and regular replies. Execution checks the
+live approval, issuer, scope and source again before publishing.
+
+The policy version changed from 10 to 11 and the catalog version did not. A
+standing approval pinned to version 10 that has not run is cancelled by the
+version check and needs a new draft. A request the policy already denied is not
+decided again: withdraw it and draft a new one. Undecided drafts and individual
+approvals are unaffected.
 
 Verify the receipt and the publication time against the scheduler's eligibility
 check for this report three days later. The operation never closes or reopens
@@ -219,5 +226,5 @@ on rollback and retain every public reply, decision and execution record.
 This extends the individual approval checks introduced by #6846. A new
 question still requires its first substantive answer. A resolved report
 instead needs the previous resolution, production proof, and a missing
-invitation. The two states share the live reviewer check and the daily cap.
-Neither can use automatic approval.
+invitation. The two states share the live requester check and the daily cap.
+A first answer can never use automatic approval.

@@ -28,6 +28,8 @@ last_reviewed: 2026-12-05
 
 **F1：課程連結的目標不可由教室或第一頁推定（#5415，2026-11-17）**：`branch_id` 是教室資料，無教室時可為空；課程擁有校區讀既有 `student.CampusID`。指定課程以原校區／學生範圍加精確 ID 查詢，不以第一頁 50 筆代表全部。新的明確導覽先使舊抽屜與舊列表失效，晚回覆仍由既有 request ID 擋下。回歸須含無教室、不同教室校區、超過一頁、錯學生／無校區、A→錯連結及 A→延遲 B→A；見 `StudentClassCourseLinkLookupTest` 與課程付款入口 browser spec。這是定位正確性，不新增查看或資料修改權限。
 
+**F7：小時計價合約的金額跟各堂實際時數走，只有一個算法（#6879，2026-12-30）**：`TotalHours` 是建課時存的整數，會寫堂次時間的程式約 30 處，只有課堂編輯器會把差額寫回 `Charge`；合約 5427 因此多算 1 小時。權威在 `App\Services\Billing\HourlyContractHours`：金額 = 單價 × 各堂實際分鐘加總（已上的計入；取消、請假不計），差額記在 `StudentClass.actual_hours_adjustment`。新增會改堂次時間或狀態的寫入路徑時，在同一個交易結尾呼叫 `settle()`，不要自己算；要整筆重算 `Charge` 請走 `StudentClass::chargeAfterChange()`（它會保留這筆差額），其餘寫法一律用加減。有帳單、收款或繳費回報的合約 `settle()` 不改金額，只回報不一致。測試：`HourlyContractActualHoursTest`。
+
 **F7／R7：時長與計價數量必須一起驗（#5379，2026-11-16）**：`SessionDuration` 已更新不代表 `TotalHours` 已同步。未開單、未收款／上課的堂數制小時計費編輯，沿用 `ContractRenewal::plannedBatchHours` 的實際混合時長規劃與既有捨入，再交回 `chargeAfterChange`；不可只重算繳費單。測試須含僅改時長、重存既有錯配、改堂數、混合時長、手動差額及他校拒絕。既有帳單／回報／使用紀錄、月結與共用方案不以這個修復追溯改價；B3 小數時數仍另列原計畫。
 
 **F1／F7：收據回覆必須屬於目前選取（#4148，2026-11-16）**：關閉、切換或重開同一份收據，都要使上一個讀取失效。`ReceiptModal` 使用 watch cleanup 與原生取消；fetch、JSON、catch、finally 都以當前選取檢查後才更新，不能只取消尚未完成的 fetch。回歸需保留舊成功／失敗晚回、JSON 晚回、同 ID 重開、較新讀取仍在等待及當前錯誤；見 `ReceiptModal.test.js`。這是文件選取正確性，不代表 API 越權或帳務資料已被修改。
@@ -1351,6 +1353,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 任何讀取端**不可**用 count-based observed 值覆寫 fractional 餘額；精確值用 `remaining_minutes`。
 - 新的讀取端要顯示剩餘／已用堂數，一律讀 `LessonBalance::forCourses()`（共用方案回方案餘額，加總時同 `package_id` 只算一次）；自己讀欄位或相減會被 FIT-23 擋下（#6612）。
 - `LessonBalance` 的 `remaining` 是 null＝不明，**不可** `?? 0` 或 `(int)` 當成剩 0 堂；低堂數提醒對同一 `package_id` 只發一次、冷卻期跟著方案算（#6612，`ReminderLessonBalanceTest`）。
+- 共用方案成員的 `RemainingSessions` 是方案剩餘，`UsedSessions` 是該科已用：拿「購買 − 已用 ≠ 剩餘」當對帳條件，正常方案也會被列為異常。對帳前先用 `LessonBalance::forCourses()` 的 `package_id` 排除成員（#6612，`DormantPlanBalanceTest`）。
 - `reverseForSession` 必須沖回對應 deduct 的 `minutes`。
 - ⚠️ `PackageDeductionService` 尚未分鐘感知（TD-059）。預付包堂加長補課扣 entitlement 分鐘 ≠ 自動加收現金（Charge 見 §R76）。
 
@@ -2046,3 +2049,14 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
 - `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
 - 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。
+
+### R170. 復原不分「取消前是預排或已點名」，都要先核對名額（#6911，2026-12-30，F1）
+- 取消會釋出名額。之後另一科點名或補排到別天，名額就用掉了；復原已點名的課會再扣一次。只在 `previousStatus === 'scheduled'` 核對，就會讓買 1 堂的方案扣 2 堂。
+- 任何把取消的堂次變回有效的入口，都先過 `CancelledLessonCapacity::guard`（先學生鎖，再課程、方案），不可依先前狀態跳過。
+- 測試要含「名額被別人用掉」：同方案另一科、同科補排，並驗證拒絕後堂次、點名與餘額都沒變。`CancelledLessonCapacityTest` 鎖住。
+
+### R171. 回滾重建前端，要和正式 build 用同一份設定，並比對產物（#6912、in-app #704，2026-12-30）
+- 前端旗標只在 build 當下寫進產物，讀不到就是關。12/29 一次 build 失敗後的回滾沒重寫設定，三個前端旗標跟著掉，「管理課程」按鈕消失約 23 小時；health 和版本號都正常，所以沒人發現。
+- 正式 build 與回滾重建都只走 `write_frontend_build_env`。回滾先還原後端旗標再重建；只改旗標的那班失敗也要重建。
+- 「版本對」不等於「功能在」：`post-deploy-verify.py frontend-flags` 比對產物與後端設定。回滾不符就標未完成；smoke 只在這班有重建前端時擋下。
+- 新增前端旗標時，部署腳本、`FRONTEND_FLAGS`、`perfFlags.js` 要一起改，`test_frontend_flag_lists_stay_in_step` 鎖住。

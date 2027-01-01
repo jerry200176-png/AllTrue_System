@@ -29,9 +29,11 @@ class AccountingCourseClarity
     /**
      * @param  ?string  $resolvedStatus  BillingPayableResolver course status when the caller already has it
      *                                   (F7 S3d, B25); null falls back to the legacy isEffectivelyPaid().
+     * @param  ?array{remaining: ?int}  $balance  LessonBalance::forCourses() entry; a shared plan's course is finished when
+     *                                   the plan is used up (#6612). Null = a single contract, which shows its own count.
      * @return array{code:string,label:string,is_history:bool}
      */
-    public static function lifecycle(?Model $sc, ?string $resolvedStatus = null): array
+    public static function lifecycle(?Model $sc, ?string $resolvedStatus = null, ?array $balance = null): array
     {
         if (!$sc) {
             return ['code' => 'unknown', 'label' => '', 'is_history' => false];
@@ -55,7 +57,8 @@ class AccountingCourseClarity
             : ($sc instanceof \App\Models\StudentClass
             ? $sc->isEffectivelyPaid()
             : ((int) ($sc->getAttribute('Paid') ?? 0) === 1));
-        if ($stop && $mode !== 'date' && $isPaid && (int) ($sc->getAttribute('RemainingSessions') ?? 0) <= 0) {
+        $remaining = $balance !== null ? $balance['remaining'] : $sc->getAttribute('RemainingSessions');
+        if ($stop && $mode !== 'date' && $isPaid && (int) ($remaining ?? 0) <= 0) {
             return ['code' => 'history_completed', 'label' => '已完課', 'is_history' => true];
         }
         if ($stop && $mode === 'date' && !\App\Models\StudentClass::isPausedMonthly($sc)) { // #6456: a monthly pause reads 暫停 below
@@ -84,14 +87,15 @@ class AccountingCourseClarity
 
     /**
      * @param  array{first_live?:?string,first_any?:?string}  $meta
+     * @param  ?array{remaining: ?int}  $balance  as for lifecycle()
      * @return array{date:?string,display:?string,source:string,note:string}
      */
-    public static function firstSession(array $meta, ?Model $sc): array
+    public static function firstSession(array $meta, ?Model $sc, ?array $balance = null): array
     {
         $live = self::ymd($meta['first_live'] ?? null);
         $any = self::ymd($meta['first_any'] ?? null);
         $contract = self::contractStartDate($sc);
-        $life = self::lifecycle($sc);
+        $life = self::lifecycle($sc, null, $balance);
 
         if ($live !== null) {
             return ['date' => $live, 'display' => $live, 'source' => 'session', 'note' => ''];

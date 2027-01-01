@@ -144,6 +144,7 @@ _T2_PREFIXES = (
 _NON_DEPLOYABLE_PATTERNS = (
     "backend/tests/**",
     "frontend/e2e/**",
+    "frontend/e2e-fullstack/**",
     "frontend/playwright*.config.js",
     "frontend/**/__tests__/**",
     "frontend/**/*.test.js",
@@ -215,7 +216,7 @@ _E2E_PR_ONLY_WORKFLOWS = (
     "presubmit.yml",
     "ui-preview.yml",
 )
-_E2E_DERIVED_PATTERNS = ("frontend/e2e/**",)
+_E2E_DERIVED_PATTERNS = ("frontend/e2e/**", "frontend/e2e-fullstack/**")
 # Directories the derivation reads, as git cone-mode sparse-checkout entries. A checkout that loads this module
 # from `scripts/governance` alone (the release train's trusted-policy / gate-target / gate-trusted checkouts in
 # deploy.yml) must carry all of them, or every e2e path falls back to T3 there and a declaration made in a full
@@ -230,11 +231,13 @@ E2E_DERIVATION_INPUT_PATHS = (
     "scripts",
 )
 _E2E_PREFIX = "frontend/e2e/"
+_E2E_FULLSTACK_PREFIX = "frontend/e2e-fullstack/"
 _E2E_NON_PRODUCTION_KINDS = (
     "fixtures/ui-foundation/",
     "__screenshots__/",
 )
-_E2E_REF_RE = re.compile(r"\b(e2e/[\w./-]+?\.(?:spec|test)\.[cm]?js)\b")
+_E2E_REF_RE = re.compile(r"\b(e2e(?:-fullstack)?/[\w./-]+?\.(?:spec|test|fullstack)\.[cm]?js)\b")
+_E2E_FULLSTACK_CMD_RE = re.compile(r"playwright\s+test[^\n]*\be2e-fullstack\b")
 _E2E_CONFIG_ARG_RE = re.compile(r"(?:-c|--config)[ =]+(\S+\.config\.[cm]?js)")
 _E2E_NPM_RUN_RE = re.compile(r"npm run ([\w:.-]+)")
 _JS_REGEX_RE = re.compile(r"/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/([a-z]*)")
@@ -378,10 +381,14 @@ def _e2e_scan_source(text: str, is_workflow: bool, scripts: dict, explicit: set,
                 raise _Underivable("playwright config argument is not a literal path")
 
     check_args(text)
+    if _E2E_FULLSTACK_CMD_RE.search(text):
+        raise _Underivable("production source targets fullstack acceptance suite")
     explicit.update(f"frontend/{ref}" for ref in _E2E_REF_RE.findall(text))
     configs.update(arg.removeprefix("./") for arg in _E2E_CONFIG_ARG_RE.findall(text))
     for name in _E2E_NPM_RUN_RE.findall(text):
         script = scripts.get(name, "")
+        if _E2E_FULLSTACK_CMD_RE.search(script):
+            raise _Underivable("production workflow calls npm script targeting fullstack acceptance suite")
         explicit.update(f"frontend/{ref}" for ref in _E2E_REF_RE.findall(script))
         if "playwright test" in script:
             check_args(script)
@@ -482,6 +489,8 @@ def is_production_e2e_path(path: str, root: Path | None = None) -> bool:
     paths, rules, screenshots = derived
     if path in paths:
         return True  # what a production workflow reaches always wins over any path-kind carve-out below
+    if path.startswith(_E2E_FULLSTACK_PREFIX):
+        return False  # derived succeeded without any production workflow/config referencing e2e-fullstack
     if not path.startswith(_E2E_PREFIX):
         return False
     relative = path[len(_E2E_PREFIX):]
@@ -1047,7 +1056,7 @@ def _is_non_runtime_path(path: str) -> bool:
     return (
         any(_path_matches(normalized, pattern) for pattern in _NON_DEPLOYABLE_PATTERNS)
         or
-        normalized.startswith(("backend/tests/", "frontend/e2e/", "scripts/tests/", "scripts/ci/"))
+        normalized.startswith(("backend/tests/", "frontend/e2e/", "frontend/e2e-fullstack/", "scripts/tests/", "scripts/ci/"))
         or "__tests__" in parts
         or any(part.endswith((".test.js", ".test.ts", ".test.tsx")) for part in parts)
         or normalized.startswith(("docs/", "operations/closeout/"))
@@ -1379,7 +1388,10 @@ def classify_scope(
             minimum = max(minimum, 1)
             reasons.append(f"workflow trigger request file: {path}")
         elif path in _PRODUCTION_SMOKE_CONTROL_EXACT or (
-            (path.startswith(_E2E_PREFIX) or re.fullmatch(r"frontend/(?:e2e/)?[\w.-]*playwright[\w.-]*\.config\.[cm]?js", path))
+            (
+                path.startswith((_E2E_PREFIX, _E2E_FULLSTACK_PREFIX))
+                or re.fullmatch(r"frontend/(?:e2e(?:-fullstack)?/)?[\w.-]*playwright[\w.-]*\.config\.[cm]?js", path)
+            )
             and is_production_e2e_path(path)
         ) or (path == "frontend/package.json" and "test:e2e" in patch):
             minimum = max(minimum, 3)

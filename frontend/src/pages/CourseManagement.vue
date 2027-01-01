@@ -366,6 +366,8 @@
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
                       <span :class="['remaining-value tw:text-tpl-body tw:font-semibold tw:tabular-nums', remainingValueTone(c)]">{{ listLessonLabel(c) }}</span><span v-if="isSessionMode(c) && isPackageMember(c)" class="tag-package-hint tw:ml-1 tw:text-tpl-caption tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">（方案共用）</span>
                       <small v-if="isSessionMode(c)" :class="['contract-count-source', factRow.sub, 'tw:tabular-nums']"><template v-if="isPackageMember(c)">方案共用 {{ getPackageTotalSessions(c) }} 堂</template><template v-else>購買 {{ getPurchasedSessions(c) }} 堂</template></small>
+                      <Button v-if="isSessionMode(c) && isPackageMember(c) && isDirectorRole(userRole)" type="button" variant="link" class="tw:min-h-11 tw:px-0"
+                        aria-haspopup="dialog" :aria-label="(c.student_name || '') + getSubjectLabel(c.subject) + '各期堂數'" @click.stop="historyCourse = c">各期堂數</Button>
                     </div>
                     <div data-col="payment" :class="contractGrid.factWide">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">繳費</span>
@@ -1046,6 +1048,7 @@
       :payment-status="contractAdjustmentCourse?.payment_status || ''"
       :billing-available="isBillingCorrectionStructureEligible(contractAdjustmentCourse)"
       :fixed-schedule-available="canEditPaidFixedSchedule(contractAdjustmentCourse)"
+      :sibling-transfer-available="!!contractAdjustmentCourse && canSiblingTransfer(contractAdjustmentCourse)"
       @close="showContractAdjustmentModal = false"
       @choose="chooseContractAdjustment"
     />
@@ -1142,6 +1145,16 @@
       </DialogContent>
     </Dialog>
 
+    <Dialog :open="!!historyCourse" @update:open="v => { if (!v) historyCourse = null; }">
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>各期堂數</DialogTitle>
+          <DialogDescription>{{ historyCourse?.student_name }} · 共用方案</DialogDescription>
+        </DialogHeader>
+        <PackageRenewalHistory :state="packageHistory" readonly @reload="reloadHistory" />
+      </DialogContent>
+    </Dialog>
+
     <PurchaseSessionsModal
       :show="showPurchaseModal"
       :placement="purchaseAsSheet ? 'right' : 'center'"
@@ -1150,8 +1163,8 @@
       :error-message="purchaseError"
       :is-package-mode="isPackageMember(purchaseCourse)"
       :is-trial-mode="purchaseCourse?.class_type === 'trial'"
-      :current-total="getPackageTotalSessions(purchaseCourse)"
-      :used-sessions="getPackageUsedSessions(purchaseCourse)"
+      :history="packageHistory"
+      @reload="purchaseError = ''; purchaseForm.sessions = ''; reloadHistory()"
       @close="!purchaseSubmitting && (showPurchaseModal = false)"
       @submit="submitPurchaseSessions"
     />
@@ -1568,12 +1581,14 @@ import {
   formatRenewSuccessMessage,
 } from '../lib/studentClassDisplay.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
-import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
+import { convertSingleCourseToPackage, previewSingleCoursePackageConversion } from '../lib/coursePackagesApi';
 import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
+import PackageRenewalHistory from '../components/course-management/PackageRenewalHistory.vue';
+import { usePackageSessionChange } from '../composables/course-management/usePackageSessionChange.js';
+import { packageMemberSessionSummary } from '../lib/packageSessions';
 import { packageBookingAdvice } from '../lib/sharedBookingReview.js';
 import { useSharedBookingReview } from '../composables/course-management/useSharedBookingReview.js';
-import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
   editabilityActionLabel,
@@ -1612,7 +1627,7 @@ import { useMonthlyCorrectionPreview } from '../composables/course-management/us
 import { loadNextMonthlyContract } from '../lib/nextMonthlyContract.js';
 import {
   REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
-  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, canWaiveClosedCourse, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
+  ownRemainingSessions, poolTotalSessions, closedPaymentState, canWaiveClosedCourse, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
 } from '../lib/courseMoneyState.js';
 import { nextManualSessionDate } from '../lib/manualSessionDate.js';
 import {
@@ -1664,6 +1679,7 @@ import { fetchTeacherAvailability, fetchTeachersAvailability, substitutionUndo }
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
 import { trackedFetch } from '../lib/loadingBar';
+import { isUserNote } from '../lib/sessionNoteDisplay';
 import {
   buildCourseLeaveDeepLink,
   pendingLeaveSessionLabel,
@@ -1680,7 +1696,6 @@ const DAY_OPTIONS = [
   { value: 7, label: '日' },
 ];
 const getPackageTotalSessions = (course) => poolTotalSessions(course, { fallbackToPurchased: true });
-const getPackageUsedSessions = poolUsedSessions;
 // 時間以半小時為單位：07:00 ~ 22:30
 const TIME_OPTIONS_30 = (() => {
   const opts = [];
@@ -2684,6 +2699,10 @@ const rooms = ref([]);
 const settlementDayOptions = Array.from({ length: 31 }, (_, i) => i + 1);
 const showPurchaseModal = ref(false);
 const purchaseCourse = ref(null);
+const historyCourse = ref(null);
+const { history: packageHistory, reload: reloadHistory, submit: changePackage } = usePackageSessionChange(
+  () => historyCourse.value || (showPurchaseModal.value ? purchaseCourse.value : null), () => props.branchId, () => props.userRole);
+watch([() => props.branchId, () => props.userRole], () => { historyCourse.value = null; }, { flush: 'sync' });
 const purchaseSubmitting = ref(false);
 const purchaseError = ref('');
 const purchaseAsSheet = ref(false); // true only for the row 續課 entry; trial/package-set keep the centered modal
@@ -2834,6 +2853,7 @@ function chooseContractAdjustment(action) {
     openBillingCorrectionModal(course);
     return;
   }
+  if (action === 'sibling-transfer') { if (canSiblingTransfer(course)) openSiblingTransfer(course); return; }
   if (action === 'transfer') openTransferSessionsModal(course);
   if (action === 'amendment') openContractAmendmentModal(course);
 }
@@ -2994,7 +3014,7 @@ const manualSessionForm = ref({ session_date: '', start_time: '16:00' });
 // 每次檢查都帶版本，避免較早發出的 422 覆蓋主任剛選好的有效日期結果。
 let manualSessionCheckVersion = 0;
 let manualSessionCheckController = null;
-const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse } = useSharedBookingReview({
+const { links: manualPackageLinks, state: packageLookup, open: reviewSharedCourse } = useSharedBookingReview({
   scope() {
     if (!showManualSessionModal.value || !packageBookingAdvice(manualSessionCheck.value)?.review
       || !pageVisible || !isDirectorRole(props.userRole) || isMonthlyMode(manualSessionCourse.value)
@@ -3005,22 +3025,13 @@ const { links: manualPackageLinks, state: packageLookup, find: findPackageCourse
   },
   sessionRows: () => sessionDataLoadFailed.value ? {} : classSessionsByCourse.value,
   today: () => todayYmd.value, getToken: getAccessToken, request: authedFetch,
+  navigation: {
+    managerOpen: () => courseManagerOpen.value, narrowed: handoffNarrowedList,
+    deferRestore: () => { restoreAfterSharedReview = true; },
+    close: closeManualSessionModal, openList: openUsageReviewSessions,
+    openManager: course => openCourseManager(course, 'sessions'),
+  },
 });
-
-function reviewSharedCourse(id) {
-  const course = findPackageCourse(id);
-  if (!course) return;
-  // A handoff restores its old filters on close. A sibling can also be outside those filters.
-  const useDialog = courseManagerOpen.value || handoffNarrowedList.value || !courses.value.some(c => c.id === id);
-  // Returning to the original list now could close the sibling drawer before anyone can read it.
-  if (handoffNarrowedList.value) {
-    restoreAfterSharedReview = true;
-    handoffNarrowedList.value = false;
-  }
-  closeManualSessionModal();
-  if (useDialog) return openCourseManager(course, 'sessions');
-  return openUsageReviewSessions(course);
-}
 
 const showPackageConversionModal = ref(false);
 const packageConversionCourse = ref(null);
@@ -3518,8 +3529,12 @@ function openPackageAdjustmentModal(course) {
   openPurchaseModal(course);
   if (!isPackageMember(course)) return;
   purchaseForm.value.package_op = 'set';
-  purchaseForm.value.sessions = getPackageTotalSessions(course);
+  purchaseForm.value.sessions = '';
 }
+watch(() => packageHistory.value.data, data => {
+  const form = purchaseForm.value;
+  if (data && showPurchaseModal.value && form.package_op === 'set' && form.sessions === '') form.sessions = data.total_sessions;
+});
 
 async function loadRenewMonthlyPreview(course) {
   return loadRenewMonthlyPreviewForEndDate(course);
@@ -3568,12 +3583,12 @@ async function submitPurchaseSessions() {
     purchaseError.value = '請選擇新批次開始日期';
     return;
   }
-  const timeError = renewalTimeError(times);
+  const timeError = isPackage ? '' : renewalTimeError(times);
   if (timeError) {
     purchaseError.value = timeError;
     return;
   }
-  if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
+  if (!isPackage && pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
     purchaseError.value = '請輸入有效的單堂費用';
     return;
   }
@@ -3622,38 +3637,17 @@ async function submitPurchaseSessions() {
       return;
     }
     if (isPackage) {
-      const packageId = Number(course.PackageID ?? course.package_id);
-      const op = packageOp === 'set' ? 'set' : 'add';
-      const currentTotal = getPackageTotalSessions(course);
-      const usedSessions = getPackageUsedSessions(course);
-      const { ok, nextTotal, error } = computePackageNextTotal({
-        mode: op,
-        currentTotal,
-        value: sessions,
-        usedSessions,
-      });
-      if (!ok) {
-        purchaseError.value = error;
-        return;
-      }
-      if (!packageId) {
-        purchaseError.value = '找不到方案，請先重新整理後再試';
-        return;
-      }
-      await updatePackage(packageId, { total_sessions: nextTotal });
+      const saved = await changePackage(packageOp === 'set' ? 'set' : 'add', sessions, owns);
+      if (!saved || !owns()) return;
+      toastRef.value?.show?.({ ...saved, variant: 'success', durationMs: 7000 });
       showPurchaseModal.value = false;
       await loadCourses();
-      const groupKey = course?.student_id != null ? `sid:${course.student_id}` : null;
+      if (!pageVisible || props.branchId !== branch || purchaseForm.value !== form) return;
+      const groupKey = course?.student_id != null ? 'sid:' + course.student_id : null;
       if (groupKey) {
         expandedStudentGroups.value = new Set([...expandedStudentGroups.value, groupKey]);
         focusedStudentKey.value = groupKey;
       }
-      toastRef.value?.show?.({
-        title: op === 'set' ? '已設定共用方案總堂數' : '已續課：共用方案堂數已增加',
-        description: `方案總堂數已由 ${currentTotal} 堂調整為 ${nextTotal} 堂；此方案的所有科目共用同一個堂數池。`,
-        variant: 'success',
-        durationMs: 7000,
-      });
       return;
     }
 
@@ -3696,7 +3690,7 @@ async function submitPurchaseSessions() {
       durationMs: 7000,
     });
   } catch (e) {
-    if (owns()) purchaseError.value = e?.message || '續課失敗，請稍後再試。';
+    if (owns() && !(isPackage && packageHistory.value.error === e?.message)) purchaseError.value = e?.message || '續課失敗，請稍後再試。';
   } finally {
     purchaseSubmitting.value = false;
   }
@@ -4736,24 +4730,6 @@ const showSessionNotes = ref(localStorage.getItem('cm_show_notes') === '1');
 const toggleSessionNotes = () => {
   showSessionNotes.value = !showSessionNotes.value;
   localStorage.setItem('cm_show_notes', showSessionNotes.value ? '1' : '0');
-};
-
-// 系統自動產生的 Note 片段 pattern，符合的不算使用者備註
-const SYSTEM_NOTE_PATTERNS = [
-  /^系統/,                        // 系統重建堂次、系統判定補登、系統調整堂次…
-  /^auto-extended-after-leave/,
-  /^leave-policy-shift$/,
-  /^leave$/,
-  /^retro-leave$/,
-  /^cancelled-after-attended$/,
-  /^revert-to-scheduled$/,
-  /^請假自動順延$/,
-];
-const isSystemNotePart = (part) => SYSTEM_NOTE_PATTERNS.some((p) => p.test(part.trim()));
-// 備註被 '; ' 分隔後，只要有任一片段不是系統備註，就視為使用者備註
-const isUserNote = (note) => {
-  if (!note || !note.trim()) return false;
-  return note.trim().split(/;\s*/).some((part) => part.trim() && !isSystemNotePart(part));
 };
 
 const groupCoursesByStudent = (list = []) => {

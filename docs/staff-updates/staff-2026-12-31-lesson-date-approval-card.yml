@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-31-lesson-date-approval-card
+    published_at: "2026-12-31"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 登錯日期的課可以在回報裡核准更正
+    summary: 分校把上過的課登成別天時，總部核對後可以核准改回實際上課日。
+    items:
+      - category: added
+        text: 開啟回報就能看到哪位學生的哪一堂課、原時間和新時間。堂數不變，評量會跟著走。
+      - category: added
+        text: 更正後這堂課會出現在待補點名，請分校照平常的方式補點名。
+    source_refs:
+      - "changelog:2026-12-31:lesson-date-approval-card"

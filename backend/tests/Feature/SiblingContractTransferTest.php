@@ -575,6 +575,32 @@ class SiblingContractTransferTest extends TestCase
         return (int) \App\Services\FrontendSubjectIdResolver::resolve('Math');
     }
 
+    /** #6951: the student list and this transfer must agree on who shares a parent. */
+    public function test_the_student_list_names_the_same_siblings_the_transfer_accepts(): void
+    {
+        [$token, $src, $sibling, , $otherCampus] = $this->setUpFamily(withStranger: true);
+        $own = Student::findOrFail($src->StudentID);
+        $mk = fn (string $phone) => Student::create(['name' => '手足名單-' . uniqid(), 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '', 'parent_phone' => $phone]);
+        $spaced = $mk(' ' . $own->parent_phone . ' ');
+        [$noPhone, $stranger, $viaGuardian, $viaQr] = [$mk(''), $mk('0922000111'), $mk('0922000222'), $mk('0922000333')];
+        $link = fn (Student $s, int $guardianId, string $source) => \App\Models\StudentGuardian::create(['student_id' => $s->id, 'guardian_id' => $guardianId, 'status' => 'active', 'source' => $source]);
+        [$parent, $scanned] = [\App\Models\Guardian::create(['display_name' => '家長甲']), \App\Models\Guardian::create(['display_name' => '家長乙'])];
+        $link($own, $parent->id, 'staff');
+        $link($viaGuardian, $parent->id, 'staff');
+        $link($own, $scanned->id, \App\Models\StudentGuardian::SOURCE_PAIRING_QR);
+        $link($viaQr, $scanned->id, \App\Models\StudentGuardian::SOURCE_PAIRING_QR);
+        $listed = fn (string $as, Student $of) => collect($this->withHeaders(['Authorization' => "Bearer {$as}"])
+            ->getJson("/api/v1/students?branch_id=1&siblings_of={$of->id}&per_page=20")->assertOk()->json('data'))->pluck('id')->sort()->values()->all();
+
+        $this->assertSame([$sibling->id, $spaced->id, $viaGuardian->id], $listed($token, $own));
+        $this->assertSame([], $listed($token, $noPhone));
+        $this->assertSame([], $listed($token, $otherCampus)); // a student of a campus this director cannot see
+        foreach ([$sibling, $spaced, $viaGuardian, $noPhone, $stranger, $viaQr] as $s) {
+            $this->transfer($token, $src, $s, ['preview' => true])->assertOk()
+                ->assertJsonPath('plan.family_link', in_array($s->id, [$sibling->id, $spaced->id, $viaGuardian->id], true));
+        }
+    }
+
     private function transfer(string $token, StudentClass $src, Student $target, array $extra = [])
     {
         return $this->withHeaders(['Authorization' => "Bearer {$token}"])

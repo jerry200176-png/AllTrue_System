@@ -59,10 +59,11 @@ class CrossCampusWritePathsTest extends TestCase
     public function test_weekly_helper_for_new_package_courses(): void
     {
         $teacher = $this->teacher();
-        $this->course($teacher, 2, '甲', ['week' => 3, 'time' => '16:00']);
+        $today = Carbon::today()->toDateString();
+        // A calendar month can exceed the 30-day idle cutoff. This case needs an active weekly slot.
+        $this->course($teacher, 2, '甲', ['week' => 3, 'time' => '16:00', 'StartDate' => $today]);
         $guard = app(ScheduleGuardService::class);
         $slot = fn (int $day, string $start) => [['day_of_week' => $day, 'start_time' => $start, 'end_time' => Carbon::parse($start)->addHours(2)->format('H:i')]];
-        $today = Carbon::today()->toDateString();
 
         $this->assertSame('cross_campus', $guard->crossCampusWeeklyConflict($teacher, 1, $slot(3, '17:00'), null, $today, null)['type'] ?? null);
         $this->assertNull($guard->crossCampusWeeklyConflict($teacher, 1, $slot(4, '17:00'), null, $today, null));
