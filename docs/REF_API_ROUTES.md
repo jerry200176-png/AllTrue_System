@@ -895,6 +895,8 @@
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson` | `ContractAmendmentController@executeLesson` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview` | `ContractAmendmentController@previewLesson` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/preview` | `ContractAmendmentController@preview` | role+campus |
+| GET | `api/v1/student-classes/{studentClass}/contract-amendment/price` | `ContractAmendmentController@priceOptions` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/contract-amendment/price` | `ContractAmendmentController@changePrice` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert` | `ContractAmendmentController@revert` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/contract-amendment/revert/preview` | `ContractAmendmentController@revertPreview` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/convert-to-package` | `CoursePackageController@convertToPackage` | role+campus |
