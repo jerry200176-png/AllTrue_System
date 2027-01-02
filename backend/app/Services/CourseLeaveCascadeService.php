@@ -1111,6 +1111,11 @@ class CourseLeaveCascadeService
         $needsTail = $shiftTail !== null || !self::leaveCascadeDoesNotRequireTail($course);
         $tail = $shiftTail ?? ($needsTail
             ? self::findAppendedSessionForLeave($sessions, $normalizedLeaveDate, (int) $leaveSession->id) : null);
+        $agreement = \App\Models\StudentClassPricingAmendment::lockedSplit($courseId);
+        if ($agreement && ($agreement->lessonRate((int) $leaveSession->id) === null
+            || in_array((int) $tail?->id, $agreement->getAttribute('lesson_split')['lesson_ids'], true))) {
+            throw new \InvalidArgumentException('補課已列入分段計價，無法直接撤銷這筆請假。請保留原紀錄，交由總部核對。');
+        }
         if ($tail && (($shiftTail && !Carbon::parse(Carbon::parse($tail->SessionDate)->toDateString() . ' ' . $tail->StartTime)->isFuture())
             || strtolower((string) $tail->Status) !== 'scheduled'
             || ClassSessionDeleteGuard::referencedSessionIds([(int) $tail->id], true)

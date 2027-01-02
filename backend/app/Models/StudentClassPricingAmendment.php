@@ -32,11 +32,10 @@ class StudentClassPricingAmendment extends Model
         'voided_at' => 'datetime',
     ];
 
-    /** @return list<int> */
-    public static function agreedLessonIds(int $courseId): array
+    public static function lockedSplit(int $courseId): ?self
     {
         return self::query()->where('student_class_id', $courseId)->whereNull('voided_at')->sharedLock()
-            ->get()->pluck('lesson_split.lesson_ids')->filter()->first() ?? [];
+            ->get()->first(fn (self $row) => $row->getAttribute('lesson_split') !== null);
     }
 
     /** Only an existing makeup with its original creation receipt can inherit a leave's price. */

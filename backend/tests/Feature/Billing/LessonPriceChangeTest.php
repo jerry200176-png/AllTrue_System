@@ -123,6 +123,31 @@ class LessonPriceChangeTest extends TestCase
         $this->assertNull($price->forLesson($this->course, $tail)['rate']);
     }
 
+    public function test_undo_cannot_delete_a_makeup_already_priced_in_the_agreement(): void
+    {
+        $this->beforeFirstLesson();
+        $original = $this->lessons[3];
+        $id = $this->course->ID;
+        $tail = $this->leaveAndGetMakeup($original);
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $original->id])
+            ->assertUnprocessable()->assertJsonPath('code', 'undo_leave_blocked')
+            ->assertJsonPath('message', '補課已列入分段計價，無法直接撤銷這筆請假。請保留原紀錄，交由總部核對。');
+        $this->assertSame('leave', $original->refresh()->Status);
+        $this->assertSame('scheduled', $tail->refresh()->Status);
+        $this->assertSame(12700, (int) $this->course->refresh()->Charge);
+        $this->assertSame(0, (int) $this->course->UsedSessions);
+        $this->travelTo(now('Asia/Taipei')->setDate(2026, 8, 11));
+        $tail->update(['SessionDate' => '2026-08-10', 'Status' => 'attended']);
+        $this->assertTrue(SessionDeductionService::deductForSession($id, $tail->id));
+        SessionDeductionService::recomputeCounters($id);
+        $this->assertSame(1500, app(\App\Services\MonthlyBillingService::class)->monthTuition($this->course->refresh(), collect([$tail]))['amount']);
+        $this->course->update(['Stop' => 1, 'closed_reason' => 'completed']);
+        $this->assertSame(1500, app(\App\Services\BillingPayableResolver::class)->endedCountOwed($id));
+        $this->postJson('/api/v1/invoices', ['StudentID' => $this->course->StudentID, 'StudentClassID' => $id,
+            'TotalAmount' => 1500, 'IssueDate' => '2026-08-11'])->assertSuccessful();
+    }
+
     public function test_makeup_removed_on_undo_gives_the_original_lesson_its_price_back(): void
     {
         $this->beforeFirstLesson();

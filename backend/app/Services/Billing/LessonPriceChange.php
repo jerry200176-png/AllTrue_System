@@ -14,7 +14,7 @@ final class LessonPriceChange
     /** Called again with the course locked, even when a preview passed before the price change. */
     public static function hasSplit(StudentClass $course): bool
     {
-        return \App\Models\StudentClassPricingAmendment::agreedLessonIds((int) $course->ID) !== [];
+        return \App\Models\StudentClassPricingAmendment::lockedSplit((int) $course->ID) !== null;
     }
 
     public static function requireSinglePrice(StudentClass $course): void
@@ -76,13 +76,10 @@ final class LessonPriceChange
             || !Schema::hasColumn('student_class_pricing_amendments', 'lesson_split')) {
             return ['available' => false];
         }
-        foreach ([Invoice::query(), InvoiceItem::query(), PaymentReport::query()] as $query) {
-            if ($query->where('StudentClassID', $id)->when($lock, fn ($q) => $q->sharedLock())->exists()) {
-                return ['available' => false];
-            }
-        }
-        if ($course->pricingAmendments()->when($lock, fn ($q) => $q->sharedLock())->exists()) {
-            return ['available' => false];
+        $history = [Invoice::where('StudentClassID', $id), InvoiceItem::where('StudentClassID', $id),
+            PaymentReport::where('StudentClassID', $id), $course->pricingAmendments()];
+        foreach ($history as $query) {
+            if ($query->when($lock, fn ($q) => $q->sharedLock())->exists()) return ['available' => false];
         }
 
         $rows = ClassSession::query()->where('StudentClassID', $id)->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
@@ -93,9 +90,7 @@ final class LessonPriceChange
             return ['available' => false];
         }
         $lessons = $slots->map(fn (ClassSession $s) => ['id' => (int) $s->id, 'date' => substr($s->SessionDate, 0, 10)])->all();
-        if ($lessons[0]['date'] === $lessons[$count - 1]['date']) {
-            return ['available' => false];
-        }
+        if ($lessons[0]['date'] === $lessons[$count - 1]['date']) return ['available' => false];
         $version = hash('sha256', json_encode([$id, $course->StudentID, $course->ClassType, $rate, $lessons], JSON_THROW_ON_ERROR));
 
         return ['available' => true, 'lessons' => $lessons, 'rate' => $rate, 'class_type' => $course->ClassType, 'version' => $version];
