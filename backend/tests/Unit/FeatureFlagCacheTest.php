@@ -72,7 +72,7 @@ class FeatureFlagCacheTest extends TestCase
         self::assertFalse(FeatureFlag::enabled('schedule-chain'));
     }
 
-    public function test_parent_messages_are_on_for_the_four_trial_campuses_only_and_the_environment_can_turn_one_off(): void
+    public function test_parent_messages_are_off_everywhere_and_the_environment_can_turn_one_campus_on(): void
     {
         $name = 'FEATURE_LINE_PARENT_MESSAGES_CAMPUS_15';
         $on = static function (): array {
@@ -80,11 +80,11 @@ class FeatureFlagCacheTest extends TestCase
 
             return array_values(array_filter(range(1, 40), fn (int $campus): bool => FeatureFlag::enabled('line_parent_messages', $campus)));
         };
-        self::assertSame([9, 15, 16, 17], $on());
+        self::assertSame([], $on());
         self::assertFalse(FeatureFlag::enabled('line_parent_messages'));
-        $_SERVER[$name] = 'false';
+        $_SERVER[$name] = 'true';
         try {
-            self::assertSame([9, 16, 17], $on());
+            self::assertSame([15], $on());
         } finally {
             unset($_SERVER[$name]);
         }
