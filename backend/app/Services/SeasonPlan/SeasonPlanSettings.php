@@ -14,7 +14,7 @@ final class SeasonPlanSettings
         return $campusId > 0 && ($list === '*' || in_array($campusId, array_map('intval', explode(',', $list)), true));
     }
 
-    /** @return array{key:string,name:string,starts_on:string,ends_on:string,closed_dates:list<string>} */
+    /** @return array{key:string,name:string,starts_on:string,ends_on:string,closure:string,closed_dates:list<string>} */
     public static function season(): array
     {
         $key = (string) config('season_plan.current');
@@ -45,6 +45,14 @@ final class SeasonPlanSettings
         return $dates;
     }
 
+    /** 「2/5（五）」 */
+    public static function dayLabel(string $date): string
+    {
+        $day = Carbon::parse($date);
+
+        return "{$day->month}/{$day->day}（" . ['日', '一', '二', '三', '四', '五', '六'][$day->dayOfWeek] . '）';
+    }
+
     public static function today(): string
     {
         return Carbon::now('Asia/Taipei')->toDateString();
@@ -55,6 +63,16 @@ final class SeasonPlanSettings
     {
         return collect(config('season_plan.exams'))->where('grade', $grade)
             ->where('starts_on', '>', self::season()['ends_on'])->sortBy('starts_on')->first();
+    }
+
+    /** @return array{name:string,ends_on:string,next:string}|null the exam of the grade inside the season, and the one after it */
+    public static function examInSeason(int $grade): ?array
+    {
+        ['starts_on' => $from, 'ends_on' => $to] = self::season();
+        $exam = collect(config('season_plan.exams'))->where('grade', $grade)->whereBetween('starts_on', [$from, $to])->first();
+        $next = self::nextExam($grade);
+
+        return $exam && $next ? ['name' => $exam['name'], 'ends_on' => $exam['ends_on'], 'next' => $next['name']] : null;
     }
 
     public static function isExamDay(int $grade, string $date): bool

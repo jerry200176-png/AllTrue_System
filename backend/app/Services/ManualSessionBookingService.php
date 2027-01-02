@@ -38,7 +38,7 @@ class ManualSessionBookingService
         $date = Carbon::parse($sessionDate)->toDateString();
         $start = Carbon::createFromFormat('H:i', substr($startTime, 0, 5));
         $startHm = $start->format('H:i');
-        $duration = $this->durationForDate($course, $date);
+        $duration = self::durationForDate($course, $date);
         $end = $start->copy()->addMinutes($duration);
         $packageId = (int) $course->getAttribute('PackageID');
         $studentId = (int) $course->getAttribute('StudentID');
@@ -401,7 +401,8 @@ class ManualSessionBookingService
         return (int) $query->count();
     }
 
-    private function durationForDate(StudentClass $course, string $date): int
+    /** Minutes of a lesson booked on this day. */
+    public static function durationForDate(StudentClass $course, string $date): int
     {
         $isoDow = (int) Carbon::parse($date)->dayOfWeekIso;
         $duration = (int) $course->resolveSessionDurationForWeekday($isoDow);
