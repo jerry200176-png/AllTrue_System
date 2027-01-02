@@ -714,9 +714,7 @@ final class ContractRenewal
         }
         // purchaseBatch() settles (stops, EndDate=today) a paid count source with no remaining sessions in the
         // same transaction, after which its future rows no longer block; they must not shift the batch either.
-        if ((string) ($source->getAttribute('ScheduleMode') ?? '') === 'count'
-            && (int) $source->getAttribute('Paid') === 1
-            && (int) $source->getAttribute('RemainingSessions') <= 0) {
+        if ($this->purchaseSettlesSource($source)) {
             return $unchanged;
         }
         // Past dates never block (the write guard skips them), so a backdated batch keeps its requested start.
@@ -761,6 +759,22 @@ final class ContractRenewal
 
         return ['start' => self::nextSlotDayAfter($liveUntil, $slots, (int) Carbon::parse($startDate)->dayOfWeekIso),
             'source_live_until' => $liveUntil];
+    }
+
+    /**
+     * Whether this purchase closes its source: a paid count course with no lessons left. A course of the student's own
+     * shared plan goes by what the plan has left, because its own column can read 0 while the plan still has lessons (#6612).
+     * Plain read on purpose: some ledger writers lock the plan row before the course rows, so locking it here could deadlock.
+     */
+    private function purchaseSettlesSource(StudentClass $source): bool
+    {
+        if ((string) $source->getAttribute('ScheduleMode') !== 'count' || (int) $source->getAttribute('Paid') !== 1) {
+            return false;
+        }
+        $id = (int) $source->getKey();
+        $balance = (int) $source->getAttribute('PackageID') > 0 ? (app(LessonBalance::class)->forCourses([$id])[$id] ?? null) : null;
+
+        return (int) ($balance !== null ? $balance['remaining'] : $source->getAttribute('RemainingSessions')) <= 0;
     }
 
     /**
@@ -1118,11 +1132,7 @@ final class ContractRenewal
             // batchStartAfterSource() does not shift past such a source for the same reason.
             $sourceClosed = false;
             $sourceCancelledSessions = 0;
-            if (
-                (string) ($studentClass->ScheduleMode ?? '') === 'count'
-                && (int) ($studentClass->Paid ?? 0) === 1
-                && (int) ($studentClass->RemainingSessions ?? 0) <= 0
-            ) {
+            if ($this->purchaseSettlesSource($studentClass)) {
                 $studentClass->setAttribute('Stop', 1);
                 $studentClass->closed_reason = 'settled';
                 $studentClass->EndDate = Carbon::today()->toDateString();
