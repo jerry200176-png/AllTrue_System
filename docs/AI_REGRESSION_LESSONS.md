@@ -2060,3 +2060,5 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 正式 build 與回滾重建都只走 `write_frontend_build_env`。回滾先還原後端旗標再重建；只改旗標的那班失敗也要重建。
 - 「版本對」不等於「功能在」：`post-deploy-verify.py frontend-flags` 比對產物與後端設定。回滾不符就標未完成；smoke 只在這班有重建前端時擋下。
 - 新增前端旗標時，部署腳本、`FRONTEND_FLAGS`、`perfFlags.js` 要一起改，`test_frontend_flag_lists_stay_in_step` 鎖住。
+
+**出缺勤補建（2026-12-26）**　沒有既有堂次時，老師與主任的「補建並點名」都要帶學生、課程、日期及時分。驗收以 `AttendanceAdHocSessionTest` 的請求及回應為準。瀏覽器測試若一律回傳成功，會讓缺學生或傳入含秒時間的表單通過。切換學生、分校、教師或重送時，還要核對點名歸屬，不能把未確認的回應顯示成成功。 依時段送出也可能由伺服器改記到同方案另一科。須核對伺服器的原課程、實際課程及堂次，並測試到班和請假兩種回應。

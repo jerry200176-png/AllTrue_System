@@ -10,6 +10,7 @@ use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -64,6 +65,25 @@ class AttendanceAdHocSessionTest extends TestCase
         ]);
     }
 
+    public function test_quick_mark_refuses_a_different_duration_for_an_existing_slot(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1, '臨時課');
+        $course = $this->bootstrapCourse($student->id, $this->createTeacher(1), 10);
+        $date = now()->subDay()->toDateString();
+        $id = \App\Models\ClassSession::create(['StudentClassID' => $course, 'SessionDate' => $date,
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'scheduled'])->id;
+        $body = ['StudentID' => $student->id, 'StudentClassID' => $course, 'SessionDate' => $date,
+            'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'present', 'mark_mode' => 'arrival'];
+        $this->withToken($token)->postJson('/api/v1/attendance', $body)
+            ->assertConflict()->assertJsonPath('code', 'attendance_slot_changed');
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $id]);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $id]);
+        $this->assertDatabaseHas('ClassSession', ['id' => $id, 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson('/api/v1/attendance', ['EndTime' => '16:00'] + $body)
+            ->assertCreated()->assertJsonPath('ClassSessionID', $id);
+    }
+
     public function test_teacher_can_create_adhoc_session_for_own_course(): void
     {
         $teacherId = $this->createTeacher(1);
@@ -91,6 +111,29 @@ class AttendanceAdHocSessionTest extends TestCase
             'StudentClassID' => $courseId,
             'SessionDate' => $yesterday,
         ]);
+    }
+
+    public function test_quick_leave_for_both_forms_returns_the_recorded_student_course_and_lesson(): void
+    {
+        $teacher = $this->createTeacher(1);
+        foreach ([$this->createTeacherToken($teacher), $this->createDirectorToken([1])] as $index => $token) {
+            $student = $this->createStudent(1, '補建請假' . $index);
+            $course = $this->bootstrapCourse($student->id, $teacher, 8);
+            $payload = [
+                'StudentID' => $student->id, 'StudentClassID' => $course, 'SessionDate' => now()->subDay()->toDateString(),
+                'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => 'leave', 'mark_mode' => 'arrival',
+            ];
+            $response = $this->withToken($token)->postJson('/api/v1/attendance', $payload)->assertCreated()
+                ->assertJsonPath('Status', 'leave')->assertJsonPath('StudentID', $student->id)
+                ->assertJsonPath('StudentClassID', $course)->assertJsonMissingPath('leave_session_date');
+            $lesson = $response->json('ClassSessionID');
+            $this->assertGreaterThan(0, $lesson);
+            $this->assertDatabaseHas('StudentSingIn', [
+                'ClassSessionID' => $lesson, 'StudentID' => $student->id, 'Status' => 'leave', 'SessionDeducted' => false,
+            ]);
+            $this->withToken($token)->postJson('/api/v1/attendance', $payload)->assertConflict();
+            $this->assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $lesson)->count());
+        }
     }
 
     public function test_teacher_rejected_for_another_teachers_course(): void
@@ -141,6 +184,44 @@ class AttendanceAdHocSessionTest extends TestCase
 
         $res->assertStatus(422);
         $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $courseId, 'SessionDate' => $tomorrow]);
+        $this->assertSame(0, ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $tomorrow)->count());
+        $this->assertSame(0, StudentSignIn::where('StudentClassID', $courseId)->count());
+        $this->assertSame(4, (int) StudentClass::findOrFail($courseId)->RemainingSessions);
+
+        // A later valid attempt still creates and charges exactly one lesson.
+        $this->travel(2)->days();
+        $payload = [
+            'StudentID' => $student->id, 'StudentClassID' => $courseId, 'SessionDate' => $tomorrow,
+            'StartTime' => '14:00', 'EndTime' => '16:00', 'Status' => 'present',
+        ];
+        $later = $this->createDirectorToken([1]);
+        $this->withToken($later)->postJson('/api/v1/attendance', $payload)->assertCreated();
+        $this->withToken($later)->postJson('/api/v1/attendance', $payload)->assertConflict();
+        $this->assertSame(1, ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $tomorrow)->count());
+        $this->assertSame(1, StudentSignIn::where('StudentClassID', $courseId)->count());
+        $this->assertSame(3, (int) StudentClass::findOrFail($courseId)->RemainingSessions);
+        $this->travelBack();
+    }
+
+    public function test_existing_sign_in_at_this_time_refuses_a_new_slot_without_leaving_a_lesson(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1, '合成甲');
+        $course = $this->bootstrapCourse($student->id, $this->createTeacher(1), 4);
+        $other = $this->createStudent(1, '合成乙');
+        $otherCourse = $this->bootstrapCourse($other->id, $this->createTeacher(1), 4);
+        $time = ['SessionDate' => now()->subDay()->toDateString(), 'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'present'];
+        $this->withToken($token)->postJson('/api/v1/attendance', $time + [
+            'StudentID' => $other->id, 'StudentClassID' => $otherCourse,
+        ])->assertCreated();
+        // A legacy sign-in can refer to a lesson on a different course. Preserve the conflict, never invent a second row.
+        DB::table('StudentSingIn')->where('StudentClassID', $otherCourse)->update(['StudentClassID' => $course]);
+        $this->withToken($token)->postJson('/api/v1/attendance', $time + [
+            'StudentID' => $student->id, 'StudentClassID' => $course,
+        ])->assertConflict();
+        $this->assertSame(0, ClassSession::where('StudentClassID', $course)->count());
+        $this->assertSame(1, StudentSignIn::where('StudentClassID', $course)->count());
+        $this->assertSame(4, (int) StudentClass::findOrFail($course)->RemainingSessions);
     }
 
     public function test_arrival_mode_bypasses_future_end_check(): void

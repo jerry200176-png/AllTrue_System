@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-26-quick-attendance-form
+    published_at: "2026-12-26"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 補建並點名可正常送出
+    summary: 已上課卻找不到堂次時，可從出缺勤管理補建並點名。
+    items:
+      - category: fixed
+        text: 補建時會帶入選定的學生、課程與上課時間。若畫面未確認結果，請先查出缺勤紀錄，避免重複送出。
+    source_refs:
+      - "changelog:2026-12-26:quick-attendance-form"
