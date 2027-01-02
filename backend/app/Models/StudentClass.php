@@ -408,21 +408,33 @@ class StudentClass extends Model
         return false;
     }
 
-    /** #6996: keep the addSession() marker across staff note edits/clears so makeup visibility and capacity stay intact. */
-    public static function preserveManualMakeupMarker(?string $existingNote, ?string $newNote): string
+    /**
+     * #6996: for completed unlocked count courses only, preserve (or establish when $defaultMarker is given)
+     * the addSession() provenance marker across note edits and reused slots. Active courses keep the raw note unchanged.
+     */
+    public function noteForUpdatedMakeupSession(?string $existingNote, ?string $newNote, ?string $defaultMarker = null): string
     {
+        if (!$this->isCompletedMakeupEligibleCourse()) {
+            return (string) ($newNote ?? '');
+        }
         $cleaned = trim((string) ($newNote ?? ''));
         $prior = (string) ($existingNote ?? '');
+        $markerToKeep = null;
         foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
             if (str_contains($prior, $marker)) {
-                if (str_contains($cleaned, $marker)) {
-                    return mb_strlen($cleaned) > 255 ? mb_substr($cleaned, -255) : $cleaned;
-                }
-                $combined = $cleaned === '' ? $marker : ($cleaned . '; ' . $marker);
-                return mb_strlen($combined) > 255 ? mb_substr($combined, -255) : $combined;
+                $markerToKeep = $marker;
+                break;
             }
         }
-        return (string) ($newNote ?? '');
+        $markerToKeep ??= $defaultMarker;
+        if ($markerToKeep === null || $markerToKeep === '') {
+            return (string) ($newNote ?? '');
+        }
+        if (str_contains($cleaned, $markerToKeep)) {
+            return mb_strlen($cleaned) > 255 ? mb_substr($cleaned, -255) : $cleaned;
+        }
+        $combined = $cleaned === '' ? $markerToKeep : ($cleaned . '; ' . $markerToKeep);
+        return mb_strlen($combined) > 255 ? mb_substr($combined, -255) : $combined;
     }
 
     /** SQL predicate matching a legitimate manual makeup/backfill booked on a completed unlocked count course. */

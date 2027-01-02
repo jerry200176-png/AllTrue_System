@@ -4302,8 +4302,10 @@ class StudentClassController extends Controller
                 $classSession = $existing;
                 $classSession->EndTime = $endTime;
                 $classSession->Status = $isEnded ? 'completed' : 'scheduled';
-                if ($note !== '') {
-                    $classSession->Note = StudentClass::preserveManualMakeupMarker($classSession->Note, $note);
+                if ($studentClass->isCompletedMakeupEligibleCourse()) {
+                    $classSession->Note = $studentClass->noteForUpdatedMakeupSession($classSession->Note, $note !== '' ? $note : $classSession->Note, $isEnded ? '系統補登加課' : '系統加課');
+                } elseif ($note !== '') {
+                    $classSession->Note = $note;
                 }
                 $classSession->save();
             } else {

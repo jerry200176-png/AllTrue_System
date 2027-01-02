@@ -2085,4 +2085,71 @@ class AddSessionConflictTest extends TestCase
         $loadedIds = collect($loaded['sessions'][99]['site-1'] ?? [])->pluck('class_session_id')->map(fn ($v) => (int) $v)->all();
         $this->assertContains($makeupSessionId, $loadedIds);
     }
+
+    public function test_reusing_unmarked_scheduled_slot_on_completed_course_establishes_makeup_visibility_and_rfid(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $student->RFID = 'RF-REUSE-6996';
+        $student->enable = 1;
+        $student->save();
+
+        ApiClient::create([
+            'Name' => 'Reader Reuse 6996',
+            'CampusID' => 1,
+            'ApiKeyHash' => hash('sha256', 'key-reuse-6996'),
+            'Purpose' => 'attendance_device',
+            'Active' => 1,
+        ]);
+
+        $completed = $this->createStudentClass($student->id, [
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        // Pre-existing unmarked scheduled row without any makeup marker (hidden by default on stopped course).
+        $existing = ClassSession::create([
+            'StudentClassID' => $completed->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $beforeIds = collect($this->withHeaders($headers)
+            ->getJson('/api/v1/class-sessions?branch_id=1&start=2027-01-09&end=2027-01-09')
+            ->assertOk()->json('data') ?? [])->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $this->assertNotContains((int) $existing->id, $beforeIds);
+
+        // Booking the same slot via add-session with an empty note must reuse the row and establish makeup provenance.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('class_session_id', (int) $existing->id);
+        $this->assertTrue(StudentClass::hasManualMakeupNote($existing->fresh()->Note));
+
+        $afterIds = collect($this->withHeaders($headers)
+            ->getJson('/api/v1/class-sessions?branch_id=1&start=2027-01-09&end=2027-01-09')
+            ->assertOk()->json('data') ?? [])->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $this->assertContains((int) $existing->id, $afterIds);
+
+        Carbon::setTestNow(Carbon::parse('2027-01-09 14:55:00', 'Asia/Taipei'));
+        $this->flushHeaders()
+            ->withHeaders(['X-API-KEY' => 'key-reuse-6996', 'Accept' => 'application/json'])
+            ->postJson('/api/v1/attendance/swipe', [
+                'RFID' => 'RF-REUSE-6996',
+                'SwipeAt' => '2027-01-09 14:55:00',
+            ])
+            ->assertCreated();
+    }
 }
