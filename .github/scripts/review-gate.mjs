@@ -34,7 +34,8 @@ export const REVIEWER_APPS = [CODEX_APP, 'meta-muse-ai'];
 // evidence: created_at must be a readable time and equal updated_at (a reviewer posts a new comment per verdict).
 // Timestamps have one-second resolution, so `unedited` must also be true: readReview sets it from GitHub's own edit
 // record (GraphQL lastEditedAt / includesCreatedEdit); missing or unreadable means edited.
-// authorApp: the connector the PR itself was opened through (null for the gh CLI); that vendor cannot pass its own PR.
+// authorApp: the connector the PR itself was opened through (null for the gh CLI); a marker posted through that same
+// connector cannot pass its own PR (the implementing session could have typed it).
 const viaReviewer = (c, authorApp = null) => {
   const slug = c?.performed_via_github_app?.slug;
   return REVIEWER_APPS.includes(slug) && slug !== authorApp && c.unedited === true && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at;
@@ -204,12 +205,15 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // `failed` = Codex could not run on this head (e.g. usage limit). Its findings flag is carried over from an
   // earlier head, not a result, so it neither passes nor vetoes; open review threads are gated separately.
   const onHead = cr?.commit_sha === head && cr.status !== 'failed';
-  const ownPr = authorApp === CODEX_APP; // opened through the Codex connector: Codex findings still veto, but its pass is self-review
-  if (!ownPr && onHead && cr.status === 'completed' && cr.has_unresolved_findings === false) return { ok: true, via: 'codex' };
+  // Founder 2026-12-29 23:01: an independent review context counts even from the author's vendor. This record is
+  // written by the Codex bot's own review run, not by the session that implemented the PR, so it also passes a PR
+  // opened through the Codex connector. A pass marker typed through the author's connector still never passes
+  // (viaReviewer), and R3 still needs another vendor's marker (reviewGate).
+  if (onHead && cr.status === 'completed' && cr.has_unresolved_findings === false) return { ok: true, via: 'codex' };
   if (onHead && (cr.has_unresolved_findings === true || (cr.status === 'completed' && cr.has_unresolved_findings !== false))) return { ok: false, why: `Codex reported unresolved findings on ${short}` };
   // A fallback is for absent/limited review capacity, not an override of an active
   // review. Otherwise the same head could merge before its pending findings arrive.
-  const cleanOnHead = onHead && cr.status === 'completed' && cr.has_unresolved_findings === false; // only reachable when ownPr
+  const cleanOnHead = onHead && cr.status === 'completed' && cr.has_unresolved_findings === false; // already returned above; kept so the next line reads as a guard
   if (onHead && !cleanOnHead) return { ok: false, why: `Codex review ${cr.status ?? 'unknown'} on ${short}` };
   // Anything but an exact `false` findings flag on ANY record vetoes (null, missing or non-boolean fail closed), including the head's own `failed` sticky state (a usage-limited Codex rewrites its one
   // comment for the head but keeps the old findings flag).
@@ -224,7 +228,7 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker (old head, an in-between head or
   // later) blocks the Codex carry, same as carried() does for markers.
   const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && (c.body || '').includes('verdict=fail'));
-  try { if (!ownPr && stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
+  try { if (stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');

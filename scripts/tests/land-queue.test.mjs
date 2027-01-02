@@ -1270,11 +1270,15 @@ test('review gate: a vendor cannot pass a PR opened through its own connector', 
   assert.equal(by('chatgpt-codex-connector', 'chatgpt-codex-connector').ok, false);
   assert.equal(by('meta-muse-ai', 'chatgpt-codex-connector').ok, true);
   assert.equal(by('chatgpt-codex-connector', null).ok, true); // opened with the gh CLI (Claude)
-  // the Codex lane is the same vendor: its clean review, fresh or carried, cannot pass its own connector's PR
+  // Founder 2026-12-29 23:01: an independent review context of the same vendor counts. Codex's own review record
+  // (written by the Codex bot's review run, not by the session that implemented the PR) passes a PR opened through
+  // the Codex connector, fresh or carried. A pass marker typed through the author's connector still never passes.
   const OLDH = 'b'.repeat(40);
-  const viaCodex = (comments, authorApp) => reviewGate(comments, H, OWNER, 'lower', () => true, authorApp);
-  assert.equal(viaCodex([codex(clean())], 'chatgpt-codex-connector').ok, false);
-  assert.equal(viaCodex([codex(clean(OLDH))], 'chatgpt-codex-connector').ok, false);
+  const viaCodex = (comments, authorApp, scope = 'lower') => reviewGate(comments, H, OWNER, scope, () => true, authorApp);
+  assert.equal(viaCodex([codex(clean())], 'chatgpt-codex-connector').ok, true);
+  assert.equal(viaCodex([codex(clean(OLDH))], 'chatgpt-codex-connector').ok, true);
+  assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'chatgpt-codex-connector')], 'chatgpt-codex-connector', 'r3').ok, false); // R3 still needs another vendor's marker
+  assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'meta-muse-ai')], 'chatgpt-codex-connector', 'r3').ok, true);
   assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'meta-muse-ai')], 'chatgpt-codex-connector').ok, true); // another vendor passes it
   assert.equal(viaCodex([codex(clean())], null).ok, true);
 });
