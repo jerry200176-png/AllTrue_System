@@ -112,9 +112,10 @@ export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|a
   (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(parseInt(d ?? h, d ? 10 : 16))));
 
 // A send-back written in words (#6893: 退修 with three P1s and no marker, then another reviewer's pass put it in the
-// queue). The comment must open with 退修 as a verdict (optionally after a signer, `Astra｜退修｜…`) and name the full
-// SHA. A fixer's reply (退修已修好…, 修正退修…) is not one. A new head, or the reviewer editing the comment, lifts it.
-const SENT_BACK = /^[\s>*_#]*(?:[^\n｜|]{1,30}[｜|]\s*)?[*_]*退修[*_]*\s*(?:[｜|:：，,。.（(\n]|$)/;
+// queue). The comment must open with 退修 (any punctuation, number or emoji before it, optionally after signers,
+// `Astra｜退修｜…`) and name the full SHA. Whatever follows blocks, except a fixer's reply (退修已修好…).
+// A new head, or the reviewer editing the comment, lifts it.
+const SENT_BACK = /^[^\p{L}]*(?:[^\n｜|]{1,30}[｜|][^\p{L}]*){0,3}退修(?!\s*(?:已|的|項|完成|回執|修正|修好))/u;
 const failOf = (sha) => {
   const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
   return { test: (b) => marker.test(b) || (SENT_BACK.test(b) && b.includes(sha)) };

@@ -754,14 +754,15 @@ test('review gate: R3 needs an owner security marker on the exact head; fail mar
 test('review gate: a send-back in words (退修 + full head SHA, no marker) vetoes every lane (#6893)', () => {
   const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const pass = [codex(clean()), owner(reviewMarker(H))];
-  for (const say of [`**退修｜Codex 獨立前端覆核**，全新上下文。限 \`${H}\`。不簽署。`, `退修\n\n版本 ${H}`, `Astra｜退修｜${H} 有 3 個 P1`, `## 退修：${H}`, `> 退修 (${H})`]) {
+  for (const say of [`**退修｜Codex 獨立前端覆核**，全新上下文。限 \`${H}\`。不簽署。`, `退修\n\n版本 ${H}`, `Astra｜退修｜${H} 有 3 個 P1`, `## 退修：${H}`, `> 退修 (${H})`,
+    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
     for (const scope of ['lower', 'r3']) {
       assert.equal(gateOf([...pass, owner(say)], scope).ok, false, say); // pass first
       assert.equal(gateOf([owner(say), ...pass], scope).ok, false, say); // pass later, as on #6893
     }
   }
   // Not a verdict on this head: an author's reply, an older head, a short SHA, a stranger.
-  for (const say of [`退修已修好，新版 ${H}`, `修正退修的 4 項，新版 ${H}`, `**退修｜Codex** 限 ${OLD}`, `退修｜${H.slice(0, 9)}`, `覆核通過。前次退修：已解 ${H}`]) {
+  for (const say of [`退修已修好，新版 ${H}`, `Claude｜退修 已處理 ${H}`, `退修的 4 項改好了 ${H}`, `Astra｜HB#1 退修回執 ${H}`, `修正退修的 4 項，新版 ${H}`, `**退修｜Codex** 限 ${OLD}`, `退修｜${H.slice(0, 9)}`, `覆核通過。前次退修：已解 ${H}`]) {
     for (const scope of ['lower', 'r3']) assert.equal(gateOf([...pass, owner(say)], scope).ok, true, say);
   }
   assert.equal(gateOf([...pass, { user: { login: 'someone' }, body: `退修｜${H}` }], 'r3').ok, true);
