@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * #6440 step 1: keeps what a parent wrote to the campus LINE account. It never replies.
- * Off for every campus unless FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{id} is on, and the switch does nothing while
+ * Off for every campus unless FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{id} is on (config/feature_flags.php), and the switch does nothing while
  * privacy:prune-logs is not scheduled: that command deletes every row after RETENTION_DAYS; a message the parent takes back in LINE is emptied at once, switch on or off.
  */
 final class ParentMessageLog

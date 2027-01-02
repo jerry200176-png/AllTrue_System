@@ -33,6 +33,7 @@ describe('ParentMessageWeeksCard (#6440)', () => {
     expect(row(view, '原樣送出')).toEqual(['4', '0']);
     expect(row(view, '改過再送')).toEqual(['0', '9']);
     expect(row(view, '還沒處理')).toEqual(['1', '0']);
+    expect(view.get('h4').text()).toBe('看不懂的在說什麼（兩週合計）');
     expect(view.get('[data-testid="unclear-topics"]').findAll('span').map((x) => x.text())).toEqual(['接送、停車', '2 句']);
   });
 
