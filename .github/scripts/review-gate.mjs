@@ -119,6 +119,8 @@ export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|a
 const FIXER_REPLY = /^退修[^\S\n]*(?:已(?:修|處理|解|改)|的[^\S\n]*\d+[^\S\n]*項|完成|回執|修好)/;
 const sentBack = (b) => (b.split('\n').find((l) => /\p{L}/u.test(l) && (l.includes('退修') || !/^\s*(?:<!--|@)/.test(l))) ?? '').split(/[｜|]/, 4)
   .some((part) => { const s = part.slice(Math.max(part.search(/\p{L}/u), 0)); return s.startsWith('退修') && !FIXER_REPLY.test(s); });
+// Any send-back, marker or words, on any head: blocks every carry. In words it must name a full SHA here too.
+const sentBackAny = (b) => b.includes('verdict=fail') || (/[0-9a-f]{40}/.test(b) && sentBack(b));
 const failOf = (sha) => {
   const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
   return { test: (b) => marker.test(b) || (b.includes(sha) && sentBack(b)) };
@@ -133,7 +135,7 @@ function carried(mine, head, pass, samePatch) {
       const old = m[1];
       if (old === head || seen.has(old) || !pass(mine[i], old, i)) continue;
       seen.add(old);
-      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail') || sentBack(b))) continue;
+      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some(sentBackAny)) continue;
       try { if (samePatch(old)) return old; } catch { /* fail closed */ }
     }
   }
@@ -233,9 +235,9 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // Codex keeps one sticky comment, so findings on an intermediate head can already be overwritten; samePatch
   // (trivialRebase) also vetoes on any Codex PR review of a commit added after the old head.
   const stale = cr && !codexVeto && cr.commit_sha !== head && cr.status === 'completed' && cr.has_unresolved_findings === false;
-  // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker (old head, an in-between head or
-  // later) blocks the Codex carry, same as carried() does for markers.
-  const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && (c.body || '').includes('verdict=fail'));
+  // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker or 退修 (old head, an in-between
+  // head or later) blocks the Codex carry, same as carried() does for markers.
+  const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && sentBackAny(c.body || ''));
   try { if (!ownPr && stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);

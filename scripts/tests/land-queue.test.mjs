@@ -774,6 +774,17 @@ test('review gate: a send-back in words (退修 + full head SHA, no marker) veto
   assert.equal(carry([owner(reviewMarker(OLD))]), true);
   assert.equal(carry([owner(`退修｜${OLD}`), owner(reviewMarker(OLD))]), false);
   assert.equal(carry([owner(reviewMarker(OLD)), owner(`退修｜${'c'.repeat(40)}`)]), false);
+  // A later comment without a full SHA is not a verdict, so it does not stop the marker carry.
+  for (const say of [`退修｜${OLD.slice(0, 7)}`, '退修：先補測試']) assert.equal(carry([owner(reviewMarker(OLD)), owner(say)]), true, say);
+});
+
+test('review gate: a send-back in words also stops the Codex carry over a base merge (#6893)', () => {
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
+  const carry = (...cs) => reviewGate([codex(clean(OLD)), ...cs], H, OWNER, 'lower', () => true);
+  assert.equal(carry().via, `codex-carried:${OLD.slice(0, 7)}`);
+  for (const sha of [OLD, 'c'.repeat(40)]) assert.equal(carry(owner(`退修｜${sha}`)).ok, false, sha); // the reviewed head, an in-between head
+  for (const say of [`退修｜${OLD.slice(0, 7)}`, '退修：先補測試', `退修已修好，新版 ${OLD}`]) assert.equal(carry(owner(say)).ok, true, say);
+  assert.equal(carry({ user: { login: 'someone' }, body: `退修｜${OLD}` }).ok, true);
 });
 
 test('guardedSquash re-reads the review (PR body/tier included) at merge time and holds a held head', () => {
