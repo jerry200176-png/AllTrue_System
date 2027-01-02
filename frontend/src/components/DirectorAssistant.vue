@@ -45,7 +45,7 @@ import { Input } from './ui/input';
 import { useSpeechInput } from '../composables/useSpeechInput.js';
 import { recordSentence } from '../lib/assistantLog.js';
 import { askModel, mayAskModel, modelNames, proposedSentence } from '../lib/assistantModel.js';
-import { parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from '../lib/assistantRequests.js';
+import { parseAttendance, parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from '../lib/assistantRequests.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, offer, readAssistantSentence } from '../lib/directorAssistant.js';
@@ -181,8 +181,8 @@ async function send(sentence, courseId = null) {
   let { kind } = request;
   let ctx = null; // what the rules read, once it is here
   const record = (understood, action = null, lessons = null) => {
-    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots', 'teacher-leave', 'leave-run'].includes(kind) ? requestShape(asked, ctx) : {}) };
-    const intent = { teacher: 'substitute', slots: 'add-lesson', 'teacher-leave': 'teacher-leave' }[kind] ?? action ?? shape.intent;
+    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots', 'teacher-leave', 'leave-run', 'attendance'].includes(kind) ? requestShape(asked, ctx) : {}) };
+    const intent = { teacher: 'substitute', slots: 'add-lesson', 'teacher-leave': 'teacher-leave', attendance: 'mark-attendance' }[kind] ?? action ?? shape.intent;
     return recordSentence({ token, branchId, shape: { ...shape, intent }, understood, action });
   };
   if (request.answer && !request.maybeName) {
@@ -218,7 +218,7 @@ async function send(sentence, courseId = null) {
     ctx = { sessions: lessons, teachers, today, courseId };
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' }).format(new Date());
     let result = kind === 'teacher' ? parseTeacherChange(asked, ctx) : kind === 'slots' ? parseSlotSearch(asked, ctx, time)
-      : kind === 'teacher-leave' ? parseTeacherLeave(asked, ctx) : null;
+      : kind === 'teacher-leave' ? parseTeacherLeave(asked, ctx) : kind === 'attendance' ? parseAttendance(asked, ctx) : null;
     if (!result) {
       result = parseLeaveRun(asked, ctx);
       kind = result ? 'leave-run' : 'lesson';
@@ -241,6 +241,12 @@ async function send(sentence, courseId = null) {
       const { intent, teacherId, start, end, answer } = result;
       say(answer, { done: true });
       emit('navigate', { target: 'calendar', date: start, action: { intent, branchId, teacherId, date: start, dateEnd: end, isCurrent, report: record(true, intent, lessons) } });
+      return;
+    }
+    if (kind === 'attendance') {
+      const { intent, lesson, status, answer } = result;
+      say(answer, { done: true });
+      emit('navigate', { target: 'attendance', action: { branchId, sessionId: lesson.id, studentName: lesson.studentName, startTime: lesson.startTime.slice(0, 5), status, isCurrent, report: record(true, intent, lessons) } });
       return;
     }
     const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes, subject }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,

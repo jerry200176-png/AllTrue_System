@@ -21,7 +21,7 @@ function setup({ role = 'director', preview = plan, accepted = true } = {}) {
     leaveBlockers: { value: [] }, leaveBlockerDate: { value: '' }, pendingMarkMsg: { value: '' }, pendingMarkMsgType: { value: '' }, pendingMarkSubmitting: { value: {} },
     confirmSuccessorLeave: vi.fn().mockResolvedValue(accepted), leaveWithRenewalShift, statusLabelMap: { leave: '請假', present: '出席' },
     trackAdoptionEvent: vi.fn(), fetchPendingSessions: vi.fn(), fetchRecords: vi.fn(), extractApiError: e => e.message, withPoolNotice,
-    marking: () => false, retireMakeup: vi.fn(), matchesAttendanceReceipt,
+    marking: () => false, retireMakeup: vi.fn(), matchesAttendanceReceipt, fromSentence: { saved: vi.fn() },
   };
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200, json: async () => url.endsWith('/preview') ? preview : url.endsWith('/apply') ? { applied: true } : {} })));
   const names = Object.keys(deps);
@@ -38,6 +38,7 @@ it('in-app410 #4578 a director leaving an unmarked lesson shifts the renewal aft
   expect(deps.confirmSuccessorLeave.mock.calls[0][0]).toContain('2026-12-08');
   expect(deps.pendingMarkMsg.value).toBe('已請假並順延續約：王小明'); expect(deps.pendingMarkMsgType.value).toBe('success');
   expect(deps.fetchPendingSessions).toHaveBeenCalledOnce(); expect(deps.fetchRecords).toHaveBeenCalledOnce();
+  expect(deps.fromSentence.saved.mock.calls).toEqual([[11, 'leave']]); // #6468: the assistant hears of this save too
 });
 it('in-app410 #4578 a lesson whose tail fits keeps the ordinary attendance post', async () => {
   const { submit } = setup({ preview: { applicable: false } });
@@ -54,6 +55,7 @@ it('in-app410 #4578 a blocked preview or a declined confirmation writes nothing 
   const declined = setup({ accepted: false });
   await declined.submit(session, 'leave');
   expect(urls()).toEqual(['/api/v1/schedules/leave-successor-shift/preview']); expect(declined.deps.fetchRecords).not.toHaveBeenCalled();
+  expect(declined.deps.fromSentence.saved).not.toHaveBeenCalled();
 });
 it('in-app410 #4578 teachers and other statuses never touch the shift endpoints', async () => {
   const teacher = setup({ role: 'teacher' });

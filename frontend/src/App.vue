@@ -580,7 +580,7 @@
         @navigate="onNavigateFromNotifications"
         @unread-change="onUnreadChange"
       />
-      <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" :initial-action="calendarInitialAction" @clear-initial-action="calendarInitialAction = null" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" :initial-action="assistantAction" @clear-initial-action="assistantAction = null" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :initial-renewals="studentRenewalsForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive :key="'tuition-collect:' + pageCacheRevision"><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
@@ -615,10 +615,10 @@
         app-shell
         :branch-id="currentBranch"
         :user-role="role"
-        :user-id="session.user.id"
+        :user-id="session.user.id" :initial-action="assistantAction"
         @navigate="setActivePage($event)"
         @navigate-learning="onNavigateLearningFromTeacherHome"
-        @navigate-context="onNavigateFromNotifications"
+        @navigate-context="onNavigateFromNotifications" @clear-initial-action="assistantAction = null"
       />
       <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-id="learningTargetStudentId" :target-student-name="learningTargetStudentName" :target-unfilled="learningTargetUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentId = null; learningTargetStudentName = ''; learningTargetUnfilled = null" />
       <ExamGradesPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'exam-grades'" :branch-id="currentBranch" :user-role="role" :focus-round-id="examFocusRoundId" />
@@ -1547,7 +1547,7 @@ const calendarInitialIntent = ref('');
 const calendarInitialStudentId = ref(null);
 const calendarInitialCourseId = ref(null);
 const calendarInitialDate = ref('');
-const calendarInitialAction = shallowRef(null); // #6468: one lesson to open once, from the home-page assistant
+const assistantAction = shallowRef(null); // #6468: one lesson to open once, from the home-page assistant; `target` is the page it is for
 const tuitionInitialTab = ref('');
 const tuitionInitialStudentId = ref(null);
 const tuitionInitialCourseId = ref(null);
@@ -1907,6 +1907,7 @@ function onNavigateFromNotifications(payload = {}) {
     studentId,
     courseId,
   });
+  assistantAction.value = payload.action ? { ...payload.action, target } : null;
   if (target === 'calendar') {
     calendarResetToken.value += 1;
     initialTeacherIdForNav.value = normalizeNavigationId(teacherId);
@@ -1914,7 +1915,6 @@ function onNavigateFromNotifications(payload = {}) {
     calendarInitialStudentId.value = normalizeNavigationId(studentId);
     calendarInitialCourseId.value = normalizeNavigationId(courseId);
     calendarInitialDate.value = typeof date === 'string' ? date.slice(0, 10) : '';
-    calendarInitialAction.value = payload.action || null;
   } else {
     calendarInitialIntent.value = '';
     initialTeacherIdForNav.value = null;
@@ -2109,7 +2109,7 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
   closeMoreMenu(false);
   dashboardReturnContext.value = null;
   if (page !== 'students') clearStudentNavigationContext();
-  if (page !== 'calendar') { clearCalendarNavigationContext(); calendarInitialAction.value = null; }
+  if (page !== 'calendar') clearCalendarNavigationContext(); if (assistantAction.value?.target !== page) assistantAction.value = null;
   if (page !== 'tuition-collect') clearTuitionNavigationContext();
   if (page !== 'course-mgmt') clearCourseMgmtNavigationContext();
   if (page !== 'bugs') clearBugNavigationContext();

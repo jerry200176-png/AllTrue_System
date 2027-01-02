@@ -1,8 +1,10 @@
 import { addDays } from './calendarDateUtils.js';
 import { dayOfWeekFromDate } from './calendarFormat.js';
+import { statusLabelMap } from './attendanceStatusChoices.js';
 import { SUBJECTS, getSubjectLabel } from './constants.js';
 import { buildScheduleCandidates } from './scheduleCandidateSlots.js';
 import { FILLER, NOT_IN_A_NAME, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, sentenceRange, spokenDate, takeNames } from './scheduleSentence.js';
+import { attendanceSessionStatusLabel } from './sessionConsistency.js';
 import { filterEffectiveSessions } from './sessionOccurrenceFilter.js';
 import { isLeaveStatus } from './sessionStatus.js';
 
@@ -324,6 +326,76 @@ export function parseLeaveRun(text, ctx) {
   if (!lessons.length) return no(those.length ? `${r.name} ${spoke}的課都已經請假了。` : `${r.name} ${spoke}找不到${r.subject}課。`, [], true);
   if (lessons.length === 1) return { ok: true, intent: 'leave', lesson: lessons[0] };
   return { ok: true, intent: 'leave', lessons: lessons.map((lesson) => ({ lesson, name: `${spokenDate(lesson.date)}${hm(lesson.startTime)} ${subjectOf(lesson)}`.trim() })), who: `${r.name} ${spoke}` };
+}
+
+// What a mark is called, each with the word its buttons repeat. In this order: 「沒到了」 and 「遲到了」 both hold 「到了」.
+const MARKS = [
+  { ending: '沒到', pattern: /沒有?[到來](?:上課|班)?了?/g },
+  { status: 'late', ending: '遲到', pattern: /有?遲到了?/g },
+  { status: 'absent', ending: '缺席', pattern: /有?缺[席課]了?/g },
+  { status: 'present', ending: '到了', pattern: /(?:已經?)?(?:有?(?:到班|出席)了?|來上課了|[到來]了|有[到來])/g },
+];
+export const isAttendance = (text) => MARKS.some(({ pattern }) => text.search(pattern) >= 0);
+const MARK_FILLER = /同學|學生|小朋友|點名|麻煩|謝謝|[幫請的課那這堂節啦喔囉\s,、。.!]/g; // not 要 or 將: 「要到了」 is not here yet
+const NOT_SAID = /[嗎呢吧?快要將想會還]/; // a question, or not yet: no button may leave it out
+
+/**
+ * 「王小明 今天 到了」: one student's lesson of today, and the status to choose on the 點名 page. No day means today.
+ * 「沒到」 opens nothing: absent and leave are counted differently, so the director picks.
+ */
+export function parseAttendance(text, ctx) {
+  const words = read(text, ctx);
+  let { rest } = words;
+  const marks = MARKS.filter(({ pattern }) => {
+    const before = rest;
+    rest = rest.replace(pattern, ' ');
+    return rest !== before;
+  });
+  const r = { ...words, unread: letters(rest.replace(MARK_FILLER, ' ')) };
+  if (/老師/.test(text)) return no('這裡只點學生的名，請拿掉老師。');
+  if (marks.length !== 1) return no('一次只能點一種：到了、遲到或缺席。');
+  const [{ status, ending }] = marks;
+  if (NOT_SAID.test(r.unread)) return no(`看不懂「${r.unread}」，請拿掉或換個寫法。`);
+  const ask = askWho(r, ending);
+  if (ask) return ask;
+  const rollCall = { name: '點名', sentence: '點名' };
+  if (!r.name) return no('沒寫是哪位學生，請寫全名。', [rollCall]);
+
+  const days = r.when.filter(({ type }) => type === 'day' || type === 'week');
+  if (days.length > 1 || days[0]?.type === 'week') return no('這裡一次只點今天的一堂課。', [rollCall], true);
+  const day = days.length ? readDay(days[0], { monday: mondayOf(r.today), today: r.today }) : r.today;
+  if (!day) return no(`「${days[0].raw}」不是正確的日期。`);
+  if (day < r.today) return no(`${spokenDate(day)}已經過了，這裡只點今天的課。之前的課在點名頁的「待補點名」。`, [rollCall], true);
+  if (day > r.today) return no(`${spokenDate(day)}還沒到，當天再點名。`, [rollCall], true);
+
+  const at = (when, mark = ending) => sentenceFor(r, mark, { when: ['今天', when].filter(Boolean).join(' ') });
+  const times = r.when.filter(({ type }) => type === 'time').map((token) => ({ raw: token.raw, ...readTime(token) }));
+  const parts = unique(r.when.filter(({ type }) => type === 'part').map(({ raw }) => raw));
+  if (times.length + parts.length > 1) return no('請只寫這堂課幾點開始。');
+  const [time] = times;
+  if (time?.error === 'half') return no(`「${time.raw}」是上午還是下午？`, ['上午', '下午'].map((half) => ({ name: `${half}${time.raw}`, sentence: at(`${half}${time.raw}`) })));
+  if (time?.error) return no(`「${time.raw}」不是上課時間，請寫這堂課幾點開始。`);
+
+  const pick = (lessons) => lessons.map((lesson) => ({ name: `${hm(lesson.startTime)} ${subjectOf(lesson)}`.trim(), sentence: at(hm(lesson.startTime)) }));
+  const mine = r.known.filter((lesson) => lesson.studentName === r.name && lesson.date === r.today && (!r.subject || subjectOf(lesson) === r.subject))
+    .sort((a, b) => hm(a.startTime).localeCompare(hm(b.startTime)));
+  if (!mine.length) return no(`${r.name}今天沒有${r.subject}課。`, [rollCall], true);
+  const [from, to] = PARTS[parts[0]] || [];
+  const hits = mine.filter(({ startTime }) => (time ? hm(startTime) === time.value : !from || (hm(startTime) >= from && hm(startTime) < to)));
+  if (!hits.length) return no(`${r.name}今天沒有那個時間的課，是下面哪一堂？`, pick(mine), true);
+  const open = hits.filter((lesson) => lesson.id && lesson.status === 'scheduled');
+  if (!open.length) {
+    const [{ id, status: now, startTime }] = hits;
+    const why = !id || now === 'completed' ? '要在點名頁處理' : `已經是「${attendanceSessionStatusLabel(now)}」。要改，請到點名頁`;
+    return no(`${r.name}今天 ${hm(startTime)} 的課${why}。`, [rollCall], true);
+  }
+  if (open.length > 1) {
+    return new Set(open.map(({ startTime }) => hm(startTime))).size < open.length ? no(`${r.name}今天有兩堂同時間的課，請到點名頁選。`, [rollCall], true)
+      : no(`${r.name}今天有 ${open.length} 堂課，是哪一堂？`, pick(open), true);
+  }
+  const [lesson] = open;
+  if (!status) return no(`${r.name}沒到，要點哪一種？`, ['缺席', '請假'].map((mark) => ({ name: mark, sentence: at(hm(lesson.startTime), mark) })), true);
+  return { ok: true, intent: 'mark-attendance', lesson, status, answer: `帶你去點名：${r.name}今天 ${hm(lesson.startTime)}，已選「${statusLabelMap[status]}」，再按一次才會存。` };
 }
 
 /** Success is what to look for: `days` of { date, from, to }, how long, whose lessons to keep clear of, and which teachers. */
