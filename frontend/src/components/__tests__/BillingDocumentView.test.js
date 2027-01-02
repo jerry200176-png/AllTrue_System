@@ -7,6 +7,25 @@ import { paymentSlipView, slipPlainText, unitPriceLabel, lessonLengthLabel, form
 
 describe('paymentSlipView', () => {
   it.each([
+    { subject: '數學', schedule_mode: 'count', charge_semantics: 'contract_fee', estimated_amount: 12700, remaining_sessions: 6 },
+    { invoice_id: 17, items: [{ description: '數學學費', amount: 12700 }], total_amount: 12700, paid_amount: 0, remaining: 12700 },
+    { invoice_id: 18, items: [{ description: '數學學費', amount: 12700 }], status: 'partial', total_amount: 12700, paid_amount: 2200, remaining: 10500 },
+  ])('prints two contract prices once and keeps the actual balance for $invoice_id', raw => {
+    const doc = paymentSlipView({ ...raw, price_segments: [
+      { class_type: 'one_on_one', sessions: 1, unit_price: 2200, amount: 2200 },
+      { class_type: 'one_on_two', sessions: 7, unit_price: 1500, amount: 10500 },
+    ] });
+    expect(doc.amount).toBe(raw.remaining ?? 12700);
+    const table = mount(BillingDocument, { props: { doc } }).findAll('.slip-items tbody tr');
+    expect(table).toHaveLength(2);
+    expect(table[0].text()).toContain('一對一');
+    expect(table[1].text()).toContain('一對二');
+    expect(slipPlainText(doc)).toContain('一對一　1 堂　單價 NT$ 2,200／堂　NT$ 2,200');
+    expect(slipPlainText(doc)).toContain('一對二　7 堂　單價 NT$ 1,500／堂　NT$ 10,500');
+    if (raw.status === 'partial') expect(doc.sub_amounts).toContain('已繳 NT$ 2,200');
+  });
+
+  it.each([
     ['count', null, 'contract_fee', '合約學費（尚無帳單）'],
     ['count', null, 'estimate_only', '預估金額（尚無帳單）'],
     ['count', 8, 'contract_fee', '預估金額（尚無帳單）'],

@@ -298,6 +298,7 @@ POST api/v1/student-classes/{studentClass}/contract-amendment
 POST api/v1/student-classes/{studentClass}/contract-amendment/lesson => POST api/v1/student-classes/{studentClass}/contract-amendment/revert (audit-bound rollback of the latest selected reduction, restoring its contract and exact lesson and calendar rows)
 POST api/v1/student-classes/{studentClass}/contract-amendment/lesson/preview => none: validates the selected occurrence and issues a preview token
 POST api/v1/student-classes/{studentClass}/contract-amendment/preview
+POST api/v1/student-classes/{studentClass}/contract-amendment/price => none: one signed-off change per agreement. Preserve the original rates, lesson identities and audit history for a separately reviewed correction.
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert
 POST api/v1/student-classes/{studentClass}/contract-amendment/revert/preview
 POST api/v1/student-classes/{studentClass}/convert-to-package

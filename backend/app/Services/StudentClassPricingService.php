@@ -42,6 +42,96 @@ class StudentClassPricingService
         }
     }
 
+    /** @return \Illuminate\Support\Collection<int, StudentClassPricingAmendment> */
+    private function amendmentsFor(Model $course): \Illuminate\Support\Collection
+    {
+        $courseId = (int) $course->getAttribute('ID');
+        return $course->relationLoaded('pricingAmendments')
+            ? $course->getRelation('pricingAmendments')
+            : ($courseId > 0
+                ? ($this->amendmentsByCourse[$courseId] ??= StudentClassPricingAmendment::query()
+                    ->where('student_class_id', $courseId)
+                    ->whereNull('voided_at')
+                    ->get())
+                : collect());
+    }
+
+    private function lessonSplit(Model $course): ?StudentClassPricingAmendment
+    {
+        return $this->amendmentsFor($course)->first(fn ($a) => !$a->voided_at && $a->getAttribute('lesson_split'));
+    }
+
+    /** A lesson price change fixes the quantities once. Moving a lesson later does not reprice a bill. */
+    public function lessonPrices(Model $course): array
+    {
+        $row = $this->lessonSplit($course);
+        if (!$row) {
+            return [];
+        }
+        $split = $row->getAttribute('lesson_split');
+        $count = count($split['lesson_ids']);
+        $first = $split['first_count'];
+        $line = static fn (string $type, int $n, int $rate) => [
+            'class_type' => $type, 'sessions' => $n, 'unit_price' => $rate, 'amount' => $n * $rate,
+        ];
+
+        return [
+            $line($split['first_type'], $first, $split['first_rate']),
+            $line($split['next_type'], $count - $first, (int) $row->getAttribute('rate')),
+        ];
+    }
+
+    /** Use the actual net debits, not the first N lessons. Unmatched usage needs a review.
+     * @return array<int, array{amount:?int}>
+     */
+    public function endedLessonPrices(array $courses, array $observed): array
+    {
+        $this->preloadAmendments(array_keys($observed));
+        $splits = [];
+        foreach ($observed as $id => $_) {
+            if ($row = $this->lessonSplit($courses[$id])) {
+                $splits[$id] = $row;
+            }
+        }
+        if (!$splits) {
+            return [];
+        }
+        $debits = DB::table('session_deduction_ledger')->whereIn('student_class_id', array_keys($splits))
+            ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)
+            ->groupBy('student_class_id', 'class_session_id')
+            ->selectRaw("student_class_id, class_session_id, SUM(CASE event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END) AS net")
+            ->having('net', '<>', 0)->get()->groupBy('student_class_id');
+        $evidence = SessionDeductionService::observedLessonIds(array_keys($splits));
+        $prices = [];
+        foreach ($splits as $id => $row) {
+            $split = $row->getAttribute('lesson_split');
+            $rows = $debits->get($id, collect());
+            $known = array_flip($split['lesson_ids']);
+            $amount = 0;
+            $valid = $rows->count() === max($observed[$id], (int) $courses[$id]->UsedSessions)
+                && !array_diff_key($evidence[$id] ?? [], $rows->keyBy('class_session_id')->all());
+            foreach ($rows as $debit) {
+                $index = $known[$debit->class_session_id] ?? null;
+                if ($index === null || (int) $debit->net !== 1) {
+                    $valid = false;
+                    break;
+                }
+                $amount += $index < $split['first_count'] ? $split['first_rate'] : (int) $row->getAttribute('rate');
+            }
+            $prices[$id] = ['amount' => $valid ? $amount : null];
+        }
+
+        return $prices;
+    }
+
+    /** Never explain a different, partial or manually issued amount with the whole course's prices. */
+    public function slipBreakdown(Model $course, int $total): array
+    {
+        $lines = $this->lessonPrices($course);
+
+        return $lines && array_sum(array_column($lines, 'amount')) === $total ? ['price_segments' => $lines] : [];
+    }
+
     /**
      * @return array{rate:int, rate_unit:string, source:string, amendment_id:int|null}
      */
@@ -54,14 +144,7 @@ class StudentClassPricingService
             return $this->cache[$key];
         }
 
-        $amendments = $course->relationLoaded('pricingAmendments')
-            ? $course->getRelation('pricingAmendments')
-            : ($courseId > 0
-                ? ($this->amendmentsByCourse[$courseId] ??= StudentClassPricingAmendment::query()
-                    ->where('student_class_id', $courseId)
-                    ->whereNull('voided_at')
-                    ->get())
-                : collect());
+        $amendments = $this->amendmentsFor($course);
         // Latest effective_from on or before the date; the higher id wins a tie (stable sorts).
         $amendment = $amendments
             ->filter(fn ($row) => !$row->voided_at && substr((string) $row->effective_from, 0, 10) <= $dateValue)
@@ -97,7 +180,7 @@ class StudentClassPricingService
         $from = $from ? substr($from, 0, 10) : now('Asia/Taipei')->toDateString();
         $first = $this->forDate($course, $from);
         $last = $this->forDate($course, $to ? substr($to, 0, 10) : $from);
-        $single = $first['rate'] > 0 && $first['rate'] === $last['rate'] && $first['rate_unit'] === $last['rate_unit'];
+        $single = !$this->lessonSplit($course) && $first['rate'] > 0 && $first['rate'] === $last['rate'] && $first['rate_unit'] === $last['rate_unit'];
 
         return ['unit_price' => $single ? $first['rate'] : null, 'unit_price_unit' => $first['rate_unit']];
     }

@@ -16,6 +16,7 @@ class StudentClassPricingAmendment extends Model
         'rate',
         'rate_unit',
         'source_reference',
+        'lesson_split',
         'reason',
         'created_by_user_id',
         'created_at',
@@ -26,6 +27,7 @@ class StudentClassPricingAmendment extends Model
 
     protected $casts = [
         'rate' => 'integer',
+        'lesson_split' => 'array',
         'created_at' => 'datetime',
         'voided_at' => 'datetime',
     ];

@@ -900,6 +900,10 @@
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
       @toggle-cancelled="toggleCancelledSessions(courseManagerCourse.id)" @toggle-notes="toggleSessionNotes"
     >
+      <template #lesson-price>
+        <LessonPriceChange v-if="isDirectorRole(userRole) && isSessionMode(courseManagerCourse) && !isPackageMember(courseManagerCourse) && courseManagerCourse.rate_unit === 'session'"
+          :key="[props.branchId, courseManagerCourse.id].join('-')" :course-id="courseManagerCourse.id" @saved="reloadCoursesQuietly()" />
+      </template>
       <template #rebalance>
         <SharedPoolRebalanceButton
           v-if="canRebalance(courseManagerCourse)"
@@ -1653,6 +1657,7 @@ import QuickAddSessionModal from '../components/course-management/QuickAddSessio
 import ManualSessionModal from '../components/course-management/ManualSessionModal.vue';
 import CourseSessionCalendar from '../components/course-management/CourseSessionCalendar.vue';
 import CourseManager from '../components/course-management/CourseManager.vue';
+import LessonPriceChange from '../components/course-management/LessonPriceChange.vue';
 import CourseUsageReviewNotice from '../components/course-management/CourseUsageReviewNotice.vue';
 import {
   isCourseSessionCalendarEnabled,

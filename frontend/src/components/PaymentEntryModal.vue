@@ -318,6 +318,9 @@ async function submit(andNext = false) {
       body.invoice_id = invoiceId;
     }
     const unbilledRecord = !invoiceId && !legacyBackfill.value && !form.free_gift && row.payable_status === 'unbilled';
+    if (unbilledRecord && Number.isInteger(amountComparison.value?.amount)) {
+      body.expected_unbilled_amount = amountComparison.value.amount;
+    }
     const shownPeriod = monthlyQuote.value?.period ?? row.billing_period;
     if (unbilledRecord && BILLING_MONTH.test(shownPeriod)) {
       body.billing_period = shownPeriod;

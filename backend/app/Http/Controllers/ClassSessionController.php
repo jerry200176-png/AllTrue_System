@@ -1863,7 +1863,8 @@ class ClassSessionController extends Controller
     {
         // Serialize the rate and total with concurrent course edits and edits to another lesson.
         $sc = StudentClass::where('ID', $session->StudentClassID)->lockForUpdate()->first();
-        if (!$sc) {
+        // Mixed per-lesson prices belong to the contract. A time edit must not stamp its base Rate on a later lesson.
+        if (!$sc || ((string) $sc->rate_unit === 'session' && \App\Services\Billing\LessonPriceChange::hasSplit($sc))) {
             return;
         }
 

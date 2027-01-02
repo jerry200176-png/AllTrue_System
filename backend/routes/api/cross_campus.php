@@ -23,6 +23,8 @@ Route::middleware(['role:director,super_admin', 'require_campus', 'require_passw
     Route::post('student-classes/{studentClass}/refund', [\App\Http\Controllers\BillingRefundController::class, 'refund']);
     Route::post('student-classes/{studentClass}/contract-amendment/preview', [ContractAmendmentController::class, 'preview']);
     Route::post('student-classes/{studentClass}/contract-amendment', [ContractAmendmentController::class, 'execute']);
+    Route::get('student-classes/{studentClass}/contract-amendment/price', [ContractAmendmentController::class, 'priceOptions']);
+    Route::post('student-classes/{studentClass}/contract-amendment/price', [ContractAmendmentController::class, 'changePrice']);
     Route::post('student-classes/{studentClass}/contract-amendment/lesson/preview', [ContractAmendmentController::class, 'previewLesson']);
     Route::post('student-classes/{studentClass}/contract-amendment/lesson', [ContractAmendmentController::class, 'executeLesson']);
     Route::post('student-classes/{studentClass}/contract-amendment/revert/preview', [ContractAmendmentController::class, 'revertPreview']);

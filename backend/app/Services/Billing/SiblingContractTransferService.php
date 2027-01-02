@@ -244,6 +244,7 @@ final class SiblingContractTransferService
      */
     private function assertSimplePaidContract(StudentClass $c): array
     {
+        LessonPriceChange::requireSinglePrice($c);
         $id = (int) $c->getKey();
         if ((string) ($c->ScheduleMode ?? 'count') !== 'count' || strtolower((string) ($c->rate_unit ?? 'session')) !== 'session') {
             $this->refuse('sibling_transfer_count_mode_only', '只有堂數制、按堂計費的合約可以轉讓。');

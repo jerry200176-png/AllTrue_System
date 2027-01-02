@@ -2219,6 +2219,8 @@ class StudentClassController extends Controller
             return [[], null, $this->withTransferHint($contractError, $lockedCourse, $mapped, $scheduleSlotsForRebuild)];
         }
 
+        $splitPrice = \App\Services\Billing\LessonPriceChange::preserveFee($lockedCourse, $mapped);
+
         // TD-076 B2: flag on, pin taught past occurrences (D2 evidence) BEFORE TeacherID moves; replaces the legacy #207 pin below.
         $occurrencePinned = false;
         $pinNewTeacherId = (int) ($mapped['TeacherID'] ?? 0);
@@ -2359,7 +2361,7 @@ class StudentClassController extends Controller
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
             && $this->syncUnbilledHourlyQuantity($studentClass, $mapped, $scheduleSlotsForRebuild);
-        if ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped)) {
+        if (!$splitPrice && ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped))) {
             $oldBase = $oldRateUnitSnapshot === 'hour'
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
@@ -5629,6 +5631,7 @@ class StudentClassController extends Controller
 
     private function prepareSplitContractPlan(StudentClass $studentClass, array $data, bool $lockSessions = false): array
     {
+        \App\Services\Billing\LessonPriceChange::requireSinglePrice($studentClass);
         if ((string) ($studentClass->getAttribute('ScheduleMode') ?? 'count') !== 'count') {
             abort(response()->json([
                 'message' => '只有堂數制課程可以使用合約拆分。',
@@ -5918,6 +5921,7 @@ class StudentClassController extends Controller
 
     private function assertTransferEligible(StudentClass $c): void
     {
+        \App\Services\Billing\LessonPriceChange::requireSinglePrice($c);
         $fail = fn (string $code, string $msg, int $status = 422) => abort(response()->json(['message' => $msg, 'code' => $code], $status));
         $id = (int) $c->getAttribute('ID');
         if ((string) ($c->getAttribute('ScheduleMode') ?? 'count') !== 'count' || strtolower((string) ($c->getAttribute('rate_unit') ?? 'session')) !== 'session') {

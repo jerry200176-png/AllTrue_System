@@ -648,6 +648,7 @@ class PaymentReportController extends Controller
             'idempotency_key'   => 'required_with:replaces_invoice_id|uuid',
             // in-app #666: the month the form quoted (monthly). When sent, another month is refused, even at the same price.
             'billing_period'    => 'nullable|date_format:Y-m',
+            'expected_unbilled_amount' => 'sometimes|integer|min:0',
             // #6124 item 2: the director's own record posts in this request (record + 確認入帳, one transaction).
             'post'              => 'sometimes|boolean',
         ]);
@@ -753,7 +754,9 @@ class PaymentReportController extends Controller
             if ($refusal = $this->recordGate->courseRefusal($lockedCourse, (int) ($sc->getAttribute('Paid') ?? 0))) {
                 return $refusal;
             }
-            if ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $data['amount'])) {
+            // Old clients posting a partial payment must first reload a new two-price agreement.
+            $quote = $data['expected_unbilled_amount'] ?? ($postLocks !== null && empty($data['invoice_id']) ? $data['amount'] : null);
+            if ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $data['amount'], $quote)) {
                 return $over;
             }
 
@@ -1336,6 +1339,7 @@ class PaymentReportController extends Controller
             'entries.*.amount'           => 'required|integer|min:0|max:999999',
             'entries.*.account_last5'    => 'nullable|string|max:5|regex:/^[0-9]*$/',
             'entries.*.invoice_id'       => 'nullable|integer',
+            'entries.*.expected_unbilled_amount' => 'sometimes|integer|min:0',
             'post'            => 'sometimes|boolean', // #6124 item 2: each entry posts in its own transaction
             'idempotency_key' => 'required_if:post,true|uuid',
         ]);
@@ -1350,6 +1354,9 @@ class PaymentReportController extends Controller
                 'payment_method'   => $data['payment_method'],
                 'amount'           => $entry['amount'],
             ];
+            if (isset($entry['expected_unbilled_amount'])) {
+                $payload['expected_unbilled_amount'] = $entry['expected_unbilled_amount'];
+            }
             if (!empty($entry['account_last5'])) {
                 $payload['account_last5'] = $entry['account_last5'];
             }
@@ -1512,7 +1519,7 @@ class PaymentReportController extends Controller
      * F7 S6: a partial course (or an unpaid one with an invoice) cannot take more than the resolver's outstanding,
      * so a second report for the same balance cannot over-collect. Count and date mode alike.
      */
-    private function amountExceedsOutstandingResponse(int $studentClassId, float $amount)
+    private function amountExceedsOutstandingResponse(int $studentClassId, float $amount, ?int $quote = null)
     {
         try {
             $row = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([$studentClassId])[$studentClassId] ?? null;
@@ -1523,6 +1530,13 @@ class PaymentReportController extends Controller
         $unbilledCount = ($row['status'] ?? '') === 'unbilled' && StudentClass::query()->whereKey($studentClassId)
             ->where(fn ($q) => $q->whereNull('ScheduleMode')->orWhere('ScheduleMode', '!=', 'date'))
             ->where(fn ($q) => $q->whereNull('PackageID')->orWhere('PackageID', 0))->exists();
+        $review = ($row['status'] ?? '') === 'review_required';
+        $changed = $quote !== null && (($row['source'] ?? '') === 'invoice' || ($unbilledCount && $quote !== (int) $row['outstanding']));
+        if (($review || $changed)
+            && ($course = StudentClass::query()->find($studentClassId)) && \App\Services\Billing\LessonPriceChange::hasSplit($course)) {
+            return response()->json(['message' => $review ? '分段計價的扣堂紀錄需要核對，沒有登記收款。' : '課程金額已變更，請重新載入核對，沒有登記收款。',
+                'code' => $review ? 'lesson_usage_review' : 'lesson_price_changed'], $review ? 422 : 409);
+        }
         if (!$row || !(($row['status'] ?? '') === 'partial' || (($row['status'] ?? '') === 'unpaid' && ($row['source'] ?? '') === 'invoice') || $unbilledCount)) {
             return null;
         }

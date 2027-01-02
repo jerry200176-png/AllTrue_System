@@ -250,6 +250,23 @@ class SessionDeductionService
         ];
     }
 
+    /** Every observed lesson for a split settlement. Zero marks evidence without a linked lesson. */
+    public static function observedLessonIds(array $ids): array
+    {
+        $evidence = [];
+        foreach (self::observedUsageSources($ids) as $source => [$query]) {
+            $course = $source === 'deducted' ? 'StudentSingIn.StudentClassID' : 'StudentClassID';
+            $lesson = match ($source) {
+                'deducted' => 'sign_in_cs.id', 'completed' => 'ClassSession.id', default => '0',
+            };
+            foreach ($query->selectRaw("$course AS course_id, $lesson AS lesson_id")->toBase()->get() as $row) {
+                $evidence[(int) $row->course_id][(int) $row->lesson_id] = true;
+            }
+        }
+
+        return $evidence;
+    }
+
     /**
      * Read-only expected UsedSessions values using the same sources, caps, and
      * fractional-minute rounding as recomputeCounters().

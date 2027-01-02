@@ -1289,6 +1289,7 @@ async function submitBatchReport() {
         entries: rows.map((r) => ({
           student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
           amount: batchAmount(r),
+          expected_unbilled_amount: !r.payable_invoice_id && r.can_record_unbilled_count ? batchAmount(r) : undefined,
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,
           account_last5: batchForm.value.payment_method === 'transfer' ? (batchLast5ById.value[r.id] || undefined) : undefined,
