@@ -321,8 +321,11 @@ class LessonPriceChangeTest extends TestCase
         $this->postJson($base.'/billing-correction', [
             'new_session_count' => 7, 'new_charge' => 15400, 'reason' => '調整合約', 'preview' => true,
         ])->assertUnprocessable();
+        $teacher = \Database\Factories\UserFactory::new()->teacher()->create();
+        \App\Models\UserCampus::create(['CampusID' => 1, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1]);
+        $subject = DB::table('Subject')->insertGetId(['Subject_Name' => '英文', 'School_id' => 1, 'Grade_no' => 1, 'CampusID' => 1]);
         $this->postJson($base.'/convert-to-package', [
-            'name' => '模擬共用', 'additional_subject' => ['subject_id' => 2, 'teacher_id' => DB::table('UserCampus')->value('UserID')],
+            'name' => '模擬共用', 'additional_subject' => ['subject_id' => $subject, 'teacher_id' => $teacher->id],
         ])->assertConflict()->assertJsonPath('message', '這份合約有兩種單價，不能用單一價格重算，請先核對帳務。');
         $this->getJson($base.'/package-conversion-preview')->assertOk()->assertJsonFragment(['code' => 'lesson_price_split']);
         $this->assertNull($this->course->refresh()->PackageID);
