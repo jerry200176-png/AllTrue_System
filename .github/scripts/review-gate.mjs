@@ -115,9 +115,9 @@ export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|a
 // queue). The comment must open with 退修 (any punctuation, number or emoji before it, optionally after signers,
 // `Astra｜退修｜…`, up to four parts) and name the full SHA. Whatever follows blocks, except a fixer's reply (退修已修好…).
 // A new head, or the reviewer editing the comment, lifts it.
-// Only the first non-empty line is read, split on ｜ or |: linear on any body (a nested pattern here backtracks).
+// Only the first line with words is read (past a marker or @mention line), split on ｜ or |: linear on any body (a nested pattern here backtracks).
 const FIXER_REPLY = /^退修[^\S\n]*(?:已(?:修|處理|解|改)|的[^\S\n]*\d+[^\S\n]*項|完成|回執|修好)/;
-const sentBack = (b) => (b.split('\n').find((l) => l.trim()) ?? '').split(/[｜|]/, 4)
+const sentBack = (b) => (b.split('\n').find((l) => /\p{L}/u.test(l) && (l.includes('退修') || !/^\s*(?:<!--|@)/.test(l))) ?? '').split(/[｜|]/, 4)
   .some((part) => { const s = part.slice(Math.max(part.search(/\p{L}/u), 0)); return s.startsWith('退修') && !FIXER_REPLY.test(s); });
 const failOf = (sha) => {
   const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);

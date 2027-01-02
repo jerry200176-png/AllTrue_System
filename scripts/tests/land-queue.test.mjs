@@ -755,7 +755,7 @@ test('review gate: a send-back in words (退修 + full head SHA, no marker) veto
   const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const pass = [codex(clean()), owner(reviewMarker(H))];
   for (const say of [`**退修｜Codex 獨立前端覆核**，全新上下文。限 \`${H}\`。不簽署。`, `退修\n\n版本 ${H}`, `Astra｜退修｜${H} 有 3 個 P1`, `## 退修：${H}`, `> 退修 (${H})`,
-    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `退修的原因：${H}`, `退修 項目：${H}`, `退修\n\n修正以下 ${H}`, `退修\n已確認 3 個 P1 ${H}`, `\n\n退修\n${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
+    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `退修的原因：${H}`, `退修 項目：${H}`, `退修\n\n修正以下 ${H}`, `退修\n已確認 3 個 P1 ${H}`, `\n\n退修\n${H}`, `❌\n退修 ${H}`, `---\n退修｜${H}`, `<!-- note:v1 -->\n退修｜${H}`, `@to: astra | need: fix\n退修｜${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
     for (const scope of ['lower', 'r3']) {
       assert.equal(gateOf([...pass, owner(say)], scope).ok, false, say); // pass first
       assert.equal(gateOf([owner(say), ...pass], scope).ok, false, say); // pass later, as on #6893
