@@ -114,6 +114,7 @@ import { Label } from '@/components/ui/label';
 import { SheetContent } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { control } from '@/components/ui/page';
+import { captureRequestScope } from '../lib/requestScope.js';
 import { backfillLegacyPayment, newKey, recordPayment } from '../lib/paymentActions.js';
 import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS } from '../lib/courseMoneyState.js';
 
@@ -254,6 +255,10 @@ watch(() => props.show, (val) => {
 });
 
 
+// The server may have received the money even if the UI has already moved to another bill.
+let formVersion = 0;
+watch([() => props.show, () => props.row?.id, targetInvoiceId, () => props.mode], () => { formVersion++; }, { flush: 'sync' });
+
 async function submit(andNext = false) {
   if (saveDisabled.value) return;
   andNext = andNext === true; // the form's submit event also lands here
@@ -293,6 +298,9 @@ async function submit(andNext = false) {
   }
 
   const row = props.row;
+  const version = formVersion;
+  const sameOwner = captureRequestScope();
+  const current = () => props.show && formVersion === version && sameOwner();
   submitting.value = true;
   try {
     const body = {
@@ -325,6 +333,7 @@ async function submit(andNext = false) {
     const res = legacyBackfill.value
       ? await backfillLegacyPayment({ ...body, idempotency_key: idempotencyKey.value })
       : await recordPayment(form.free_gift ? body : { ...body, post: true, idempotency_key: idempotencyKey.value });
+    if (!current()) return;
     if (!res.ok) {
       if (unbilledRecord && ['monthly_amount_stale', 'monthly_period_changed'].includes(res.code)) {
         // The rejection is a quote for this attempt, which may have used a different payment date.
@@ -362,7 +371,7 @@ async function submit(andNext = false) {
     const result = res.data;
     emit('confirmed', andNext ? { ...result, save_and_next: true } : result);
   } catch (e) {
-    submitError.value = e.message || '登錄失敗';
+    if (current()) submitError.value = e.message || '登錄失敗';
   } finally {
     submitting.value = false;
   }

@@ -92,7 +92,8 @@
         <div class="se-reschedule-grid">
           <div class="form-group">
             <label for="session-edit-reschedule-date">新日期</label>
-            <input id="session-edit-reschedule-date" v-model="form.new_date" :disabled="submitting || lessonEdit?.uncertain" type="date" />
+            <input id="session-edit-reschedule-date" v-model="form.new_date" :disabled="submitting || lessonEdit?.uncertain" type="date"
+              :aria-invalid="!!dateError" :aria-describedby="dateError ? 'session-date-error' : undefined" />
           </div>
           <div class="form-group">
             <label for="session-edit-reschedule-start">新開始時間</label>
@@ -105,8 +106,9 @@
             <p class="computed-end-time">{{ rescheduleSlot?.end || '—' }}</p>
           </div>
         </div>
-        <p v-if="form.new_start && !rescheduleSlot && (!lessonEdit || lessonEdit.keep)" class="se-action-hint" role="status">請選擇當天能上完整堂課的開始時間。</p>
-        <LessonTeacherChoice v-if="lessonEdit" :edit="lessonEdit" :disabled="submitting" />
+        <Alert v-if="dateError" id="session-date-error" tone="warning">{{ dateError }}</Alert>
+        <p v-else-if="form.new_start && !rescheduleSlot && (!lessonEdit || lessonEdit.keep)" class="se-action-hint" role="status">請選擇當天能上完整堂課的開始時間。</p>
+        <LessonTeacherChoice v-if="lessonEdit && !dateError" :edit="lessonEdit" :disabled="submitting" />
         <div v-if="!lessonEdit || (lessonEdit.keep && !lessonEdit.uncertain)" style="margin: 8px 0;">
           <Button type="button" class="tw:w-full tw:min-h-11" variant="outline" @click="$emit('fetch-makeup')" :disabled="makeupLoading || submitting">
             {{ makeupLoading ? '查詢中…' : makeupQueryLabel }}
@@ -114,13 +116,13 @@
         </div>
         <div class="tw:flex tw:justify-end tw:gap-2 tw:mt-4">
           <Button type="button" variant="outline" class="tw:min-h-11" :disabled="submitting" @click="$emit('set-mode', 'menu')">返回</Button>
-          <Button type="button" class="tw:min-h-11" :disabled="submitting || !form.new_date || !rescheduleSlot || (lessonEdit && !lessonEdit.ready)" @click="$emit('do-reschedule')">
-            {{ submitting ? '儲存中…' : lessonEdit?.label || '確認調課' }}
+          <Button type="button" class="tw:min-h-11" :disabled="submitting || !!dateError || !form.new_date || !rescheduleSlot || (lessonEdit && !lessonEdit.ready)" @click="$emit('do-reschedule')">
+            {{ submitting ? '儲存中…' : !form.new_date ? '請選擇新日期' : lessonEdit?.label || '確認調課' }}
           </Button>
         </div>
       </div>
 
-      <div v-if="form.blocked && (!lessonEdit || lessonEdit.keep) && (mode === 'reschedule' || mode === 'substitute')" class="se-blocked" role="alert">
+      <div v-if="form.blocked && !dateError && (!lessonEdit || lessonEdit.keep) && (mode === 'reschedule' || mode === 'substitute')" class="se-blocked" role="alert">
         <strong>{{ form.blocked.message }}</strong>
         <ul class="se-blocked-list" aria-label="衝堂的課">
           <li v-for="b in form.blocked.blockers" :key="`${b.source}-${b.source_id}`">
@@ -198,6 +200,8 @@ import LessonPickerSelect from './LessonPickerSelect.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { getSubjectLabel } from '../../lib/constants';
 import LessonTeacherChoice from '../calendar/LessonTeacherChoice.vue';
+import { Alert } from '@/components/ui/alert';
+import { pastRescheduleError } from '@/lib/rescheduleDate';
 import { lessonRescheduleSlot } from '../../lib/calendarFormat';
 import { MAKEUP_SLOT_QUERY_LABEL, scheduleBlockerLabel } from '../../lib/scheduleDisplay';
 import { SESSION_STATUS_LABELS, SESSION_STATUS_TRANSITIONS } from '../../lib/sessionStatus';
@@ -240,6 +244,7 @@ const canTransition = (target) => {
   const allowed = SESSION_STATUS_TRANSITIONS[props.form?.current_status] || [];
   return allowed.includes(target);
 };
+const dateError = computed(() => props.mode === 'reschedule' && pastRescheduleError(props.form.session_date, props.form.new_date));
 const rescheduleSlot = computed(() => lessonRescheduleSlot(props.form?.new_start, props.form?.duration_hours));
 const rescheduleStartOptions = computed(() => {
   const options = props.timeOptions ?? [];

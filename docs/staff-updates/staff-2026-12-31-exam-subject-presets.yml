@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-31-exam-subject-presets
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 段考依年級帶入科目
+    summary: 開新段考選好年級，就能看到常用科目。舊場次與成績不變。
+    items:
+      - category: improved
+        text: 小一、二先列國語、數學，小三到六加英文、社會、自然。國中先列國英數社自，高中先列國英數。
+      - category: improved
+        text: 按「加科目」可選歷史、物理等分科或自訂。不同年級同場共用科目，考科不同時可分開建立。
+    source_refs:
+      - "changelog:2026-12-31:exam-subject-presets"

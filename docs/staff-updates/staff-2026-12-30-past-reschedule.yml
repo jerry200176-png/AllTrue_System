@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-30-past-reschedule
+    published_at: "2026-12-30"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 調課時會提醒可選日期
+    summary: 在課程管理或行事曆把課調到別天時，請選今天或之後的日期。
+    items:
+      - category: fixed
+        text: 把課拖到已過的日期時，會先提醒你改選日期，原本的課表不會變動。
+      - category: improved
+        text: 若實際上課日期登錯，請到「意見與建議」填寫原日期和實際上課日，方便核對。
+    source_refs:
+      - "changelog:2026-12-30:past-reschedule"

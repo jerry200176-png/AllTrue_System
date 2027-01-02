@@ -117,7 +117,7 @@
         <template v-if="!confirmedId && !gone && bill.kind !== 'confirm'">
           <div v-if="slipDoc" class="tw:flex tw:flex-wrap tw:gap-2" data-testid="bg-slip">
             <Button variant="outline" class="tw:min-h-11" data-testid="bg-doc-copy" @click="copyDocText">{{ copyLabel('複製繳費單文字') }}</Button>
-            <Button variant="outline" class="tw:min-h-11" data-testid="bg-doc-preview" @click="previewOpen = !previewOpen">{{ previewOpen ? '收起預覽' : '預覽' }}</Button>
+            <Button variant="outline" class="tw:min-h-11" :disabled="busy || exporting" data-testid="bg-slip-send" @click="slipOpen = true">預覽並傳送繳費單</Button>
             <Button variant="outline" class="tw:min-h-11" :disabled="exporting" data-testid="bg-doc-download" @click="downloadDoc">下載繳費單</Button>
           </div>
           <p v-else-if="slipReason" class="tw:m-0 tw:text-tpl-secondary" data-testid="bg-slip-reason">現在不能給繳費單：{{ slipReason }}。</p>
@@ -140,6 +140,8 @@
       </footer>
     </div>
 
+    <PaymentSlipModal v-if="slipOpen && slipRaw && !confirmedId && !gone" :show="true"
+      :invoice-id="slipRaw.invoice_id || null" :student-class-id="slipRaw.student_class_id || null" @close="slipOpen = false" />
     <PaymentEntryModal :show="entryOpen" :row="entryRow" placement="right" @close="entryOpen = false" @confirmed="onRecorded" @conflict="onConflict" />
   </SectionCard>
 </template>
@@ -151,6 +153,7 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { SectionCard } from '@/components/ui/page';
 import BillingDocument from '../BillingDocument.vue';
+import PaymentSlipModal from '../PaymentSlipModal.vue';
 import ReceiptParentDelivery from '../ReceiptParentDelivery.vue';
 import { usePageLifetime } from '../../composables/usePageLifetime.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
@@ -212,6 +215,8 @@ const entryOpen = ref(false);
 const lessons = ref([]);
 const lessonsState = ref('idle');
 const slipRaw = ref(null);
+const slipOpen = ref(false);
+watch(slipRaw, () => { slipOpen.value = false; });
 const slipError = ref('');
 const previewOpen = ref(false);
 const exporting = ref(false);
@@ -403,6 +408,7 @@ async function openReceipt(id) {
     if (!current()) return;
     if (!resp.ok) throw new Error(body.message || `載入收據失敗（${resp.status}）`);
     receipt.value = adaptPaymentReportReceipt(body, id);
+    previewOpen.value = true;
     parentDelivery.value = body?.parent_delivery ?? null;
   } catch (e) {
     if (!current()) return;

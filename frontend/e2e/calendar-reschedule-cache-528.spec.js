@@ -274,7 +274,7 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     await slots.last().click();
     await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
     const chosen = `${today.slice(0, 4) * 1 + (Number(month) < Number(today.slice(5, 7)) ? 1 : 0)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    await expect(page.locator('.course-start-info')).toContainText(`開課日：${chosen}`); // the day that was tapped, not today
+    await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue(chosen); // the day that was tapped, not today
     await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('new-course.png') });
 
@@ -332,6 +332,28 @@ test('6468: a teacher away for a day opens the leave window filled in, and lists
   await expect.poll(() => leave.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await leave.getByRole('button', { name: '返回' }).click();
   await expect(leave.getByLabel('請假老師')).toHaveValue('3000');
+});
+
+test('6468: several days of leave open one leave window per lesson, also in another week', async ({ page, context }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemoHome(page, context, '2026-12-24');
+  const assistant = page.getByTestId('director-assistant');
+  await assistant.getByRole('textbox').fill('王小明 下週三到下下週三 請假');
+  await assistant.getByRole('textbox').press('Enter');
+  const lessons = assistant.getByRole('log').getByRole('button');
+  await expect(lessons).toHaveText(['12/30（週三）16:00 數學', '1/6（週三）16:00 數學']);
+  await assistant.screenshot({ path: info.outputPath('several-days.png') });
+  for (const [turn, date] of ['2026-12-30', '2027-01-06'].entries()) {
+    await lessons.nth(turn).click();
+    const leave = page.getByRole('dialog').filter({ hasText: '王小明' });
+    await expect(leave).toContainText('請假');
+    await expect(leave).toContainText(date);
+    await page.screenshot({ path: info.outputPath(`leave-${date}.png`) });
+    await leave.getByRole('button', { name: '取消' }).click();
+    await expect(leave).toHaveCount(0);
+    await page.goBack();
+    await expect(assistant).toBeVisible();
+  }
 });
 
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
@@ -830,5 +852,5 @@ test('6468: a separate week and weekday only opens that date across a year bound
   await expect(slots.first()).toBeVisible();
   for (const label of await slots.allInnerTexts()) expect(label).toMatch(/^0?1\/0?1(?:\D|$)/);
   await slots.first().click();
-  await expect(page.locator('.course-start-info')).toContainText('開課日：2027-01-01');
+  await expect(page.locator('.universal-scheduler-modal .form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]')).toHaveValue('2027-01-01');
 });

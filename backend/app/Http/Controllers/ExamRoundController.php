@@ -14,8 +14,15 @@ use Illuminate\Validation\ValidationException;
 /** School midterm exam rounds (段考). Separate from Assessment / LearningRecord. */
 class ExamRoundController extends Controller
 {
-    // Founder (in-app #634, #656): social studies and science are split by default; a round can still edit its own list.
-    private const DEFAULT_SUBJECTS = ['國文', '英文', '數學', '地理', '歷史', '公民', '物理', '化學', '理化', '生物', '地科'];
+    // #6949. One subject list per round. The first range covering every selected grade wins.
+    // Grade IDs match GRADES in the editor. #634/#656 split subjects remain available by choice.
+    private const SUBJECT_PRESETS = [
+        ['from' => 3, 'through' => 6,  'names' => ['國語', '英文', '數學', '社會', '自然']],
+        ['from' => 1, 'through' => 6,  'names' => ['國語', '數學']],
+        ['from' => 3, 'through' => 9,  'names' => ['國文', '英文', '數學', '社會', '自然']],
+        ['from' => 3, 'through' => 12, 'names' => ['國文', '英文', '數學']],
+        ['from' => 1, 'through' => 12, 'names' => ['國文', '數學']],
+    ];
 
     public function index(Request $request)
     {
@@ -34,6 +41,7 @@ class ExamRoundController extends Controller
         return response()->json([
             'data' => collect($rows->items())->map(fn (ExamRound $r) => $this->serializeRound($r))->values(),
             'meta' => [
+                'subject_presets' => self::SUBJECT_PRESETS,
                 'current_page' => $rows->currentPage(), 'last_page' => $rows->lastPage(),
                 'per_page' => $rows->perPage(), 'total' => $rows->total(),
             ],
@@ -63,11 +71,13 @@ class ExamRoundController extends Controller
         }
         $subjects = $data['subjects'] ?? null;
         if (!is_array($subjects) || $subjects === []) {
-            $subjects = array_map(
-                fn ($name, $i) => ['name' => $name, 'sort_order' => $i, 'max_score' => 100],
-                self::DEFAULT_SUBJECTS,
-                array_keys(self::DEFAULT_SUBJECTS)
-            );
+            $grades = array_map('intval', $data['grade_ids']);
+            $preset = collect(self::SUBJECT_PRESETS)->first(fn ($rule) =>
+                min($grades) >= $rule['from'] && max($grades) <= $rule['through']);
+            if (!$preset) {
+                throw ValidationException::withMessages(['subjects' => ['這個年級沒有預設科目，請自行加科目。']]);
+            }
+            $subjects = array_map(fn ($name) => ['name' => $name], $preset['names']);
         }
         $round = DB::transaction(function () use ($data, $campusId, $subjects, $request) {
             $round = ExamRound::create([

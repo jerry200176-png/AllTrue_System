@@ -155,6 +155,13 @@ button[data-slot] {
   border-style: solid;
 }
 
+/* #6993: without preflight a native <button> also keeps browser UA black text (`buttontext`), which becomes unreadable on
+   dark surfaces. Set `var(--ui-foreground)` at zero specificity (`:where`) so semantic button classes (e.g. `.action-btn.leave`)
+   and `tw:text-*` utilities still win, while every outline/ghost/slot button gets readable theme foreground even inside legacy wrappers. */
+:where(button[data-slot]) {
+  color: var(--ui-foreground);
+}
+
 /* ---- premium layer classes (template pages) ---- */
 .tpl-glass { background: var(--tpl-glass-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .tpl-card { background: var(--tpl-glass-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--tpl-line); }

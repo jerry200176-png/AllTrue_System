@@ -69,7 +69,7 @@ class CloseStaleResolvedBugsCommand extends Command
         $queues = [];
         $eligible = [];
         $lists = [
-            // #5498: only the individually reviewed manual path reads a self-filed resolve's own reply as support; --auto stays strict.
+            // #5498: only the individually reviewed manual path reads any retest wording posted with a self-filed resolve as support; --auto needs the provable invitation (SelfFiledInvitation, #6886).
             'resolved' => BugReportService::listEligibleForReporterTimeout($days, null, !$auto),
             'awaiting_reporter' => BugReportService::listEligibleForAwaitingReporterTimeout(),
         ];

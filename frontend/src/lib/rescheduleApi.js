@@ -1,3 +1,5 @@
+import { pastRescheduleError } from './rescheduleDate.js';
+
 export class RescheduleApiError extends Error {
   constructor(message, { status = 0, code = '', conflicts = [] } = {}) {
     super(message);
@@ -11,6 +13,9 @@ export class RescheduleApiError extends Error {
 
 export async function commitReschedule({ token, payload, fetchImpl = fetch }) {
   if (!token) throw new RescheduleApiError('請重新登入', { status: 401, code: 'unauthenticated' });
+
+  const dateError = pastRescheduleError(payload.old_date, payload.new_date);
+  if (dateError) throw new RescheduleApiError(dateError, { status: 422, code: 'past_reschedule' });
 
   let response;
   try {

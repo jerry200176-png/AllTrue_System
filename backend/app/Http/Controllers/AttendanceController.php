@@ -18,6 +18,7 @@ use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceEffectsService;
 use App\Services\CourseLeaveCascadeService;
@@ -445,6 +446,7 @@ class AttendanceController extends Controller
                 return response()->json(['message' => 'Student does not match class'], 422);
             }
 
+            $plan = empty($data['ClassSessionID']) ? CancelledLessonCapacity::lockPlan($studentClass) : null;
             $role = request()->attributes->get('auth_role');
             $authUser = request()->attributes->get('auth_user');
             $recordedByUserId = (int) ($authUser->id ?? 0);
@@ -489,6 +491,7 @@ class AttendanceController extends Controller
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
+            $fits = true;
 
             if (!empty($data['ClassSessionID'])) {
                 $classSession = ClassSession::findOrFail($data['ClassSessionID']);
@@ -505,6 +508,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
                 if (!$classSession) {
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $data['SessionDate'], $data['StartTime'], $data['EndTime']);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
                         'SessionDate' => $data['SessionDate'],
@@ -559,6 +563,10 @@ class AttendanceController extends Controller
             // tail and evaluation artifacts atomically.
             if ($status !== 'leave') {
                 AttendanceEffectsService::assertCanRecordAttendance($classSession, $status);
+            }
+            // A newly created taught slot takes a vacancy once. Marking an existing booking does not take another.
+            if ($deductible) {
+                CancelledLessonCapacity::takeAttendance($studentClass, $classSession, $fits);
             }
 
             // ── leave + 既有堂次 → KEEP dates + append tail（同課程管理 POST schedules leave）
@@ -1391,6 +1399,7 @@ class AttendanceController extends Controller
             ) {
                 [$signin, $studentClass, $existing, $sessionDate, $startTime] =
                     AttendanceEffectsService::lockStudyConversion($signin, $studentClass, $role, $campusIds);
+                $plan = $existing ? null : CancelledLessonCapacity::lockPlan($studentClass);
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
                 if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
@@ -1404,6 +1413,7 @@ class AttendanceController extends Controller
                     $classSessionId = $existing->id;
                 } else {
                     $endTime = Carbon::parse($signin->SignInDT)->addHour()->format('H:i:s');
+                    $fits = CancelledLessonCapacity::fitsAttendance($studentClass, $plan, $sessionDate, $startTime, $endTime);
                     $session = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClassId,
                         'SessionDate'    => $sessionDate,
@@ -1416,6 +1426,7 @@ class AttendanceController extends Controller
                     if (!$session->wasRecentlyCreated) {
                         abort(response()->json(['message' => '該時段已有取消或點名紀錄，請先核對原堂次。'], 409));
                     }
+                    CancelledLessonCapacity::takeAttendance($studentClass, $session, $fits);
                     $classSessionId = $session->id;
                 }
 

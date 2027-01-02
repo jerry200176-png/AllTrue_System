@@ -194,3 +194,81 @@ test('network error keeps campus target and shows recoverable message',async ({p
   await page.goto('/director-accounts-pilot-mount.html');await page.getByRole('button',{name:'編輯分校'}).click();const dialog=page.getByRole('dialog');
   await dialog.getByRole('button',{name:'儲存',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('更新失敗，請稍後重試');await expect(dialog).toContainText('林主任超長姓名');await expect(dialog.getByRole('button',{name:'儲存',exact:true})).toBeEnabled();
 });
+
+for (const vp of [{ name: '390', width: 390, height: 844 }, { name: '1280', width: 1280, height: 800 }]) {
+  test(`shows one row per merged director with both login accounts and plain standalone teacher copy @${vp.name}`, async ({ page }) => {
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname;
+      if (p === '/api/v1/directors') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 101,
+              name: '王小美',
+              account: 'wang.director@example.test',
+              campus_ids: [1, 2],
+              campus_names: ['大安分校', '新店分校'],
+              type: 'D',
+              linked_accounts: [{ id: 201, name: '王小美', account: 'wang.teacher@example.test', type: 'T' }],
+            },
+            {
+              id: 102,
+              name: '陳大明',
+              account: 'chen.director@example.test',
+              campus_ids: [1],
+              campus_names: ['大安分校'],
+              type: 'D',
+              linked_accounts: [],
+            },
+            {
+              id: 202,
+              name: '李老師',
+              account: 'li.teacher@example.test',
+              campus_ids: [2],
+              campus_names: ['新店分校'],
+              type: 'T',
+              linked_accounts: [],
+            },
+          ]),
+        });
+      }
+      if (p === '/api/v1/directors/pending') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      }
+      if (p === '/api/v1/campuses') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([{ id: 1, name: '大安分校' }, { id: 2, name: '新店分校' }]),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.setViewportSize(vp);
+    await page.goto('/director-accounts-pilot-mount.html');
+
+    const rows = page.locator('.section').first().locator('tbody tr');
+    await expect(rows).toHaveCount(3);
+    await expect(page.locator('body')).not.toContainText('由老師帳號授權');
+
+    // Merged director row: both login accounts listed, director action buttons preserved.
+    const mergedRow = rows.nth(0);
+    await expect(mergedRow).toContainText('王小美');
+    await expect(mergedRow).toContainText('wang.director@example.test');
+    await expect(mergedRow).toContainText('wang.teacher@example.test');
+    await expect(mergedRow.getByRole('button', { name: '編輯分校' })).toBeVisible();
+    await expect(mergedRow.getByRole('button', { name: '重設密碼' })).toBeVisible();
+    await expect(mergedRow.getByRole('button', { name: '刪除' })).toBeVisible();
+
+    // Standalone teacher-only director row: plain Chinese explanation, no confusing label.
+    const standaloneRow = rows.nth(2);
+    await expect(standaloneRow).toContainText('李老師');
+    await expect(standaloneRow).toContainText('僅有老師帳號（可切換主任身分），請至「老師管理」維護');
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+}

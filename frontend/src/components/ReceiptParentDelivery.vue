@@ -1,9 +1,11 @@
 <template>
   <div class="tw:flex tw:min-w-0 tw:max-w-full tw:flex-wrap tw:items-center tw:gap-2 tw:print:hidden"
     :class="{ 'tw:basis-full': message }">
+    <p v-if="!message" :id="summaryId" data-testid="receipt-send-summary"
+      class="tw:m-0 tw:basis-full tw:text-tpl-body tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">{{ description }}</p>
     <Button type="button" :class="[control.row, 'tw:max-w-full tw:h-auto tw:min-h-11 tw:whitespace-normal tw:max-sm:px-2']"
       data-testid="receipt-send-line" :disabled="sending || !!message" :aria-busy="sending"
-      :aria-describedby="message ? statusId : undefined" @click="confirming = true">
+      :aria-describedby="message ? statusId : summaryId" @click="send">
       <Send aria-hidden="true" class="tw:size-4 tw:max-sm:hidden" />
       {{ sending ? '傳送中…' : '傳收據給家長' }}
     </Button>
@@ -11,8 +13,6 @@
       :class="result?.success ? toneText.success : toneText.warning">{{ message }}</p>
     <Button v-if="!sending && (blocked || result?.refresh)" type="button" variant="outline"
       :class="[control.row, 'tw:max-sm:px-2']" data-testid="receipt-send-refresh" @click="$emit('refresh')">重新載入收據</Button>
-    <ConfirmDialog v-model:open="confirming" title="傳收據給家長？" confirm-label="確認傳送"
-      :description="description" @confirm="send" />
   </div>
 </template>
 
@@ -23,11 +23,10 @@ const pending = reactive(new Set());
 </script>
 
 <script setup>
-import { computed, onDeactivated, ref, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { Send } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { control, toneText } from '@/components/ui/page';
-import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { authedFetch } from '../lib/authedFetch.js';
 import { readStoredSession } from '../lib/authSessionIdentity.js';
@@ -42,8 +41,7 @@ defineEmits(['refresh']);
 
 const visit = usePageLifetime();
 const statusId = useId();
-const confirming = ref(false);
-onDeactivated(() => { confirming.value = false; });
+const summaryId = useId();
 const reportId = props.receipt.report_id;
 const sending = computed(() => pending.has(reportId));
 const result = ref(sending.value ? { message: '請重新載入收據，確認上次傳送狀態。', refresh: true } : null);
@@ -58,11 +56,11 @@ const blocked = computed(() => {
 });
 const message = computed(() => sending.value ? '' : blocked.value || result.value?.message);
 const description = computed(() => {
-  const amount = formatAmount(props.receipt.content_snapshot.total_amount);
+  const { student_name: student, total_amount: amount } = props.receipt.content_snapshot;
   const { recipient_count: count, channels } = props.delivery;
   const { telegram, line } = channels ?? { line: count };
   const recipients = [telegram && `Telegram ${telegram} 位`, line && `LINE ${line} 位`].filter(Boolean).join('、');
-  return `將電子收據 ${props.receipt.receipt_number} 傳給 ${count} 位已驗證家長（${recipients}）。\n收據包含本次實收 ${amount} 和上課日期、時間，不含內部備註或照片。傳送後無法收回。`;
+  return `${student || ''} 收據 ${props.receipt.receipt_number}，實收 ${formatAmount(amount)}，含上課日期、時間。傳給 ${count} 位已驗證家長（${recipients}）。傳送後無法收回。`;
 });
 
 const unknown = '無法確認傳送結果，請先向家長核對，請勿重複傳送。';
@@ -85,7 +83,7 @@ function outcome(resp, body) {
 }
 
 async function send() {
-  if (sending.value || message.value || !visit.active) return;
+  if (sending.value || message.value || !visit.active || props.receipt.report_id !== reportId) return;
   const token = readStoredSession()?.access_token;
   if (!token) { result.value = { message: '請先登入。' }; return; }
   pending.add(reportId);

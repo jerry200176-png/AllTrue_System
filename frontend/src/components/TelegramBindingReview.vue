@@ -1,7 +1,8 @@
 <template>
   <div class="tbr card" data-testid="tg-review">
     <h3>Telegram 綁定確認</h3>
-    <p class="tbr-help">以前用姓名綁定的 Telegram，請確認是家長本人；不認得就解除。</p>
+    <!-- AT#6818 -->
+    <p class="tbr-help">不認得的 Telegram 請解除綁定。已確認是家長本人時，請家長從家長入口取得綁定碼，在原本的私人對話重新驗證，不用先解除。</p>
     <p v-if="notice" class="tbr-help" role="alert">{{ notice }}</p>
     <p v-if="error" class="tbr-error" role="alert">{{ error }}</p>
     <p v-else-if="loaded && !rows.length" class="tbr-help">目前沒有已綁定的 Telegram。</p>

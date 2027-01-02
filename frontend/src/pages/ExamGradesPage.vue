@@ -148,16 +148,13 @@
             </label>
           </div>
         </fieldset>
-        <fieldset class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
-          <legend class="tw:mb-2 tw:p-0 tw:text-tpl-body tw:font-medium">科目{{ editingId ? '' : '（不加則用國英數社自）' }}</legend>
-          <div class="tw:grid tw:gap-2">
-            <div v-for="(sub, i) in createForm.subjects" :key="i" class="tw:flex tw:items-center tw:gap-2">
-              <Input v-model="sub.name" maxlength="40" :aria-label="`科目 ${i + 1}`" placeholder="例如：國文" :class="field" />
-              <Button type="button" variant="ghost" :class="control.row" @click="createForm.subjects.splice(i, 1)">移除</Button>
-            </div>
-            <Button type="button" variant="outline" :class="[control.row, 'tw:w-fit']" @click="createForm.subjects.push({ id: null, name: '' })"><Plus :size="18" aria-hidden="true" />加科目</Button>
-          </div>
-        </fieldset>
+        <ExamSubjectPicker
+          v-if="showCreate"
+          v-model="createForm.subjects"
+          :grade-ids="createForm.grade_ids"
+          :presets="subjectPresets"
+          :editing="!!editingId"
+        />
         <p v-if="formError" class="exam-error tw:m-0 tw:text-tpl-caption tw:text-destructive" role="alert">{{ formError }}</p>
       </div>
     </FormDialog>
@@ -348,6 +345,7 @@ import SchoolExamPeriodsPanel from '../components/SchoolExamPeriodsPanel.vue';
 import CurriculumTemplatesPanel from '../components/CurriculumTemplatesPanel.vue';
 import { supabase } from '../supabase';
 import ExamScoreCell from '../components/exams/ExamScoreCell.vue';
+import ExamSubjectPicker from '../components/exams/ExamSubjectPicker.vue';
 import { describeScore, examErrorMessage, historyActionLabel, historyAfter, loadScoreHistory, saveScores } from '../lib/examScoresApi';
 import { canEditExamRound, examRoundActionLabel, examRoundDisplayStatus, filterExamStudents } from '../lib/examScoreStudentFilter';
 import { ymdInTaipei } from '../lib/sessionDates';
@@ -367,6 +365,7 @@ const tab = ref('rounds');
 const loading = ref(false);
 const error = ref('');
 const rounds = ref([]);
+const subjectPresets = ref([]);
 const showCreate = ref(false);
 const saving = ref(false);
 const formError = ref('');
@@ -480,6 +479,7 @@ async function loadRounds() {
   try {
     const res = await api(`/exam-rounds?campus_id=${encodeURIComponent(props.branchId)}&per_page=100${isDirector.value && showVoid.value ? '&include_void=1' : ''}`);
     rounds.value = res.data || [];
+    subjectPresets.value = res.meta?.subject_presets || [];
     if (props.focusRoundId) {
       const focus = rounds.value.find((r) => String(r.id) === String(props.focusRoundId));
       if (focus) await openRound(focus);
@@ -530,8 +530,12 @@ async function createRound() {
   const subjects = createForm.subjects
     .filter((x) => x.name)
     .map((x, i) => ({ ...(x.id ? { id: x.id, max_score: x.max_score } : {}), name: x.name, sort_order: i }));
-  if (editingId.value && !subjects.length) {
+  if (!subjects.length) {
     formError.value = '至少要有一個科目';
+    return;
+  }
+  if (!editingId.value && new Set(subjects.map(x => x.name)).size !== subjects.length) {
+    formError.value = '科目名稱重複，請修改或移除重複的科目。';
     return;
   }
   saving.value = true;
@@ -544,7 +548,7 @@ async function createRound() {
         exam_date: createForm.exam_date || null,
         entry_deadline: createForm.entry_deadline || null,
         grade_ids: gradeIds,
-        subjects: subjects.length ? subjects : undefined,
+        subjects,
       }),
     });
     showCreate.value = false;

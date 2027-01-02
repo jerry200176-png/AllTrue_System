@@ -14,7 +14,7 @@ use Throwable;
 /** Publication time is separate from the original timestamp bound to native authorship receipts. */
 final class RetestDelivery
 {
-    private const PUBLICATION = 'comment_publication';
+    public const PUBLICATION = 'comment_publication';
 
     /** The caller holds the parent lock through both the public write and this private receipt. */
     public static function record(BugReport $bug, BugReportComment $comment, int $actor): void
@@ -37,6 +37,14 @@ final class RetestDelivery
             ],
         ]);
         if (!$receipt->exists) throw new \LogicException('Comment publication was not recorded.');
+    }
+
+    /** Locate the latest receipt for this reply. The scheduler validates it with requestedAt(). */
+    public static function publicationFor(BugReportComment $reply): ?BugReportEvidence
+    {
+        return BugReportEvidence::query()->where('bug_report_id', $reply->bug_report_id)
+            ->where('evidence_type', self::PUBLICATION)
+            ->where('metadata->comment_id', (int) $reply->getKey())->latest('id')->first();
     }
 
     /** @return array{\Illuminate\Support\Collection<int,BugReportComment>,array<int,BugReportEvidence>} */

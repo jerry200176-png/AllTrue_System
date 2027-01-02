@@ -114,7 +114,7 @@ final class PopInappProgressReplyTest extends TestCase
         $id = $this->drafted($bug, [], 'req-001', $actor);
 
         self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
-        self::assertStringEndsWith('@10', $this->policy->approverRef());
+        self::assertStringEndsWith('@11', $this->policy->approverRef());
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         $comment = BugReportComment::query()->where('bug_report_id', $bug)->sole();
         self::assertSame([Templates::text('received'), $this->admin], [$comment->body, (int) $comment->author_user_id]);
@@ -271,6 +271,16 @@ final class PopInappProgressReplyTest extends TestCase
 
         self::assertContains('already_acknowledged', $strategy->plan($this->params($bug))['errors']);
         self::assertSame([], $strategy->plan($this->params($bug, ['template' => 'in_progress']))['errors']);
+    }
+
+    public function test_internal_intake_receipt_does_not_count_as_a_public_received_reply(): void
+    {
+        $bug = $this->bug('triaged');
+        BugReportComment::create(['bug_report_id' => $bug, 'author_user_id' => $this->admin,
+            'body' => BugAutoIntakeCommand::INTAKE_NOTE_TEXT, 'is_internal_note' => true, 'created_at' => now()]);
+
+        $plan = $this->app->make(InappReportProgressReplyStrategy::class)->plan($this->params($bug));
+        self::assertNotContains('already_acknowledged', $plan['errors']);
     }
 
     public function test_a_retired_wording_still_counts_for_idempotency_and_the_cap(): void

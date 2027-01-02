@@ -53,6 +53,7 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
     if (url.pathname.endsWith('/branches') || url.pathname.endsWith('/campuses')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }]) });
     }
+    if (url.pathname.endsWith('/binding-requests')) return route.fulfill({ json: { enabled: false, data: [] } });
     if (url.pathname.endsWith('/bindings/stats')) {
       if (mode === 'error') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '綁定資料暫時無法載入' }) });
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bound_count: (singleRow ? 1 : 2) - audit.removed.length, student_total: 8, unverified_bound_count: 1 }) });
@@ -381,6 +382,7 @@ test('a campus switch invalidates an open unbind and isolates an in-flight resul
     }
     if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
     const campus = Number(url.searchParams.get('campus_id'));
+    if (url.pathname.endsWith('/binding-requests')) return route.fulfill({ json: { enabled: false, data: [] } });
     if (url.pathname.endsWith('/bindings/stats')) {
       statsReads.push(campus);
       return route.fulfill({ json: { student_total: 1, bound_count: 1, unverified_bound_count: 0 } });

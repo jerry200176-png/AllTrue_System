@@ -7,7 +7,7 @@
       <label class="form-label" for="sib-target">轉給誰（同分校的學生）</label>
       <select id="sib-target" v-model="form.target_student_id" class="form-input" :disabled="busy || loadingStudents">
         <option value="">{{ loadingStudents ? '載入學生中…' : '請選擇' }}</option>
-        <option v-for="s in candidates" :key="s.id" :value="s.id">{{ s.name }}</option>
+        <option v-for="s in candidates" :key="s.id" :value="s.id">{{ s.name }}{{ siblingIds.has(s.id) ? '（同一位家長）' : '' }}</option>
       </select>
 
       <label class="form-label" for="sib-sessions">轉幾堂（留空＝全部剩餘堂數）</label>
@@ -56,6 +56,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { trapTab } from '../../lib/focusTrap.js';
+import { fetchSiblings } from '../../lib/studentSiblings.js';
 
 const props = defineProps({
   show: Boolean,
@@ -88,7 +89,10 @@ const newKey = () => (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math
 
 // The offline fallback subject list has no ids; the server only takes an id.
 const subjectChoices = computed(() => props.subjects.filter((s) => Number(s?.id) > 0));
-const candidates = computed(() => students.value.filter((s) => Number(s.id) !== Number(props.ownStudentId)));
+// #6951: students who share this student's parent come first; the server's family check still decides at preview.
+const siblingIds = ref(new Set());
+const candidates = computed(() => students.value.filter((s) => Number(s.id) !== Number(props.ownStudentId))
+  .sort((a, b) => siblingIds.value.has(b.id) - siblingIds.value.has(a.id)));
 // Blank means "all remaining"; anything typed must be a whole number of at least 1 (0 must never fall back to "all").
 const hasSessions = computed(() => form.sessions !== null && form.sessions !== '' && form.sessions !== undefined);
 const sessionsValid = computed(() => !hasSessions.value || (Number.isInteger(form.sessions) && form.sessions >= 1));
@@ -97,7 +101,17 @@ const canSubmit = computed(() => !!form.target_student_id && !!form.reason && se
 // Every student of the campus (per_page=all), not just the first page the course list loaded.
 async function loadStudents() {
   students.value = [];
+  siblingIds.value = new Set();
   if (!props.branchId) return;
+  if (props.ownStudentId) {
+    // Only an ordering hint: without it the full list below still works.
+    const own = props.ownStudentId;
+    fetchSiblings(props.branchId, own, authedFetch).then((rows) => {
+      if (!props.show || own !== props.ownStudentId) return;
+      siblingIds.value = new Set(rows.map((s) => Number(s.id)));
+      if (rows.length === 1 && !form.target_student_id) form.target_student_id = Number(rows[0].id);
+    }).catch(() => {});
+  }
   loadingStudents.value = true;
   try {
     const res = await authedFetch(`/api/v1/students?${new URLSearchParams({ branch_id: String(props.branchId), per_page: 'all' })}`, {

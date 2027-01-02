@@ -36,7 +36,7 @@
           <span v-if="fieldErrors.subject" class="field-error">{{ fieldErrors.subject }}</span>
         </div>
 
-        <div class="form-group" :class="{ 'field-has-error': fieldErrors.teacher_id }">
+        <div class="form-group" :class="{ 'field-has-error': fieldErrors.teacher_id || fieldErrors.teacher_effective_date }">
           <label>老師 <span class="required-star">*</span></label>
           <select aria-label="老師" v-model="form.teacher_id">
             <option value="">請選擇</option>
@@ -44,9 +44,19 @@
           </select>
           <span v-if="fieldErrors.teacher_id" class="field-error">{{ fieldErrors.teacher_id }}</span>
           <label v-if="teacherChanged" class="teacher-effective-date">
-            新老師從哪天開始教（此日之前的堂次保留原老師）
-            <input v-model="form.teacher_effective_date" type="date" data-testid="teacher-effective-date" />
+            新老師生效日（留空為今天）
+            <input
+              v-model="form.teacher_effective_date"
+              type="date"
+              data-testid="teacher-effective-date"
+              :max="ymdInTaipei()"
+              :aria-invalid="!!fieldErrors.teacher_effective_date"
+              :aria-describedby="fieldErrors.teacher_effective_date ? `${fieldId}-effective-error` : undefined"
+            />
           </label>
+          <span v-if="fieldErrors.teacher_effective_date" :id="`${fieldId}-effective-error`" class="field-error" role="alert">
+            {{ fieldErrors.teacher_effective_date }}
+          </span>
           <div v-if="form.teacher_id" class="teacher-schedule-hint">
             <span v-if="teacherScheduleLoading" class="teacher-schedule-meta">載入排課中…</span>
             <template v-else-if="teacherSchedule.length">
@@ -56,7 +66,7 @@
             <span v-else class="teacher-schedule-meta teacher-schedule-empty">近兩週無排課</span>
           </div>
           <p v-if="teacherChanged" class="field-hint field-hint--warning">
-            已更換正班老師；儲存後未來未上堂次會改由新老師負責，已點名／已核准歷史堂次不改。
+            生效日前、已點名或已核准的堂次保留原老師。
           </p>
         </div>
 
@@ -546,6 +556,10 @@ const fieldErrors = computed(() => {
   const errors = {};
   if (!form.subject) errors.subject = '科目為必填';
   if (!form.teacher_id) errors.teacher_id = '老師為必填';
+  if (!props.scheduleOnly && teacherChanged.value && form.teacher_effective_date > ymdInTaipei()) {
+    const action = import.meta.env.VITE_FEATURE_SUBSTITUTE_V2 === '0' ? '代課' : '調課或換老師';
+    errors.teacher_effective_date = `新老師的生效日只能選今天或更早。若只換未來某一堂的老師，請到該堂選「${action}」。`;
+  }
   if (form.payment_type === 'monthly' && !form.end_date) errors.end_date = '月結課程必須設定課程結束日';
   if (form.payment_type === 'monthly' && form.end_date && form.first_class_date && form.end_date < form.first_class_date) {
     errors.end_date = '結束日不可早於開課日';

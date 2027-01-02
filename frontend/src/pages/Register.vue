@@ -58,12 +58,12 @@
           <label>可授課科目 (Subjects)</label>
           <div class="chip-wrap">
             <label
-              v-for="s in subjects"
+              v-for="s in displaySubjects"
               :key="'subj-'+s.id"
               :class="['chip', { selected: form.subject_ids.includes(s.id) }]"
             >
               <input type="checkbox" :value="s.id" v-model="form.subject_ids" />
-              <span>{{ s.name }}</span>
+              <span>{{ s.displayName }}</span>
             </label>
           </div>
         </div>
@@ -79,7 +79,7 @@
             </thead>
             <tbody>
               <tr v-for="subject in selectedSubjects" :key="'scope-'+subject.id">
-                <td>{{ subject.name }}</td>
+                <td>{{ subject.displayName }}</td>
                 <td v-for="lv in LEVEL_OPTIONS" :key="'scope-'+subject.id+'-'+lv.value">
                   <input
                     type="checkbox"
@@ -114,6 +114,7 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, ref, onMounted, nextTick, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, loadBranches } from '../lib/useBranches';
+import { formatSubjectOptions } from '../lib/subjectLabels';
 
 const emit = defineEmits(['switch-mode']);
 
@@ -135,8 +136,11 @@ const LEVEL_OPTIONS = [
   { value: 'junior', label: '國中' },
   { value: 'high', label: '高中' },
 ];
+const displaySubjects = computed(() =>
+  formatSubjectOptions(subjects.value, BRANCHES.value)
+);
 const selectedSubjects = computed(() =>
-  subjects.value.filter((s) => form.value.subject_ids.includes(s.id))
+  displaySubjects.value.filter((s) => form.value.subject_ids.includes(s.id))
 );
 
 const otherBranches = computed(() =>
@@ -184,7 +188,9 @@ async function loadSubjects() {
     const res = await fetch('/api/v1/subjects-public', { headers: { Accept: 'application/json' } });
     const json = await res.json().catch(() => []);
     subjects.value = Array.isArray(json)
-      ? json.map((s) => ({ id: Number(s.id), name: s.name || s.Subject_Name || String(s.id) })).filter((s) => Number.isFinite(s.id))
+      ? json
+          .map((s) => ({ id: Number(s.id), name: s.name || s.Subject_Name || String(s.id), campus_id: s.campus_id ?? null }))
+          .filter((s) => Number.isFinite(s.id))
       : [];
   } catch {
     subjects.value = [];

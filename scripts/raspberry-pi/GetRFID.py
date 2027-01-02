@@ -42,6 +42,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+from urllib.parse import urlsplit
 import time
 from typing import Any, Optional
 
@@ -78,7 +80,7 @@ SPI_DEVICE = int(os.environ.get("RC522_SPI_DEVICE", "0"))
 SPI_SPEED_HZ = max(10_000, int(os.environ.get("RC522_SPI_SPEED_HZ", "1000000")))
 
 # 寫入 NDJSON 與終端機標記，用於確認部署的腳本為最新版（非舊日誌）
-GETRFID_SCRIPT_TAG = "GetRFID-2026-04-02-pirc522-2.3"
+GETRFID_SCRIPT_TAG = "GetRFID-2026-12-31-pirc522-2.3"
 
 # 預設輪詢：實測 IRQ 模式若誤觸發會造成極短迴圈 + request 全失敗（見 debug NDJSON）。
 # 改 IRQ 等待：RFID_USE_IRQ=1
@@ -164,6 +166,33 @@ def uid_bytes_to_hex(uid: list) -> str:
     if len(raw) >= 5:
         raw = raw[:4]
     return "".join(f"{b:02X}" for b in raw)
+
+
+def reader_heartbeat(stop: threading.Event) -> None:
+    """Report software connectivity without a scan, even while waiting for IRQ."""
+    try:
+        url = urlsplit(SWIPE_RFID_URL)
+    except ValueError:
+        return
+    if (url.scheme != "https" or not url.hostname or url.username is not None
+            or url.query or url.fragment or not url.path.rstrip("/").endswith("/swipe-rfid")):
+        return
+    endpoint = SWIPE_RFID_URL.rstrip("/") + "/health"
+    previous = None
+    while True:
+        try:
+            response = requests.get(
+                endpoint, headers={"Authorization": f"Bearer {CAMPUS_TOKEN}", "Accept": "application/json"},
+                params={"branch_code": BRANCH_CODE}, timeout=5, allow_redirects=False,
+            )
+            ready = response.status_code == 200 and response.json() == {"service": "swipe-rfid", "status": "ready"}
+        except (requests.RequestException, ValueError):
+            ready = False
+        if ready != previous:
+            print("[刷卡機] 連線回報成功" if ready else "[刷卡機] 連線回報失敗，請核對設定與網路", flush=True)
+            previous = ready
+        if stop.wait(30):
+            return
 
 
 def post_swipe(branch_code: str, rfid_hex: str, bearer: str) -> tuple[int, dict[str, Any]]:
@@ -448,7 +477,12 @@ def main() -> None:
     last_ok_time = 0.0
     poll_fail_n = 0
 
+    stop_reports = threading.Event()
     try:
+        try:
+            threading.Thread(target=reader_heartbeat, args=(stop_reports,), daemon=True).start()
+        except RuntimeError:
+            print("[刷卡機] 無法啟動連線回報，繼續讀卡", file=sys.stderr)
         while True:
             if RFID_USE_IRQ:
                 # wait_for_tag() 依 IRQ 腳 FALLING；IRQ 未接或接錯會永遠等不到或反覆失敗
@@ -604,6 +638,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n結束")
     finally:
+        stop_reports.set()
         rdr.cleanup()
 
 

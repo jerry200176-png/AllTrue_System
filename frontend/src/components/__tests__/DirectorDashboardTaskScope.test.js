@@ -25,6 +25,7 @@ function atRest(branch) {
     'learning-records': { data: [], total: 0 },
     'ended-sessions': { data: [], meta: { total: 0 } },
     summary: { pending: 0 },
+    'pending-count': { pending: 0 }, // #1442 家長綁定待審核
     'schedule-chain': { enabled: false },
     'parent-messages': { enabled: false, total: 0, items: [] },
     security: { data: { mcp: { eligible: false } } }, // #6223 the 連接我的 AI button
@@ -217,6 +218,39 @@ describe('director home and the work behind each count', () => {
     expect(view.text()).not.toContain('100/100');
     expect(view.text()).not.toContain(clearDay);
     expect(view.get('.director-state[role="alert"]').text()).toContain('課表正確度');
+  });
+
+  // #6894: one routine to-do used to read as a red 45/100, which a director took for a mistake of their own.
+  it('counts routine to-dos instead of scoring them, and names the course to open', async () => {
+    const person = { student_class_id: 81, student_id: 91, student_name: '合成學生', subject_name: '數學', remaining_sessions: 3, why: '還有剩餘堂數，但沒有排未來的課' };
+    const center = (decisions) => ({ data: { decision_center: { score: 45, max: 100, status: 'red', headline: '有例行待辦。', critical_count: 0, warning_count: decisions.length, decisions } } });
+    const stranded = { key: 'stranded_paid', severity: 'warning', target: 'course-mgmt', title: '3 堂還有剩餘，但沒有排未來的課', why: '家長可能會來問。', next_step: '補固定時段。', action_label: '打開名單處理', has_drilldown: true, people_total: 1, people: [person] };
+    await open({ 'operations-trust': () => reply(center([stranded])) });
+    const card = view.get('.director-trust-note');
+    expect(card.text()).not.toContain('/100');
+    expect(card.get('summary strong').text()).toBe('1 件待處理');
+    expect(card.get('summary strong').classes()).toEqual(expect.arrayContaining(['director-trust-note__count--neutral']));
+    expect(card.html()).not.toContain('director-trust-note__score--red');
+    expect(card.get('h3').text()).toBe('合成學生（數學）：還有堂數，沒排未來的課');
+    // One student: the button is on the card, no list to open first.
+    const go = card.findAll('article button').filter(button => button.text().includes('合成學生'));
+    expect(go).toHaveLength(1);
+    expect(go[0].text()).toContain('數學 · 剩 3 堂');
+    expect(go[0].element.closest('details details')).toBeNull();
+    await go[0].trigger('click');
+    expect(view.emitted('navigate').at(-1)).toEqual([{ target: 'course-mgmt' }]);
+    expect(JSON.parse(sessionStorage.getItem('alltrue_ops_trust_focus'))).toMatchObject({ student_id: 91, student_name: '合成學生', decision_key: 'stranded_paid' });
+    view.unmount();
+
+    // Two courses of one student: the button names both.
+    await open({ 'operations-trust': () => reply(center([{ ...stranded, people: [person, { ...person, student_class_id: 82, subject_name: '英文', remaining_sessions: 5 }] }])) });
+    expect(view.get('.director-trust-note article button').text()).toContain('數學 · 剩 3 堂');
+    expect(view.get('.director-trust-note article button').text()).toContain('英文 · 剩 5 堂');
+    view.unmount();
+
+    await open({ 'operations-trust': () => reply(center([stranded, { key: 'calendar_duplicate', severity: 'warning', target: 'duplicate-review', title: '偵測到 1 組跨約重複堂', why: 'x', next_step: 'y', action_label: '去審核重疊課', has_drilldown: false, people: [] }])) });
+    expect(view.get('.director-trust-note summary strong').text()).toBe('2 件待處理');
+    expect(view.get('.director-trust-note summary strong').classes()).toEqual(expect.arrayContaining(['director-trust-note__count--warn']));
   });
 
   it('keeps the current campus in the review list even if the previous request finishes last', async () => {

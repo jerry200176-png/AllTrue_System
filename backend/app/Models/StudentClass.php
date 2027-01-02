@@ -55,6 +55,7 @@ use Illuminate\Support\Facades\DB;
  * @property int|null $LearnTimeID
  * @property int|null $room_id
  * @property int|null $teaching_campus_id #5776: NULL = taught at the student's campus; never in $fillable (validated writers only)
+ * @property int|null $actual_hours_adjustment #6879: signed amount in Charge that prices an hourly count contract on its lessons' exact hours; written only by HourlyContractHours
  * @property int|null $settlement_day
  * @property int|null $monthly_sessions
  * @property string $MDate
@@ -559,14 +560,27 @@ class StudentClass extends Model
      * (old Charge − old base) only when the course has per-lesson session_charge adjustments (#798).
      * Shared by course edit and 調整合約總堂數 so the two writers agree (in-app #472). Null = leave Charge as is.
      */
-    public static function chargeAfterChange(int $classId, int $oldCharge, int $oldBase, int $newBase): ?int
+    public static function chargeAfterChange(int $classId, int $oldCharge, int $oldBase, int $newBase, ?self $before = null): ?int
     {
         if ($newBase <= 0) {
             return null;
         }
         $hasAdjustments = DB::table('ClassSession')->where('StudentClassID', $classId)->whereNotNull('session_charge')->exists();
 
-        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase : 0));
+        // #6879: Charge - base also holds the exact-hours adjustment of an hourly contract; one now priced per lesson
+        // drops it. (Without adjustments Charge restarts from the base and HourlyContractHours works it out again.)
+        $row = DB::table('StudentClass')->where('ID', $classId)->first(['actual_hours_adjustment', 'rate_unit']);
+        $leftHourly = (string) ($row->rate_unit ?? '') !== 'hour' ? (int) ($row->actual_hours_adjustment ?? 0) : 0;
+        // A removed lesson's editor delta and its hourly compensation must leave together.
+        // Read the previous contract under the writer's lock, before the new unit replaces the old pricing evidence.
+        if ($hasAdjustments && $before && (int) $before->ID === $classId && $before->rate_unit === 'hour' && ($row->rate_unit ?? '') !== 'hour') {
+            $state = app(\App\Services\Billing\HourlyContractHours::class)->forCourses([$before])[$classId] ?? null;
+            if ($state !== null && !$state['review'] && !$state['locked']) {
+                $leftHourly = $state['stored_adjustment'] + $state['excluded_editor_delta'];
+            }
+        }
+
+        return max(0, $newBase + ($hasAdjustments ? $oldCharge - $oldBase - $leftHourly : 0));
     }
 
     /**

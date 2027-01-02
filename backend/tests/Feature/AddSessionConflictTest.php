@@ -1459,6 +1459,26 @@ class AddSessionConflictTest extends TestCase
     }
 
     // --- check and add-session error_code values must match ---
+    public function test_preview_and_save_report_both_reasons_for_a_locked_lesson(): void
+    {
+        [$token, $sc] = $this->seedCourseWithLockedSession('learning_record');
+        $session = ClassSession::where('StudentClassID', $sc->ID)->sole();
+        StudentSignIn::create([
+            'StudentClassID' => $sc->ID, 'StudentID' => $sc->StudentID, 'ClassSessionID' => $session->id,
+            'SignInDT' => now(), 'MDT' => now(), 'Status' => 'present', 'CampusID' => 1,
+        ]);
+        $path = "/api/v1/student-classes/{$sc->ID}/add-session";
+        $slot = ['session_date' => '2026-03-25', 'start_time' => '19:00'];
+        foreach (["$path/check" => 200, $path => 409] as $url => $status) {
+            $this->withToken($token)->postJson($url, $slot)->assertStatus($status)
+                ->assertJsonPath('error_code', 'SESSION_LOCKED')
+                ->assertJsonPath('conflict_session_id', $session->id)
+                ->assertJsonPath('has_attendance', true)
+                ->assertJsonPath('has_approved_learning_record', true);
+        }
+        $this->assertSame('attended', $session->fresh()->Status);
+    }
+
     public function test_check_and_add_session_return_same_error_code_for_locked(): void
     {
         [$token, $sc] = $this->seedCourseWithLockedSession('attendance');

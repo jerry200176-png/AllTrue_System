@@ -144,6 +144,8 @@ describe('moving a concrete lesson', () => {
       return { ok: true, json: async () => ({ committed: true }) };
     });
 
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-26T09:00:00+08:00'));
     try {
       const flow = buildFlow({
         getSessionDisplayRow: () => makeRow({
@@ -166,6 +168,7 @@ describe('moving a concrete lesson', () => {
         new_date: '2026-11-27', start_time: newStart, end_time: newEnd,
       });
     } finally {
+      vi.useRealTimers();
       fetchSpy.mockRestore();
     }
   });

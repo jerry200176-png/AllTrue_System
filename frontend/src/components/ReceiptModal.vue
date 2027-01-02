@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
+  <Dialog :open="show && active" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
     <DialogContent
       data-testid="receipt-modal-panel"
       aria-label="電子收據"
@@ -42,6 +42,8 @@
             <p class="tw:m-0 tw:mt-1 tw:text-tpl-body">作廢時間：{{ formatDateTime(receipt.voided_at) }}</p>
           </Alert>
 
+          <ReceiptParentDelivery v-if="parentDelivery" :key="receipt.report_id" :receipt="receipt" :delivery="parentDelivery" @refresh="retry" />
+
           <!-- The same document is previewed, printed and exported. -->
           <div class="receipt-preview-wrap tw:flex tw:shrink-0 tw:rounded-2xl tw:bg-muted tw:p-4 tw:max-sm:p-0 tw:print:block tw:print:bg-transparent" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
             <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
@@ -64,7 +66,6 @@
       <!-- Actions -->
       <DialogFooter v-if="receipt && !loading && !error" class="receipt-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6 tw:print:hidden"
         :class="{ 'tw:flex-row tw:flex-wrap tw:shrink-0 tw:max-h-[calc(90dvh-11rem)] tw:overflow-y-auto tw:max-sm:p-2 tw:max-sm:[&>button]:grow': parentDelivery }">
-        <ReceiptParentDelivery v-if="parentDelivery" :key="receipt.report_id" :receipt="receipt" :delivery="parentDelivery" @refresh="retry" />
         <Button v-if="laterLabel" type="button" variant="outline" :class="control.row" data-testid="receipt-later" @click="$emit('close')">{{ laterLabel }}</Button>
         <Button type="button" variant="outline" :class="control.row" @click="printReceipt">
           <Printer aria-hidden="true" class="tw:size-4" />
@@ -88,7 +89,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onActivated, onDeactivated } from 'vue';
 import { Copy, Download, Image as ImageIcon, Printer } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -119,7 +120,14 @@ const props = defineProps({
   // Optional dismiss label for a receipt opened right after 確認入帳 (e.g. 稍後再開); the receipt stays in 收款紀錄.
   laterLabel: { type: String, default: '' },
 });
-defineEmits(['close']);
+const emit = defineEmits(['close']);
+// A cached page can leave a teleported receipt on screen. Retire it and fetch a fresh preview on return.
+const active = ref(true);
+onDeactivated(() => {
+  active.value = false;
+  if (props.show) emit('close');
+});
+onActivated(() => { active.value = true; });
 
 const loading = ref(false);
 const error = ref('');
@@ -281,14 +289,14 @@ const retryKey = ref(0);
 // The retry button unmounts while loading; keep keyboard focus inside the dialog.
 function retry() { retryKey.value += 1; nextTick(() => panelEl?.focus?.()); }
 
-watch(() => [props.show, props.reportId, retryKey.value], async ([visible, reportId], _previous, onCleanup) => {
+watch(() => [active.value && props.show, props.reportId, retryKey.value], async ([visible, reportId], _previous, onCleanup) => {
   let current = true;
   // Abort cannot invalidate a body already being parsed; cleanup also retires this selection.
   const controller = new AbortController();
   onCleanup(() => { current = false; controller.abort(); });
   parentDelivery.value = null;
   if (!visible) { receipt.value = null; loading.value = false; return; }
-  const isCurrent = () => current && props.show && props.reportId === reportId && visit.active;
+  const isCurrent = () => current && active.value && props.show && props.reportId === reportId && visit.active;
   copyState.value = 'idle';
   copyError.value = '';
   await loadReceipt(isCurrent, controller.signal);

@@ -58,7 +58,8 @@ describe('UniversalClassScheduler tutoring free contract (#325)', () => {
     const type = wrapper.findAll('select').find((node) => node.text().includes('輔導'));
     await type.setValue('one_on_one');
     expect(wrapper.find('input[step="50"]').exists()).toBe(true);
-    expect(wrapper.find('[data-payment-date]').exists()).toBe(true);
+    // #6884 Q6: the create form no longer asks for a payment date; payment is recorded in 帳務中心.
+    expect(wrapper.find('[data-payment-date]').exists()).toBe(false);
     expect(wrapper.text()).toContain('繳費方式');
     wrapper.unmount();
   });

@@ -2,7 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ClassSession, Payment, PaymentReport, StudentLineBinding};
+use App\Models\{Campus, ClassSession, Guardian, ParentSession, Payment, PaymentReport, StudentGuardian, StudentLineBinding};
+use App\Services\ParentBinding\TelegramBindCodeService;
 use Illuminate\{Foundation\Testing\RefreshDatabase, Http\Client\ConnectionException, Support\Facades\DB, Support\Facades\Http};
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\{Support\ReceiptReassignFixtures, TestCase};
@@ -88,6 +89,42 @@ final class ReceiptParentDeliveryTest extends TestCase
         $this->getJson($this->url)->assertOk()->assertJsonPath('parent_delivery.eligible', false)
             ->assertJsonPath('parent_delivery.code', 'receipt_recently_sent');
         Http::assertSentCount(1);
+    }
+
+    public function test_director_switch_changes_both_previews_but_only_an_explicit_current_receipt_is_sent(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
+        config(['feature_flags.values' => []]);
+        Campus::findOrFail(1)->update(['TelegramToken' => 'fake-bot', 'TelegramWebhookSecret' => 'fake-hook']);
+        $student = $this->report->StudentID;
+        $line = 'Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        $binding = StudentLineBinding::where('student_id', $student)->where('line_user_id', 'Uverified')->firstOrFail();
+        $binding->update(['line_user_id' => $line]);
+        $parent = Guardian::create(['line_user_id' => $line]);
+        StudentGuardian::create(['student_id' => $student, 'campus_id' => 1, 'guardian_id' => $parent->id, 'student_line_binding_id' => $binding->id]);
+        $session = ParentSession::create(['StudentID' => $student, 'line_user_id' => $line,
+            'TokenHash' => hash('sha256', 'manual-billing-test'), 'ExpiresAt' => now()->addHour()]);
+        $codes = app(TelegramBindCodeService::class);
+        $codes->redeemAndBind($codes->issueForSession($session)['code'], 1, '781');
+        $slip = "/api/v1/invoices/{$this->report->InvoiceID}/slip-data";
+        $this->getJson($slip)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $old = $this->version();
+        $settings = '/api/v1/line/notify-settings';
+        $this->putJson($settings, ['settings' => ['billing_telegram' => true]])->assertOk();
+        $this->getJson($slip)->assertOk()->assertJsonPath('delivery_channels.telegram', 1)->assertJsonPath('parent_line_bound', 0);
+        $this->getJson($this->url)->assertJsonPath('parent_delivery.channels.telegram', 1)->assertJsonPath('parent_delivery.channels.line', 0);
+        $this->postJson($this->send, $old)->assertConflict();
+        $preview = $this->version();
+        $this->putJson($settings, ['settings' => ['billing_telegram' => false]])->assertOk();
+        $this->postJson($this->send, $preview)->assertConflict();
+        $this->putJson($settings, ['settings' => ['billing_telegram' => true]])->assertOk();
+        $current = $this->version();
+        Http::assertNothingSent();
+        $this->postJson($this->send, $current)->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
+        $this->postJson($this->send, $current)->assertConflict()->assertJsonPath('code', 'receipt_recently_sent');
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendMessage') && (string) $r['chat_id'] === '781'
+            && str_contains($r['text'], '3,200') && !str_contains($r['text'], 'staff-secret'));
     }
 
     public function test_telegram_route_rechecks_bindings_and_keeps_the_guard_after_an_uncertain_push(): void
