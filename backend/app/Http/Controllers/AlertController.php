@@ -774,7 +774,7 @@ class AlertController extends Controller
     }
 
     /**
-     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
+     * The contract's lesson count when all agreed lesson prices match the charge, else null (#5379). The amount does not
      * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
      */
     private function lessonsPricedBy(StudentClass $course, int $amount): ?int
