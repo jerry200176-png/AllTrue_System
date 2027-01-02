@@ -9,7 +9,8 @@
 //      `<!-- independent-review:v1 sha=<head> verdict=pass -->`. The owner account is shared with agents, so the
 //      login proves nothing; the app GitHub recorded on the comment is what shows a different vendor wrote it.
 // R3/T3 (declared, or path-derived minimum; unknown/duplicate/odd declaration fails closed) additionally needs an owner `gate:security-data-reviewer:v1 sha=<head> verdict=pass`
-// marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane.
+// marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane,
+// and so does a comment that opens with 退修 and names the full head SHA (no marker needed).
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
 //   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
 //      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
@@ -110,7 +111,20 @@ const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
 export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|amp|lt|gt|apos));/gi,
   (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(parseInt(d ?? h, d ? 10 : 16))));
 
-const failOf = (sha) => new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
+// A send-back written in words (#6893: 退修 with three P1s and no marker, then another reviewer's pass put it in the
+// queue). The comment must open with 退修 (any punctuation, number or emoji before it, optionally after signers,
+// `Astra｜退修｜…`, up to four parts) and name the full SHA. Whatever follows blocks, except a fixer's reply (退修已修好…).
+// A new head, or the reviewer editing the comment, lifts it.
+// Only the first line with words is read (past a marker or @mention line), split on ｜ or |: linear on any body (a nested pattern here backtracks).
+const FIXER_REPLY = /^退修[^\S\n]*(?:已(?:修|處理|解|改)|的[^\S\n]*\d+[^\S\n]*項|完成|回執|修好)/;
+const sentBack = (b) => (b.split('\n').find((l) => /\p{L}/u.test(l) && (l.includes('退修') || !/^\s*(?:<!--|@)/.test(l))) ?? '').split(/[｜|]/, 4)
+  .some((part) => { const s = part.slice(Math.max(part.search(/\p{L}/u), 0)); return s.startsWith('退修') && !FIXER_REPLY.test(s); });
+// Any send-back, marker or words, on any head: blocks every carry. In words it must name a full SHA here too.
+const sentBackAny = (b) => b.includes('verdict=fail') || (/[0-9a-f]{40}/.test(b) && sentBack(b));
+const failOf = (sha) => {
+  const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
+  return { test: (b) => marker.test(b) || (b.includes(sha) && sentBack(b)) };
+};
 // Gerrit copyCondition changekind:TRIVIAL_REBASE. mine = owner comment bodies, oldest first. Newest pass marker
 // (per `pass(body, sha)`) on an earlier head whose samePatch(old) holds, or null. Any fail marker on that sha, or any
 // later owner FAIL, vetoes the candidate; a throwing samePatch means no carry. pass also gets the index into mine.
@@ -121,7 +135,7 @@ function carried(mine, head, pass, samePatch) {
       const old = m[1];
       if (old === head || seen.has(old) || !pass(mine[i], old, i)) continue;
       seen.add(old);
-      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail'))) continue;
+      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some(sentBackAny)) continue;
       try { if (samePatch(old)) return old; } catch { /* fail closed */ }
     }
   }
@@ -155,7 +169,7 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
-  if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
+  if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail or 退修 on ${head.slice(0, 7)}` };
   // A Claude App fail blocks every lane too (by login alone: blocking is always safe).
   if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && failOf(head).test(c.body || ''))) return { ok: false, why: `Claude review verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok && unproven) return { ok: false, why: `${g.why}; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` };
@@ -221,9 +235,9 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // Codex keeps one sticky comment, so findings on an intermediate head can already be overwritten; samePatch
   // (trivialRebase) also vetoes on any Codex PR review of a commit added after the old head.
   const stale = cr && !codexVeto && cr.commit_sha !== head && cr.status === 'completed' && cr.has_unresolved_findings === false;
-  // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker (old head, an in-between head or
-  // later) blocks the Codex carry, same as carried() does for markers.
-  const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && (c.body || '').includes('verdict=fail'));
+  // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker or 退修 (old head, an in-between
+  // head or later) blocks the Codex carry, same as carried() does for markers.
+  const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && sentBackAny(c.body || ''));
   try { if (!ownPr && stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);

@@ -751,6 +751,42 @@ test('review gate: R3 needs an owner security marker on the exact head; fail mar
   for (const b of ['', null, 'r3', 'Risk-Class: R1']) assert.equal(gateOf([codex(clean())], b).ok, false); // only 'lower' passes
 });
 
+test('review gate: a send-back in words (退修 + full head SHA, no marker) vetoes every lane (#6893)', () => {
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
+  const pass = [codex(clean()), owner(reviewMarker(H))];
+  for (const say of [`**退修｜Codex 獨立前端覆核**，全新上下文。限 \`${H}\`。不簽署。`, `退修\n\n版本 ${H}`, `Astra｜退修｜${H} 有 3 個 P1`, `## 退修：${H}`, `> 退修 (${H})`,
+    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `退修的原因：${H}`, `退修 項目：${H}`, `退修\n\n修正以下 ${H}`, `退修\n已確認 3 個 P1 ${H}`, `\n\n退修\n${H}`, `❌\n退修 ${H}`, `---\n退修｜${H}`, `<!-- note:v1 -->\n退修｜${H}`, `@to: astra | need: fix\n退修｜${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
+    for (const scope of ['lower', 'r3']) {
+      assert.equal(gateOf([...pass, owner(say)], scope).ok, false, say); // pass first
+      assert.equal(gateOf([owner(say), ...pass], scope).ok, false, say); // pass later, as on #6893
+    }
+  }
+  // Not a verdict on this head: an author's reply, an older head, a short SHA, a stranger.
+  for (const say of [`退修已修好，新版 ${H}`, `Claude｜退修 已處理 ${H}`, `退修的 4 項改好了 ${H}`, `Astra｜HB#1 退修回執 ${H}`, `修正退修的 4 項，新版 ${H}`, `**退修｜Codex** 限 ${OLD}`, `退修｜${H.slice(0, 9)}`, `覆核通過。前次退修：已解 ${H}`]) {
+    for (const scope of ['lower', 'r3']) assert.equal(gateOf([...pass, owner(say)], scope).ok, true, say);
+  }
+  assert.equal(gateOf([...pass, { user: { login: 'someone' }, body: `退修｜${H}` }], 'r3').ok, true);
+  const began = Date.now(); // linear on a hostile body
+  for (const junk of ['1|'.repeat(30000), '|'.repeat(60000), '1'.repeat(60000), '\n'.repeat(60000)]) assert.equal(gateOf([...pass, owner(junk + H)], 'r3').ok, true);
+  assert.ok(Date.now() - began < 2000);
+  // No carry from a sent-back head, nor past a later send-back.
+  const carry = (cs) => reviewGate([codex(clean()), ...cs], H, OWNER, 'r3', () => true).ok;
+  assert.equal(carry([owner(reviewMarker(OLD))]), true);
+  assert.equal(carry([owner(`退修｜${OLD}`), owner(reviewMarker(OLD))]), false);
+  assert.equal(carry([owner(reviewMarker(OLD)), owner(`退修｜${'c'.repeat(40)}`)]), false);
+  // A later comment without a full SHA is not a verdict, so it does not stop the marker carry.
+  for (const say of [`退修｜${OLD.slice(0, 7)}`, '退修：先補測試']) assert.equal(carry([owner(reviewMarker(OLD)), owner(say)]), true, say);
+});
+
+test('review gate: a send-back in words also stops the Codex carry over a base merge (#6893)', () => {
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
+  const carry = (...cs) => reviewGate([codex(clean(OLD)), ...cs], H, OWNER, 'lower', () => true);
+  assert.equal(carry().via, `codex-carried:${OLD.slice(0, 7)}`);
+  for (const sha of [OLD, 'c'.repeat(40)]) assert.equal(carry(owner(`退修｜${sha}`)).ok, false, sha); // the reviewed head, an in-between head
+  for (const say of [`退修｜${OLD.slice(0, 7)}`, '退修：先補測試', `退修已修好，新版 ${OLD}`]) assert.equal(carry(owner(say)).ok, true, say);
+  assert.equal(carry({ user: { login: 'someone' }, body: `退修｜${OLD}` }).ok, true);
+});
+
 test('guardedSquash re-reads the review (PR body/tier included) at merge time and holds a held head', () => {
   let reads = 0;
   const did = guardedSquash(7, 'abc', () => 0, () => { reads++; return { ok: false, why: 'R3 needs a security-data-reviewer marker on abc' }; }, () => assert.fail('squashed'), () => {});
