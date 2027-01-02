@@ -302,6 +302,34 @@ final class DirectorMaskedStudentToolsTest extends TestCase
         $this->assertTrue($cross['isError']);
     }
 
+    public function test_billing_status_lookup_reports_settled_amount_when_month_settles_lower_6984(): void
+    {
+        $campusId = 15;
+        $this->ensureCampus($campusId, '大安分校');
+        $director = $this->createUser('D', 'bill_settle', $campusId, admin: 1);
+        $teacher = $this->createUser('T', 'bill_settle_t', $campusId, name: '張老師');
+        $subjectId = DB::table('Subject')->insertGetId(['Subject_Name' => '物理', 'School_id' => 1, 'Grade_no' => 1, 'CampusID' => $campusId]);
+        $student = $this->createStudent($campusId, '陳志豪');
+        $course = $this->createCourse($teacher->id, $student->id, $subjectId, paid: 0, remaining: 0);
+        $course->update(['ScheduleMode' => 'date', 'StartDate' => '2026-07-01', 'EndDate' => '2026-07-31', 'Charge' => 6000, 'Rate' => 1500]);
+        foreach ([1, 2, 3] as $day) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => sprintf('2026-07-%02d', $day),
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended', 'Note' => '',
+            ]);
+        }
+        Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-07-17', 'DueDate' => '2026-07-17',
+            'TotalAmount' => 6000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'Note' => '', 'billing_period' => '2026-07',
+        ]);
+
+        $res = $this->callMcpTool($this->mcpToken($director), 'billing_status_lookup', ['branch_id' => $campusId, 'billing_period' => '2026-07']);
+        $this->assertFalse($res['isError']);
+        $data = $res['structuredContent'];
+        $this->assertSame(['total_amount' => 4500, 'paid_amount' => 0, 'unpaid_amount' => 4500], $data['totals']);
+        $this->assertSame(4500, $data['items'][0]['total_amount']);
+    }
+
     public function test_teacher_cannot_call_new_director_student_tools(): void
     {
         $campusId = 15;
