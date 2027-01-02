@@ -7402,7 +7402,8 @@ class StudentClassController extends Controller
             if (!$reason
                 && (string) ($sc->ScheduleMode ?? '') === 'count'
                 && (int) ($sc->Paid ?? 0) === 1
-                && (int) ($sc->RemainingSessions ?? 0) <= 0
+                // #6612: a shared-plan course is used up when the plan is, not when its own column reads 0.
+                && (int) ($sc->isPartOfPackage() ? (app(\App\Services\LessonBalance::class)->forCourses([$sc->ID])[$sc->ID]['remaining'] ?? $sc->RemainingSessions) : ($sc->RemainingSessions ?? 0)) <= 0
             ) {
                 $reason = 'completed';
             }

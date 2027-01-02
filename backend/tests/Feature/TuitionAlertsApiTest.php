@@ -1469,6 +1469,10 @@ class TuitionAlertsApiTest extends TestCase
             'PackageID' => $package->id, 'PackageTotalSessions' => 8, 'PackageName' => $package->name];
         $a = $this->createCountModeClass($student->id, $member);
         $b = $this->createCountModeClass($student->id, $member + ['SubjectID' => 2]);
+        // #6612: the plan's balance is its ledger; keep it in step with the cached counters above.
+        if ($remaining < 8) {
+            \App\Models\PackageSessionLedger::create(['package_id' => $package->id, 'student_class_id' => $a->ID, 'delta' => $remaining - 8, 'reason' => 'attendance']);
+        }
         foreach (['2026-11-17' => 'attended', '2026-11-19' => 'scheduled'] as $date => $status) {
             \Illuminate\Support\Facades\DB::table('ClassSession')->insert([
                 'StudentClassID' => $a->ID, 'SessionDate' => $date, 'StartTime' => '23:00', 'EndTime' => '23:30', 'Status' => $status,
@@ -1496,6 +1500,19 @@ class TuitionAlertsApiTest extends TestCase
             ->assertOk()->json())->firstWhere('package_id', $package->id);
         // The pool is still listed, now through the member that keeps running.
         $this->assertSame((int) $b->ID, $after === null ? null : (int) $after['id']);
+    }
+
+    /** #6612: a plain pause of a shared-plan course whose own column reads 0 is a pause while the plan has lessons left. */
+    public function test_plain_pause_of_a_shared_plan_member_with_lessons_left_in_the_plan_is_not_a_close(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-18 12:00:00', 'Asia/Taipei'));
+        [$headers, $package, $a, $b] = $this->inapp5494Pool('count', 0);
+        \App\Models\PackageSessionLedger::create(['package_id' => $package->id, 'student_class_id' => $a->ID, 'delta' => 3, 'reason' => 'adjustment']);
+
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$a->ID}/pause", ['action' => 'pause'])->assertOk();
+
+        $this->assertSame([1, null], [(int) $a->fresh()->Stop, $a->fresh()->closed_reason]);
+        $this->assertSame(0, (int) $b->fresh()->Stop);
     }
 
     /** @return array<string, array{0: array<string, mixed>, 1: string, 2: int}> */
