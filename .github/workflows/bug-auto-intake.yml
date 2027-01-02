@@ -1,7 +1,7 @@
 name: Bug auto-intake (hourly)
 
 # Founder GO "6A" (Jerry, 2026-10-07): every `new` in-app report gets an IDs-only
-# GitHub issue and an acknowledgement reply, without waiting
+# GitHub issue and an internal intake receipt, without waiting
 # for a human dispatch. Phase A handles triage later. Idempotent: an existing issue (matched by SourceRef) is
 # reused, and `bugs:auto-intake --ack` skips any report that is no longer `new`.
 # Each issue also gets an area:<family> label and an advisory cross-link (config/bug_families.php).
@@ -242,7 +242,7 @@ jobs:
               [ "$(jq '(.safety // []) | length' <<<"$row")" = 0 ] || safety_line="- Safety screen: HELD for human review (codes: $(jq -r '(.safety // []) | join(", ")' <<<"$row")). No automatic action."
               body="$(printf '%s\n\n%s\n%s\n%s\n%s\n\n%s' "$ref" \
                 "- In-app ID: ${id}" "- Severity: $(jq -r '.severity' <<<"$row")" \
-                "- Opened by bug-auto-intake.yml. The ack job then posts the reporter acknowledgement (status stays new until Phase-A triages it)." "$safety_line" \
+                "- Opened by bug-auto-intake.yml. The intake job records ordinary receipts internally; safety-flagged reports receive the neutral public reply. Status stays new until Phase-A triages it." "$safety_line" \
                 "Auto-intake only: no root cause yet. Report text stays in production (read it via bug-detail-dump). Next: investigate, fix the cause, reply in plain language (see docs/CHAT_BUG_SYSTEM.md §3.6–3.7).")"
               url="$(intake_gh issue create --title "[in-app #${id}][auto-intake] report" --body "$body")"
               valid_issue_url "$url" || { echo "bad issue url"; exit 1; }
@@ -331,7 +331,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-      - name: Triage and acknowledge (idempotent)
+      - name: Record intake and safety acknowledgement (idempotent)
         env:
           PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}

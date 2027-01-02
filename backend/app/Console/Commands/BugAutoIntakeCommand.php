@@ -14,13 +14,17 @@ use Illuminate\Support\Facades\DB;
 /**
  * Hourly auto-intake (bug-auto-intake.yml, Founder GO "6A" 2026-10-07).
  * --candidates prints IDs-only JSON of `new` reports, plus `reopened`: reports whose latest status change is the
- * reporter's 「問題仍存在」 (resolved → in_progress), so the workflow reopens their closed issue (#4721); --ack moves one report new → triaged
- * with its GitHub issue link and posts the standard acknowledgement. Idempotent:
- * a report that is no longer `new` is skipped, and the ack is never posted twice.
+ * reporter's 「問題仍存在」 (resolved → in_progress), so the workflow reopens their closed issue (#4721); --ack records an
+ * intake receipt without changing `new`: an ordinary receipt is internal, while a safety-flagged report gets the neutral public reply.
+ * Idempotent: reports that are no longer `new` are skipped, and existing acknowledgements or intake records are not duplicated.
  */
 class BugAutoIntakeCommand extends Command
 {
+    /** Legacy public acknowledgement retained for deduping acknowledgements already sent before this change. */
     public const ACK_TEXT = '收到，我們正在查，查到原因會再回覆你。';
+
+    /** Internal receipt for ordinary intake; not rendered to the reporter. */
+    public const INTAKE_NOTE_TEXT = '系統已收件並建立追蹤單，狀態維持新回報，等待人工分診。';
 
     /** Flagged by BugSafetyScreen (#4957): promises nothing, says a person will confirm. */
     public const SAFETY_ACK_TEXT = '收到，這個需求需要負責人確認後才會處理，我們會再回覆你。';
@@ -33,11 +37,11 @@ class BugAutoIntakeCommand extends Command
                             {--candidates : Print new reports as JSON (IDs, campus, severity, created_at, family only)}
                             {--limit=50 : Max reports per --candidates (unacknowledged only, so the backlog drains)}
                             {--min-age=5 : Minutes a report must exist before intake (lets attachments finish)}
-                            {--ack : Triage one report and post the acknowledgement}
+                            {--ack : Record ordinary intake internally or send the neutral safety acknowledgement}
                             {--bug-id= : Report ID for --ack}
                             {--issue-url= : GitHub issue URL for --ack (this repository)}';
 
-    protected $description = 'Auto-intake for new in-app reports: list candidates or acknowledge one (idempotent)';
+    protected $description = 'Auto-intake for new in-app reports: list candidates or record one intake receipt (idempotent)';
 
     public function handle(): int
     {
@@ -58,7 +62,7 @@ class BugAutoIntakeCommand extends Command
         $cutoff = now()->subMinutes(max(0, (int) $this->option('min-age')));
         $rows = BugReport::query()->where('status', 'new')->where('created_at', '<=', $cutoff)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('bug_report_comments as c')
-                ->whereColumn('c.bug_report_id', 'bug_reports.id')->whereIn('c.body', [self::ACK_TEXT, self::SAFETY_ACK_TEXT])
+                ->whereColumn('c.bug_report_id', 'bug_reports.id')->whereIn('c.body', [self::ACK_TEXT, self::SAFETY_ACK_TEXT, self::INTAKE_NOTE_TEXT])
                 ->where('c.author_user_id', $actor))
             ->orderBy('id')->limit($limit)
             ->get(['id', 'CampusID', 'severity', 'created_at', 'page_key', 'title', 'description', 'reporter_user_id']);
@@ -116,15 +120,22 @@ class BugAutoIntakeCommand extends Command
                 return ['bug_id' => $bugId, 'skipped' => 'status_' . $status];
             }
             // Only the automation's own ack counts (a reporter quoting the text must not suppress intake).
-            if (BugReportComment::query()->where('bug_report_id', $bugId)->whereIn('body', [self::ACK_TEXT, self::SAFETY_ACK_TEXT])
+            if (BugReportComment::query()->where('bug_report_id', $bugId)->whereIn('body', [self::ACK_TEXT, self::SAFETY_ACK_TEXT, self::INTAKE_NOTE_TEXT])
                 ->where('author_user_id', $actor)->exists()) {
                 return ['bug_id' => $bugId, 'ack' => 'skipped', 'issue' => $issueUrl];
             }
             // Recomputed here, not trusted from the workflow: a flagged report only ever gets the neutral reply.
-            $text = self::safety($locked, self::reporterComments([$bugId])[$bugId] ?? [])['flagged'] ? self::SAFETY_ACK_TEXT : self::ACK_TEXT;
-            $comment = BugReportService::addComment($bugId, $actor, $text, false);
-            \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($locked, $comment);
-            return ['bug_id' => $bugId, 'status' => $status, 'ack' => 'posted', 'issue' => $issueUrl];
+            $flagged = self::safety($locked, self::reporterComments([$bugId])[$bugId] ?? [])['flagged'];
+            $text = $flagged ? self::SAFETY_ACK_TEXT : self::INTAKE_NOTE_TEXT;
+            $internal = !$flagged;
+            $comment = BugReportService::addComment($bugId, $actor, $text, $internal);
+            if ($internal) {
+                \App\Operations\Inapp\NativeInappCommentOrigin::recordIntakeNote($locked, $comment);
+            } else {
+                \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($locked, $comment);
+            }
+            return ['bug_id' => $bugId, 'status' => $status, 'ack' => $internal ? 'recorded' : 'posted',
+                'visibility' => $internal ? 'internal' : 'public', 'issue' => $issueUrl];
         });
         $this->line(json_encode($result));
         return self::SUCCESS;

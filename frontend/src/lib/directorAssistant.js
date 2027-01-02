@@ -1,4 +1,4 @@
-import { isSlotSearch, isTeacherChange, isTeacherLeave } from './assistantRequests.js';
+import { isAttendance, isSlotSearch, isTeacherChange, isTeacherLeave } from './assistantRequests.js';
 import { mentionsLesson } from './scheduleSentence.js';
 
 /**
@@ -21,8 +21,9 @@ export function readAssistantSentence(text) {
   if (leave && isTeacherLeave(sentence)) return { kind: 'teacher-leave' };
   if (!leave && isTeacherChange(sentence)) return { kind: 'teacher' };
   if (!leave && isSlotSearch(sentence)) return { kind: 'slots' };
+  const pages = PAGES.filter(({ word }) => word.test(sentence));
+  if (!leave && !move && isAttendance(sentence) && pages.every(({ open }) => open.target === 'attendance')) return { kind: 'attendance' };
   if (!leave && !(move && day)) {
-    const pages = PAGES.filter(({ word }) => word.test(sentence));
     if (pages.length > 1) return { kind: 'unknown', answer: `一次只能做一件事。例如：點名` };
     if (pages.length) return { kind: 'open', answer: pages[0].answer, open: pages[0].open };
   }

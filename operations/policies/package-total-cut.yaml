@@ -1,0 +1,9 @@
+# Standing approval for package-total-sessions-adjust. Authority: FOUNDER_STANDING_DECISIONS.md FSD-2026-12-30-PACKAGE-TOTAL-CUT (GitHub #6850).
+# Shipped frozen: it approves nothing until that section is on main and a reviewed change sets lifecycle: active here AND
+# POP_PACKAGE_TOTAL_CUT_STANDING_POLICY=true is set on the host. Frozen, flag off, or a failed spot check = every request needs a super admin.
+# After a failed spot check only a new version (a reviewed change to this file) switches the rule back on.
+id: founder-standing-package-total-cut
+version: 1
+lifecycle: frozen
+decision_reference: founder-go-standing:FSD-2026-12-30-PACKAGE-TOTAL-CUT:#6850
+operations: [package-total-sessions-adjust]

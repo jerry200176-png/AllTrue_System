@@ -356,6 +356,32 @@ test('6468: several days of leave open one leave window per lesson, also in anot
   }
 });
 
+test('6468: 「到了」 opens the roll call on that one lesson with the status chosen, and saves nothing by itself', async ({ page, context }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const writes = [];
+  page.on('request', (request) => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/attendance') writes.push(request.url()); });
+  await openDemoHome(page, context, new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date())); // the demo's roll call is today's
+  const assistant = page.getByTestId('director-assistant');
+  const say = async (text) => { await assistant.getByRole('textbox').fill(text); await assistant.getByRole('textbox').press('Enter'); };
+  await say('測試學生乙 今天 還沒到');
+  await expect(assistant.getByRole('log')).toContainText('看不懂「還」');
+  await say('測試學生乙 今天 遲到');
+  const list = page.locator('[data-guide="attendance-pending-list"]');
+  await expect(list.getByRole('searchbox')).toHaveValue('測試學生乙 18:00');
+  const card = list.locator('.att-card');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('測試學生乙');
+  await expect(card.getByRole('button', { name: '遲到' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(card).toBeInViewport({ ratio: 0.9 });
+  await page.screenshot({ path: info.outputPath('roll-call.png') });
+  expect(writes).toEqual([]);
+  // Opened again by hand, the page is the plain one.
+  await page.goBack();
+  await say('點名');
+  await expect(list).toBeVisible();
+  await expect(list.getByRole('searchbox')).toHaveCount(0);
+});
+
 test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
   await page.setViewportSize({ width: 1528, height: 900 });
   const { cutLine } = await openDemoHome(page, context, '2026-12-24');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from './assistantRequests.js';
+import { parseAttendance, parseLeaveRun, parseSlotSearch, parseTeacherChange, parseTeacherLeave, requestShape, suggestSlots } from './assistantRequests.js';
 import { readAssistantSentence } from './directorAssistant.js';
 import { parseScheduleSentence } from './scheduleSentence.js';
 
@@ -422,5 +422,63 @@ describe('學生連續幾天請假 (#6468)', () => {
 
   it('never picks one of two students with the same name', () => {
     expect(run('王小明 下週一到三 請假', { sessions: [...sessions, lesson(30, 9, '王小明', '2026-12-29', '10:00', '12:00', 'Math', 11)] })).toMatchObject({ ok: false, message: expect.stringContaining('兩位以上') });
+  });
+});
+
+describe('點名 (#6468)', () => {
+  const now = [
+    lesson(41, 1, '王小明', today, '16:00', '18:00', 'Math', 11),
+    lesson(42, 2, '李華', today, '16:00', '18:00', 'Math', 11),
+    lesson(43, 2, '李華', today, '18:00', '19:30', 'English', 12),
+    lesson(44, 3, '張大同', today, '16:00', '18:00', 'Physics', 12, { status: 'attended' }),
+    lesson(45, 4, '張小美', today, '16:00', '18:00', 'Physics', 12, { status: 'leave' }),
+    lesson(46, 6, '陳一', today, '10:00', '12:00', 'Math', 12, { status: 'completed' }),
+    lesson(null, 5, '趙一', today, '18:00', '20:00', 'Math', 12, { status: 'projected' }),
+    lesson(47, 7, '林一', '2026-12-25', '18:00', '20:00', 'Math', 12),
+  ];
+  const mark = (text) => parseAttendance(text, { sessions: now, teachers: [], today });
+
+  it.each([
+    ['王小明 今天 到了', 41, 'present'], ['王小明到了', 41, 'present'], ['王小明 已經到班', 41, 'present'], ['王同學 來了', 41, 'present'],
+    ['王小明 今天 有來', 41, 'present'], ['王小明來上課了', 41, 'present'], ['點名 王小明 今天 到了', 41, 'present'], ['王小明 週四 下午四點 到了', 41, 'present'],
+    ['王小明 12/24 遲到', 41, 'late'], ['王小明 今天遲到了', 41, 'late'], ['王小明 今天 缺席', 41, 'absent'], ['王小明 缺課', 41, 'absent'],
+    ['李華 今天 18:00 到了', 43, 'present'], ['李華 今天 英文 到了', 43, 'present'], ['李華 今天下午 遲到', 42, 'late'],
+  ])('finds the lesson of today and the status: %s', (text, id, status) => {
+    expect(readAssistantSentence(text).kind).toBe('attendance');
+    const result = mark(text);
+    expect([result.message, result.lesson?.id, result.status]).toEqual([undefined, id, status]);
+  });
+
+  it.each([
+    ['王小明 今天 沒到', '要點哪一種', ['缺席', '請假']], ['王小明 沒有來', '要點哪一種', ['缺席', '請假']],
+    ['王小明 今天 還沒到', '看不懂「還」', []], ['王小明 今天 沒遲到', '看不懂「沒」', []], ['王小明 今天 沒有遲到', '看不懂「沒」', []],
+    ['王小明 今天 不要點到了', '看不懂', []], ['王小明 到了嗎', '看不懂「嗎」', []], ['王小明 到了沒', '看不懂「沒」', []], ['王小明 快到了', '看不懂「快」', []],
+    ['王小明 要到了', '看不懂「要」', []], ['王小明 上課時間到了', '看不懂', []], ['王曉明快到了', '看不懂', []], ['王小明 遲到10分鐘', '看不懂', []],
+    ['王小明 遲到 缺席', '只能點一種', []], ['王曉明 今天 到了', '找不到「王曉明」', ['王小明']], ['王小明 李華 到了', '是哪一位', ['王小明', '李華']],
+    ['今天 有到', '沒寫是哪位學生', ['點名']], ['陳老師 到了', '只點學生', []],
+    ['王小明 昨天 到了', '12/23（週三）已經過了', ['點名']], ['王小明 週三 到了', '12/23（週三）已經過了', ['點名']], ['林一 明天 到了', '還沒到，當天再點名', ['點名']],
+    ['王小明 下週 到了', '只點今天', ['點名']], ['王小明 今天到明天 到了', '看不懂「到」', []], ['王小明 今天 明天 到了', '只點今天', ['點名']], ['王小明 2/30 到了', '不是正確的日期', []],
+    ['李華 今天 到了', '有 2 堂課', ['16:00 數學', '18:00 英文']], ['李華 今天 20:00 到了', '沒有那個時間', ['16:00 數學', '18:00 英文']],
+    ['王小明 今天 4點 到了', '上午還是下午', ['上午4點', '下午4點']], ['王小明 今天 16:10 到了', '不是上課時間', []], ['林一 今天 到了', '今天沒有課', ['點名']],
+    ['張大同 今天 到了', '已經是「到班」', ['點名']], ['張小美 今天 到了', '已經是「請假」', ['點名']], ['陳一 今天 到了', '要在點名頁處理', ['點名']], ['趙一 今天 到了', '要在點名頁處理', ['點名']],
+  ])('asks or says why, and opens nothing: %s', (text, words, names) => {
+    const result = mark(text);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(words);
+    expect(result.choices.map(({ name }) => name)).toEqual(names);
+  });
+
+  it('keeps the status, and the lesson, in the sentence behind every button', () => {
+    const next = (text, turn = 0) => mark(mark(text).choices[turn].sentence);
+    expect(next('王曉明 今天 遲到')).toMatchObject({ ok: true, lesson: { id: 41 }, status: 'late' });
+    expect(next('李華 今天 缺席', 1)).toMatchObject({ ok: true, lesson: { id: 43 }, status: 'absent' });
+    expect(next('王小明 今天 4點 遲到', 1)).toMatchObject({ ok: true, lesson: { id: 41 }, status: 'late' });
+    expect(next('王小明 沒來')).toMatchObject({ ok: true, lesson: { id: 41 }, status: 'absent' });
+    expect(parseScheduleSentence(mark('王小明 沒來').choices[1].sentence, now, today)).toMatchObject({ ok: true, intent: 'leave', lesson: { id: 41 } });
+    expect(next('李華 王小明 沒來')).toMatchObject({ ok: false, choices: [{ name: '缺席' }, { name: '請假' }] });
+  });
+
+  it.each([['點名', 'open'], ['課表出來了嗎', 'open'], ['王小明 今天 請假', 'lesson'], ['王小明 今天 改到了', 'lesson'], ['王小明 下週三 換老師', 'teacher']])('leaves other sentences alone: %s', (text, kind) => {
+    expect(readAssistantSentence(text).kind).toBe(kind);
   });
 });
