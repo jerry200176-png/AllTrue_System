@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import axe from 'axe-core';
 import SeasonPlanPage from '../../pages/SeasonPlanPage.vue';
+import DirectorHomeCards from '../DirectorHomeCards.vue';
 import SeasonPlanCard from '../SeasonPlanCard.vue';
 import { getRoleFeatureMap } from '../../lib/roleFeatureMap.js';
 
@@ -317,6 +318,13 @@ describe('SeasonPlanCard on 今日工作台', () => {
     await open(SeasonPlanCard);
     expect(view.find('button').exists()).toBe(false);
     expect(view.text()).toBe('');
+  });
+
+  it('sits among the home page cards and sends the director to the page', async () => {
+    read = (url) => (url.includes('/season-plan') ? reply(summary({ open: 2 })) : reply({}, 404));
+    await open(DirectorHomeCards, { getToken: () => 'fixture' });
+    await view.get('[data-testid="season-plan-card"]').trigger('click');
+    expect(view.emitted('navigate')).toEqual([[{ target: 'season-plan' }]]);
   });
 
   it('reads again when the home page refreshes', async () => {
