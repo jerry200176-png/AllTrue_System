@@ -1647,7 +1647,7 @@ const courseOccupiesHourOnDate = (course, ymd, hour) => {
 // 同一位老師掛兩個帳號、顯示名稱相同時，dayViewTeacherColumns/visibleTeachers 只會合併顯示一欄
 // （代表 ID 為課程數較多的那個帳號），但課程本身的 teacher_id 仍是原本各自的帳號 ID。
 // 這裡務必比對「別名帳號集合」而非單一 teacherId，否則掛在另一個別名帳號下的課程會直接消失
-// （in-app #219/#223 根因：吳宥萱試聽掛在「高為澎」的第二個帳號，欄位被合併後課程再也比對不到）。
+// （in-app #219/#223 根因：學生辛試聽掛在「老師乙」的第二個帳號，欄位被合併後課程再也比對不到）。
 const getTeacherAliasIdSet = (teacherId) => {
   const entry = visibleTeachers.value.find((t) => String(t.id) === String(teacherId));
   return new Set(resolveTeacherAliasIds(entry, teacherId));

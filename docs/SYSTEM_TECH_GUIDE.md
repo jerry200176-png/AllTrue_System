@@ -28,7 +28,7 @@
 ### 1.1 老師身份權威：User + UserCampus
 
 ```
-User table       (id=17, Name='鄭翔祐', type='T', LoginName='...', LineID='...')
+User table       (id=17, Name='老師甲', type='T', LoginName='...', LineID='...')
 UserCampus table (UserID=17, CampusID=1, RFID='...')
 ```
 

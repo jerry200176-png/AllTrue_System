@@ -214,7 +214,7 @@ This metadata only preserves GitHub tracking ownership. It does not resolve the 
 
 **對照範例**：
 
-❌ 反例 → `蔡羽絜 SC#182 的 rate_unit 欄位被存成 hour，Charge 計算為 1100 × (8 × 2) = 17600...已建 GitHub #509 P1`
+❌ 反例 → `學生己 SC#182 的 rate_unit 欄位被存成 hour，Charge 計算為 1100 × (8 × 2) = 17600...已建 GitHub #509 P1`
 
 ✅ 正例 → `已看您的截圖。系統把「1100」當成「每小時」的費用，所以 8 堂 × 2 小時 = 17,600 元。如果原意是「每一堂 1100」，正確應是 8,800 元才對。我們發現有 12 個學生課程是一樣的情況...麻煩確認三件事：1) ... 2) ... 3) ...`
 

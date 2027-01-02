@@ -35,7 +35,7 @@ class AttendanceStatusReconcileTest extends TestCase
     {
         $token = $this->createDirectorToken([1], 'dir-prda-a@test.com');
         $teacherId = $this->createTeacher(1, 'teacher-prda-a@test.com');
-        $student = $this->createStudent(1, '沈宇璿測試');
+        $student = $this->createStudent(1, '學生壬測試');
 
         $courseId = $this->bootstrapCourse($student->id, $teacherId, 4);
 
