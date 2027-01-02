@@ -166,7 +166,7 @@ class SharedPackagePlanningService
         $closedMakeupCourseIds = $members->filter(static fn (StudentClass $m): bool => (bool) $m->Stop)
             ->pluck('ID')->map(static fn ($id): int => (int) $id)->flip()->all();
         $rows = $packageOf->isEmpty()
-            ? collect()
+            ? new \Illuminate\Database\Eloquent\Collection()
             : ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
                 ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
                 ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get()
