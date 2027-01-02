@@ -14,8 +14,7 @@ final class LessonPriceChange
     /** Called again with the course locked, even when a preview passed before the price change. */
     public static function hasSplit(StudentClass $course): bool
     {
-        return $course->pricingAmendments()->whereNull('voided_at')->sharedLock()->get()
-            ->contains(fn ($a) => $a->getAttribute('lesson_split') !== null);
+        return \App\Models\StudentClassPricingAmendment::agreedLessonIds((int) $course->ID) !== [];
     }
 
     public static function requireSinglePrice(StudentClass $course): void

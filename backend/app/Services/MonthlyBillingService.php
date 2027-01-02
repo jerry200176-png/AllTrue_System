@@ -341,7 +341,7 @@ class MonthlyBillingService
         }
 
         $pricingRows = $sessions->mapWithKeys(function (ClassSession $session) use ($course): array {
-            return [$session->getKey() => $this->pricing->forDate($course, (string) $session->SessionDate)];
+            return [$session->getKey() => $this->pricing->forLesson($course, $session)];
         });
         if ($pricingRows->every(fn (array $pricing): bool => $pricing['rate'] <= 0)) {
             return [
@@ -383,7 +383,7 @@ class MonthlyBillingService
     {
         $completed = $sessions->whereIn('Status', self::BILLABLE_STATUSES)->values();
         $details = $completed->map(function (ClassSession $session) use ($course): array {
-            $pricing = $this->pricing->forDate($course, (string) $session->SessionDate);
+            $pricing = $this->pricing->forLesson($course, $session);
             $known = self::priceKnown($session, $pricing);
             return ['session_id' => (int) $session->getKey(), 'date' => substr((string) $session->SessionDate, 0, 10),
                 'rate' => $pricing['rate'], 'rate_unit' => $pricing['rate_unit'],
@@ -397,7 +397,7 @@ class MonthlyBillingService
 
     /**
      * in-app #518 (display only): what the lessons still to be taught in [start,end] (scheduled or rescheduled) are worth,
-     * priced exactly like reviewSessions() (forDate + sessionAmount). Null when any of them has no known price, so the
+     * priced exactly like reviewSessions() (forLesson + sessionAmount). Null when any of them has no known price, so the
      * caller cannot claim a match it did not verify.
      */
     public function remainingScheduledCharge(Model $course, string $start, string $end): ?int
@@ -408,7 +408,7 @@ class MonthlyBillingService
             ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge']);
         $total = 0.0;
         foreach ($remaining as $session) {
-            $pricing = $this->pricing->forDate($course, (string) $session->SessionDate);
+            $pricing = $this->pricing->forLesson($course, $session);
             if (!self::priceKnown($session, $pricing)) return null;
             $total += $this->sessionAmount($session, $pricing);
         }
@@ -442,7 +442,7 @@ class MonthlyBillingService
             : null;
         $total = 0.0;
         foreach ($lessons as $s) {
-            $pricing = $this->pricing->forDate($course, (string) $s->SessionDate);
+            $pricing = $this->pricing->forLesson($course, $s);
             if ($packagePricing !== null && $pricing['source'] !== 'pricing_amendment') {
                 $pricing = $packagePricing;
             }

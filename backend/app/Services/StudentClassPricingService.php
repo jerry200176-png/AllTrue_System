@@ -45,15 +45,14 @@ class StudentClassPricingService
     /** @return \Illuminate\Support\Collection<int, StudentClassPricingAmendment> */
     private function amendmentsFor(Model $course): \Illuminate\Support\Collection
     {
-        $courseId = (int) $course->getAttribute('ID');
-        return $course->relationLoaded('pricingAmendments')
-            ? $course->getRelation('pricingAmendments')
-            : ($courseId > 0
-                ? ($this->amendmentsByCourse[$courseId] ??= StudentClassPricingAmendment::query()
-                    ->where('student_class_id', $courseId)
-                    ->whereNull('voided_at')
-                    ->get())
-                : collect());
+        if ($course->relationLoaded('pricingAmendments')) {
+            return $course->getRelation('pricingAmendments');
+        }
+        $id = (int) $course->getAttribute('ID');
+        if ($id > 0 && !isset($this->amendmentsByCourse[$id])) {
+            $this->preloadAmendments([$id]);
+        }
+        return $this->amendmentsByCourse[$id] ?? collect();
     }
 
     private function lessonSplit(Model $course): ?StudentClassPricingAmendment
@@ -61,8 +60,8 @@ class StudentClassPricingService
         return $this->amendmentsFor($course)->first(fn ($a) => !$a->voided_at && $a->getAttribute('lesson_split'));
     }
 
-    /** A lesson price change fixes the quantities once. Moving a lesson later does not reprice a bill. */
-    public function lessonPrices(Model $course): array
+    /** Show the two frozen quantities only for a slip that bills their exact total. */
+    public function slipBreakdown(Model $course, int $total): array
     {
         $row = $this->lessonSplit($course);
         if (!$row) {
@@ -75,10 +74,11 @@ class StudentClassPricingService
             'class_type' => $type, 'sessions' => $n, 'unit_price' => $rate, 'amount' => $n * $rate,
         ];
 
-        return [
+        $lines = [
             $line($split['first_type'], $first, $split['first_rate']),
             $line($split['next_type'], $count - $first, (int) $row->getAttribute('rate')),
         ];
+        return array_sum(array_column($lines, 'amount')) === $total ? ['price_segments' => $lines] : [];
     }
 
     /** Use the actual net debits, not the first N lessons. Unmatched usage needs a review.
@@ -87,12 +87,7 @@ class StudentClassPricingService
     public function endedLessonPrices(array $courses, array $observed): array
     {
         $this->preloadAmendments(array_keys($observed));
-        $splits = [];
-        foreach ($observed as $id => $_) {
-            if ($row = $this->lessonSplit($courses[$id])) {
-                $splits[$id] = $row;
-            }
-        }
+        $splits = array_filter(array_map($this->lessonSplit(...), array_intersect_key($courses, $observed)));
         if (!$splits) {
             return [];
         }
@@ -105,19 +100,17 @@ class StudentClassPricingService
         $evidence = SessionDeductionService::observedLessonIds(array_keys($splits));
         $prices = [];
         foreach ($splits as $id => $row) {
-            $split = $row->getAttribute('lesson_split');
             $rows = $debits->get($id, collect());
-            $known = array_flip($split['lesson_ids']);
             $amount = 0;
             $valid = isset($counts[$id]) && $rows->count() === max($observed[$id], $counts[$id]['used'])
                 && !array_diff_key($evidence[$id] ?? [], $rows->keyBy('class_session_id')->all());
             foreach ($rows as $debit) {
-                $index = $known[$debit->class_session_id] ?? null;
-                if ($index === null || (int) $debit->net !== 1) {
+                $rate = $row->lessonRate((int) $debit->class_session_id);
+                if ($rate === null || (int) $debit->net !== 1) {
                     $valid = false;
                     break;
                 }
-                $amount += $index < $split['first_count'] ? $split['first_rate'] : (int) $row->getAttribute('rate');
+                $amount += $rate;
             }
             $prices[$id] = ['amount' => $valid ? $amount : null];
         }
@@ -125,34 +118,29 @@ class StudentClassPricingService
         return $prices;
     }
 
-    /**
-     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
-     * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
-     */
-    public function lessonsPricedBy(StudentClass $course, int $amount): ?int
+    /** The agreed price travels with the lesson. Unknown replacements cannot be priced from a date. */
+    public function forLesson(Model $course, ClassSession $lesson): array
     {
-        $lessons = (int) ($course->SessionCount ?? 0);
-        if ($lessons <= 0 || $amount <= 0 || $course->isPartOfPackage()) {
-            return null;
+        $row = $this->lessonSplit($course);
+        if (!$row) {
+            return $this->forDate($course, (string) $lesson->SessionDate);
         }
+
+        return ['rate' => $row->lessonRate((int) $lesson->getKey()) ?? 0, 'rate_unit' => 'session',
+            'source' => 'pricing_amendment', 'amendment_id' => (int) $row->getKey()];
+    }
+
+    public function matchesLessonTotal(StudentClass $course, int $amount): bool
+    {
         if ($this->lessonSplit($course)) {
-            return $this->slipBreakdown($course, $amount) ? $lessons : null;
+            return $this->slipBreakdown($course, $amount) !== [];
         }
+        $lessons = (int) $course->SessionCount;
         $hourly = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour';
         $units = $hourly ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60 : $lessons;
         // The planned duration is already precise. Never subtract a whole-hour rounding adjustment from it.
-        $matches = (int) round((float) ($course->Rate ?? 0) * $units) === $amount
+        return (int) round((float) ($course->Rate ?? 0) * $units) === $amount
             || ($hourly && app(\App\Services\Billing\HourlyContractHours::class)->matchesLessonHours($course, $amount));
-
-        return $matches ? $lessons : null;
-    }
-
-    /** Never explain a different, partial or manually issued amount with the whole course's prices. */
-    public function slipBreakdown(Model $course, int $total): array
-    {
-        $lines = $this->lessonPrices($course);
-
-        return $lines && array_sum(array_column($lines, 'amount')) === $total ? ['price_segments' => $lines] : [];
     }
 
     /**

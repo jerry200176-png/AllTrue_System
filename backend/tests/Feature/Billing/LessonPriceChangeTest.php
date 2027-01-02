@@ -57,6 +57,48 @@ class LessonPriceChangeTest extends TestCase
         ];
     }
 
+    public function test_monthly_prices_follow_the_purchased_lessons_after_moving_across_the_price_change(): void
+    {
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $this->lessons[2]->update(['SessionDate' => '2026-07-31']);
+        $this->lessons[1]->update(['SessionDate' => '2026-09-25']);
+        $this->lessons[3]->update(['SessionDate' => '2026-07-30']);
+        $billing = app(\App\Services\MonthlyBillingService::class);
+        $course = $this->course->refresh();
+        $this->assertSame(1500, $billing->monthTuition($course, collect([$this->lessons[2]]))['amount']);
+        $this->assertSame(2200, $billing->monthTuition($course, collect([$this->lessons[1]]))['amount']);
+        $this->assertSame(3700, $billing->reviewSessions($course, collect($this->lessons))['estimated_charge']);
+        $this->assertSame(1500, $billing->remainingScheduledCharge($course, '2026-07-01', '2026-07-31'));
+        $this->assertSame(1500, $billing->summarizePeriod($course, '2026-07')['charge']);
+        $unknown = new ClassSession(['StudentClassID' => $course->ID, 'Status' => 'attended', 'SessionDate' => '2026-08-09']);
+        $this->assertNull($billing->monthTuition($course, collect([$unknown]))['amount']);
+    }
+
+    public function test_an_unused_course_keeps_the_agreed_lesson_ids_when_its_opening_date_changes(): void
+    {
+        $this->travelTo(now('Asia/Taipei')->setDate(2026, 7, 1));
+        DB::table('session_deduction_ledger')->where('student_class_id', $this->course->ID)->delete();
+        DB::table('ClassSession')->where('StudentClassID', $this->course->ID)->update(['Status' => 'scheduled']);
+        $this->course->forceFill(['week' => 6, 'time' => '14:00:00', 'UsedSessions' => 0, 'RemainingSessions' => 8])->save();
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $this->putJson("/api/v1/student-classes/{$this->course->ID}", [
+            'first_class_date' => '2026-08-08', 'end_date' => '2026-09-26',
+        ])->assertOk();
+        $this->assertSame(array_column($this->lessons, 'id'), ClassSession::where('StudentClassID', $this->course->ID)->orderBy('id')->pluck('id')->all());
+        $this->putJson("/api/v1/student-classes/{$this->course->ID}", [
+            'days_of_week' => [6], 'start_time' => '17:00', 'day_time_slots' => [['day' => 6, 'start_time' => '17:00']],
+        ])->assertOk()->assertJsonPath('session_sync.rebuilt', false);
+        $this->assertSame(array_column($this->lessons, 'id'), ClassSession::where('StudentClassID', $this->course->ID)->orderBy('id')->pluck('id')->all());
+        $this->assertSame('17:00:00', $this->lessons[2]->refresh()->StartTime);
+        $this->travelTo(now('Asia/Taipei')->setDate(2026, 8, 20));
+        $this->lessons[2]->update(['Status' => 'attended']);
+        $this->assertTrue(SessionDeductionService::deductForSession($this->course->ID, $this->lessons[2]->id));
+        SessionDeductionService::recomputeCounters($this->course->ID);
+        $this->course->refresh()->update(['Stop' => 1, 'closed_reason' => 'completed']);
+        $this->assertSame(1500, app(\App\Services\BillingPayableResolver::class)->endedCountOwed($this->course->ID));
+        $this->assertSame(12700, (int) $this->course->refresh()->Charge);
+    }
+
     public function test_one_contract_changes_price_from_the_selected_taught_lesson_without_touching_attendance(): void
     {
         $before = $this->course->getAttributes();

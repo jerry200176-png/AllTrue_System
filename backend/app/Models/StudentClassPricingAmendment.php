@@ -32,6 +32,20 @@ class StudentClassPricingAmendment extends Model
         'voided_at' => 'datetime',
     ];
 
+    /** @return list<int> */
+    public static function agreedLessonIds(int $courseId): array
+    {
+        return self::query()->where('student_class_id', $courseId)->whereNull('voided_at')->sharedLock()
+            ->get()->pluck('lesson_split.lesson_ids')->filter()->first() ?? [];
+    }
+
+    public function lessonRate(int $lessonId): ?int
+    {
+        $split = $this->getAttribute('lesson_split');
+        $index = array_search($lessonId, $split['lesson_ids'] ?? [], true);
+        return $index === false ? null : ($index < $split['first_count'] ? $split['first_rate'] : (int) $this->getAttribute('rate'));
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<StudentClass, $this> */
     public function studentClass()
     {
