@@ -389,6 +389,52 @@ describe('分校問班（#6223）', () => {
     expect(wrapper.text()).not.toContain('舊暫留');
   });
 
+  it('books a trial by its end time and still sends minutes (#6951)', async () => {
+    const target = row(1, 1, 'contacted');
+    const sent = [];
+    await show((path, _query, opts) => {
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') return response(target);
+      if (path === 'teachers') return response([{ id: 5, name: '老師甲' }]);
+      if (path === 'admission-inquiries/1/trial') { sent.push(JSON.parse(opts.body)); return response({}); }
+    });
+    const start = () => wrapper.get('input[aria-label="開始時間"]');
+    const end = () => wrapper.get('input[aria-label="結束時間"]');
+    expect(wrapper.find('input[aria-label="分鐘數"]').exists()).toBe(false);
+    expect([start().element.value, end().element.value]).toEqual(['16:00', '18:00']);
+    await wrapper.get('select[aria-label="試聽老師"]').setValue(5);
+    await wrapper.get('input[aria-label="試聽日期"]').setValue('2027-01-02');
+
+    await end().setValue('16:00');
+    expect(button('建立試聽').element.disabled).toBe(true);
+    expect(wrapper.text()).toContain('結束時間要比開始時間晚 30 分鐘到 8 小時');
+    await end().setValue('17:30');
+    expect(button('建立試聽').element.disabled).toBe(false);
+    await start().setValue('10:00'); // moving the start keeps the length
+    expect(end().element.value).toBe('11:30');
+
+    await button('建立試聽').trigger('click');
+    await flushPromises();
+    expect(sent).toEqual([{ teacher_id: 5, trial_date: '2027-01-02', start_time: '10:00', duration_minutes: 90, trial_hold_id: null }]);
+  });
+
+  it('lets a closed inquiry be picked up again (#6951)', async () => {
+    let status = 'lost';
+    const sent = [];
+    await show((path, _query, opts) => {
+      if (path === 'admission-inquiries') return list([row(1, 1, status)]);
+      if (path === 'admission-inquiries/1') return response({ ...row(1, 1, status), history: [{ reason_code: 'reopened', occurred_at: '2026-12-31 15:00:00' }] });
+      if (path === 'admission-inquiries/1/follow-up') { sent.push(JSON.parse(opts.body)); status = 'contacted'; return response({ status }); }
+    });
+    expect(button('標為暫不繼續')).toBeUndefined();
+    await wrapper.get('input[aria-label="回訪日期"]').setValue('2027-01-05');
+    await button('恢復這筆詢問').trigger('click');
+    await flushPromises();
+    expect(sent).toEqual([{ reopen: true, follow_up_at: '2027-01-05' }]);
+    expect(button('建立試聽')).toBeDefined();
+    expect(wrapper.text()).toContain('已重新開啟');
+  });
+
   it.each(['no_show', 'cancelled', 'not_suitable', null])('does not offer or start conversion after %s', async trial_result => {
     const trial = { ...row(1, 1, 'trial_completed'), trial_student_class_id: 11, trial_result };
     const sent = [];
