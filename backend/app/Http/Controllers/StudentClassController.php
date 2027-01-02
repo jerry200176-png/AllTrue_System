@@ -4429,7 +4429,7 @@ class StudentClassController extends Controller
                 // A teacher's request still waits for a director (2026-11-17 route audit).
                 if ($teacherCanDeduct) {
                     $alreadyDeducted = $hasLearningRecordSessionDeducted && (bool) ($record->SessionDeducted ?? false);
-                    ApprovalSessionSyncService::syncOnApprove($record, $studentClass, $authUserId);
+                    ApprovalSessionSyncService::syncOnApprove($record, $studentClass, $authUserId, ApprovalSessionSyncService::BACKFILL_MEMO);
                     if (!$alreadyDeducted && ApprovalSessionSyncService::hasDeductedSignIn((int) $classSession->id)) {
                         if ($hasLearningRecordSessionDeducted) {
                             $record->SessionDeducted = true;

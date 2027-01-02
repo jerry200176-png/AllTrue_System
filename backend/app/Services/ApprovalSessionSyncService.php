@@ -14,6 +14,9 @@ use Illuminate\Support\Facades\DB;
 
 class ApprovalSessionSyncService
 {
+    /** #6997: sign-in memo of a lesson recorded as already taught; evaluation rollback leaves it alone. */
+    public const BACKFILL_MEMO = 'backfill_taught';
+
     /**
      * 核准評量後同步堂次狀態與扣堂（與點名走同一管線）。
      *
@@ -24,8 +27,10 @@ class ApprovalSessionSyncService
      * 4. 已有 active + SessionDeducted SignIn → idempotent skip
      * 5. 已有 active 但不可扣堂的 SignIn（如缺席）→ skip，不再新增第二筆（#4931）
      * 6. 共用方案堂數已用完、且這堂還沒扣過 → skip（先續課，Founder 2026-12-03）
+     *
+     * $memo：補登已上課（#6997）傳 BACKFILL_MEMO，讓評量退回（只沖 lr_approve）不會沖掉獨立補登的扣堂。
      */
-    public static function syncOnApprove(LearningRecord $lr, StudentClass $sc, int $approvedByUserId): void
+    public static function syncOnApprove(LearningRecord $lr, StudentClass $sc, int $approvedByUserId, string $memo = 'lr_approve'): void
     {
         $cs = self::resolveClassSession($lr, $sc);
         if (!$cs) {
@@ -71,7 +76,7 @@ class ApprovalSessionSyncService
             return;
         }
 
-        $signIn = self::payableSignIn($cs, $sc, 'present', $lr->TeacherID ?? $sc->TeacherID, $approvedByUserId, 'lr_approve');
+        $signIn = self::payableSignIn($cs, $sc, 'present', $lr->TeacherID ?? $sc->TeacherID, $approvedByUserId, $memo);
         if (!$signIn) {
             return; // #4931: the live 缺席 sign-in is the attendance decision; approving the evaluation adds no second row
         }
