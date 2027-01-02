@@ -139,3 +139,45 @@ for (const [width, height] of [[390, 844], [402, 874], [1440, 900]]) {
     });
   }
 }
+
+for (const [width, height] of [[360, 780], [375, 667], [440, 956]]) {
+  test(`parent mobile layout keeps opaque bottom nav and wraps schedule subjects at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.setFixedTime(new Date('2026-11-08T04:00:00Z'));
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+
+    await page.goto('/?demo=parent');
+    const tabBar = page.locator('.pp-tab-bar');
+    await expect(tabBar).toBeVisible();
+
+    const navStyle = await tabBar.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        backgroundColor: style.backgroundColor,
+        backdropFilter: style.backdropFilter || style.webkitBackdropFilter || 'none',
+      };
+    });
+    // Opaque rgb(...) or rgba(..., 1) prevents scrolled text from bleeding through the bottom tab bar.
+    expect(navStyle.backgroundColor).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$|^rgba\(\d+,\s*\d+,\s*\d+,\s*1\)$/);
+    expect(navStyle.backdropFilter).toBe('none');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    await page.getByRole('tab', { name: '課表', exact: true }).click();
+    const upcoming = page.getByText('近期課程', { exact: true });
+    await expect(upcoming).toBeVisible();
+    const subjectStyles = await page.locator('ul li p.tw\\:font-semibold').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const style = getComputedStyle(node);
+        return { textOverflow: style.textOverflow, whiteSpace: style.whiteSpace };
+      }),
+    );
+    expect(subjectStyles.length).toBeGreaterThan(0);
+    for (const s of subjectStyles) {
+      expect(s.textOverflow).not.toBe('ellipsis');
+      expect(s.whiteSpace).not.toBe('nowrap');
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
