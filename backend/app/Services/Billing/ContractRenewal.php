@@ -712,8 +712,7 @@ final class ContractRenewal
             || (int) $source->getAttribute('Stop') === 1) {
             return $unchanged;
         }
-        // purchaseBatch() settles (stops, EndDate=today) a paid count source with no remaining sessions in the
-        // same transaction, after which its future rows no longer block; they must not shift the batch either.
+        // A source this purchase settles frees its future rows, so they must not shift the batch either.
         if ($this->purchaseSettlesSource($source)) {
             return $unchanged;
         }
@@ -762,19 +761,17 @@ final class ContractRenewal
     }
 
     /**
-     * Whether this purchase closes its source: a paid count course with no lessons left. A course of the student's own
-     * shared plan goes by what the plan has left, because its own column can read 0 while the plan still has lessons (#6612).
+     * Whether purchaseBatch() closes its source: a paid count course with no lessons left. In the student's own shared plan
+     * that is what the plan has left; the course's own column can read 0 while the plan still has lessons (#6612).
      * Plain read on purpose: some ledger writers lock the plan row before the course rows, so locking it here could deadlock.
      */
     private function purchaseSettlesSource(StudentClass $source): bool
     {
-        if ((string) $source->getAttribute('ScheduleMode') !== 'count' || (int) $source->getAttribute('Paid') !== 1) {
-            return false;
-        }
         $id = (int) $source->getKey();
         $balance = (int) $source->getAttribute('PackageID') > 0 ? (app(LessonBalance::class)->forCourses([$id])[$id] ?? null) : null;
 
-        return (int) ($balance !== null ? $balance['remaining'] : $source->getAttribute('RemainingSessions')) <= 0;
+        return (string) $source->getAttribute('ScheduleMode') === 'count' && (int) $source->getAttribute('Paid') === 1
+            && (int) ($balance !== null ? $balance['remaining'] : $source->getAttribute('RemainingSessions')) <= 0;
     }
 
     /**
