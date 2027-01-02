@@ -467,3 +467,52 @@ describe('cancel leave from a session (#6359)', () => {
     expect(flow.showSessionEditModal.value).toBe(true);
   });
 });
+
+describe('取消這一堂、保留合約 (#6686)', () => {
+  const lesson = { id: 555, student_class_id: 42, session_date: '2098-01-21', start_time: '16:00', end_time: '18:00', status: 'scheduled' };
+  let flow, send, notify, release, branchId;
+  beforeEach(async () => {
+    vi.spyOn(globalThis, 'alert').mockImplementation(() => {});
+    askConfirm.mockClear();
+    send = vi.spyOn(globalThis, 'fetch').mockReset().mockResolvedValue({ ok: true, json: async () => ({}) });
+    notify = vi.fn();
+    branchId = { value: 16 };
+    const ticket = new Promise(r => { release = () => r({ data: { session: { access_token: 'synthetic' } } }); });
+    flow = buildFlow({ branchId, notify, supabase: { auth: { getSession: () => ticket } },
+      getSessionDisplayRow: (_, __, id) => makeRow({ id }) });
+    await flow.openSessionEdit({ id: 42 }, lesson.session_date, lesson.id);
+  });
+  afterEach(() => vi.restoreAllMocks());
+  it('從二擇一確認後僅送出單堂快照，連點也只送一次', async () => {
+    const first = flow.doStatusChange('cancelled', { ...lesson, ignored: 'irrelevant' });
+    const next = flow.doStatusChange('cancelled', lesson);
+    release();
+    await Promise.all([first, next]);
+    expect(askConfirm).not.toHaveBeenCalled();
+    const { id, ...expected } = lesson;
+    const writes = send.mock.calls.filter(([, options]) => options.method === 'PATCH');
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe('/api/v1/class-sessions/' + id);
+    expect(JSON.parse(writes[0][1].body)).toEqual({ status: 'cancelled', reason: '', expected });
+    expect(flow.showSessionEditModal.value).toBe(false);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+  it.each(['關閉', '切校', '改時段', '換堂', '合約改變'])('取登入狀態時%s不得再送出', async change => {
+    const writing = flow.doStatusChange('cancelled', lesson);
+    if (change === '關閉') flow.closeSessionEdit();
+    if (change === '切校') branchId.value++;
+    if (change === '換堂') await flow.openSessionEdit({ id: 42 }, lesson.session_date, 556);
+    if (change === '改時段') flow.sessionEditForm.value.start_time = '16:30';
+    if (change === '合約改變') flow.sessionEditForm.value.student_class_id = 43;
+    release();
+    await writing;
+    expect(send).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+  it('不能把取消確認拿來改成到課', async () => {
+    release();
+    await flow.doStatusChange('attended', lesson);
+    expect(send).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+});

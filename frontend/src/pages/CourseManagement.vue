@@ -1391,6 +1391,9 @@
       @pick-lesson="pickLesson"
       @close="closeSessionEdit"
       @set-mode="sessionEditMode = $event"
+      :can-reduce="canReduceContract(userRole)"
+      @confirm-cancellation="doStatusChange('cancelled', $event)"
+      @lesson-reduced="refreshAfterReduction" @refresh-lesson="refreshAfterReduction()"
       @status-change="doStatusChange"
       @start-retro-leave="startRetroLeave"
       @do-retro-leave="doRetroLeave"
@@ -1558,7 +1561,7 @@ import { supabase } from '../supabase';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { buildCourseListSnapshot } from '../lib/courseListSnapshot';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
-import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { canReduceContract, isDirectorRole } from '../lib/roleCapabilities.js';
 import { courseReportReference } from '../lib/courseReportReference.js';
 import { useTransferSessions } from '../composables/course-management/useTransferSessions';
 import { useContractAmendment } from '../composables/course-management/useContractAmendment';
@@ -5450,6 +5453,12 @@ const onSubstituteV2Submit = async (submitPayload, ticket = null) => {
     console.warn('[CourseManagement] substitute submit failed', e);
   }
 };
+
+async function refreshAfterReduction(result) {
+  closeSessionEdit();
+  if (result) toastRef.value?.show({ title: '已少算一堂，合約改為 ' + result.after.SessionCount + ' 堂。', variant: 'success' });
+  await loadCourses();
+}
 
 const changingLesson = computed(() => featureSubstituteV2 && showSessionEditModal.value && sessionEditMode.value === 'reschedule');
 const lessonEdit = useLessonChange({

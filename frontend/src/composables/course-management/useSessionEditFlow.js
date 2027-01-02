@@ -1,4 +1,5 @@
 import { ref, computed, watch, onScopeDispose } from 'vue';
+import { lessonSnapshot, sameLessonAsConfirmed } from '../../lib/classSessionPick';
 import { captureRequestScope } from '../../lib/requestScope';
 import { getPerSessionFee, getRateUnit } from '../../lib/coursePricing';
 import { trackAdoptionEvent } from '../../lib/adoptionTelemetry';
@@ -412,31 +413,43 @@ export function useSessionEditFlow({
     }
   }
 
-  async function doStatusChange(newStatus) {
+  async function doStatusChange(newStatus, cancellation = null) {
     const form = sessionEditForm.value;
     if (!form.session_id || sessionEditSubmitting.value || !canTransitionTo(newStatus)) return;
+    if (cancellation && (newStatus !== 'cancelled' || !cancellation.student_class_id)) return;
     // A leave must reverse its own cascade and cannot be undone via PATCH.
     if (form.current_status === 'leave' && newStatus === 'scheduled') return undoSessionLeave(form);
 
+    const current = captureRequestScope();
+    const visit = editVisit;
+    const campus = currentBranch();
+    const unchanged = () => visit === editVisit && !disposed && campus === currentBranch() && current()
+      && sessionEditForm.value === form && (!cancellation || showSessionEditModal.value)
+      && (!cancellation || sameLessonAsConfirmed({ ...form, id: form.session_id, status: form.current_status }, cancellation, form.course?.id));
+    if (!unchanged()) return;
     const preview = [
       `目前狀態：${sessionStatusLabel(form.current_status)}`,
       `變更後：${sessionStatusLabel(newStatus)}`,
       '本次操作會寫入堂次紀錄，可於單堂編輯改回。',
     ].join('\n');
-    if (!await askConfirm({ title: '狀態變更預覽', message: preview, confirmLabel: '確認送出' })) return;
+    if (!cancellation && !await askConfirm({ title: '狀態變更預覽', message: preview, confirmLabel: '確認送出' })) return;
 
+    if (!unchanged() || sessionEditSubmitting.value) return;
     sessionEditSubmitting.value = true;
     try {
       const { data: { session: sess } } = await supabase.auth.getSession();
+      if (!unchanged()) return;
       const token = sess?.access_token;
       if (!token) { alert('請重新登入'); return; }
 
-      const res = await trackedFetch(`/api/v1/class-sessions/${form.session_id}`, {
+      const { id, ...expected } = lessonSnapshot(cancellation) || { id: form.session_id };
+      const res = await trackedFetch(`/api/v1/class-sessions/${id}`, {
         method: 'PATCH', credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ status: newStatus, reason: form.reason || '' }),
+        body: JSON.stringify({ status: newStatus, reason: form.reason || '', expected: cancellation ? expected : undefined }),
       });
       const json = await res.json().catch(() => ({}));
+      if (!unchanged()) return;
       if (!res.ok) {
         alert('狀態更新失敗：' + (json.message || res.statusText));
         return;
@@ -449,12 +462,13 @@ export function useSessionEditFlow({
       const event = (form.current_status !== 'scheduled' && newStatus === 'scheduled') ? 'flow_undone' : 'flow_submitted';
       trackAdoptionEvent(event, bid, { flow: 'session_status', from: form.current_status, to: newStatus });
       closeSessionEdit();
-      alert(json.message || '狀態已更新');
+      if (cancellation) notify?.({ title: '已取消這堂課', variant: 'success' });
+      else alert(json.message || '狀態已更新');
       await loadCourses();
     } catch (e) {
-      alert('操作失敗：' + (e?.message || '請稍後再試'));
+      if (unchanged()) alert('操作失敗：' + (e?.message || '請稍後再試'));
     } finally {
-      sessionEditSubmitting.value = false;
+      if (sessionEditForm.value === form) sessionEditSubmitting.value = false;
     }
   }
 
