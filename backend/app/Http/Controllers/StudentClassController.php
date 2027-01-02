@@ -4299,6 +4299,7 @@ class StudentClassController extends Controller
             }
 
             if ($existing) {
+                $activatingDormant = $studentClass->existingSessionNeedsCapacityCheck($existing);
                 $classSession = $existing;
                 $classSession->EndTime = $endTime;
                 $classSession->Status = $isEnded ? 'completed' : 'scheduled';
@@ -4306,6 +4307,9 @@ class StudentClassController extends Controller
                     $classSession->Note = $studentClass->noteForUpdatedMakeupSession($classSession->Note, $note !== '' ? $note : $classSession->Note, $isEnded ? '系統補登加課' : '系統加課');
                 } elseif ($note !== '') {
                     $classSession->Note = $note;
+                }
+                if ($activatingDormant) {
+                    app(ClassSessionMaterializationService::class)->assertStudentSlotAvailableForSession($classSession);
                 }
                 $classSession->save();
             } else {

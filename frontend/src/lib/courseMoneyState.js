@@ -231,10 +231,10 @@ const MAKEUP_BLOCKED_CLOSURES = ['settled', 'settled_pending', 'usage_settled', 
 export const canMakeupClosedCourse = (course) => {
   if (!course || classificationUnknown(course) || !isSessionPayment(course)) return false;
   if (course?.settlement_locked_at) return false;
-  const recorded = closedReason(course);
-  if (recorded && MAKEUP_BLOCKED_CLOSURES.includes(recorded)) return false;
-  const reason = recorded || courseHistoryReason(course);
-  if (reason !== 'completed') return false;
+  // Require persisted closed_reason === 'completed' so frontend eligibility matches backend
+  // StudentClass::isCompletedMakeupEligibleCourse() / attendance / RFID / shared-pool predicates 1:1.
+  const persisted = String(course?.closed_reason ?? '').toLowerCase();
+  if (!persisted || MAKEUP_BLOCKED_CLOSURES.includes(persisted) || persisted !== 'completed') return false;
   if (isPackageMember(course)) {
     const poolRem = poolRemainingSessions(course);
     return poolRem !== null && poolRem > 0;

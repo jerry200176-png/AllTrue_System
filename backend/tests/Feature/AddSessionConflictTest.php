@@ -2435,4 +2435,60 @@ class AddSessionConflictTest extends TestCase
         );
         $this->assertNotNull($overlap);
     }
+
+    public function test_activating_dormant_note_only_slot_on_completed_course_blocks_when_student_overlaps_other_teacher(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+
+        $completed = $this->createStudentClass($student->id, [
+            'TeacherID' => 99,
+            'SubjectID' => 1,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        // Dormant unmarked scheduled row on the completed course (same 15:00-17:00 duration).
+        $dormant = ClassSession::create([
+            'StudentClassID' => $completed->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '',
+        ]);
+
+        // Student already has an active overlapping lesson with a different teacher (98) and no shared room.
+        $otherCourse = $this->createStudentClass($student->id, [
+            'TeacherID' => 98,
+            'SubjectID' => 2,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 0,
+            'RemainingSessions' => 4,
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $otherCourse->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        // Activating the dormant row with its existing duration (only Note changes) must still hit the student overlap guard (422).
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(422);
+        $this->assertFalse(StudentClass::hasManualMakeupNote($dormant->fresh()->Note));
+    }
 }

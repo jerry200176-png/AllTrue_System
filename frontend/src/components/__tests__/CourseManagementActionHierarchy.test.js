@@ -164,7 +164,9 @@ describe('CourseManagement action hierarchy', () => {
       sessions_purchased: 4, remaining_sessions: 1, settlement_locked_at: null,
     };
     expect(canMakeupClosedCourse(completedWithRoom)).toBe(true);
-    expect(canMakeupClosedCourse({ ...completedWithRoom, closed_reason: null })).toBe(true);
+    // Inferred completion without persisted closed_reason='completed' stays excluded to match backend eligibility.
+    expect(canMakeupClosedCourse({ ...completedWithRoom, closed_reason: null })).toBe(false);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, closed_reason: null, PackageID: 9, package_remaining_sessions: 2, remaining_sessions: 0 })).toBe(false);
     expect(canMakeupClosedCourse({ ...completedWithRoom, remaining_sessions: 0 })).toBe(false);
     expect(canMakeupClosedCourse({ ...completedWithRoom, payment_type: 'monthly' })).toBe(false);
     expect(canMakeupClosedCourse({ ...completedWithRoom, settlement_locked_at: '2026-12-30T00:00:00Z' })).toBe(false);
