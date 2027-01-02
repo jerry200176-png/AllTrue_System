@@ -4685,6 +4685,9 @@ class StudentClassController extends Controller
         ?\Illuminate\Database\Eloquent\Collection $lockedSlots = null
     ): array {
         [$lockedSessionIdMap, $approved, $attendance] = $this->addSessionLocks($classId);
+        if ($studentClass && ($closureBlockMsg = $studentClass->addSessionClosureBlockMessage($isSessionMode)) !== null) {
+            return ['conflict_type' => 'course_closed', 'error_code' => 'COURSE_CLOSED_NO_ADD_SESSION', 'message' => $closureBlockMsg, 'suggested_actions' => ['查看課程帳務紀錄'], '_existing_session' => null, '_movable_session' => null];
+        }
         // 月結 bills only the lessons inside the contract dates (MonthlyBillingService), so a lesson added outside
         // them would be saved as taught on this contract and never billed. Same rule as ManualSessionBookingService.
         if ($studentClass && (string) ($studentClass->ScheduleMode ?? 'count') === 'date'

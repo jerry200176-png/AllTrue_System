@@ -619,6 +619,13 @@
                     <div v-if="hc.last_paid_at"><dt :class="factRow.label">繳費</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ hc.last_paid_at }}</dd></div>
                   </dl>
                   <div class="history-course-card__actions tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    <button
+                      v-if="canMakeupClosedCourse(hc)"
+                      type="button"
+                      :class="[rowAction.primary, 'btn-history-makeup']"
+                      :data-testid="`history-course-makeup-${hc.id}`"
+                      @click.stop="openQuickAddSessionModal(hc)"
+                    >補課／補登</button>
                     <button type="button" :class="[rowAction.secondary, 'btn-toggle']" :aria-expanded="expandedDates.has(hc.id)" @click="toggleDates(hc)">
                       {{ expandedDates.has(hc.id) ? '收起詳情' : '查看詳情' }}
                     </button>
@@ -636,6 +643,7 @@
                         <p class="action-section-label">課程與帳務</p>
                         <button class="action-dropdown-item" role="menuitem" @click="navigateToStudentCourse(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">edit</span> 編輯</button>
                         <button class="action-dropdown-item" role="menuitem" title="在這裡打開學生帳務" @click="openTuitionLedger(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">receipt_long</span> 在這裡看帳務</button>
+                        <button v-if="canMakeupClosedCourse(hc)" class="action-dropdown-item" role="menuitem" @click="openQuickAddSessionModal(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">event_repeat</span> 補課／補登</button>
                         <button v-if="canSubjectCredit(hc)" class="action-dropdown-item" role="menuitem" @click="openSubjectCredit(hc); closeActionMenu()">跨科轉用與紀錄</button>
                         <button
                           v-if="courseHistoryReason(hc) === 'completed'"
@@ -1627,7 +1635,7 @@ import { useMonthlyCorrectionPreview } from '../composables/course-management/us
 import { loadNextMonthlyContract } from '../lib/nextMonthlyContract.js';
 import {
   REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
-  ownRemainingSessions, poolTotalSessions, closedPaymentState, canWaiveClosedCourse, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
+  ownRemainingSessions, poolTotalSessions, closedPaymentState, canWaiveClosedCourse, canMakeupClosedCourse, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
 } from '../lib/courseMoneyState.js';
 import { nextManualSessionDate } from '../lib/manualSessionDate.js';
 import {
@@ -4574,12 +4582,14 @@ watch(() => showLeaveModal.value, (open) => {
 
 function canRebalance(c) {
   return c?.package_can_rebalance === true && isPackageMember(c) && canQuickAddSession(c)
+    && c.status !== 'inactive' && !effectiveClosedReason(c)
     && ['director', 'admin', 'super_admin'].includes(props.userRole);
 }
 
 function canQuickAddSession(c) {
   if (classificationUnknown(c)) return false;
   if (!isSessionMode(c)) return false;
+  if (canMakeupClosedCourse(c)) return true;
   if (c.status === 'inactive') return false;
   if (effectiveClosedReason(c)) return false;
   return true;
@@ -4588,8 +4598,12 @@ function canQuickAddSession(c) {
 function quickAddDisabledReason(c) {
   if (classificationUnknown(c)) return UNKNOWN_CLASSIFICATION_HINT;
   if (!isSessionMode(c)) return '僅堂數制課程可補課';
-  if (effectiveClosedReason(c) === 'settled') return '已結算課程無法補課';
-  if (effectiveClosedReason(c) === 'completed') return '已完課課程無法補課';
+  if (canMakeupClosedCourse(c)) return '';
+  const closed = effectiveClosedReason(c);
+  if (c?.settlement_locked_at || closed === 'settled' || closed === 'settled_pending' || closed === 'usage_settled' || closed === 'contract_amended') return '已結算課程無法補課';
+  if (closed === 'waived') return '確認不收課程無法補課';
+  if (closed === 'refunded') return '已退費課程無法補課';
+  if (closed === 'completed') return '已完課課程無法補課';
   if (c.status === 'inactive') return '課程已暫停，請先恢復後再補課';
   return '';
 }

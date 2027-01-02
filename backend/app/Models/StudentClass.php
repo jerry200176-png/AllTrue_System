@@ -365,6 +365,27 @@ class StudentClass extends Model
             || in_array((string) $this->getAttribute('closed_reason'), self::USAGE_LOCK_CLOSURES, true);
     }
 
+    /**
+     * #6996 (in-app #708): completed count contracts with unused purchased lessons may book a direct makeup lesson.
+     * Refunded, waived, early-settled, amended, or converted-trial closures remain blocked; null means allowed.
+     */
+    public function addSessionClosureBlockMessage(bool $isSessionMode): ?string
+    {
+        $closedReason = (string) ($this->getAttribute('closed_reason') ?? '');
+        $blocked = $this->isUsageSettlementLocked()
+            || in_array($closedReason, ['settled', 'converted_trial'], true)
+            || ($isSessionMode && $closedReason === 'settled_pending');
+        if (!$blocked) {
+            return null;
+        }
+        return match ($closedReason) {
+            'refunded' => '此課程已退費結案，無法補課或補登。',
+            'waived' => '此課程已標記確認不收，無法補課或補登。',
+            'converted_trial' => '此試聽課程已轉為正式課程，無法補課或補登。',
+            default => '此課程已提前結清或結案鎖定，無法補課或補登。',
+        };
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Subject, $this> */
     public function subjectRecord()
     {

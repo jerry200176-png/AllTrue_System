@@ -1593,4 +1593,127 @@ class AddSessionConflictTest extends TestCase
             'UsedSessions' => 0,
         ], $overrides));
     }
+
+    public function test_completed_count_course_allows_makeup_after_cancelling_attended_lesson_without_changing_count_or_charge(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $sc = $this->createStudentClass($student->id, [
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+            'Charge' => 8000,
+            'Paid' => 1,
+            'Rate' => 2000,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $sc->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+        ClassSession::create([
+            'StudentClassID' => $sc->ID,
+            'SessionDate' => '2026-12-26',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'cancelled',
+            'Note' => 'cancelled-after-attended',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $makeup = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session/check", $makeup)
+            ->assertOk()
+            ->assertJsonPath('conflict_type', 'none')
+            ->assertJsonPath('can_add', true);
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", $makeup)
+            ->assertCreated()
+            ->assertJsonPath('session_date', '2027-01-09');
+
+        $fresh = $sc->fresh();
+        $this->assertSame(4, (int) $fresh->SessionCount);
+        $this->assertSame(8000, (int) $fresh->Charge);
+        $this->assertSame(1, (int) $fresh->Stop);
+        $this->assertSame('completed', (string) $fresh->closed_reason);
+
+        // Once the 1 owed lesson is booked, a second makeup attempt must hit SESSIONS_FULL.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+    }
+
+    public function test_terminal_and_early_settled_closures_block_add_session_even_with_unused_sessions(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $payload = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
+
+        // Refunded courses are refused at the route middleware (RefuseTerminalClosure) before the controller.
+        $refunded = $this->createStudentClass($student->id, [
+            'Stop' => 1,
+            'closed_reason' => 'refunded',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 2,
+            'RemainingSessions' => 2,
+        ]);
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$refunded->ID}/add-session/check", $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'course_refunded');
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$refunded->ID}/add-session", $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'course_refunded');
+
+        $cases = [
+            ['Stop' => 1, 'closed_reason' => 'waived'],
+            ['Stop' => 1, 'closed_reason' => 'settled'],
+            ['Stop' => 1, 'closed_reason' => 'settled_pending'],
+            ['Stop' => 1, 'closed_reason' => 'usage_settled'],
+            ['Stop' => 1, 'closed_reason' => 'contract_amended'],
+            ['Stop' => 1, 'closed_reason' => 'converted_trial'],
+            ['Stop' => 1, 'closed_reason' => 'completed', 'settlement_locked_at' => now()],
+        ];
+
+        foreach ($cases as $overrides) {
+            $sc = $this->createStudentClass($student->id, array_merge([
+                'ScheduleMode' => 'count',
+                'SessionCount' => 4,
+                'UsedSessions' => 2,
+                'RemainingSessions' => 2,
+            ], $overrides));
+
+            $this->withHeaders($headers)
+                ->postJson("/api/v1/student-classes/{$sc->ID}/add-session/check", $payload)
+                ->assertOk()
+                ->assertJsonPath('conflict_type', 'course_closed')
+                ->assertJsonPath('error_code', 'COURSE_CLOSED_NO_ADD_SESSION')
+                ->assertJsonPath('can_add', false);
+
+            $this->withHeaders($headers)
+                ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", $payload)
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'COURSE_CLOSED_NO_ADD_SESSION');
+        }
+    }
 }
