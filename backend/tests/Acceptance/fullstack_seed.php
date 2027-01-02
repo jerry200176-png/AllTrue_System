@@ -98,5 +98,36 @@ ins('student_guardians', ['student_id' => $boundStudent, 'guardian_id' => $guard
 ins('ParentSession', ['StudentID' => $boundStudent, 'line_user_id' => $line, 'TokenHash' => hash('sha256', 'e2e-parent-session'),
     'ExpiresAt' => now()->addDays(7)]);
 
+// in-app 697: three reports filed by the director. "舊" is the one the test adds a reply to. "較新" was filed later
+// and only has an internal note from today, which the reporter must not see counted as activity. "先前已補充" got a
+// public reply yesterday that left updated_at untouched, the way replies were stored before the fix (#6792).
+$report = static function (string $title, int $daysAgo) use ($campus, $director): int {
+    $at = now()->subDays($daysAgo)->toDateTimeString();
+    return ins('bug_reports', ['CampusID' => $campus, 'reporter_user_id' => $director, 'title' => $title,
+        'description' => '合成回報內容', 'severity' => 'low', 'status' => 'triaged', 'created_at' => $at, 'updated_at' => $at]);
+};
+$report('合成回報：舊的問題', 6);
+$newerReport = $report('合成回報：較新的問題', 2);
+$repliedReport = $report('合成回報：先前已補充', 5);
+ins('bug_report_comments', ['bug_report_id' => $repliedReport, 'author_user_id' => $director, 'body' => '合成補充：昨天又遇到一次',
+    'is_internal_note' => 0, 'created_at' => now()->subDay()->toDateTimeString()]);
+ins('bug_report_comments', ['bug_report_id' => $newerReport, 'author_user_id' => $director, 'body' => '合成內部備註',
+    'is_internal_note' => 1, 'created_at' => now()->toDateTimeString()]);
+
+// in-app 701: a suspended teacher who still holds one card at each of two campuses, and a director of both.
+// The director has both campuses on purpose: the server then accepts a card change at either one, so only the screen
+// keeps a release at the first campus away from the second card. These campuses are separate from the ones above.
+$cardCampusA = ins('Campus', ['name' => '退卡甲校', 'code' => 'e2ea', 'active' => 1, 'Current' => 1]);
+$cardCampusB = ins('Campus', ['name' => '退卡乙校', 'code' => 'e2eb', 'active' => 1, 'Current' => 1]);
+$person = static fn (string $login, string $name, string $type, string $status): int => ins('User', ['LoginName' => $login,
+    'Name' => $name, 'type' => $type, 'status' => $status, 'employment_type' => 'full_time',
+    'PSW' => Hash::make('e2e-only-not-a-secret'), 'MustChangePassword' => 0, 'phone' => '0900000000']);
+$cardDirector = $person('e2e-card-director', '合成退卡主任', 'D', 'active');
+$formerTeacher = $person('e2e-former-teacher', '合成停用老師', 'T', 'suspended');
+foreach ([$cardCampusA => 'SYN-CARD-A', $cardCampusB => 'SYN-CARD-B'] as $cardCampus => $card) {
+    ins('UserCampus', ['UserID' => $cardDirector, 'CampusID' => $cardCampus, 'Admin' => 1, 'Approved' => 1]);
+    ins('UserCampus', ['UserID' => $formerTeacher, 'CampusID' => $cardCampus, 'Admin' => 0, 'Approved' => 1, 'RFID' => $card]);
+}
+
 echo json_encode(['campus' => $campus, 'director' => $director, 'course' => $course, 'binding' => $binding,
     'first_monday' => $firstMonday->toDateString()]), "\n";

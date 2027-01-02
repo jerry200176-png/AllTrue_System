@@ -59,8 +59,9 @@ export default defineConfig({
     {
       command: 'node node_modules/vite/bin/vite.js --config vite.fullstack-acceptance.config.js',
       url: FULLSTACK_ORIGIN,
-      // Production builds with the course manager on; without it the course screen used below is a different one.
-      env: { VITE_SENTRY_DSN: '', VITE_COURSE_MANAGER_V1: 'true' },
+      // Production builds with the course manager and its month calendar on; without them the course screen used
+      // below is a different one (the calendar tab only says it is not enabled).
+      env: { VITE_SENTRY_DSN: '', VITE_COURSE_MANAGER_V1: 'true', VITE_COURSE_SESSION_CALENDAR_V1: 'true' },
       reuseExistingServer: false,
       timeout: 120_000,
     },
