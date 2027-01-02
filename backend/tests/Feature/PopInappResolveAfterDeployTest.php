@@ -203,6 +203,102 @@ final class PopInappResolveAfterDeployTest extends TestCase
         $this->assertNothingWritten($bug, 0);
     }
 
+    private function checklist(int $count = 6): array
+    {
+        $promises = $readbacks = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $item = "lesson-$i";
+            $value = hash('sha256', "$item:recorded");
+            $promises[] = ['item' => $item, 'expected' => $value];
+            $readbacks[] = ['item' => $item, 'observed' => $value, 'read_at' => now()->timestamp];
+        }
+        return compact('promises', 'readbacks');
+    }
+
+    public function test_resolution_checklist_is_required_even_with_a_successful_deployment(): void
+    {
+        $bug = $this->bug('in_progress');
+        $params = $this->params($bug);
+        unset($params['writeback_proof']['checklist']);
+        self::assertSame(['resolution_checklist_required'], $this->dryRunErrors($this->drafted($bug, $params)));
+        $this->assertNothingWritten($bug, 0);
+    }
+
+    public function test_resolution_checklist_refuses_one_of_six_missing_repeated_wrong_and_stale_results(): void
+    {
+        $bug = $this->bug('triaged');
+        $params = $this->params($bug);
+        $checks = $this->checklist();
+        $one = $five = $twice = $wrong = $extra = $old = $future = $empty = $duplicate = $swapped = $checks;
+        $one['readbacks'] = array_slice($checks['readbacks'], 0, 1);
+        array_pop($five['readbacks']);
+        $twice['readbacks'][5] = $twice['readbacks'][4];
+        $wrong['readbacks'][2]['observed'] = hash('sha256', 'lesson-3:missing');
+        $extra['readbacks'][0]['note'] = 'do not retain';
+        $old['readbacks'][1]['read_at'] -= 7201;
+        $future['readbacks'][0]['read_at']++;
+        $empty['promises'] = $empty['readbacks'] = [];
+        $duplicate['promises'][0] = $duplicate['promises'][1];
+        $swapped['readbacks'][0]['item'] = 'lesson-7';
+        $raw = $badKey = $badTime = $checks;
+        $raw['promises'][0]['expected'] = $raw['readbacks'][0]['observed'] = 'plain text';
+        $badKey['promises'][0]['item'] = $badKey['readbacks'][0]['item'] = 'not a handle';
+        $badTime['readbacks'][1]['read_at'] = (string) now()->timestamp;
+        foreach ([$one, $five, $twice, $wrong, $extra, $old, $future, $empty, $duplicate, $swapped,
+            $raw, $badKey, $badTime, null, true, 'invalid'] as $i => $invalid) {
+            $params['writeback_proof']['checklist'] = $invalid;
+            $params['request_id'] = 'check-' . $i;
+            $id = $this->drafted($bug, $params, 'check-' . $i);
+            self::assertSame(['resolution_checklist_invalid'], $this->dryRunErrors($id), "example $i");
+            $this->assertNothingWritten($bug, 0);
+        }
+        self::assertSame('triaged', BugReport::findOrFail($bug)->status);
+    }
+
+    public function test_resolution_checklist_matches_all_six_by_item_without_exposing_evidence(): void
+    {
+        $bug = $this->bug('in_progress');
+        $params = $this->params($bug);
+        $checks = $this->checklist();
+        $checks['readbacks'] = array_reverse($checks['readbacks']);
+        $checks['readbacks'][0]['read_at'] -= 7200;
+        $params['writeback_proof']['checklist'] = $checks;
+        $strategy = $this->app->make(InappReportResolveAfterDeployStrategy::class);
+        $plan = $strategy->plan($params);
+        self::assertTrue($plan['ok']);
+        $summary = json_encode($plan, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString('lesson-1', $summary);
+        self::assertStringNotContainsString($checks['promises'][0]['expected'], $summary);
+        $other = $params;
+        $other['writeback_proof']['checklist']['readbacks'][0]['read_at']++;
+        $revised = $strategy->plan($other);
+        self::assertTrue($revised['ok']);
+        self::assertNotSame($plan['digest'], $revised['digest']);
+        $id = $this->drafted($bug, $params);
+        self::assertSame([], $this->dryRunErrors($id));
+        $this->service->approve($id, 'inapp-human-review', 'user:' . $this->admin, 'super_admin', $this->deployed, $this->admin);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame('resolved', BugReport::findOrFail($bug)->status);
+        self::assertSame($this->reply(), BugReportComment::query()->where('bug_report_id', $bug)->sole()->body);
+    }
+
+    public function test_resolution_checklist_is_checked_again_when_a_readback_expires_before_sending(): void
+    {
+        $bug = $this->bug('triaged');
+        $params = $this->params($bug);
+        $params['writeback_proof']['checklist']['readbacks'][0]['read_at'] -= 7199;
+        $id = $this->drafted($bug, $params);
+        $strategy = $this->app->make(InappReportResolveAfterDeployStrategy::class);
+        $plan = $strategy->plan($params);
+        self::assertTrue($plan['ok']);
+        $this->service->approve($id, 'inapp-human-review', 'user:' . $this->admin, 'super_admin', $this->deployed, $this->admin);
+        Carbon::setTestNow(now()->addSeconds(2));
+        $result = $strategy->execute($plan, ['operation_id' => $id]);
+        self::assertSame(['inapp_resolve_resolution_checklist_invalid'], $result['errors']);
+        self::assertSame('triaged', BugReport::findOrFail($bug)->status);
+        $this->assertNothingWritten($bug, 0);
+    }
+
     public static function failingEvidence(): array
     {
         return [
@@ -739,9 +835,9 @@ final class PopInappResolveAfterDeployTest extends TestCase
             'reply_userinfo' => $overrides['public_reply'] = $this->reply() . '@evil.example',
             'reply_long' => $overrides['public_reply'] = $this->reply(str_repeat('很', 600)),
             'smoke' => $overrides['smoke_result_ref'] = '',
-            'proof_expired' => $overrides['writeback_proof'] = $this->proof($bug, Carbon::now()->subMinutes(16)),
+            'proof_expired' => $overrides['writeback_proof'] = $this->proof($bug, Carbon::now()->subMinutes(16)) + ['checklist' => $this->checklist(1)],
             'proof_changed' => null,
-            'proof_forged' => $overrides['writeback_proof'] = ['captured_at' => Carbon::now()->toISOString(), 'proof' => str_repeat('0', 64)],
+            'proof_forged' => $overrides['writeback_proof'] = ['captured_at' => Carbon::now()->toISOString(), 'proof' => str_repeat('0', 64), 'checklist' => $this->checklist(1)],
             default => null,
         };
         $params = $this->params($bug, $overrides);
@@ -851,9 +947,13 @@ final class PopInappResolveAfterDeployTest extends TestCase
 
     private function params(int $bug, array $overrides = []): array
     {
+        $proof = $this->proof($bug);
+        if (BugReport::findOrFail($bug)->status !== 'closed') {
+            $proof['checklist'] = $this->checklist(1);
+        }
         return array_merge(['bug_id' => $bug, 'campus_id' => 1, 'deploy_run_id' => self::RUN, 'fix_commit_sha' => $this->fix,
             'github_issue_url' => $this->issueUrl(), 'public_reply' => $this->reply(), 'request_id' => 'req-001',
-            'smoke_result_ref' => 'run:' . self::SMOKE, 'writeback_proof' => $this->proof($bug)], $overrides);
+            'smoke_result_ref' => 'run:' . self::SMOKE, 'writeback_proof' => $proof], $overrides);
     }
 
     private function proof(int $bug, ?Carbon $at = null): array

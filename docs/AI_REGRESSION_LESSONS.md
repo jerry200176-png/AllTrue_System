@@ -1136,6 +1136,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 ### R53. 修完 in-app bug 上線後必須回寫 Bug 回報系統（不可只關 GitHub）
 
+- **逐項核對**　先從原單列出所有承諾，修復後獨立讀回每一項。不要從讀回成功的項目反推承諾，兩邊若漏掉同一項就查不出來。提交格式與時效見 [ADR-POP-015](pop/adr/ADR-POP-015-standing-policy-inapp-lifecycle.md)。
 - **舊範本的公開時間（#6720）**：內部備註改為公開時會保留原建立時間。舊範本的文字通過檢查後，只在本次解決紀錄和成功的 POP 回條能證明當時公開新增同一則留言時，從後續驗證成功起算。用剛轉公開的舊備註及驗證後滿 72 小時的前一秒做回歸測試。
 - **驗收邀請（#6720）**：同一則公開留言的後文也能撤銷邀請。從第一個明確重試要求檢查到文末，遇到無法判定的後文就停止計時。新增可用文案時，在 `backend/tests/Fixtures/inapp_retest_replies.json` 補正反例，讓草稿、預演和逾時結案讀同一組案例，包含按鈕後更正與重新邀請後等滿 72 小時。
 - **觸發情境**：2026-05-23 分診流程已建立「開 issue + in-app 回覆」，但 AI 容易在 PR merge 後只更新 GitHub／CHANGELOG，忘記在 App 內留言請回報者驗收，老師以為沒下文。

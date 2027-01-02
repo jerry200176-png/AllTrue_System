@@ -12,6 +12,7 @@ use App\Operations\Inapp\InappReportResolveEvidence;
 use App\Operations\Inapp\InappReopenedSuggestion;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
+use App\Operations\Inapp\ResolutionChecklist;
 use App\Services\BugReportService;
 use App\Services\BugReportWritebackEvidence;
 use Illuminate\Support\Facades\DB;
@@ -45,8 +46,9 @@ final class InappReportResolveAfterDeployStrategy
         if ($issue === null) $errors[] = 'github_issue_url_invalid';
         if (!is_string($p['public_reply'] ?? null)) $errors[] = 'public_reply_invalid';
         $proof = $p['writeback_proof'] ?? null;
-        // Key order is not significant (a JSON column may store {proof, captured_at}); exactly these two string fields are.
-        if (!is_array($proof) || count($proof) !== 2 || !is_string($proof['captured_at'] ?? null) || !is_string($proof['proof'] ?? null)) $errors[] = 'writeback_proof_invalid';
+        // Preserve the two server-supplied fields. Only this operation also accepts a per-item checklist.
+        if (!is_array($proof) || array_diff(array_keys($proof), ['captured_at', 'proof', 'checklist']) !== []
+            || !is_string($proof['captured_at'] ?? null) || !is_string($proof['proof'] ?? null)) $errors[] = 'writeback_proof_invalid';
         if ($errors !== []) return $this->result($errors, $p);
         [$bugId, $fix, $run] = [$p['bug_id'], $p['fix_commit_sha'], $p['deploy_run_id']];
         preg_match('/(?:^run:|\/runs\/)([1-9][0-9]{0,19})(?:\/job\/([1-9][0-9]{0,19}))?/', $p['smoke_result_ref'], $smoke);
@@ -67,6 +69,9 @@ final class InappReportResolveAfterDeployStrategy
         // Automation never resolves a report the safety screen flags (its text or the reporter's own comments); a person handles it
         // in the app. A comment that arrives after this plan makes the write-back proof stale, which execute() re-checks under the lock.
         if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
+        if ($errors === [] && ($error = ResolutionChecklist::error($proof, $logged === null && $answered === null)) !== null) {
+            $errors[] = $error;
+        }
         if ($errors !== []) return $this->result($errors, $p, $status, null, null, $logged, $answered);
 
         // Remote evidence before the proof check, so no report row is locked while waiting on the network.
@@ -109,6 +114,10 @@ final class InappReportResolveAfterDeployStrategy
                     || (!in_array($from, self::FROM, true) && $logged === null)) throw new RuntimeException('inapp_resolve_status_changed');
                 if (!BugReportWritebackEvidence::verify($bug, (string) $p['writeback_proof']['captured_at'], (string) $p['writeback_proof']['proof'])) {
                     throw new RuntimeException('inapp_resolve_writeback_proof_stale');
+                }
+                $resolving = $logged === null && ($plan['answered_suggestion'] ?? null) === null;
+                if (($error = ResolutionChecklist::error($p['writeback_proof'], $resolving)) !== null) {
+                    throw new RuntimeException('inapp_resolve_' . $error);
                 }
                 if (!in_array($plan['deployed_sha'] ?? null, $this->evidence->deployedShas(), true)) throw new RuntimeException('inapp_resolve_deployment_changed');
                 if (($plan['answered_suggestion'] ?? null) !== null) {
@@ -311,6 +320,7 @@ final class InappReportResolveAfterDeployStrategy
             'digest' => hash('sha256', json_encode([self::OPERATION, $p['bug_id'] ?? null, $p['campus_id'] ?? null, $status, $logged, $deployedSha,
                 $p['fix_commit_sha'] ?? null, $p['deploy_run_id'] ?? null, $p['smoke_result_ref'] ?? null, $p['github_issue_url'] ?? null,
                 is_string($reply) ? hash('sha256', $reply) : null, is_array($p['writeback_proof'] ?? null) ? ($p['writeback_proof']['captured_at'] ?? null) : null,
-                $errors, ...($answered === null ? [] : [$answered])], JSON_THROW_ON_ERROR))];
+                $errors, ...($answered === null ? [] : [$answered]),
+                ...(isset($p['writeback_proof']['checklist']) ? [$p['writeback_proof']['checklist']] : [])], JSON_THROW_ON_ERROR))];
     }
 }
