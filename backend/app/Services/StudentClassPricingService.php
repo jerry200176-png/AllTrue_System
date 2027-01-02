@@ -101,6 +101,7 @@ class StudentClassPricingService
             ->groupBy('student_class_id', 'class_session_id')
             ->selectRaw("student_class_id, class_session_id, SUM(CASE event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END) AS net")
             ->having('net', '<>', 0)->get()->groupBy('student_class_id');
+        $counts = app(LessonBalance::class)->forContracts(array_keys($splits));
         $evidence = SessionDeductionService::observedLessonIds(array_keys($splits));
         $prices = [];
         foreach ($splits as $id => $row) {
@@ -108,7 +109,7 @@ class StudentClassPricingService
             $rows = $debits->get($id, collect());
             $known = array_flip($split['lesson_ids']);
             $amount = 0;
-            $valid = $rows->count() === max($observed[$id], (int) $courses[$id]->UsedSessions)
+            $valid = isset($counts[$id]) && $rows->count() === max($observed[$id], $counts[$id]['used'])
                 && !array_diff_key($evidence[$id] ?? [], $rows->keyBy('class_session_id')->all());
             foreach ($rows as $debit) {
                 $index = $known[$debit->class_session_id] ?? null;
