@@ -1784,6 +1784,16 @@ class AddSessionConflictTest extends TestCase
             ->assertCreated();
         $makeupSessionId = (int) $booked->json('class_session_id');
 
+        // #6996: staff editing or clearing the lesson note must preserve makeup provenance so visibility & swipe keep working.
+        $this->withHeaders($headers)
+            ->patchJson("/api/v1/class-sessions/{$makeupSessionId}", ['status' => 'scheduled', 'note' => '家長改約備註'])
+            ->assertOk();
+        $this->assertTrue(StudentClass::hasManualMakeupNote(ClassSession::find($makeupSessionId)?->Note));
+        $this->withHeaders($headers)
+            ->patchJson("/api/v1/class-sessions/{$makeupSessionId}", ['status' => 'scheduled', 'note' => ''])
+            ->assertOk();
+        $this->assertTrue(StudentClass::hasManualMakeupNote(ClassSession::find($makeupSessionId)?->Note));
+
         // Default attendance/session index (without include_stopped_scheduled) must include the completed-course makeup
         // while keeping the paused course's leftover scheduled row hidden.
         $indexRes = $this->withHeaders($headers)
@@ -1974,5 +1984,105 @@ class AddSessionConflictTest extends TestCase
             ])
             ->assertStatus(409)
             ->assertJsonPath('error_code', 'SESSIONS_FULL');
+
+        // Advance past the first makeup date while it remains unmarked -> overdue unmarked makeup must keep reserving the pool slot.
+        Carbon::setTestNow(Carbon::parse('2027-01-10 10:00:00', 'Asia/Taipei'));
+        AuthToken::where('token', $token)->update(['expires_at' => now()->addDay()]);
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session/check", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+    }
+
+    public function test_completed_course_future_makeup_reserves_teacher_one_on_one_capacity(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $studentA = $this->createStudent(1);
+        $studentB = $this->createStudent(1);
+
+        $completedA = $this->createStudentClass($studentA->id, [
+            'TeacherID' => 99,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $completedA->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+
+        $activeB = $this->createStudentClass($studentB->id, [
+            'TeacherID' => 99,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 0,
+            'RemainingSessions' => 4,
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $booked = $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedA->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated();
+        $makeupSessionId = (int) $booked->json('class_session_id');
+
+        // Another student trying to book the same teacher at the same one-on-one slot must be rejected.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$activeB->ID}/add-session/check", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$activeB->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+
+        // Recurring-booking window loader must also see the completed-course makeup session.
+        $loaded = \App\Services\Scheduling\ScheduleGuardWindowLoader::loadClassSessions(
+            [99],
+            ['site-1' => [1]],
+            '2027-01-02',
+            '2027-01-31',
+            null
+        );
+        $loadedIds = collect($loaded['sessions'][99]['site-1'] ?? [])->pluck('class_session_id')->map(fn ($v) => (int) $v)->all();
+        $this->assertContains($makeupSessionId, $loadedIds);
     }
 }

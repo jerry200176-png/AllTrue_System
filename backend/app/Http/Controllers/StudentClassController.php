@@ -4303,7 +4303,7 @@ class StudentClassController extends Controller
                 $classSession->EndTime = $endTime;
                 $classSession->Status = $isEnded ? 'completed' : 'scheduled';
                 if ($note !== '') {
-                    $classSession->Note = $note;
+                    $classSession->Note = StudentClass::preserveManualMakeupMarker($classSession->Note, $note);
                 }
                 $classSession->save();
             } else {

@@ -2601,7 +2601,8 @@ class ScheduleGuardService
             ->whereIn(DB::raw(StudentClass::teachingCampusSql()), $site)];
         $sessions = collect();
         foreach ($queries as $query) {
-            $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)->where('sc.Stop', 0)
+            $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
                 ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
                 ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
                 ->select([$lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',

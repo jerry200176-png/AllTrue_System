@@ -1059,7 +1059,7 @@ class ContractSessionSchedule
     public static function poolPastUnrecordedQuery(int $packageId): \Illuminate\Database\Query\Builder
     {
         return self::pastUnrecordedQuery()->where('sc.PackageID', $packageId)
-            ->where(static fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'));
+            ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')');
     }
 
     /** Every past lesson nobody marked yet (`cs`, `sc`); the caller limits it to a plan or a campus. */

@@ -408,6 +408,23 @@ class StudentClass extends Model
         return false;
     }
 
+    /** #6996: keep the addSession() marker across staff note edits/clears so makeup visibility and capacity stay intact. */
+    public static function preserveManualMakeupMarker(?string $existingNote, ?string $newNote): string
+    {
+        $cleaned = trim((string) ($newNote ?? ''));
+        $prior = (string) ($existingNote ?? '');
+        foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+            if (str_contains($prior, $marker)) {
+                if (str_contains($cleaned, $marker)) {
+                    return mb_strlen($cleaned) > 255 ? mb_substr($cleaned, -255) : $cleaned;
+                }
+                $combined = $cleaned === '' ? $marker : ($cleaned . '; ' . $marker);
+                return mb_strlen($combined) > 255 ? mb_substr($combined, -255) : $combined;
+            }
+        }
+        return (string) ($newNote ?? '');
+    }
+
     /** SQL predicate matching a legitimate manual makeup/backfill booked on a completed unlocked count course. */
     public static function isClosedMakeupSessionSql(string $scAlias = 'sc', string $csAlias = 'cs'): string
     {

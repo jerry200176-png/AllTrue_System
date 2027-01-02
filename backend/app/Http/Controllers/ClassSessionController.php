@@ -1664,7 +1664,7 @@ class ClassSessionController extends Controller
             app(ScheduleGuardService::class)->checkBookingChange($course, $session, 'teacher_schedule_conflict', $oldStartHm, !$course->teaching_campus_id);
         }
         if (array_key_exists('note', $data)) {
-            $session->Note = $data['note'] ?? '';
+            $session->Note = StudentClass::preserveManualMakeupMarker($session->Note, $data['note'] ?? '');
         }
 
         if ($hasTimeChange) {
