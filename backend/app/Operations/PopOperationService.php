@@ -112,6 +112,8 @@ final class PopOperationService
             throw new RuntimeException('Past scheduled cancel decision_reference must equal its operation id.');
         }
         PopRequestScope::assertCampusScope($normalized, $actorRole, $actorCampusIds);
+        if ($operationId === Strategies\MisfiledAssessmentCorrection::REF)
+            $normalized = app(Strategies\MisfiledAssessmentCorrection::class)->freeze($normalized, $actor, $actorId, $actorRole);
         if ($case = self::HQ_LESSON_CASES[$operationId] ?? null) {
             $case::requester($actor, $actorRole, $normalized);
         }
@@ -331,6 +333,7 @@ final class PopOperationService
                 }
             }
             $this->assertRequestIntegrity($locked, $entry, $lockedParameters, null, false);
+            Strategies\ExactCaseApprovals::beforeApproval($locked, $lockedParameters);
             if ($this->isExactLegacyVoidLink($entry)) {
                 if ($approverId === null || $approver !== 'user:' . $approverId
                     || !DB::table('User')->where('id', $approverId)->where('type', 'S')->exists()) {
@@ -414,8 +417,8 @@ final class PopOperationService
 
             $approvedRoles = $this->approvedRoles($requestId);
             $ready = array_diff($requiredRoles, $approvedRoles) === [];
-            $correctionExpiry = $locked->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
-                ? Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($locked, $this->approvals($locked)->lockForUpdate()->get(), $ready) : null;
+            $correctionExpiry = Strategies\ExactCaseApprovals::requiredFor($locked->operation_id)
+                ? Strategies\ExactCaseApprovals::approvalExpiry($locked, $this->approvals($locked)->lockForUpdate()->get(), $ready) : null;
             $token = null;
             $expiresAt = null;
             if ($ready) {
@@ -813,7 +816,7 @@ final class PopOperationService
             Strategies\BackfilledPastLessonsRemovalStrategy::class, CancelledLessonDebitReturnStrategy::class,
             LessonDateCorrectionStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
-            Strategies\ExactPackageSubjectCorrectionStrategy::class,
+            Strategies\ExactPackageSubjectCorrectionStrategy::class, Strategies\MisfiledAssessmentCorrection::class,
             Strategies\ExactPackageReassign2219Strategy::class, Strategies\PackageTotalSessionsAdjustStrategy::class,
         ], true);
     }
@@ -920,7 +923,8 @@ final class PopOperationService
             $retry = $requestId !== null && $this->retryableFinancialExecute($request);
             $records = DB::table('pop_execution_records')->where('operation_id', $request->id);
             // #6663: explicit verify/undo with the same live approval, never the financial reapproval or retry path.
-            $case = (self::HQ_LESSON_CASES[$request->operation_id] ?? null) === $request->strategy_id;
+            $case = (self::HQ_LESSON_CASES[$request->operation_id] ?? null) === $request->strategy_id
+                || Strategies\MisfiledAssessmentCorrection::canResumeVerification($request, $phase);
             $recover = $requestId !== null && ($case || $this->nativeSnapshotRecovery($request))
                 && ((clone $records)->where('phase', 'execute')->where('result', 'succeeded')->exists() || ($phase === 'rollback' && $this->hasRekeyJournal($request)))
                 && !(clone $records)->where('phase', 'rollback')->when($phase === 'rollback', fn ($q) => $q->where('result', 'rolled_back'))->exists();
@@ -1966,8 +1970,8 @@ final class PopOperationService
         }
         $entry = $this->catalog->operation((string) $request->operation_id);
         $approvals = $this->approvals($request)->get();
-        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
-            && $expiresAt > Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($request, $approvals)->timestamp) return null;
+        if (Strategies\ExactCaseApprovals::requiredFor($request->operation_id)
+            && $expiresAt > Strategies\ExactCaseApprovals::approvalExpiry($request, $approvals)->timestamp) return null;
         $requiredRoles = $this->quorumRoles($entry, $approvals, (string) $request->id);
         $this->assertMonthlyApprovalEvents($request, $entry, $approvals->all());
         $approvedRoles = $approvals->pluck('approver_role')->map(fn ($role): string => (string) $role)->unique()->values()->all();
@@ -2011,8 +2015,8 @@ final class PopOperationService
             ->where('event_type', 'approved')
             ->get();
         $current = $approvals->filter(fn ($row) => Carbon::parse((string) $row->expires_at)->isFuture());
-        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF)
-            Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($request, $approvals);
+        if (Strategies\ExactCaseApprovals::requiredFor($request->operation_id))
+            Strategies\ExactCaseApprovals::approvalExpiry($request, $approvals);
         if ($this->nativeSnapshotRecovery($request) && $current->isNotEmpty()) $approvals = $current;
         if ($this->isNativePastScheduledRecovery($request)) {
             $purpose = $phase === 'verify' ? ['execute', 'execute-recovery'] : [$this->financialRecoveryPhase($request) ?? 'execute'];
