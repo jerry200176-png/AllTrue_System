@@ -21,6 +21,96 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillingCorrection
 {
+    private const HQ_EXCEPTION = 'hq_charge_exception';
+
+    /** Same contract and pricing terms, regardless of the memo, teacher or room being edited. */
+    private static function pricingState(StudentClass $course): string
+    {
+        return hash('sha256', json_encode([
+            (int) $course->getKey(), (string) $course->ScheduleMode, (string) ($course->rate_unit ?: 'session'),
+            (float) $course->Rate, (int) $course->SessionCount, $course->pricedQuantity(), (int) $course->Charge,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** Inside the correction transaction, before save. No invoice is replaced by this operation. */
+    public static function saveCorrectedCharge(StudentClass $locked, int $amount, string $reason): void
+    {
+        $locked->Charge = $amount;
+        self::recordException($locked, $reason);
+        $locked->save();
+    }
+
+    private static function recordException(StudentClass $locked, string $reason): void
+    {
+        if (!self::canSetAgreedCharge() || (int) $locked->Charge === $locked->rateTimesQuantity()
+            || !$locked->isDirty(['Charge', 'SessionCount'])) {
+            return;
+        }
+        if (!BillCorrection::schemaReady()) {
+            abort(response()->json(['message' => '更正功能的資料表尚未準備完成。', 'code' => 'unavailable'], 503));
+        }
+
+        DB::table('invoice_corrections')->insert([
+            'kind' => self::HQ_EXCEPTION, 'student_class_id' => $locked->getKey(), 'campus_id' => $locked->student?->CampusID,
+            'old_charge' => (int) $locked->getOriginal('Charge'), 'new_charge' => (int) $locked->Charge,
+            'operator_user_id' => request()->attributes->get('auth_user')?->id,
+            'reason' => 'sha256:' . hash('sha256', $reason), 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(),
+            'state_hash' => self::pricingState($locked), 'created_at' => now(),
+        ]);
+    }
+
+    /** An ordinary save sends the unit and rate even for a memo edit. #798 still repairs unexplained amounts. */
+    public static function retainsException(StudentClass $before, StudentClass $after): bool
+    {
+        if ((int) $before->Charge === $before->rateTimesQuantity() || self::pricingState($before) !== self::pricingState($after)) {
+            return false;
+        }
+
+        return BillCorrection::schemaReady() && DB::table('invoice_corrections')->where('student_class_id', $before->getKey())
+            ->where('kind', self::HQ_EXCEPTION)->latest('id')->lockForUpdate()->value('state_hash') === self::pricingState($before);
+    }
+
+    // Middleware resolves this role from the account. Never take it from a correction payload.
+    private static function canSetAgreedCharge(): bool
+    {
+        return request()->attributes->get('auth_role') === 'super_admin';
+    }
+
+    public static function priceRefusal(StudentClass $course, int $count, int $amount): ?array
+    {
+        if (self::canSetAgreedCharge()) {
+            return null;
+        }
+
+        $rate = (float) $course->getAttribute('Rate');
+        $perSession = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'session';
+        $expected = $perSession && $rate > 0 && $count > 0 ? (int) round($rate * $count) : null;
+        if ($expected === $amount) {
+            return null;
+        }
+
+        return [
+            'message' => ($expected === null ? '無法依單堂費用和堂數核對金額。' : "單堂 {$rate} 元 × {$count} 堂，應收 {$expected} 元。")
+                . '如需更正為其他金額，請由總部核對並填寫原因。',
+            'code' => 'billing_correction_charge_mismatch',
+            'expected_charge' => $expected,
+        ];
+    }
+
+    /** A single course amount cannot replace a bundle total or multiple receivables. */
+    public static function requireSingleBill(int $classId, $invoices): void
+    {
+        $invalid = $invoices->count() > 1;
+        if ($invoices->count() === 1) {
+            $owners = InvoiceItem::query()->where('InvoiceID', $invoices->first()->id)
+                ->lockForUpdate()->pluck('StudentClassID');
+            $invalid = $owners->count() > 1 || ($owners->isNotEmpty() && (int) $owners->first() !== $classId);
+        }
+        if ($invalid) {
+            abort(response()->json(['message' => '有多張帳單或合併明細，請先由總部核對帳單。', 'code' => 'billing_correction_shared_bill'], 409));
+        }
+    }
+
     /** @var null|callable(int):void Testing seam: runs after the first open-invoice guard + token check, before pre-stamp current-read. */
     private $afterConfirmationTokenForTests = null;
 
@@ -176,7 +266,7 @@ final class BillingCorrection
             if ($excess['past_unrecorded']->isNotEmpty()) {
                 abort(response()->json($this->pastUnrecordedSessionsRefusal($excess['past_unrecorded'], $newCount), 422));
             }
-            $retirableSessions = $excess['retirable'];
+            $retirableSessions = $newCount === $oldCount ? collect() : $excess['retirable'];
             $currentAffected = ContractSessionSchedule::describeRetirableSessions($retirableSessions);
             $currentUsageDiagnostic = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$classId])[$classId] ?? [];
             $currentObservedUsed = max(
@@ -236,6 +326,10 @@ final class BillingCorrection
                 ], 409));
             }
 
+            if ($refusal = self::priceRefusal($locked, $newCount, $newCharge)) {
+                abort(response()->json($refusal, 422));
+            }
+
             if ($this->afterConfirmationTokenForTests !== null) {
                 ($this->afterConfirmationTokenForTests)($classId);
             }
@@ -258,16 +352,18 @@ final class BillingCorrection
             }
             // Founder 2026-12-06: a raise is only for a contract with no bill (future lessons allowed), checked on the same
             // locked invoice read the writes below use.
-            if ($newCount > $oldCount && ($openInvoices->isNotEmpty() || $this->hasSharedBill($classId, true))) {
+            if (($newCount > $oldCount && $openInvoices->isNotEmpty())
+                || $this->hasSharedBill($classId, true)) {
                 abort(response()->json([
                     'message' => '課程、帳單或出席狀態已變更，請重新預覽並再次確認。',
                     'code' => 'billing_correction_confirmation_stale',
                 ], 409));
             }
 
+            // Even a full-price reduction cannot replace a total covering another course's line.
+            self::requireSingleBill($classId, $openInvoices);
             $locked->SessionCount = $newCount;
-            $locked->Charge = $newCharge;
-            $locked->save();
+            self::saveCorrectedCharge($locked, $newCharge, $reason);
             foreach ($openInvoices as $invoice) {
                 if ((int) ($invoice->PaidAmount ?? 0) !== 0) {
                     abort(response()->json([
@@ -291,7 +387,9 @@ final class BillingCorrection
             foreach ($plan['sessions'] ?? [] as $slot) {
                 $this->bookConfirmedSlot($locked, $slot);
             }
-            SessionDeductionService::recomputeCounters($classId);
+            if ($newCount !== $oldCount) {
+                SessionDeductionService::recomputeCounters($classId);
+            }
             $fresh = $locked->fresh();
             if (!empty($plan['sessions'])) {
                 $booked = $proposal['reserved'] + count($plan['sessions']);
@@ -320,6 +418,7 @@ final class BillingCorrection
                     'new_charge' => $newCharge,
                     'old_remaining_sessions' => (int) ($studentClass->RemainingSessions ?? 0),
                     'new_remaining_sessions' => (int) ($fresh->RemainingSessions ?? 0),
+                    'reason_hash' => hash('sha256', $reason),
                     'reason_code' => 'post_deduction_unpaid_billing_correction',
                     'outcome' => 'success',
                 ]
@@ -437,15 +536,9 @@ final class BillingCorrection
             ], 422);
         }
 
-        $rate = (float) ($studentClass->getAttribute('Rate') ?? 0);
-        $expectedCharge = (int) round($rate * $newCount);
-        if ($newCharge !== $expectedCharge) {
-            $audit('billing_correction_charge_mismatch', 422);
-            return $this->reply([
-                'message' => "更正金額必須等於單堂 {$rate} × {$newCount} 堂 = {$expectedCharge} 元。",
-                'code' => 'billing_correction_charge_mismatch',
-                'expected_charge' => $expectedCharge,
-            ], 422);
+        if ($refusal = self::priceRefusal($studentClass, $newCount, $newCharge)) {
+            $audit($refusal['code'], 422);
+            return $this->reply($refusal, 422);
         }
 
         $usageDiagnostic = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$classId])[$classId] ?? [];
@@ -457,14 +550,14 @@ final class BillingCorrection
             $audit('billing_correction_below_observed_usage', 422);
             return $this->reply([
                 'message' => "更正後堂數（{$newCount}）不可少於已使用 {$observedUsed} 堂；已發生的扣堂紀錄不會被改寫。"
-                    . "如需調整收費金額，請改到一般課程編輯畫面手動下修「總費用」（堂數維持不變，不影響已發生的扣堂紀錄）。",
+                    . '如需單獨更正總費用，請由總部核對並填寫原因。',
                 'code' => 'billing_correction_below_observed_usage',
                 'observed_used_sessions' => $observedUsed,
                 'next_step' => 'edit_charge_only',
             ], 422);
         }
 
-        if ($newCount === $oldCount) {
+        if ($newCount === $oldCount && ($newCharge === $oldCharge || !self::canSetAgreedCharge())) {
             $audit('billing_correction_unchanged', 422);
             return $this->reply([
                 'message' => '新的堂數和原本一樣，不需要更正。',
@@ -473,6 +566,10 @@ final class BillingCorrection
         }
         // Founder 2026-12-06 (replaces 2026-11-03 #466 / Q8=A): an unpaid contract with no bill yet may be raised, lessons
         // still to come included, so it stays one contract (續課 would open a second one). Once billed, add lessons by 續課.
+        if ($newCount <= $oldCount && $this->hasSharedBill($classId, false)) {
+            $audit('billing_correction_shared_bill', 409);
+            return $this->reply(['message' => '請先核對合併帳單，無法單獨更正此課程金額。', 'code' => 'billing_correction_shared_bill'], 409);
+        }
         if ($newCount > $oldCount && ($openInvoiceCount > 0 || $this->hasSharedBill($classId, false))) {
             $audit('billing_correction_increase_billed', 409);
             return $this->reply([
@@ -492,7 +589,7 @@ final class BillingCorrection
             $audit('billing_correction_past_unrecorded_sessions', 422);
             return $this->reply($this->pastUnrecordedSessionsRefusal($excess['past_unrecorded'], $newCount), 422);
         }
-        $affectedScheduledSessions = ContractSessionSchedule::describeRetirableSessions($excess['retirable']);
+        $affectedScheduledSessions = $newCount === $oldCount ? [] : ContractSessionSchedule::describeRetirableSessions($excess['retirable']);
         $withSchedule = $newCount > $oldCount && !empty($payload['with_schedule']);
         $proposal = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
             $studentClass, $sessions, $newCount, $observedUsed, $excess

@@ -3029,7 +3029,8 @@ for (const form of [
 test('layout guard: course-mgmt (billing dialog) toast sits above, preview then confirm send the typed numbers', async ({ page }) => {
   const dialog = await openCourseDialog(page, COURSE_DIALOGS.billing);
   await dialog.getByLabel('更正後購買堂數').fill('3');
-  await dialog.getByLabel('更正後總費用').fill('1500');
+  await expect(dialog.getByLabel('更正後總費用')).not.toBeEditable();
+  await expect(dialog.getByLabel('更正後總費用')).toHaveValue('1500');
   await dialog.getByRole('button', { name: '預覽更正內容' }).click();
   const toast = page.getByText('請填寫有效堂數、金額與更正原因。');
   await expect(toast).toBeVisible();

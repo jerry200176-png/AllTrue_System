@@ -122,6 +122,7 @@ test.describe('billing correction on iPhone', () => {
       const correction = page.getByTestId('billing-correction-dialog');
       const scheduling = page.getByRole('heading', { name: '補課／補登（總堂數不變）', exact: true });
       await correction.getByLabel('更正後購買堂數').fill('8');
+      await expect(correction.getByLabel('更正後總費用')).not.toBeEditable();
       await expect(correction.getByLabel('更正後總費用')).toHaveValue('4000');
       await correction.getByLabel('更正原因').fill('原始堂數需更正');
       await correction.getByRole('button', { name: '預覽更正內容', exact: true }).tap();

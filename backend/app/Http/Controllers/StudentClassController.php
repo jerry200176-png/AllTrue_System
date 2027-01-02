@@ -2359,7 +2359,8 @@ class StudentClassController extends Controller
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
             && $this->syncUnbilledHourlyQuantity($studentClass, $mapped, $scheduleSlotsForRebuild);
-        if ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped)) {
+        if (($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped))
+            && !BillingCorrection::retainsException($lockedCourse, $studentClass)) {
             $oldBase = $oldRateUnitSnapshot === 'hour'
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
@@ -2972,8 +2973,6 @@ class StudentClassController extends Controller
             ? Carbon::parse($payload['new_end_date'])->toDateString()
             : $oldEndDate;
         $rateUnit = strtolower(trim((string) ($studentClass->rate_unit ?? 'session')));
-        $rate = (float) ($studentClass->getAttribute('Rate') ?? 0);
-        $expectedCharge = (int) round($rate * $newCount);
         if ($rateUnit !== 'session') {
             $this->auditEditBlocked($studentClass, 'billing_correction_session_rate_only', 422);
             return response()->json([
@@ -2986,13 +2985,9 @@ class StudentClassController extends Controller
             $this->auditEditBlocked($studentClass, 'billing_correction_zero_forbidden', 422);
             return response()->json(BillingCorrection::zeroChargeRefusal(), 422);
         }
-        if ($newCharge !== $expectedCharge) {
-            $this->auditEditBlocked($studentClass, 'billing_correction_charge_mismatch', 422);
-            return response()->json([
-                'message' => "更正金額必須等於單堂 {$rate} × {$newCount} 堂 = {$expectedCharge} 元。",
-                'code' => 'billing_correction_charge_mismatch',
-                'expected_charge' => $expectedCharge,
-            ], 422);
+        if ($refusal = BillingCorrection::priceRefusal($studentClass, $newCount, $newCharge)) {
+            $this->auditEditBlocked($studentClass, $refusal['code'], 422);
+            return response()->json($refusal, 422);
         }
 
         $usageDiagnostic = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$classId])[$classId] ?? [];
@@ -3027,7 +3022,7 @@ class StudentClassController extends Controller
             if (!$locked) {
                 abort(404);
             }
-            if ($locked->ScheduleMode !== 'date') {
+            if ($locked->ScheduleMode !== 'date' || strtolower(trim((string) ($locked->rate_unit ?? 'session'))) !== 'session') {
                 abort(response()->json([
                     'message' => '課程計費方式已變更，請重新整理後再操作。',
                     'code' => 'billing_correction_confirmation_stale',
@@ -3040,12 +3035,14 @@ class StudentClassController extends Controller
                 ], 409));
             }
 
+            if ($refusal = BillingCorrection::priceRefusal($locked, $newCount, $newCharge)) {
+                abort(response()->json($refusal, 422));
+            }
             $locked->SessionCount = $newCount;
-            $locked->Charge = $newCharge;
             if ($newEndDate !== null) {
                 $locked->EndDate = $newEndDate;
             }
-            $locked->save();
+            BillingCorrection::saveCorrectedCharge($locked, $newCharge, (string) $payload['reason']);
 
             $adjustedInvoiceCount = 0;
             $openInvoices = Invoice::query()
@@ -3055,6 +3052,7 @@ class StudentClassController extends Controller
                 })
                 ->lockForUpdate()
                 ->get();
+            BillingCorrection::requireSingleBill($classId, $openInvoices);
             foreach ($openInvoices as $invoice) {
                 if ((int) ($invoice->PaidAmount ?? 0) !== 0) {
                     abort(response()->json([
@@ -3116,13 +3114,6 @@ class StudentClassController extends Controller
         return response()->json($result);
     }
 
-    /**
-     * Correct the stored charge for an unpaid date-mode course after sessions
-     * already exist. Date-mode billing is based on billable occurrences, so the
-     * count-based billingCorrection() contract cannot safely be reused here.
-     * This endpoint deliberately changes no session, ledger, or entitlement
-     * fields; it only synchronizes the course charge and its unpaid invoices.
-     */
     /** #3991 / #4657: a live 免費／贈送 or 全額折扣 bill must be voided first, or a corrected charge would sit on a bill that refuses payment. */
     private function freeGiftMarkedRefusal(StudentClass $studentClass, string $code): ?\Illuminate\Http\JsonResponse
     {
@@ -3134,6 +3125,7 @@ class StudentClassController extends Controller
         return response()->json(['message' => '此課程有「' . $label . '」帳單，請先在帳務作廢該帳單再更正費用。', 'code' => $code], 409);
     }
 
+    /** Unpaid monthly charge only. Never change lessons or entitlements. */
     public function chargeCorrection(Request $request, StudentClass $studentClass)
     {
         if ($accessError = $this->authorizeStudentClassAccess($studentClass)) {
@@ -3217,6 +3209,13 @@ class StudentClassController extends Controller
                 ], 409));
             }
 
+            if ($locked->ScheduleMode !== 'date' || $locked->isPartOfPackage()) {
+                abort(response()->json(['message' => '課程已變更，請重新整理後再操作。', 'code' => 'charge_correction_stale'], 409));
+            }
+            if ($refusal = BillingCorrection::priceRefusal($locked, (int) $locked->SessionCount, $newCharge)) {
+                abort(response()->json($refusal, 422));
+            }
+
             $openInvoices = Invoice::query()
                 ->where('StudentClassID', $classId)
                 ->where(function ($q) {
@@ -3224,6 +3223,7 @@ class StudentClassController extends Controller
                 })
                 ->lockForUpdate()
                 ->get();
+            BillingCorrection::requireSingleBill($classId, $openInvoices);
             foreach ($openInvoices as $invoice) {
                 if ($invoice->isMarkedFreeGift() || $invoice->isFullDiscount()) { // #4657: re-read under the lock
                     abort(response()->json([
@@ -3252,8 +3252,7 @@ class StudentClassController extends Controller
                     ->update(['Amount' => $newCharge]);
             }
 
-            $locked->Charge = $newCharge;
-            $locked->save();
+            BillingCorrection::saveCorrectedCharge($locked, $newCharge, (string) $payload['reason']);
 
             $actor = request()->attributes->get('auth_user');
             SecurityAuditEvent::append(

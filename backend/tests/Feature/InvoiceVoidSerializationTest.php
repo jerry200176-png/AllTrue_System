@@ -124,23 +124,48 @@ class InvoiceVoidSerializationTest extends TestCase
     /** @dataProvider operations */
     public function test_consolidated_void_waits_for_header_count_correction(string $operation): void
     {
+        $this->raceHeaderCorrection($operation, false);
+    }
+
+    /** @dataProvider operations */
+    public function test_consolidated_void_waits_for_header_count_correction_with_another_courses_only_line(string $operation): void
+    {
+        $this->raceHeaderCorrection($operation, true);
+    }
+
+    private function raceHeaderCorrection(string $operation, bool $differentLineOwner): void
+    {
         [$course, $invoice, $other] = $this->fixture('multiple');
+        if (!$differentLineOwner) {
+            InvoiceItem::where('InvoiceID', $invoice->id)->update(['StudentClassID' => $course->ID]);
+        }
         $service = app(\App\Services\Billing\BillingCorrection::class);
-        $token = $service->confirmationToken($course, 1, 500, 0, [], 1);
+        // One session at the stored rate. This writer exercises lock ordering without requesting a price exception.
+        $this->assertSame(1000, (int) $course->Rate);
+        $token = $service->confirmationToken($course, 1, 1000, 0, [], 1);
         DB::beginTransaction();
         StudentClass::whereKey($course->ID)->lockForUpdate()->firstOrFail();
         [$worker, $connection, $after, $bindings] = $this->spawnVoid($invoice, $operation);
         $this->awaitBlockedQuery($worker, $connection, $after, $bindings, (int) $course->ID);
-        $result = $service->applyCountCorrection($course, 1, 500,
-            'Synthetic header count correction', 8, 8000, $token, 1);
-        $this->assertSame(1, $result['adjusted_invoice_count'], 'correction must still see its obligation');
-        $this->assertSame(500, (int) $invoice->fresh()->TotalAmount);
+        try {
+            $result = $service->applyCountCorrection($course, 1, 1000,
+                'Synthetic header count correction', 8, 8000, $token, 1);
+            $this->assertFalse($differentLineOwner, 'a header reduction cannot rewrite another course’s only line');
+            $this->assertSame(1, $result['adjusted_invoice_count'], 'correction must still see its obligation');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            $this->assertTrue($differentLineOwner);
+            $this->assertSame(409, $e->getResponse()->getStatusCode());
+            $this->assertSame('billing_correction_shared_bill', $e->getResponse()->getData(true)['code']);
+        }
+        $amount = $differentLineOwner ? 8000 : 1000;
+        $this->assertSame($amount, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame($amount, (int) InvoiceItem::where('InvoiceID', $invoice->id)->sum('Amount'));
         DB::commit();
         $void = $this->raceFinish($worker);
         $this->assertSame(200, $void['status'], json_encode($void));
         $this->assertSame('void', $invoice->fresh()->Status);
-        $this->assertSame(500, (int) $course->fresh()->Charge);
-        $this->assertSame(1, (int) $course->fresh()->SessionCount);
+        $this->assertSame($amount, (int) $course->fresh()->Charge);
+        $this->assertSame($differentLineOwner ? 8 : 1, (int) $course->fresh()->SessionCount);
         $this->assertSame(8000, (int) $other->fresh()->Charge);
         $this->assertSame(0, Payment::count());
     }

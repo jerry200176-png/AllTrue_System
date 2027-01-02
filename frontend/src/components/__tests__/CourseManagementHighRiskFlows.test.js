@@ -116,7 +116,8 @@ describe('CourseManagement high-risk flow characterization', () => {
     expect(submit).toContain('if (renewMonthlySubmitting.value) return;');
     expect(submit).toContain("alert('請選擇新到期日或延長月數')");
     expect(composable).toContain('`/api/v1/student-classes/${course.id}/renew-monthly`');
-    expect(composable).toContain('JSON.stringify({ end_date: endDate, ...(');
+    expect(composable).toContain('JSON.stringify({ end_date: endDate })');
+    expect(composable).not.toContain('form.value.discount');
     expect(submit).toContain('monthlyRenewal.submit(course, endDate)');
     expect(submit).toContain('showRenewMonthlyModal.value = false;');
     expect(submit).toContain('await loadCourses();');

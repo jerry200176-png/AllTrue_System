@@ -768,9 +768,144 @@ class StudentClassBillingCorrectionTest extends TestCase
         $this->assertNull($invoice->fresh()->zero_amount_reason);
     }
 
-    public function test_director_can_correct_unpaid_date_mode_charge_without_touching_entitlement(): void
+    public function test_director_cannot_override_amount_on_either_monthly_correction_path(): void
+    {
+        [$token] = $this->director();
+        $course = $this->course($this->student()->id, ['ScheduleMode' => 'date', 'Charge' => 7800]);
+        $invoice = $this->openInvoice($course->StudentID, $course->ID, '2026-08-25', 7800);
+        $path = "/api/v1/student-classes/{$course->ID}";
+        $input = ['new_charge' => 6000, 'new_session_count' => 7, 'reason' => '更正', 'auth_role' => 'super_admin'];
+        foreach (['billing-correction' => 7700, 'charge-correction' => 8800] as $endpoint => $expected) {
+            $this->withToken($token)->postJson("$path/$endpoint", $input)
+                ->assertStatus(422)->assertJsonPath('expected_charge', $expected)->assertJsonPath('code', 'billing_correction_charge_mismatch');
+        }
+        $this->assertSame(7800, (int) $course->fresh()->Charge);
+        $this->assertSame(7800, (int) $invoice->fresh()->TotalAmount);
+        $this->withToken($token)->postJson("$path/charge-correction", ['new_charge' => 8800, 'reason' => '核對單價與堂數'])->assertOk();
+        $this->assertSame(8800, (int) $course->fresh()->Charge);
+        $this->assertSame(8800, (int) $invoice->fresh()->TotalAmount);
+        foreach ([['SessionCount' => 0], ['SessionCount' => 8, 'rate_unit' => 'hour']] as $changes) {
+            $course->update($changes);
+            $this->withToken($token)->postJson("$path/charge-correction", $input)
+                ->assertStatus(422)->assertJsonPath('expected_charge', null);
+        }
+    }
+
+    public static function hqSavedCases(): array
+    {
+        return [
+            'unbilled count' => ['count', 'session', false, 'billing-correction'],
+            'billed count' => ['count', 'session', true, 'billing-correction'],
+            'billed monthly session' => ['date', 'session', true, 'charge-correction'],
+            'billed monthly hourly' => ['date', 'hour', true, 'charge-correction'],
+            'monthly count change' => ['date', 'session', true, 'billing-correction'],
+        ];
+    }
+
+    #[DataProvider('hqSavedCases')]
+    public function test_hq_amount_survives_director_resaving_unchanged_prices(string $mode, string $unit, bool $billed, string $endpoint): void
+    {
+        $this->pinClockBeforeFixtureDates();
+        [$director] = $this->director();
+        [$hq, $hqId] = $this->director();
+        User::query()->whereKey($hqId)->update(['type' => 'S']);
+        $student = $this->student();
+        $amount = $unit === 'hour' ? 17600 : 8800;
+        $course = $this->course($student->id, ['ScheduleMode' => $mode, 'rate_unit' => $unit, 'Charge' => $amount]);
+        $path = "/api/v1/student-classes/{$course->ID}";
+        $bill = $billed ? $this->openInvoice($student->id, $course->ID, '2026-08-25', $amount) : null;
+        $target = $mode === 'date' && $endpoint === 'billing-correction' ? 7 : 8;
+        $input = ['new_session_count' => $target, 'new_charge' => 8100, 'reason' => '合成案例約定金額'];
+        if ($mode === 'count') {
+            $preview = $this->withToken($hq)->postJson("$path/billing-correction", $input + ['preview' => true])
+                ->assertOk()->json('confirmation_token');
+            $this->withToken($hq)->postJson("$path/billing-correction", $input + ['confirmation_token' => $preview])->assertOk();
+        } else {
+            $this->withToken($hq)->postJson("$path/$endpoint", $input)->assertOk();
+        }
+        $this->assertSame(8100, (int) $course->fresh()->Charge);
+        if ($bill) {
+            $this->assertSame(8100, (int) $bill->fresh()->TotalAmount);
+        }
+
+        $this->withToken($director)->putJson($path, [
+            'subject' => 'Math', 'teacher_id' => 99, 'class_type' => 'one_on_one',
+            'rate_per_30min' => 1100, 'rate_unit' => $unit, 'sessions_purchased' => $target, 'remaining_sessions' => $target,
+            'payment_type' => $mode === 'date' ? 'monthly' : 'session', 'scheduling_policy' => 'auto_recurrence',
+            'settlement_day' => $mode === 'date' ? 5 : null, 'monthly_sessions' => $mode === 'date' ? $target : null,
+            'room_id' => null, 'Memo' => '只改備註',
+        ])->assertOk();
+        if ($bill) {
+            $this->assertSame(8100, (int) $bill->fresh()->TotalAmount);
+            $this->assertSame(8100, (int) InvoiceItem::where('InvoiceID', $bill->id)->sum('Amount'));
+        }
+        $this->assertSame('只改備註', $course->fresh()->Memo);
+        $this->assertSame(8100, (int) $course->fresh()->Charge);
+        $this->assertSame($target, (int) $course->fresh()->SessionCount);
+        $correction = DB::table('invoice_corrections')->where('student_class_id', $course->ID)
+            ->where('kind', 'hq_charge_exception')->sole();
+        $this->assertSame((int) $hqId, (int) $correction->operator_user_id);
+        $this->assertSame($amount, (int) $correction->old_charge);
+        $this->assertSame(8100, (int) $correction->new_charge);
+        $this->assertNull($correction->original_invoice_id);
+        $this->assertNull($correction->replacement_invoice_id);
+        $this->assertSame('sha256:' . hash('sha256', $input['reason']), $correction->reason);
+        if (!$billed) {
+            // A real unit-price change still uses Rate × count.
+            $this->withToken($director)->putJson($path, ['rate_per_30min' => 1200])->assertOk();
+            $this->assertSame(9600, (int) $course->fresh()->Charge);
+        }
+    }
+
+    public function test_only_headquarters_can_preview_and_confirm_an_exception_with_reason_and_no_entitlement_change(): void
+    {
+        [$director] = $this->director();
+        [$hq, $hqId] = $this->director();
+        User::query()->whereKey($hqId)->update(['type' => 'S']);
+        $student = $this->student();
+        $course = $this->course($student->id);
+        $path = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $input = ['new_session_count' => 8, 'new_charge' => 8100, 'reason' => '核准的補償'];
+        $this->withToken($director)->postJson($path, $input + ['preview' => true, 'auth_role' => 'super_admin'])
+            ->assertStatus(422)->assertJsonPath('expected_charge', 8800)->assertJsonPath('code', 'billing_correction_charge_mismatch');
+        $this->withToken($hq)->postJson($path, ['reason' => ' '] + $input)->assertStatus(422);
+        $preview = $this->withToken($hq)->postJson($path, $input + ['preview' => true])->assertOk()
+            ->assertJsonPath('affected_scheduled_sessions', [])->json('confirmation_token');
+        $this->assertSame(8800, (int) $course->fresh()->Charge);
+        $apply = $input + ['confirmation_token' => $preview];
+        $this->withToken($director)->postJson($path, $apply)->assertStatus(422);
+        $this->withToken($hq)->postJson($path, $apply)->assertOk();
+        $this->assertSame(8100, (int) $course->fresh()->Charge);
+        $this->assertSame(8, (int) $course->fresh()->RemainingSessions);
+        $audit = DB::table('security_audit_events')->where('event_type', 'student_class.billing_contract_correction')->latest('id')->first();
+        $this->assertSame(SecurityAuditEvent::ref('user', $hqId), $audit->actor_ref);
+        $this->assertSame(hash('sha256', $input['reason']), json_decode($audit->metadata, true)['reason_hash']);
+        $student->update(['CampusID' => 2]);
+        $this->withToken($director)->postJson($path, $input + ['preview' => true])->assertForbidden();
+    }
+
+    public function test_headquarters_cannot_replace_a_shared_invoice_total_with_one_course_amount(): void
+    {
+        [$hq, $id] = $this->director();
+        User::query()->whereKey($id)->update(['type' => 'S']);
+        $course = $this->course($this->student()->id);
+        $invoice = $this->openInvoice($course->StudentID, $course->ID, '2026-08-25', 8800);
+        $other = $this->course($course->StudentID);
+        InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $other->ID, 'Description' => 'Synthetic', 'Amount' => 900]);
+        $invoice->update(['TotalAmount' => 9700]);
+        $path = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 8, 'new_charge' => 8200, 'reason' => 'Synthetic'];
+        $token = $this->withToken($hq)->postJson($path, $body + ['preview' => true])->assertOk()->json('confirmation_token');
+        $this->withToken($hq)->postJson($path, $body + ['confirmation_token' => $token])
+            ->assertStatus(409)->assertJsonPath('code', 'billing_correction_shared_bill');
+        $this->assertSame(9700, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame(8800, (int) $course->fresh()->Charge);
+    }
+
+    public function test_headquarters_can_correct_unpaid_date_mode_charge_without_touching_entitlement(): void
     {
         [$token, $userId] = $this->director();
+        User::query()->whereKey($userId)->update(['type' => 'S']);
         $student = $this->student();
         $course = $this->course($student->id, [
             'ScheduleMode' => 'date',
