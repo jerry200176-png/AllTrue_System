@@ -50,7 +50,7 @@
                     <span class="tw:whitespace-nowrap">{{ md(slot.date) }}（{{ weekday(slot.date) }}）{{ slot.start_time }}–{{ slot.end_time }}</span>
                     <span v-if="slot.shared" class="tw:font-normal tw:text-tpl-secondary">加入現有班</span>
                     <span v-if="slot.booked" class="tw:ml-auto tw:font-normal tw:text-tpl-secondary">已排課</span>
-                    <Button v-else-if="windowOf(item) && isLeft(slot)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" @click="book(item, slot)">排課</Button>
+                    <Button v-else-if="windowOf(item) && isLeft(slot)" variant="outline" :class="[OUTLINE, 'tw:ml-auto']" :disabled="item.saving" @click="book(item, slot)">排課</Button>
                   </li>
                 </ul>
                 <p v-if="toBook(item) && item.book === 'pull' && item.pulls.length" class="tw:m-0">堂數已排滿，會先用最後面的課：{{ pullsOf(item) }}</p>
@@ -71,8 +71,8 @@
                   <Button variant="outline" :class="[OUTLINE, 'tw:max-sm:flex-1']" :disabled="item.saving" @click="act($event, item, 'approved', 'yes')">家長答應</Button>
                   <Button variant="outline" :class="[OUTLINE, 'tw:max-sm:flex-1']" :disabled="item.saving" @click="act($event, item, 'approved', 'no')">家長不要</Button>
                 </template>
-                <Button v-else-if="toBook(item) && item.book === 'renew'" :class="BUTTON" @click="renew(item)">{{ RENEW_LESSONS_LABEL }}</Button>
-                <Button v-else-if="windowOf(item) && !item.slots.length" variant="outline" :class="OUTLINE" @click="book(item)">排課</Button>
+                <Button v-else-if="toBook(item) && item.book === 'renew'" :class="BUTTON" :disabled="item.saving" @click="renew(item)">{{ RENEW_LESSONS_LABEL }}</Button>
+                <Button v-else-if="windowOf(item) && !item.slots.length" variant="outline" :class="OUTLINE" :disabled="item.saving" @click="book(item)">排課</Button>
               </div>
             </div>
           </li>

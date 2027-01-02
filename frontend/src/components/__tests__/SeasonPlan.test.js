@@ -168,6 +168,23 @@ describe('SeasonPlanPage', () => {
     });
   });
 
+  it.each([
+    ['排課', {}],
+    ['續課', { book: 'renew', book_via: null }],
+  ])('opens %s only once 家長答應 is stored', async (name, over) => {
+    let answer;
+    save = () => new Promise((done) => { answer = done; });
+    read = () => reply(plan([row(1, { decision: 'approved', ...over })]));
+    await open();
+    await press('家長答應', student(1));
+    const shut = student(1).findAll('button').filter((b) => b.text() === name).map((b) => b.element.disabled);
+    answer(reply({ decision: 'approved', parent_answer: 'yes' }));
+    await flushPromises();
+    expect(shut.length && shut.every(Boolean)).toBe(true);
+    await press(name, student(1));
+    expect(view.emitted('navigate')).toHaveLength(1);
+  });
+
   it('steps back one step at a time', async () => {
     await open();
     await press('核准', student(1));
