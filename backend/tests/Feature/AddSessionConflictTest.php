@@ -158,7 +158,9 @@ class AddSessionConflictTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('class_session_id', $session->id);
 
-        $this->assertSame('completed', (string) $session->fresh()->Status);
+        // #6997: recording the lesson as taught also signs it in and deducts, so it reads attended like an approved one.
+        $this->assertSame('attended', (string) $session->fresh()->Status);
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $session->id)->active()->where('SessionDeducted', true)->count());
         $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
         $this->assertNull(LearningRecord::where('ClassSessionID', $session->id)->value('VoidedAt'));
     }
@@ -1296,13 +1298,44 @@ class AddSessionConflictTest extends TestCase
                 // Deliberately omit auto_approve to cover the fail-closed default.
             ]);
 
+            // #6997: the lesson is signed in and deducted on the spot; only the evaluation waits.
             $res->assertCreated()
                 ->assertJsonPath('auto_approved', false)
-                ->assertJsonPath('deducted', false);
+                ->assertJsonPath('deducted', true);
 
             $record = LearningRecord::where('ClassSessionID', $res->json('class_session_id'))->firstOrFail();
             $this->assertSame('pending', (string) $record->Status);
             $this->assertNull($record->ApprovedAt);
+            $this->assertSame(1, StudentSignIn::where('ClassSessionID', $res->json('class_session_id'))
+                ->where('SessionDeducted', true)->count());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    // #6997: approve the evaluation after a deducting backfill: no second debit; rolling it back keeps the backfill's debit.
+    public function test_approving_and_rolling_back_after_a_deducting_backfill_keeps_one_deduction(): void
+    {
+        Carbon::setTestNow('2026-09-20 12:00:00');
+        try {
+            $token = $this->createDirectorToken([1]);
+            $student = $this->createStudent(1);
+            $sc = $this->createStudentClass($student->id, ['SessionCount' => 4]);
+            $form = ['session_date' => '2026-09-19', 'start_time' => '10:00', 'duration_minutes' => 120];
+
+            $first = $this->withToken($token)->postJson("/api/v1/student-classes/{$sc->ID}/add-session", $form)
+                ->assertCreated()->assertJsonPath('deducted', true);
+            $sessionId = (int) $first->json('class_session_id');
+            $used = (int) $sc->fresh()->UsedSessions;
+            $record = LearningRecord::where('ClassSessionID', $sessionId)->firstOrFail();
+
+            $this->withToken($token)->postJson("/api/v1/learning-records/{$record->id}/approve", [])->assertOk();
+            $this->assertSame(1, StudentSignIn::where('ClassSessionID', $sessionId)->where('SessionDeducted', true)->count());
+            $this->assertSame($used, (int) $sc->fresh()->UsedSessions, 'approving must not deduct again');
+
+            $this->withToken($token)->postJson("/api/v1/learning-records/{$record->id}/rollback-approval", [])->assertOk();
+            $this->assertSame(1, StudentSignIn::where('ClassSessionID', $sessionId)->active()->where('SessionDeducted', true)->count());
+            $this->assertSame($used, (int) $sc->fresh()->UsedSessions, 'rolling back the evaluation keeps the taught lesson');
         } finally {
             Carbon::setTestNow();
         }
