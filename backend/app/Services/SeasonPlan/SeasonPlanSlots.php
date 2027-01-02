@@ -118,6 +118,23 @@ final class SeasonPlanSlots
         return $date >= $from && ($course->ScheduleMode !== 'date' || ($from !== '' && $date <= $to));
     }
 
+    /**
+     * Would dates approved on $from also fit $to? Whatever fits() and keep() read from the contract has to be the same.
+     *
+     * @param  list<array{date:string,start_time:string,end_time:string}>  $slots
+     */
+    public static function canTakeOver(StudentClass $to, StudentClass $from, array $slots): bool
+    {
+        foreach (['TeacherID', 'ClassType', 'room_id', 'teaching_campus_id'] as $same) {
+            if ((string) $to->getAttribute($same) !== (string) $from->getAttribute($same)) {
+                return false;
+            }
+        }
+
+        return collect($slots)->every(fn (array $s) => self::isInContract($to, $s['date'])
+            && self::minutes($s['end_time']) - self::minutes($s['start_time']) === ManualSessionBookingService::durationForDate($to, $s['date']));
+    }
+
     private function pick(array $c, array $dates): array
     {
         $best = [];
@@ -364,10 +381,10 @@ final class SeasonPlanSlots
             }
             $same = $courses->filter(fn (StudentClass $c) => $subject($c) === $subject($own));
             foreach ($d->slots ?? [] as $slot) {
-                $isGone = $same->contains(fn (StudentClass $c) => ($this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0) === 1);
-                if (in_array($slot['date'], $dates, true) && !$isGone) {
+                $lessons = $same->map(fn (StudentClass $c) => $this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0);
+                if (in_array($slot['date'], $dates, true) && !$lessons->contains(1)) {
                     $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
-                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false, toBook: true);
+                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false, toBook: !$lessons->contains(2));
                 }
             }
         }

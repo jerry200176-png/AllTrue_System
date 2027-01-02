@@ -125,7 +125,7 @@ final class SeasonPlanService
     {
         $key = ['campus_id' => $branch, 'season_key' => SeasonPlanSettings::season()['key']];
         $decisions = SeasonPlanDecision::query()->where($key)->orderBy('updated_at')->orderBy('id')->get()->toBase()->keyBy('student_class_id');
-        $pinned = $decisions->map(fn (SeasonPlanDecision $d) => collect($d->slots)->pluck('date')->filter(fn ($on) => $on > SeasonPlanSettings::today())->min())->all();
+        $pinned = $decisions->map(fn (SeasonPlanDecision $d) => collect($d->slots)->filter(fn (array $s) => $s['date'] > SeasonPlanSettings::today())->values()->all())->all();
         $rows = $this->candidates->at($branch, $this->tomorrow(), $pinned, $decisions->whereNotNull('decision')->keys()->all());
         $all = collect($rows)->map(function (array $c) use ($decisions, $change, $key) {
             // The contract's own decision; a contract that took its place (renewed, or bought since) takes it over.

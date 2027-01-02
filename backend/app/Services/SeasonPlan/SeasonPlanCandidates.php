@@ -28,7 +28,7 @@ final class SeasonPlanCandidates
 
     /**
      * @param  string  $before  Only what was on record before this day counts (exclusive).
-     * @param  array<int,?string>  $pinned  Contracts with a saved decision, newest last, with their first approved date to come.
+     * @param  array<int,list<array{date:string,start_time:string,end_time:string}>>  $pinned  Contracts with a saved decision, newest last, with their approved dates to come.
      * @param  list<int>  $decided  Those approved or skipped: they stay on the list without a recent lesson.
      * @return list<array{student_id:int,student_name:string,grade:int,course:StudentClass,subject:string,teacher_name:string,teacher_active:bool,recent_lessons:int,reasons:list<array{kind:string,text:string,on:?string}>,units:list<string>,closed:list<string>,next_exam:array{name:string,ends_on:string,next:string}|null,room:array{open_lessons:?int,book:string,via:?string,pulls:array<string,array{date:string,start_time:string,subject:string}>},decided_id:int,course_ids:list<int>}>
      */
@@ -69,14 +69,15 @@ final class SeasonPlanCandidates
             $running = $group->filter(fn ($c) => !$c->Stop)
                 ->sortBy([fn ($a, $b) => ($order[$b->ID] ?? -1) <=> ($order[$a->ID] ?? -1), fn ($a, $b) => ($lastHeld[$b->ID] ?? '') <=> ($lastHeld[$a->ID] ?? ''), fn ($a, $b) => $b->ID <=> $a->ID]);
             $course = $first = $running->first();
-            // Fully planned: another contract may have room, or at least a lesson to use. Same teacher, and begun by the date.
+            // Fully planned: another contract may have room, or at least a lesson to use. Same teacher, and every approved date still to come fits it.
             foreach (['open', 'pull'] as $way) {
                 if ($course === null || $room[$course->ID]['book'] === $way) {
                     break;
                 }
-                $from = $pinned[$course->ID] ?? (end($openDates) ?: '');
+                $needed = $pinned[$course->ID] ?? [];
                 $other = $running->first(fn (StudentClass $c) => $room[$c->ID]['book'] === $way && $c->TeacherID === $first->TeacherID
-                    && !isset($order[$c->ID]) && SeasonPlanSlots::isInContract($c, $from));
+                    && !isset($order[$c->ID])
+                    && ($needed === [] ? SeasonPlanSlots::isInContract($c, end($openDates) ?: '') : SeasonPlanSlots::canTakeOver($c, $first, $needed)));
                 if ($other !== null) {
                     $course = $other;
                     break;
