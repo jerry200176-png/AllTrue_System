@@ -3143,6 +3143,7 @@ for (const confirm of [
     await expect(courseRowMenu(page)).toBeFocused();
     await confirm.d.open(page);
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
     await page.mouse.click(180, 8);
     await expect(dialog).toHaveCount(0);
     expect(courseDialogCalls.deleted).toBe(0);

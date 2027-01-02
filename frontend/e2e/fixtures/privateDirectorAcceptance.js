@@ -1,6 +1,7 @@
 // Fixed diagnostic vocabulary only. Never copy original errors, DOM, URLs or credential input into CI output.
 const STAGES = new Set(['start', 'identity', 'calendar-fixture', 'login-page', 'login-form', 'login-submit', 'login-complete',
-  'navigate-assessment', 'navigate-billing', 'navigate-calendar', 'assessment-editor', 'cancel-rollback', 'choose-student',
+  'navigate-assessment', 'assessment-approved-tab', 'assessment-card-view', 'assessment-list-ready', 'assessment-editor',
+  'navigate-billing', 'navigate-calendar', 'cancel-rollback', 'choose-student',
   'export-workbook', 'validate-workbook', 'calendar-original', 'calendar-reschedule', 'calendar-replacement', 'verify-guards', 'verify-identity']);
 
 export async function observePrivateLoginStatus(page, origin, diagnostic, work) {

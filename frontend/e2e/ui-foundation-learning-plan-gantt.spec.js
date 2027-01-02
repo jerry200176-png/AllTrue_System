@@ -85,7 +85,7 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 
     await page.goto('/learning-plan-gantt-pilot-mount.html?size=large');
     const jump = page.getByTestId('overview-progress').getByRole('button', { name: /落後 2 個單元/ });
     await expect(jump).toBeVisible();
-    expect(await jump.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    await expect.poll(() => jump.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
     if (viewport.width < 600) await jump.click();
     else await jump.press('Enter');
     const target = page.getByTestId('unit-item').nth(4);

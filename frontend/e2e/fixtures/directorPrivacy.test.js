@@ -97,16 +97,18 @@ console.log(JSON.stringify({trace:config.use.trace,screenshot:config.use.screens
 
 
 test('private director failure exposes a fixed stage and numeric status, never original error or cause', async () => {
-  let executed = false;
-  await assert.rejects(privateAcceptance(async d => {
-    executed = true; d.stage('calendar-original'); d.loginStatus(200);
-    throw new Error('SYNTHETIC_PRIVATE_ERROR_ACCOUNT_TOKEN_URL');
-  }), error => {
-    assert.match(error.message, /stage=calendar-original; login_http=200/);
-    assert.equal(error.stack.includes('SYNTHETIC_PRIVATE_ERROR_ACCOUNT_TOKEN_URL'), false);
-    assert.equal(error.cause, undefined); return true;
-  });
-  assert.equal(executed, true);
+  for (const stage of ['calendar-original', 'assessment-approved-tab', 'assessment-card-view', 'assessment-list-ready', 'assessment-editor']) {
+    let executed = false;
+    await assert.rejects(privateAcceptance(async d => {
+      executed = true; d.stage(stage); d.loginStatus(200);
+      throw new Error('SYNTHETIC_PRIVATE_ERROR_ACCOUNT_TOKEN_URL');
+    }), error => {
+      assert.match(error.message, new RegExp(`stage=${stage}; login_http=200`));
+      assert.equal(error.stack.includes('SYNTHETIC_PRIVATE_ERROR_ACCOUNT_TOKEN_URL'), false);
+      assert.equal(error.cause, undefined); return true;
+    });
+    assert.equal(executed, true);
+  }
 });
 
 test('untrusted diagnostic values fail closed without string coercion or private data', async () => {
