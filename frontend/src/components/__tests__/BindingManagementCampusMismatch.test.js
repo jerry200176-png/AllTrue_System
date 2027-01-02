@@ -63,6 +63,20 @@ describe('BindingManagementPage (#4075 stale campus-mismatch bindings)', () => {
     wrapper.unmount();
   });
 
+  it('a super admin on 「全部」 still sees the requests of the campus chosen in the top bar (#1442)', async () => {
+    const wrapper = mount(BindingManagementPage, {
+      props: { userRole: 'super_admin', branchId: 2 },
+      global: { stubs: { BindingRequestsReview: { name: 'BindingRequestsReview', props: ['campusId'], methods: { load() {} }, template: '<div />' } } },
+    });
+    await flushPromises();
+    const asked = () => wrapper.findComponent({ name: 'BindingRequestsReview' }).props('campusId');
+    expect(asked()).toBe(2);
+    await wrapper.findAll('select').at(0).setValue('1');
+    expect(asked()).toBe(1);
+    expect(fetchBindings).toHaveBeenNthCalledWith(1, expect.objectContaining({ campusId: null }));
+    wrapper.unmount();
+  });
+
   it('hides the super-admin campus_mismatch filter option and mismatch stat from directors', async () => {
     fetchBindingStats.mockResolvedValue({
       bound_count: 10,
