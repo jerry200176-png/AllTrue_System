@@ -4270,7 +4270,7 @@ class StudentClassController extends Controller
             $existing = $conflict['_existing_session'];
             $adds = !$existing || $existing->Status === SessionStatus::CANCELLED; // not an edit
 
-            if (!$existing) {
+            if ($studentClass->existingSessionNeedsCapacityCheck($existing)) {
                 $teacherConflicts = $this->teacherCapacityConflictsForSession(
                     $studentClass,
                     $sessionDate,
@@ -4491,7 +4491,7 @@ class StudentClassController extends Controller
             $result['suggested_actions'] = [$refusal];
         }
 
-        if ($canAdd && empty($result['_existing_session'])) {
+        if ($canAdd && $studentClass->existingSessionNeedsCapacityCheck($result['_existing_session'] ?? null)) {
             $teacherConflicts = $this->teacherCapacityConflictsForSession(
                 $studentClass,
                 $sessionDate,

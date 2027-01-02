@@ -1877,7 +1877,7 @@ class ScheduleGuardService
             ->when($singleDay, fn ($q) => $q->where('s.schedule_date', $start), fn ($q) => $q->where('s.schedule_date', '>=', $start)->when($end, fn ($r) => $r->where('s.schedule_date', '<=', $end)))
             ->where('s.status', 'scheduled')->when($lock, fn ($q) => $q->sharedLock())->distinct()->pluck('s.teacher_id');
         $sessions = DB::table('StudentClass as sc')->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
-            ->where('sc.room_id', $roomId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->where('sc.room_id', $roomId)->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->when($singleDay, fn ($q) => $q->where('cs.SessionDate', $start), fn ($q) => $q->where('cs.SessionDate', '>=', $start)->when($end, fn ($r) => $r->where('cs.SessionDate', '<=', $end)))
             ->when($lock, fn ($q) => $q->sharedLock())->distinct()->pluck('sc.TeacherID');
 

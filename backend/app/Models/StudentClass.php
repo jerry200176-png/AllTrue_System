@@ -437,6 +437,13 @@ class StudentClass extends Model
         return mb_strlen($combined) > 255 ? mb_substr($combined, -255) : $combined;
     }
 
+    /** #6996: activating a previously hidden unmarked row on a completed course creates a new capacity reservation. */
+    public function existingSessionNeedsCapacityCheck(?ClassSession $existing): bool
+    {
+        return $existing === null
+            || ($this->isCompletedMakeupEligibleCourse() && !self::hasManualMakeupNote($existing->Note));
+    }
+
     /** SQL predicate matching a legitimate manual makeup/backfill booked on a completed unlocked count course. */
     public static function isClosedMakeupSessionSql(string $scAlias = 'sc', string $csAlias = 'cs'): string
     {

@@ -2152,4 +2152,127 @@ class AddSessionConflictTest extends TestCase
             ])
             ->assertCreated();
     }
+
+    public function test_reusing_unmarked_scheduled_slot_on_completed_course_blocks_when_teacher_is_double_booked(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $studentA = $this->createStudent(1);
+        $studentB = $this->createStudent(1);
+
+        $completedA = $this->createStudentClass($studentA->id, [
+            'TeacherID' => 99,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        // Hidden unmarked scheduled row on completed course A.
+        ClassSession::create([
+            'StudentClassID' => $completedA->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '',
+        ]);
+
+        // Active one-on-one booking for student B already occupies teacher 99 at the same slot.
+        $activeB = $this->createStudentClass($studentB->id, [
+            'TeacherID' => 99,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 0,
+            'RemainingSessions' => 4,
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $activeB->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $payload = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedA->ID}/add-session/check", $payload)
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedA->ID}/add-session", $payload)
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+    }
+
+    public function test_completed_course_makeup_occupies_room_capacity_against_other_teacher(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $studentA = $this->createStudent(1);
+        $studentB = $this->createStudent(1);
+        // Capacity 2 = 1 teacher + 1 student; another teacher + student in the same room must be blocked.
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => '小教室6996', 'capacity' => 2]);
+
+        $completedA = $this->createStudentClass($studentA->id, [
+            'TeacherID' => 99,
+            'room_id' => $roomId,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $completedA->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+
+        // Different teacher (98) with an active course sharing the same small room.
+        $activeB = $this->createStudentClass($studentB->id, [
+            'TeacherID' => 98,
+            'room_id' => $roomId,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'ClassType' => 'one_on_one',
+            'SessionCount' => 4,
+            'UsedSessions' => 0,
+            'RemainingSessions' => 4,
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $slot = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
+
+        // Teacher 99 books the completed-course makeup in the small room first.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedA->ID}/add-session", $slot)
+            ->assertCreated();
+
+        // Teacher 98 attempting to book the same small room at the same time must hit room capacity conflict.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$activeB->ID}/add-session/check", $slot)
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$activeB->ID}/add-session", $slot)
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
+    }
 }
