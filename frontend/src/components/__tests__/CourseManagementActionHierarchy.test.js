@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classificationUnknown, closedReason, isPackageMember, isSessionPayment, isMonthlyPaymentType } from '../../lib/courseMoneyState.js';
+import { classificationUnknown, closedReason, canMakeupClosedCourse, isPackageMember, isSessionPayment, isMonthlyPaymentType } from '../../lib/courseMoneyState.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pagePath = resolve(__dirname, '../../pages/CourseManagement.vue');
@@ -154,6 +154,27 @@ describe('CourseManagement action hierarchy', () => {
     expect(source).toContain('const courseIdForAction = (course) => Number(course?.id ?? course?.ID ?? 0);');
     expect(source).toContain("manualSessionCheck.value = { can_add: false, message: '課程資料不完整，請重新整理後再試' }");
     expect(source).toContain('/api/v1/student-classes/${courseId}/manual-sessions/check');
+  });
+
+  // #6996 (in-app #708): completed count-mode courses with unused purchased sessions allow direct history makeup;
+  // refunded, waived, early-settled, locked, monthly, and 0-remaining courses stay blocked.
+  it('allows direct makeup on completed count courses with remaining sessions while blocking terminal closures (#6996)', () => {
+    const completedWithRoom = {
+      status: 'inactive', payment_type: 'session', closed_reason: 'completed', history_reason: 'completed',
+      sessions_purchased: 4, remaining_sessions: 1, settlement_locked_at: null,
+    };
+    expect(canMakeupClosedCourse(completedWithRoom)).toBe(true);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, closed_reason: null })).toBe(true);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, remaining_sessions: 0 })).toBe(false);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, payment_type: 'monthly' })).toBe(false);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, settlement_locked_at: '2026-12-30T00:00:00Z' })).toBe(false);
+    for (const blocked of ['refunded', 'waived', 'settled', 'settled_pending', 'usage_settled', 'contract_amended', 'converted_trial']) {
+      expect(canMakeupClosedCourse({ ...completedWithRoom, closed_reason: blocked, history_reason: blocked }), `must block ${blocked}`).toBe(false);
+    }
+    expect(canMakeupClosedCourse({ ...completedWithRoom, PackageID: 9, package_remaining_sessions: 2, remaining_sessions: 0 })).toBe(true);
+    expect(canMakeupClosedCourse({ ...completedWithRoom, PackageID: 9, package_remaining_sessions: 0, remaining_sessions: 1 })).toBe(false);
+    expect(source).toContain('if (canMakeupClosedCourse(c)) return true;');
+    expect(source).toContain('v-if="canMakeupClosedCourse(hc)"');
   });
 
 });

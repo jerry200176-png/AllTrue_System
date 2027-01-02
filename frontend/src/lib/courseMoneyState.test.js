@@ -383,22 +383,3 @@ console.log('courseMoneyState passed');
     M.PAUSED_PENDING_LABEL, M.LEGACY_FLAG_UNVERIFIED_LABEL, M.REVIEW_REQUIRED_SHORT_LABEL, M.UNKNOWN_STATUS_LABEL];
   assert.deepEqual([...new Set(used)].filter((w) => !ALLOWED.includes(w)), []);
 }
-
-// #6996 (in-app #708): completed count-mode courses with unused purchased sessions allow direct history makeup;
-// refunded, waived, early-settled, locked, monthly, and 0-remaining courses stay blocked.
-{
-  const completedWithRoom = {
-    status: 'inactive', payment_type: 'session', closed_reason: 'completed', history_reason: 'completed',
-    sessions_purchased: 4, remaining_sessions: 1, settlement_locked_at: null,
-  };
-  assert.equal(M.canMakeupClosedCourse(completedWithRoom), true);
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, closed_reason: null }), true);
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, remaining_sessions: 0 }), false);
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, payment_type: 'monthly' }), false);
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, settlement_locked_at: '2026-12-30T00:00:00Z' }), false);
-  for (const blocked of ['refunded', 'waived', 'settled', 'settled_pending', 'usage_settled', 'contract_amended', 'converted_trial']) {
-    assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, closed_reason: blocked, history_reason: blocked }), false, `must block ${blocked}`);
-  }
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, PackageID: 9, package_remaining_sessions: 2, remaining_sessions: 0 }), true);
-  assert.equal(M.canMakeupClosedCourse({ ...completedWithRoom, PackageID: 9, package_remaining_sessions: 0, remaining_sessions: 1 }), false);
-}
