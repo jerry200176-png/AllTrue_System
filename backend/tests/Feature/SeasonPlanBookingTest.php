@@ -445,9 +445,15 @@ final class SeasonPlanBookingTest extends TestCase
         $this->assertGreaterThan($slots[0]['date'], end($slots)['date']);
         $monthly = $this->makeCourse(Student::findOrFail($old->StudentID), ['ScheduleMode' => 'date', 'StartDate' => '2026-12-01', 'EndDate' => $slots[0]['date']], '數學', false);
 
-        $item = $this->onlyItem();
-        $this->assertSame([$old->ID, $slots], [$item['course_id'], $item['slots']]);
-        DB::table('StudentClass')->where('ID', $monthly->ID)->update(['EndDate' => end($slots)['date']]);
+        // Too short a period, then another length, class type, room or campus: the approved dates would not fit that contract.
+        $covers = ['EndDate' => end($slots)['date'], 'SessionDuration' => 90, 'ClassType' => 'one_on_one', 'room_id' => null, 'teaching_campus_id' => null];
+        $room = DB::table('rooms')->insertGetId(['campus_id' => $this->campus, 'name' => '範例教室', 'capacity' => 2]);
+        foreach ([[], ['SessionDuration' => 120], ['ClassType' => 'one_on_three'], ['room_id' => $room], ['teaching_campus_id' => $this->makeCampus()]] as $other) {
+            DB::table('StudentClass')->where('ID', $monthly->ID)->update($other === [] ? ['EndDate' => $slots[0]['date']] : $other + $covers);
+            $item = $this->onlyItem();
+            $this->assertSame([$old->ID, $slots], [$item['course_id'], $item['slots']], json_encode($other));
+        }
+        DB::table('StudentClass')->where('ID', $monthly->ID)->update($covers);
         $item = $this->onlyItem();
         $this->assertSame([$monthly->ID, $slots], [$item['course_id'], $item['slots']]);
     }

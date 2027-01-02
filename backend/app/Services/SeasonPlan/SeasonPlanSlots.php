@@ -118,6 +118,23 @@ final class SeasonPlanSlots
         return $date >= $from && ($course->ScheduleMode !== 'date' || ($from !== '' && $date <= $to));
     }
 
+    /**
+     * Would dates approved on $from also fit $to? Whatever fits() and keep() read from the contract has to be the same.
+     *
+     * @param  list<array{date:string,start_time:string,end_time:string}>  $slots
+     */
+    public static function canTakeOver(StudentClass $to, StudentClass $from, array $slots): bool
+    {
+        foreach (['TeacherID', 'ClassType', 'room_id', 'teaching_campus_id'] as $same) {
+            if ((string) $to->getAttribute($same) !== (string) $from->getAttribute($same)) {
+                return false;
+            }
+        }
+
+        return collect($slots)->every(fn (array $s) => self::isInContract($to, $s['date'])
+            && self::minutes($s['end_time']) - self::minutes($s['start_time']) === ManualSessionBookingService::durationForDate($to, $s['date']));
+    }
+
     private function pick(array $c, array $dates): array
     {
         $best = [];
