@@ -124,6 +124,28 @@ class StudentClassPricingService
         return $prices;
     }
 
+    /**
+     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
+     * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
+     */
+    public function lessonsPricedBy(StudentClass $course, int $amount): ?int
+    {
+        $lessons = (int) ($course->SessionCount ?? 0);
+        if ($lessons <= 0 || $amount <= 0 || $course->isPartOfPackage()) {
+            return null;
+        }
+        if ($this->lessonSplit($course)) {
+            return $this->slipBreakdown($course, $amount) ? $lessons : null;
+        }
+        $hourly = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour';
+        $units = $hourly ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60 : $lessons;
+        // The planned duration is already precise. Never subtract a whole-hour rounding adjustment from it.
+        $matches = (int) round((float) ($course->Rate ?? 0) * $units) === $amount
+            || ($hourly && app(\App\Services\Billing\HourlyContractHours::class)->matchesLessonHours($course, $amount));
+
+        return $matches ? $lessons : null;
+    }
+
     /** Never explain a different, partial or manually issued amount with the whole course's prices. */
     public function slipBreakdown(Model $course, int $total): array
     {

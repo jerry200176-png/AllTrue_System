@@ -24,10 +24,10 @@ final class LessonPriceChange
     }
 
     /** A memo/time edit may round-trip the original rate. Never replace the agreement with rate × count. */
-    public static function preserveFee(StudentClass $course, array &$fields): bool
+    public static function preserveFee(StudentClass $course, array &$fields): void
     {
         if (!self::hasSplit($course)) {
-            return false;
+            return;
         }
         foreach (['StudentID', 'ClassType', 'Rate', 'rate_unit', 'SessionCount', 'ScheduleMode', 'deduction_basis',
             'Charge', 'Disconunt', 'PackageID', 'scheduling_policy', 'agreed_renewal_price'] as $key) {
@@ -40,8 +40,6 @@ final class LessonPriceChange
                 '已分段計價，不能直接更改班型、單價、堂數或計費方式。');
             unset($fields[$key]);
         }
-
-        return true;
     }
 
     /** A single bill for the agreed total, including when a stale client tries to bill an item only. */

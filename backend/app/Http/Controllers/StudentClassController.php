@@ -2219,7 +2219,7 @@ class StudentClassController extends Controller
             return [[], null, $this->withTransferHint($contractError, $lockedCourse, $mapped, $scheduleSlotsForRebuild)];
         }
 
-        $splitPrice = \App\Services\Billing\LessonPriceChange::preserveFee($lockedCourse, $mapped);
+        \App\Services\Billing\LessonPriceChange::preserveFee($lockedCourse, $mapped);
 
         // TD-076 B2: flag on, pin taught past occurrences (D2 evidence) BEFORE TeacherID moves; replaces the legacy #207 pin below.
         $occurrencePinned = false;
@@ -2361,7 +2361,7 @@ class StudentClassController extends Controller
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
             && $this->syncUnbilledHourlyQuantity($studentClass, $mapped, $scheduleSlotsForRebuild);
-        if (!$splitPrice && ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped))) {
+        if ($hourQuantityChanged || isset($mapped['Rate']) || isset($mapped['SessionCount']) || array_key_exists('rate_unit', $mapped)) {
             $oldBase = $oldRateUnitSnapshot === 'hour'
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
