@@ -188,31 +188,98 @@ class DirectorAccountController extends Controller
         $users = User::query()->whereIn('id', $authorizer->directorUserIds(null))->orderBy('id')->get();
         $campuses = Campus::all()->keyBy('id');
 
-        $list = $users->map(function (User $user) use ($campuses, $authorizer) {
-            // Grant-only directors (type T survivor): campuses come from their director grants.
-            $campusIds = (string) $user->getAttribute('type') === 'D'
-                ? UserCampus::where('UserID', $user->id)
-                    ->where('Approved', true)
-                    ->pluck('CampusID')
-                    ->map(fn ($id) => (int) $id)
-                    ->all()
-                : $authorizer->capabilityCampusMap($user)[StaffCapabilityAuthorizer::CAP_DIRECTOR];
+        // #6998 (in-app #709): a teacher account linked to an active director via DirectorTeacherLinkController
+        // (user_capability_grants.granted_by = director.id) is the same person. Fold it into the director's row
+        // so the table shows one row per person while keeping every account and permission untouched.
+        $usersById = $users->keyBy(fn (User $u) => (int) $u->id);
+        $directorIds = $users
+            ->filter(fn (User $u) => (string) $u->getAttribute('type') === 'D')
+            ->map(fn (User $u) => (int) $u->id)
+            ->values()
+            ->all();
+        $nonDirectorIds = $users
+            ->filter(fn (User $u) => (string) $u->getAttribute('type') !== 'D')
+            ->map(fn (User $u) => (int) $u->id)
+            ->values()
+            ->all();
 
-            $campusNames = collect($campusIds)
-                ->map(fn ($id) => $campuses->get($id)?->name)
-                ->filter()
-                ->values()
-                ->all();
+        /** @var array<int, list<int>> $linkedByDirector */
+        $linkedByDirector = [];
+        /** @var array<int, true> $foldedUserIds */
+        $foldedUserIds = [];
 
-            return [
-                'id'           => $user->id,
-                'name'         => $user->Name,
-                'account'      => $user->LoginName,
-                'campus_ids'   => $campusIds,
-                'campus_names' => $campusNames,
-                'type'         => (string) $user->getAttribute('type'),
-            ];
-        })->values();
+        if ($directorIds !== [] && $nonDirectorIds !== [] && Schema::hasTable('user_capability_grants')) {
+            $directorIdLookup = array_fill_keys($directorIds, true);
+            $grantsByUser = UserCapabilityGrant::query()
+                ->whereIn('user_id', $nonDirectorIds)
+                ->where('capability', StaffCapabilityAuthorizer::CAP_DIRECTOR)
+                ->active()
+                ->get(['user_id', 'granted_by'])
+                ->groupBy(fn (UserCapabilityGrant $g) => (int) $g->user_id);
+
+            foreach ($grantsByUser as $teacherId => $rows) {
+                $grantors = $rows
+                    ->pluck('granted_by')
+                    ->map(fn ($id) => $id === null ? null : (int) $id)
+                    ->unique()
+                    ->values();
+                // Fold only when every active director grant for this account comes from one active type-D director.
+                if ($grantors->count() === 1) {
+                    $grantorId = $grantors->first();
+                    if ($grantorId !== null && isset($directorIdLookup[$grantorId])) {
+                        $linkedByDirector[$grantorId][] = (int) $teacherId;
+                        $foldedUserIds[(int) $teacherId] = true;
+                    }
+                }
+            }
+        }
+
+        $list = $users
+            ->reject(fn (User $user) => isset($foldedUserIds[(int) $user->id]))
+            ->map(function (User $user) use ($campuses, $authorizer, $linkedByDirector, $usersById) {
+                $uid = (int) $user->id;
+                // Grant-only directors (type T survivor): campuses come from their director grants.
+                $campusIds = (string) $user->getAttribute('type') === 'D'
+                    ? UserCampus::where('UserID', $user->id)
+                        ->where('Approved', true)
+                        ->pluck('CampusID')
+                        ->map(fn ($id) => (int) $id)
+                        ->all()
+                    : $authorizer->capabilityCampusMap($user)[StaffCapabilityAuthorizer::CAP_DIRECTOR];
+
+                $campusNames = collect($campusIds)
+                    ->map(fn ($id) => $campuses->get($id)?->name)
+                    ->filter()
+                    ->values()
+                    ->all();
+
+                $linkedIds = $linkedByDirector[$uid] ?? [];
+                sort($linkedIds);
+                $linkedAccounts = [];
+                foreach ($linkedIds as $linkedId) {
+                    $linkedUser = $usersById->get($linkedId);
+                    if (!$linkedUser) {
+                        continue;
+                    }
+                    $linkedAccounts[] = [
+                        'id'      => (int) $linkedUser->id,
+                        'name'    => $linkedUser->Name,
+                        'account' => $linkedUser->LoginName,
+                        'type'    => (string) $linkedUser->getAttribute('type'),
+                    ];
+                }
+
+                return [
+                    'id'              => $user->id,
+                    'name'            => $user->Name,
+                    'account'         => $user->LoginName,
+                    'campus_ids'      => $campusIds,
+                    'campus_names'    => $campusNames,
+                    'type'            => (string) $user->getAttribute('type'),
+                    'linked_accounts' => $linkedAccounts,
+                ];
+            })
+            ->values();
 
         return response()->json($list);
     }
