@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Scheduling\DeductionBasis;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -175,8 +176,26 @@ class StudentClass extends Model
     }
 
     /**
+     * Format operational-history reason keys into a zh-TW display list (in-app #483).
+     *
+     * @param list<string> $reasons
+     */
+    public static function formatOperationalHistoryReasons(array $reasons): string
+    {
+        $words = [
+            'invoice_corrections' => '帳款更正', 'session_deduction_ledger' => '扣堂', 'session_entitlement_transfers' => '轉堂',
+            'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
+            'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
+            'package_session_ledger' => '共用堂數', 'contract_subject_credit_transfers' => '科目轉堂',
+            'sign_in' => '點名', 'approved_review' => '已核准評量', 'review_owner' => '評量歸屬待核對', 'family_feedback' => '家長回饋', 'held_session' => '上課或請假',
+        ];
+
+        return implode('、', array_map(fn (string $r) => $words[$r] ?? '其他', $reasons));
+    }
+
+    /**
      * Which kinds of history keep these contracts from being erased (in-app #483: the refusal names them).
-     * Keys are the table names below plus sign_in / held_session; $first stops at the first hit (cheap yes/no).
+     * Keys are the table names below plus sign_in / approved_review / held_session; $first stops at the first hit (cheap yes/no).
      *
      * @return list<string>
      */
@@ -188,17 +207,20 @@ class StudentClass extends Model
         $found = [];
         // Unbilled agreed-fee rows keep no invoice link — still block hard-delete.
         if (\Illuminate\Support\Facades\Schema::hasTable('invoice_corrections')
-            && DB::table('invoice_corrections')->whereIn('student_class_id', $ids)->exists()) {
+            && DB::table('invoice_corrections')->whereIn('student_class_id', $ids)->lockForUpdate()->exists()) {
             $found[] = 'invoice_corrections';
             if ($first) {
                 return $found;
             }
         }
-        $sessionIds = DB::table('ClassSession')->whereIn('StudentClassID', $ids)->pluck('ID')->all();
+        // Both callers hold the student and contract locks. Read current rows, not
+        // the transaction's pre-lock snapshot, and retain the locks until commit.
+        $sessions = DB::table('ClassSession')->whereIn('StudentClassID', $ids)
+            ->orderBy('ID')->lockForUpdate()->get(['ID', 'Status']);
+        $sessionIds = $sessions->pluck('ID')->all();
 
         // Every append-only table that keeps a contract id. Add new ones here.
         $refs = [
-            'session_deduction_ledger' => ['student_class_id'],
             'session_entitlement_transfers' => ['source_student_class_id', 'target_student_class_id'],
             'class_session_reassignments' => ['old_student_class_id', 'new_student_class_id'],
             'student_class_pricing_amendments' => ['student_class_id'],
@@ -210,7 +232,7 @@ class StudentClass extends Model
         ];
         foreach ($refs as $table => $columns) {
             foreach ($columns as $column) {
-                if (DB::table($table)->whereIn($column, $ids)->exists()) {
+                if (DB::table($table)->whereIn($column, $ids)->lockForUpdate()->exists()) {
                     $found[] = $table;
                     if ($first) {
                         return $found;
@@ -219,18 +241,82 @@ class StudentClass extends Model
                 }
             }
         }
-        if ($sessionIds !== [] && DB::table('StudentSingIn')->whereIn('ClassSessionID', $sessionIds)->exists()) {
-            $found[] = 'sign_in';
-            if ($first) {
-                return $found;
+        // A lesson can change contracts, and older entries may have only a contract id.
+        // For a hard delete the reference itself matters, even after a reversal.
+        $history = [
+            'session_deduction_ledger' => ['session_deduction_ledger', 'student_class_id', 'class_session_id'],
+            'package_session_ledger' => ['package_session_ledger', 'student_class_id', 'class_session_id'],
+            'sign_in' => ['StudentSingIn', 'StudentClassID', 'ClassSessionID'],
+            'approved_review' => ['LearningRecord', 'StudentClassID', 'ClassSessionID'],
+        ];
+        foreach ($history as $reason => [$table, $courseKey, $sessionKey]) {
+            $query = DB::table($table)->where(function (Builder $q) use ($ids, $sessionIds, $courseKey, $sessionKey) {
+                $q->whereIn($courseKey, $ids);
+                if ($sessionIds !== []) {
+                    $q->orWhereIn($sessionKey, $sessionIds);
+                }
+            });
+            if ($reason === 'approved_review') {
+                // Lock pending rows too. A concurrent approval must finish first
+                // or find its target gone. Selecting only approved rows leaves a gap.
+                $reviews = $query->orderBy('id')->lockForUpdate()->get(['id', 'Status', 'VoidedAt', 'StudentID', 'StudentClassID']);
+                $foundHistory = $reviews->contains(fn ($row) => $row->VoidedAt === null && strtolower(trim((string) $row->Status)) === 'approved');
+                if (!$foundHistory && $reviews->isNotEmpty()) {
+                    // A mismatched draft belongs to neither purge until reconciled.
+                    $owners = DB::table('StudentClass')->whereIn('ID', $ids)->sharedLock()->pluck('StudentID', 'ID');
+                    if ($reviews->contains(fn ($row) => $row->VoidedAt === null && (int) $row->StudentID > 0
+                        && (int) $owners->get((int) $row->StudentClassID) !== (int) $row->StudentID)) {
+                        $found[] = 'review_owner';
+                        if ($first) {
+                            return $found;
+                        }
+                    }
+                }
+            } else {
+                $foundHistory = $query->lockForUpdate()->exists();
+            }
+            if ($foundHistory) {
+                $found[] = $reason;
+                if ($first) {
+                    return $found;
+                }
             }
         }
-        if (DB::table('ClassSession')->whereIn('StudentClassID', $ids)
-            ->whereRaw("LOWER(COALESCE(Status, '')) IN ('attended', 'completed', 'late', 'absent', 'leave')")->exists()) {
+        if ($sessions->contains(fn ($row) => in_array(strtolower(trim((string) $row->Status)),
+            ['attended', 'completed', 'late', 'absent', 'leave'], true))) {
             $found[] = 'held_session';
         }
 
         return $found;
+    }
+
+    /**
+     * A course cannot discard a family conversation. A deliberate student purge
+     * can clear its own draft-related PII, but must never cross the owner boundary.
+     *
+     * @param list<int> $ids
+     */
+    public static function hasProtectedFeedback(array $ids, ?int $purgeStudentId = null): bool
+    {
+        $query = DB::table('learning_record_feedbacks as f')
+            ->leftJoin('LearningRecord as lr', 'lr.id', '=', 'f.learning_record_id')
+            ->leftJoin('ClassSession as cs', 'cs.ID', '=', 'f.class_session_id')
+            ->where(function (Builder $q) use ($ids, $purgeStudentId) {
+                $q->whereIn('f.student_class_id', $ids)->orWhereIn('lr.StudentClassID', $ids)
+                    ->orWhereIn('cs.StudentClassID', $ids);
+                if ($purgeStudentId !== null) $q->orWhere('f.student_id', $purgeStudentId);
+            });
+        if ($purgeStudentId !== null) {
+            $query->where(function (Builder $q) use ($ids, $purgeStudentId) {
+                $q->where('f.student_id', '!=', $purgeStudentId)
+                    ->orWhereNotIn('f.student_class_id', $ids)
+                    ->orWhereColumn('lr.StudentClassID', '!=', 'f.student_class_id')
+                    ->orWhereColumn('cs.StudentClassID', '!=', 'f.student_class_id')
+                    ->orWhere(fn ($s) => $s->where('lr.StudentID', '>', 0)->where('lr.StudentID', '!=', $purgeStudentId));
+            });
+        }
+
+        return $query->lockForUpdate()->exists();
     }
 
     /** Terminal money closures (確認不收, 退費): no writer may reopen, re-bill, re-pay or change usage on them. */

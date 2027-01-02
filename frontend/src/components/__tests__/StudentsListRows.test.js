@@ -38,7 +38,7 @@ async function mountRows() {
   }));
   const wrapper = shallowMount(StudentsList, {
     props: { branchId: 1 },
-    global: { stubs: { StatusBadge: false, ActionMenu: false, Input: false }, renderStubDefaultSlot: true },
+    global: { stubs: { StatusBadge: false, ActionMenu: false, Input: false, SelectionBar: false }, renderStubDefaultSlot: true },
   });
   await flushPromises();
   return wrapper;
@@ -147,6 +147,32 @@ describe('student table rows', () => {
       await flushPromises();
       expect(confirmMock).toHaveBeenCalledTimes(1);
       expect(confirmMock.mock.calls[0][0]).toContain('合成學生');
+      expect(confirmMock.mock.calls[0][0]).toContain('點名、扣堂、核准評量或帳務紀錄');
+      expect(confirmMock.mock.calls[0][0]).toContain('停用');
+      expect(confirmMock.mock.calls[0][0]).toContain('無法復原');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('explains the all-or-nothing safeguard before deleting a selection and lets the user cancel', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    const wrapper = await mountRows();
+    try {
+      wrapper.findComponent('[data-testid="student-select-all"]').vm.$emit('update:modelValue', true);
+      await flushPromises();
+      const toolbar = wrapper.get('[data-testid="students-bulk-bar"]');
+      const button = toolbar.findAllComponents({ name: 'Button' }).find((b) => b.text().includes('批量刪除'));
+      const before = fetch.mock.calls.length;
+      button.vm.$emit('click');
+      await flushPromises();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm.mock.calls[0][0]).toContain('點名、扣堂、核准評量或帳務紀錄');
+      expect(confirm.mock.calls[0][0]).toContain('整批都會保留');
+      expect(confirm.mock.calls[0][0]).toContain('停用');
+      expect(fetch.mock.calls).toHaveLength(before);
+      expect(wrapper.findComponent('[data-testid="student-select-all"]').props('modelValue')).toBe(true);
     } finally {
       wrapper.unmount();
     }

@@ -2852,7 +2852,7 @@ const deleteSelectedStudents = async () => {
     return;
   }
 
-  if (!confirm(`確定要批量刪除 ${ids.length} 位學生嗎？\n\n系統會一併刪除相關課程、排課、評量與帳務資料。已有帳務紀錄（帳單、收款、繳費回報）的學生不能刪除，請改用停用。`)) return;
+  if (!confirm(`確定要批量刪除 ${ids.length} 位學生嗎？\n\n刪除會一併移除課程、排課及評量草稿，無法復原。若有任何學生已有點名、扣堂、核准評量或帳務紀錄，整批都會保留。只想停止使用請改選「停用」。`)) return;
 
   try {
     const token = await getAccessToken();
@@ -2890,7 +2890,7 @@ const deleteSelectedStudents = async () => {
 
 const deleteStudent = async (student) => {
   const name = student?.name || '此學生';
-  if (!confirm(`確定要刪除「${name}」嗎？\n\n系統會一併刪除該學生相關課程、排課、評量與帳務資料。已有帳務紀錄（帳單、收款、繳費回報）的學生不能刪除，請改用停用。`)) return;
+  if (!confirm(`確定要刪除「${name}」嗎？\n\n刪除會一併移除課程、排課及評量草稿，無法復原。已有點名、扣堂、核准評量或帳務紀錄時，請改用「停用」。`)) return;
 
   const laravelId = student?._laravelId ?? student?.id;
   if (!laravelId) {

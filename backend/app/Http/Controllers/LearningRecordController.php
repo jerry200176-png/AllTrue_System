@@ -1746,6 +1746,43 @@ class LearningRecordController extends Controller
         }, DeadlockRetry::ATTEMPTS);
     }
 
+    /**
+     * Same serialization point as student and course deletion. Owner ids are
+     * hints from before the transaction. Trust only the locked rows.
+     *
+     * @param array<int, int> $owners course id => student id
+     * @return array<int, StudentClass>|\Illuminate\Http\JsonResponse
+     */
+    private function lockReviewCourses(Request $request, array $owners, int $branchId = 0)
+    {
+        $students = DB::table('Student')->whereIn('id', array_unique(array_values($owners)))
+            ->orderBy('id')->lockForUpdate()->pluck('CampusID', 'id');
+        $courses = StudentClass::query()->whereIn('ID', array_keys($owners))
+            ->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
+        foreach ($owners as $id => $studentId) {
+            $course = $courses->get($id);
+            if (!$course || (int) $course->StudentID !== (int) $studentId || !$students->has($studentId)) {
+                return response()->json(['message' => '課程已異動，請重新整理後再核准。', 'approved' => 0], 422);
+            }
+            $currentCampus = (int) $students->get($studentId);
+            if ($refusal = $this->campusRefusal($request, $currentCampus)) {
+                return $refusal;
+            }
+            if ($branchId > 0 && $branchId !== $currentCampus) {
+                return response()->json(['message' => '課程校區已變更，請重新整理。', 'approved' => 0], 422);
+            }
+        }
+
+        return $courses->all();
+    }
+
+    private function reviewTargetChanged(LearningRecord $original, LearningRecord $locked): bool
+    {
+        return (int) $original->StudentClassID !== (int) $locked->StudentClassID
+            || (int) $original->ClassSessionID !== (int) $locked->ClassSessionID
+            || (int) $original->TeacherID !== (int) $locked->TeacherID;
+    }
+
     public function approve(Request $request, LearningRecord $learningRecord)
     {
         $request->validate([
@@ -1757,10 +1794,17 @@ class LearningRecordController extends Controller
         }
         $reviewerId = $this->reviewerUserId($request);
 
-        $response = DB::transaction(function () use ($learningRecord, $reviewerId) {
-            // Current row under lock: the lesson's attendance may have been taken back (which voids the evaluation)
-            // while this review page was open. Approving it would bring the mark back and debit the lesson again.
-            $learningRecord = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
+        $courseId = (int) $learningRecord->StudentClassID;
+        $ownerId = (int) DB::table('StudentClass')->where('ID', $courseId)->value('StudentID');
+        $response = DB::transaction(function () use ($request, $learningRecord, $reviewerId, $courseId, $ownerId, $campusId) {
+            $courses = $this->lockReviewCourses($request, [$courseId => $ownerId], $campusId);
+            if (!is_array($courses)) return $courses;
+            // Check for voided or moved reviews after acquiring the owner locks.
+            $locked = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
+            if ($this->reviewTargetChanged($learningRecord, $locked)) {
+                return response()->json(['message' => '評量已異動，請重新整理後再核准。'], 409);
+            }
+            $learningRecord = $locked;
             if ($learningRecord->VoidedAt !== null) {
                 return response()->json(['message' => '這堂的點名已被復原或刪除，評量已作廢。請重新整理。', 'code' => 'evaluation_voided'], 409);
             }
@@ -1781,11 +1825,7 @@ class LearningRecordController extends Controller
             // 給授課老師加一堂課 (業績+1)
             User::where('id', $learningRecord->TeacherID)->increment('TeachingSessionCount');
 
-            $sc = StudentClass::find($learningRecord->StudentClassID);
-            if ($sc) {
-                ApprovalSessionSyncService::syncOnApprove($learningRecord, $sc, (int) ($reviewerId ?? 0));
-            }
-
+            ApprovalSessionSyncService::syncOnApprove($learningRecord, $courses[$courseId], (int) ($reviewerId ?? 0));
             return response()->json($learningRecord->fresh());
         }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked approval re-runs (the closure re-reads the row under lock)
 
@@ -1875,7 +1915,8 @@ class LearningRecordController extends Controller
             $studentIds = Student::whereIn('CampusID', $campusIds)->pluck('id');
             $classQuery->whereIn('StudentID', $studentIds);
         }
-        $classIds = $classQuery->pluck('ID');
+        $classOwners = $classQuery->pluck('StudentID', 'ID');
+        $classIds = $classOwners->keys();
         if ($classIds->isEmpty()) {
             return response()->json([
                 'message' => '部分勾選資料已不存在、無權限或不可核准，未執行任何變更。請重新整理後再試。',
@@ -1930,13 +1971,20 @@ class LearningRecordController extends Controller
         $approved = 0;
         $syncCampusIds = !empty($campusIds) ? array_values(array_unique(array_map('intval', $campusIds))) : [];
 
-        $response = DB::transaction(function () use ($records, $reviewerId, &$approved) {
+        $owners = $classOwners->only($records->pluck('StudentClassID')->all())->all();
+        $selected = $records->keyBy('id');
+        $branchId = (int) ($data['branch_id'] ?? 0);
+        $response = DB::transaction(function () use ($request, $owners, $branchId, $selected, $records, $reviewerId, &$approved) {
             $approved = 0; // #4939: a deadlock re-runs this closure
+            $courses = $this->lockReviewCourses($request, $owners, $branchId);
+            if (!is_array($courses)) return $courses;
             // Same guard as approve(): current rows under lock, before any write. An evaluation voided or already
             // reviewed since the selection fails the whole batch closed. The writes use these fresh rows, so a re-run
             // never saves a model the rolled-back attempt already marked clean.
             $locked = LearningRecord::whereIn('id', $records->pluck('id'))->orderBy('id')->lockForUpdate()->get();
             if ($locked->count() !== $records->count() || $locked->contains(fn ($row) => $row->VoidedAt !== null
+                || !isset($courses[(int) $row->StudentClassID])
+                || $this->reviewTargetChanged($selected[$row->id], $row)
                 || !in_array($row->Status, ['pending', 'changes_requested'], true))) {
                 return response()->json([
                     'message' => '部分勾選資料已不存在、無權限或不可核准，未執行任何變更。請重新整理後再試。',
@@ -1952,11 +2000,7 @@ class LearningRecordController extends Controller
 
                 User::where('id', $learningRecord->TeacherID)->increment('TeachingSessionCount');
 
-                $sc = StudentClass::find($learningRecord->StudentClassID);
-                if ($sc) {
-                    ApprovalSessionSyncService::syncOnApprove($learningRecord, $sc, (int) ($reviewerId ?? 0));
-                }
-
+                ApprovalSessionSyncService::syncOnApprove($learningRecord, $courses[(int) $learningRecord->StudentClassID], (int) ($reviewerId ?? 0));
                 $approved++;
             }
             return response()->json(['message' => "已核准 {$approved} 筆評量", 'approved' => $approved]);
@@ -2070,11 +2114,12 @@ class LearningRecordController extends Controller
         }
         $reviewerId = $this->reviewerUserId($request);
 
-        return DB::transaction(function () use ($data, $reviewerId) {
-            $studentClass = StudentClass::find($data['StudentClassID']);
-            if (!$studentClass) {
-                return response()->json(['message' => '找不到學生課程'], 422);
-            }
+        if (!$course) return response()->json(['message' => '找不到學生課程'], 422);
+        return DB::transaction(function () use ($request, $data, $reviewerId, $course) {
+            $id = (int) $data['StudentClassID'];
+            $courses = $this->lockReviewCourses($request, [$id => (int) $course->StudentID]);
+            if (!is_array($courses)) return $courses;
+            $studentClass = $courses[$id];
 
             $expectedDateSet = $this->buildBackfillExpectedDateSet($studentClass);
             $classSession = $this->findEffectiveClassSessionForDate($studentClass->ID, $data['SessionDate']);
@@ -2095,7 +2140,7 @@ class LearningRecordController extends Controller
                 ])['session'];
             }
 
-            $existing = LearningRecord::where('ClassSessionID', $classSession->id)->active()->first();
+            $existing = LearningRecord::where('ClassSessionID', $classSession->id)->active()->lockForUpdate()->first();
             if ($existing) {
                 if ($existing->Status !== 'approved') {
                     $existing->Status = 'approved';
@@ -2132,7 +2177,7 @@ class LearningRecordController extends Controller
             $record = LearningRecord::create($recordPayload);
 
             return response()->json($record->fresh(), 201);
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /**

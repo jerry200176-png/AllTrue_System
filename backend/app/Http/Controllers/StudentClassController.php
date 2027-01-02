@@ -5389,18 +5389,11 @@ class StudentClassController extends Controller
     public function destroy(StudentClass $studentClass)
     {
         $role = request()->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin' ? [] : request()->attributes->get('auth_campus_ids', []);
-
-        if (!empty($campusIds)) {
-            $allowed = Student::whereIn('CampusID', $campusIds)
-                ->where('id', $studentClass->StudentID)
-                ->exists();
-            if (!$allowed) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
+        $campusIds = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
+        if ($role !== 'super_admin' && !Student::whereIn('CampusID', $campusIds)
+            ->where('id', $studentClass->StudentID)->exists()) {
+            return response()->json(['message' => 'Forbidden'], 403);
         }
-
-        // A written-off contract keeps its void invoices and audit snapshot; deleting it would strand them.
         if ($refusal = ContractMoneyState::waivedRefusal($studentClass, '此合約已確認不收，不能刪除', 'course_waived')) {
             return $refusal;
         }
@@ -5408,33 +5401,38 @@ class StudentClassController extends Controller
         $authUser = request()->attributes->get('auth_user');
         $actorId = (int) ($authUser?->getKey() ?? 0);
 
-        return DB::transaction(function () use ($studentClass, $actorId) {
+        return DB::transaction(function () use ($studentClass, $actorId, $role, $campusIds) {
             $id = (int) $studentClass->ID;
-            // Same lock order as payment/waive flows (course, then invoices) so concurrent writers serialize.
-            if (!StudentClass::query()->whereKey($id)->lockForUpdate()->first()) {
-                return response()->json(['message' => '找不到此課程'], 404); // deleted concurrently
+            $owner = Student::query()->whereKey($studentClass->StudentID)->lockForUpdate()->first();
+            if (!$owner || ($role !== 'super_admin' && !in_array((int) $owner->CampusID, $campusIds, true))) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+            $locked = StudentClass::query()->whereKey($id)->lockForUpdate()->first();
+            if (!$locked) {
+                return response()->json(['message' => '找不到此課程'], 404);
+            }
+            if ((int) $locked->StudentID !== (int) $owner->getKey()) {
+                return response()->json(['message' => '課程歸屬已變更，請重新整理。'], 409);
+            }
+            if ($refusal = ContractMoneyState::waivedRefusal($locked, '此合約已確認不收，不能刪除', 'course_waived')) {
+                return $refusal;
             }
             // Billing records are never orphaned: a contract with collected money or a payment report is not erasable.
-            $invoices = Invoice::query()->where('StudentClassID', $id)->lockForUpdate()->get();
+            $invoices = Invoice::query()->where('StudentClassID', $id)->orderBy('id')->lockForUpdate()->get();
             // Only void invoices that belong to this contract's student; a mismatched owner needs accounting review.
-            if ($invoices->contains(fn ($i) => (int) $i->getAttribute('StudentID') !== (int) $studentClass->getAttribute('StudentID'))) {
+            if ($invoices->contains(fn ($i) => (int) $i->getAttribute('StudentID') !== (int) $locked->getAttribute('StudentID'))) {
                 return response()->json(['message' => '此合約的帳單學生不一致，請先到帳務處理'], 422);
             }
             $invoiceIds = $invoices->pluck('id')->all();
-            $locked = StudentClass::query()->whereKey($id)->first();
             // Package members share ledger/entitlement history with the package: never erase one in isolation.
-            if ((int) ($locked?->getAttribute('PackageID') ?? 0) > 0) {
+            if ((int) ($locked->getAttribute('PackageID') ?? 0) > 0) {
                 return response()->json(['message' => '套裝課程的合約不能單獨刪除，請到套裝處理'], 422);
             }
             // Attendance / entitlement history is never erased with the contract: close it instead.
-            if ($reasons = StudentClass::operationalHistoryReasons([$id])) {
-                // in-app #483: name what blocks it (Stripe/GitHub style), so a director with no lesson used sees why.
-                $words = ['invoice_corrections' => '帳款更正', 'session_deduction_ledger' => '扣堂', 'session_entitlement_transfers' => '轉堂',
-                    'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
-                    'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
-                    'sign_in' => '點名', 'held_session' => '上課或請假'];
-                $list = implode('、', array_map(fn ($r) => $words[$r] ?? '其他', $reasons));
-
+            $reasons = StudentClass::operationalHistoryReasons([$id]);
+            if (StudentClass::hasProtectedFeedback([$id])) $reasons[] = 'family_feedback';
+            if ($reasons !== []) {
+                $list = StudentClass::formatOperationalHistoryReasons($reasons);
                 return response()->json([
                     'message' => "這門課已有{$list}紀錄，紀錄要保留，所以不能刪除。不再上課請用「結束課程」：會取消未來排課，保留既有上課與帳務紀錄；尚未收款的費用不會自動免除。",
                     'code' => 'course_has_history',
@@ -5443,12 +5441,12 @@ class StudentClassController extends Controller
             }
             // isEffectivelyPaid() also honours a paid CoursePackage (package members can have no invoice);
             // legacy Pay / PayDate are payment state too.
-            $hasMoney = (bool) $locked?->isEffectivelyPaid()
-                || (int) ($locked?->getAttribute('Pay') ?? 0) > 0 || $locked?->getAttribute('PayDate') !== null
+            $hasMoney = (bool) $locked->isEffectivelyPaid()
+                || (int) ($locked->getAttribute('Pay') ?? 0) > 0 || $locked->getAttribute('PayDate') !== null
                 || $invoices->contains(fn ($i) => in_array((string) ($i->Status ?? ''), ['paid', 'partial'], true)
                     || ((string) ($i->Status ?? '') !== 'void' && (int) ($i->PaidAmount ?? 0) > 0))
-                || ($invoiceIds !== [] && DB::table('Payment')->whereIn('InvoiceID', $invoiceIds)->exists())
-                || DB::table('payment_reports')->where('StudentClassID', $id)->exists();
+                || ($invoiceIds !== [] && DB::table('Payment')->whereIn('InvoiceID', $invoiceIds)->lockForUpdate()->exists())
+                || DB::table('payment_reports')->where('StudentClassID', $id)->lockForUpdate()->exists();
             if ($hasMoney) {
                 return response()->json([
                     'code' => 'course_has_payment_history',
@@ -5456,9 +5454,9 @@ class StudentClassController extends Controller
                 ], 422);
             }
             // Consolidated invoices in either direction: this contract on another invoice, or another contract on this one's.
-            $sharedOut = DB::table('InvoiceItem')->where('StudentClassID', $id)->whereNotIn('InvoiceID', $invoiceIds ?: [0])->exists();
+            $sharedOut = DB::table('InvoiceItem')->where('StudentClassID', $id)->whereNotIn('InvoiceID', $invoiceIds ?: [0])->lockForUpdate()->exists();
             $sharedIn = $invoiceIds !== [] && DB::table('InvoiceItem')->whereIn('InvoiceID', $invoiceIds)
-                ->whereNotNull('StudentClassID')->where('StudentClassID', '!=', $id)->exists();
+                ->whereNotNull('StudentClassID')->where('StudentClassID', '!=', $id)->lockForUpdate()->exists();
             if ($sharedOut || $sharedIn) {
                 return response()->json(['message' => '此合約在合併帳單中，請先到帳務處理該帳單'], 422);
             }
@@ -5478,7 +5476,7 @@ class StudentClassController extends Controller
                 'correlation_id' => $correlationId,
                 'actor_type' => 'user', 'actor_id' => $actorId ?: null,
                 'subject_type' => 'student_class', 'subject_id' => $id,
-                'campus_id' => (int) (Student::where('id', $studentClass->StudentID)->value('CampusID') ?? 0) ?: null,
+                'campus_id' => (int) $owner->CampusID ?: null,
             ], ['reason_code' => 'contract_deleted', 'row_count' => $voided->count(), 'outcome' => 'success']);
             // append() swallows write failures; a deletion without its audit row must roll back.
             if (!DB::table('security_audit_events')->where('correlation_id', $correlationId)->exists()) {
@@ -5486,12 +5484,12 @@ class StudentClassController extends Controller
             }
 
             // Delete associated class sessions first
-            ClassSession::where('StudentClassID', $studentClass->ID)->delete();
+            ClassSession::where('StudentClassID', $id)->delete();
             // in-app #650/#651: leftover schedule rows kept the teacher's slot occupied after the delete.
             DB::table('schedules')->where('student_course_id', $id)->delete();
 
             // Delete the student class
-            $studentClass->delete();
+            $locked->delete();
 
             return response()->json(['message' => 'Course deleted successfully']);
         }, DeadlockRetry::ATTEMPTS); // a concurrent single-schedule delete locks schedule then course; re-run instead of a 500

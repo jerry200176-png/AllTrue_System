@@ -15,6 +15,7 @@ use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LinePairingService;
 use App\Support\Utf8mb3SearchSanitizer;
 use Illuminate\Http\Request;
+use App\Support\DeadlockRetry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -333,33 +334,76 @@ class StudentController extends Controller
     }
 
     /**
+     * A legacy review can name a student even when its course points elsewhere.
+     * StudentID is not indexed on older installs. Discover IDs once per locked
+     * batch without locking every family's rows. Do not filter on status here:
+     * approval can have completed after the first consistent read.
+     *
+     * @return array<int,list<int>>
+     */
+    private function directReviewIds(array $studentIds): array
+    {
+        $ids = [];
+        foreach (DB::table('LearningRecord')->whereIn('StudentID', $studentIds)->get(['id', 'StudentID']) as $row) {
+            $ids[(int) $row->StudentID][] = (int) $row->id;
+        }
+
+        return $ids;
+    }
+
+    /** @param list<int> $ids */
+    private function protectedStudentReview(int $studentId, array $ids, array $courseIds): bool
+    {
+        sort($ids, SORT_NUMERIC);
+        foreach (array_chunk($ids, 100) as $batch) {
+            $rows = DB::table('LearningRecord')->whereIn('id', $batch)->orderBy('id')->lockForUpdate()
+                ->get(['StudentID', 'StudentClassID', 'Status', 'VoidedAt']);
+            foreach ($rows as $row) {
+                if ((int) $row->StudentID !== $studentId || $row->VoidedAt !== null) {
+                    continue;
+                }
+                // A conflicting draft cannot be purged with its named student;
+                // leaving it behind would let it be approved with a dangling ID.
+                if (strtolower(trim((string) $row->Status)) === 'approved'
+                    || !in_array((int) $row->StudentClassID, $courseIds, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Students with ANY billing history may not be purged: invoices (any status, anchored to the student or to one
      * of the student's contracts), payment reports, contracts carrying payment state (Paid/Pay/PayDate) or a package,
      * or a contract billed as a line on another invoice. Only students with no billing record at all (e.g. created
      * by mistake) are erasable; everything else must be closed through accounting. One rule instead of chasing shapes.
      */
-    private function studentIdsWithCollectedMoney(array $studentIds): array
+    private function studentIdsWithCollectedMoney(array $studentIds, array $directReviews): array
     {
         $out = [];
         foreach ($studentIds as $studentId) {
             $studentId = (int) $studentId;
-            $classIds = DB::table('StudentClass')->where('StudentID', $studentId)->pluck('ID')->map(fn ($id) => (int) $id)->all();
+            $classIds = DB::table('StudentClass')->where('StudentID', $studentId)->orderBy('ID')->lockForUpdate()->pluck('ID')->map(fn ($id) => (int) $id)->all();
             $byStudentOrClass = fn ($q, string $studentCol, string $classCol) => $q->where($studentCol, $studentId)
                 ->when($classIds !== [], fn ($w) => $w->orWhereIn($classCol, $classIds));
-            $history = DB::table('Invoice')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->exists()
-                || DB::table('payment_reports')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->exists()
+            $history = DB::table('Invoice')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->lockForUpdate()->exists()
+                || DB::table('payment_reports')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->lockForUpdate()->exists()
                 || ($classIds !== [] && DB::table('StudentClass')->whereIn('ID', $classIds)->where(fn ($q) => $q->where('Paid', 1)
-                    ->orWhere('Pay', '>', 0)->orWhereNotNull('PayDate')->orWhere('PackageID', '>', 0))->exists())
-                || ($classIds !== [] && DB::table('InvoiceItem')->whereIn('StudentClassID', $classIds)->exists())
-                || DB::table('course_packages')->where('student_id', $studentId)->exists()
+                    ->orWhere('Pay', '>', 0)->orWhereNotNull('PayDate')->orWhere('PackageID', '>', 0))->lockForUpdate()->exists())
+                || ($classIds !== [] && DB::table('InvoiceItem')->whereIn('StudentClassID', $classIds)->lockForUpdate()->exists())
+                || DB::table('course_packages')->where('student_id', $studentId)->lockForUpdate()->exists()
                 // Attendance / ledger history is authoritative too; same rule as contract delete.
                 || StudentClass::hasOperationalHistory($classIds)
+                || $this->protectedStudentReview($studentId, $directReviews[$studentId] ?? [], $classIds)
+                || StudentClass::hasProtectedFeedback($classIds, $studentId)
                 // Student-level history that has no contract id (self-study sign-ins, dunning, continuity groups).
-                || DB::table('StudentSingIn')->where('StudentID', $studentId)->exists()
-                || DB::table('dunning_events')->where('student_id', $studentId)->exists()
-                || DB::table('course_contract_groups')->where('student_id', $studentId)->exists()
+                || DB::table('StudentSingIn')->where('StudentID', $studentId)->lockForUpdate()->exists()
+                || DB::table('dunning_events')->where('student_id', $studentId)->lockForUpdate()->exists()
+                || DB::table('course_contract_groups')->where('student_id', $studentId)->lockForUpdate()->exists()
                 // Pass-through fees (代收, #439), voided ones included: the row is the only record of who was charged.
-                || DB::table('fee_charges')->where('student_id', $studentId)->exists();
+                || DB::table('fee_charges')->where('student_id', $studentId)->lockForUpdate()->exists();
             if ($history) {
                 $out[] = $studentId;
             }
@@ -368,7 +412,7 @@ class StudentController extends Controller
         return $out;
     }
 
-    private function purgeStudentRecords(int $studentId): array
+    private function purgeStudentRecords(int $studentId, ?array $directReviews = null): array
     {
         $deleted = [
             'StudentClass' => 0,
@@ -418,9 +462,13 @@ class StudentController extends Controller
             }
         }
 
-        DB::transaction(function () use ($studentId, &$deleted, $tableExists) {
+        DB::transaction(function () use ($studentId, &$deleted, $tableExists, $directReviews) {
+            $deleted = array_fill_keys(array_keys($deleted), 0);
             // Student row first (same order as invoice creation) so a concurrent invoice cannot orphan (#3593).
-            DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id']);
+            $owner = Student::query()->whereKey($studentId)->lockForUpdate()->first();
+            if (!$owner || $this->denyOutsideCampus($owner)) {
+                abort(403, 'Forbidden');
+            }
             // A 確認不收 contract keeps its void invoices and audit trail; purging the student would strand them.
             if ($tableExists['StudentClass'] && DB::table('StudentClass')->where('StudentID', $studentId)
                 ->where('closed_reason', 'waived')->lockForUpdate()->exists()) {
@@ -429,14 +477,14 @@ class StudentController extends Controller
             // Lock the student's contracts, then invoices (payment flows use the same order) before the money check.
             DB::table('StudentClass')->where('StudentID', $studentId)->orderBy('ID')->lockForUpdate()->get(['ID']);
             DB::table('Invoice')->where('StudentID', $studentId)->orderBy('id')->lockForUpdate()->get(['id']);
-            if ($this->studentIdsWithCollectedMoney([$studentId]) !== []) {
-                abort(422, '此學生已有帳務紀錄（帳單、收款或繳費回報），不能刪除；請改用停用');
+            if ($this->studentIdsWithCollectedMoney([$studentId], $directReviews ?? $this->directReviewIds([$studentId])) !== []) {
+                abort(422, '這位學生有課務或帳務紀錄，請改用「停用」保留紀錄。');
             }
             $studentClassIds = [];
             if ($tableExists['StudentClass']) {
                 $studentClassIds = DB::table('StudentClass')
                     ->where('StudentID', $studentId)
-                    ->pluck('ID')
+                    ->orderBy('ID')->lockForUpdate()->pluck('ID')
                     ->map(fn ($id) => (int) $id)
                     ->all();
             }
@@ -445,7 +493,7 @@ class StudentController extends Controller
             if ($tableExists['LearningRecord'] && !empty($studentClassIds)) {
                 $learningRecordIds = DB::table('LearningRecord')
                     ->whereIn('StudentClassID', $studentClassIds)
-                    ->pluck('id')
+                    ->orderBy('id')->lockForUpdate()->pluck('id')
                     ->map(fn ($id) => (int) $id)
                     ->all();
             }
@@ -603,7 +651,7 @@ class StudentController extends Controller
                     ->where('id', $studentId)
                     ->delete();
             }
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         return $deleted;
     }
@@ -684,25 +732,31 @@ class StudentController extends Controller
         // All-or-nothing: preflight under lock and purge every student in one transaction, so a 確認不收
         // contract (here or waived concurrently) aborts the whole batch before anything is deleted.
         $refusal = DB::transaction(function () use ($foundIds, &$deletedTotals) {
-            DB::table('Student')->whereIn('id', $foundIds)->orderBy('id')->lockForUpdate()->get(['id']); // #3593 lock order
+            // Re-read the whole batch in lock order before the first purge, including on retry.
+            $deletedTotals = array_fill_keys(array_keys($deletedTotals), 0);
+            $owners = Student::query()->whereIn('id', $foundIds)->orderBy('id')->lockForUpdate()->get(['id', 'CampusID']);
+            if ($owners->count() !== count($foundIds) || $owners->contains(fn ($owner) => $this->denyOutsideCampus($owner) !== null)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
             $waivedStudentIds = DB::table('StudentClass')->whereIn('StudentID', $foundIds)->orderBy('ID')->lockForUpdate()
                 ->get(['StudentID', 'closed_reason'])->where('closed_reason', 'waived')->pluck('StudentID')
                 ->map(fn ($id) => (int) $id)->unique()->values()->all();
             if ($waivedStudentIds !== []) {
                 return response()->json(['message' => '部分學生有已確認不收的合約，不能刪除', 'waived_student_ids' => $waivedStudentIds], 422);
             }
-            if ($moneyStudentIds = $this->studentIdsWithCollectedMoney($foundIds)) {
-                return response()->json(['message' => '部分學生已有收款或繳費回報，不能刪除', 'paid_student_ids' => $moneyStudentIds], 422);
+            $directReviews = $this->directReviewIds($foundIds);
+            if ($moneyStudentIds = $this->studentIdsWithCollectedMoney($foundIds, $directReviews)) {
+                return response()->json(['message' => '部分學生有課務或帳務紀錄，這批學生都已保留。請改用「停用」。', 'paid_student_ids' => $moneyStudentIds], 422);
             }
             foreach ($foundIds as $studentId) {
-                $deleted = $this->purgeStudentRecords((int) $studentId);
+                $deleted = $this->purgeStudentRecords((int) $studentId, $directReviews);
                 foreach ($deleted as $table => $count) {
                     $deletedTotals[$table] += (int) $count;
                 }
             }
 
             return null;
-        });
+        }, DeadlockRetry::ATTEMPTS);
         if ($refusal !== null) {
             return $refusal;
         }

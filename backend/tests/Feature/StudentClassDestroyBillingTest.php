@@ -204,6 +204,132 @@ class StudentClassDestroyBillingTest extends TestCase
         $this->assertNotNull(Student::find($student->id));
     }
 
+    private function lesson(StudentClass $course): int
+    {
+        return (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-05-01',
+            'StartTime' => '17:00:00', 'EndTime' => '19:00:00', 'Status' => 'scheduled',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function packageDebit(StudentClass $course, ?int $lesson): void
+    {
+        DB::table('package_session_ledger')->insert([
+            'package_id' => 31, 'student_class_id' => $course->ID, 'class_session_id' => $lesson,
+            'delta' => -1, 'reason' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_old_package_entry_without_a_lesson_keeps_a_detached_contract_and_invoice(): void
+    {
+        $course = $this->course($this->student()->id);
+        $invoice = $this->invoice($course);
+        $this->packageDebit($course, null);
+        $result = $this->deleteJson("/api/v1/student-classes/{$course->ID}", [], $this->auth())
+            ->assertStatus(422)->assertJsonPath('code', 'course_has_history')
+            ->assertJsonPath('reasons', ['package_session_ledger']);
+        $this->assertStringContainsString('共用堂數', $result->json('message'));
+        $this->assertUntouched($course, $invoice, 'unpaid');
+        $this->assertDatabaseCount('package_session_ledger', 1);
+    }
+
+    public function test_package_history_protects_the_lesson_even_after_it_changed_contracts_and_was_reversed(): void
+    {
+        $student = $this->student();
+        $old = $this->course($student->id);
+        $current = $this->course($student->id);
+        $lesson = $this->lesson($current);
+        $this->packageDebit($old, $lesson);
+        DB::table('package_session_ledger')->insert([
+            'package_id' => 31, 'student_class_id' => $old->ID, 'class_session_id' => $lesson,
+            'delta' => 1, 'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->deleteJson("/api/v1/student-classes/{$current->ID}", [], $this->auth())
+            ->assertStatus(422)->assertJsonPath('reasons', ['package_session_ledger']);
+        $this->assertDatabaseHas('ClassSession', ['id' => $lesson]);
+        $this->assertDatabaseCount('package_session_ledger', 2);
+    }
+
+    public function test_course_debit_still_protects_the_lesson_when_the_ledger_names_another_course(): void
+    {
+        $student = $this->student();
+        $old = $this->course($student->id);
+        $current = $this->course($student->id);
+        $lesson = $this->lesson($current);
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $old->ID, 'class_session_id' => $lesson,
+            'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->deleteJson("/api/v1/student-classes/{$current->ID}", [], $this->auth())
+            ->assertStatus(422)->assertJsonPath('reasons', ['session_deduction_ledger']);
+        $this->assertDatabaseHas('ClassSession', ['id' => $lesson]);
+    }
+
+    public function test_purge_cannot_remove_legacy_package_evidence_even_in_a_mixed_batch(): void
+    {
+        $student = $this->student();
+        $course = $this->course($student->id);
+        $lesson = $this->lesson($course);
+        $this->packageDebit($course, $lesson);
+        $plain = $this->student();
+        $headers = $this->auth();
+        $batch = ['student_ids' => [$plain->id, $student->id]];
+        $result = $this->postJson('/api/v1/students/bulk-delete', $batch, $headers)
+            ->assertStatus(422)->assertJsonPath('paid_student_ids', [$student->id]);
+        $this->assertStringContainsString('課務', $result->json('message'));
+        $result = $this->deleteJson("/api/v1/students/{$student->id}", [], $headers)->assertStatus(422);
+        $this->assertStringContainsString('課務', $result->json('message'));
+        $this->assertNotNull(Student::find($student->id));
+        $this->assertNotNull(Student::find($plain->id));
+        $this->assertNotNull(StudentClass::find($course->ID));
+        $this->assertDatabaseHas('ClassSession', ['id' => $lesson]);
+        $this->assertDatabaseCount('package_session_ledger', 1);
+    }
+
+    public function test_legacy_sign_in_without_a_lesson_id_is_still_history(): void
+    {
+        $course = $this->course($this->student()->id);
+        DB::table('StudentSingIn')->insert([
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
+            'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now(),
+        ]);
+        $this->deleteJson("/api/v1/student-classes/{$course->ID}", [], $this->auth())
+            ->assertStatus(422)->assertJsonPath('reasons', ['sign_in']);
+        $this->assertNotNull(StudentClass::find($course->ID));
+    }
+
+    public function test_approved_review_protects_a_lesson_even_if_its_attendance_is_missing(): void
+    {
+        $student = $this->student();
+        $course = $this->course($student->id);
+        $lesson = $this->lesson($course);
+        DB::table('LearningRecord')->insert([
+            'StudentClassID' => $course->ID, 'ClassSessionID' => $lesson, 'TeacherID' => 99,
+            'Status' => 'approved', 'Content' => '測試評量', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $headers = $this->auth();
+        $this->deleteJson("/api/v1/student-classes/{$course->ID}", [], $headers)
+            ->assertStatus(422)->assertJsonPath('reasons', ['approved_review']);
+        $this->deleteJson("/api/v1/students/{$student->id}", [], $headers)->assertStatus(422);
+        $this->assertDatabaseHas('ClassSession', ['id' => $lesson]);
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $lesson]);
+    }
+
+    public function test_unrelated_history_does_not_block_an_unreferenced_lesson(): void
+    {
+        $student = $this->student();
+        $old = $this->course($student->id);
+        $oldLesson = $this->lesson($old);
+        $this->packageDebit($old, $oldLesson);
+        $new = $this->course($student->id);
+        $newLesson = $this->lesson($new);
+        $this->deleteJson("/api/v1/student-classes/{$new->ID}", [], $this->auth())->assertOk();
+        $this->assertDatabaseMissing('ClassSession', ['id' => $newLesson]);
+        $this->assertDatabaseHas('ClassSession', ['id' => $oldLesson]);
+        $this->assertDatabaseCount('package_session_ledger', 1);
+    }
+
     public function test_payment_blocks_delete(): void
     {
         $c = $this->course($this->student()->id);

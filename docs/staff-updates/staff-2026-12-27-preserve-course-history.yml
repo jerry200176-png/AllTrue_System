@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-27-preserve-course-history
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 有上課紀錄的學生和課程會保留
+    summary: 有點名、扣堂或核准評量時，請用「結束課程」或「停用」保留紀錄。
+    items:
+      - category: fixed
+        text: 刪除前會核對共用堂數、點名與剛核准的評量。轉校或更換老師後，請重新整理再核准。
+      - category: improved
+        text: 批次刪除時，只要有一位學生需要保留紀錄，整批都會保留。
+    source_refs:
+      - "changelog:2026-12-27:preserve-course-history"

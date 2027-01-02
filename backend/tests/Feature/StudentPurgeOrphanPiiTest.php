@@ -165,6 +165,28 @@ class StudentPurgeOrphanPiiTest extends TestCase
         return ['student' => $student, 'pfId' => $pfId, 'lrfId' => $lrfId];
     }
 
+    public function test_a_reassigned_draft_cannot_erase_the_other_familys_feedback_from_either_side(): void
+    {
+        $first = $this->seedStudentWithPiiRelations('合成甲');
+        $second = $this->seedStudentWithPiiRelations('合成乙');
+        $a = $first['student']->id;
+        $b = $second['student']->id;
+        $feedback = DB::table('learning_record_feedbacks')->where('id', $first['lrfId']);
+        $course = $feedback->value('student_class_id');
+        $feedback->update(['student_id' => $b]);
+        $headers = $this->auth();
+        $this->deleteJson("/api/v1/student-classes/{$course}", [], $headers)
+            ->assertStatus(422)->assertJsonPath('reasons', ['family_feedback']);
+        foreach ([$a, $b] as $id) {
+            $this->deleteJson("/api/v1/students/{$id}", [], $headers)->assertStatus(422);
+        }
+        $this->postJson('/api/v1/students/bulk-delete', ['student_ids' => [$a, $b]], $headers)->assertStatus(422);
+        $this->assertDatabaseHas('Student', ['id' => $a]);
+        $this->assertDatabaseHas('Student', ['id' => $b]);
+        $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $first['lrfId'], 'student_id' => $b]);
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $first['lrfId']]);
+    }
+
     public function test_destroy_purges_orphan_pii_relations_without_touching_other_students(): void
     {
         $target = $this->seedStudentWithPiiRelations('待刪除合成生A');

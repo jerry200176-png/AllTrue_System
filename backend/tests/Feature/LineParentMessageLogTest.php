@@ -386,8 +386,19 @@ class LineParentMessageLogTest extends TestCase
         DB::listen(function ($query) use ($student, &$deleted): void {
             if (!$deleted && str_contains($query->sql, 'from `Student` where `id` in')) {
                 $deleted = true;
-                (new \ReflectionMethod(\App\Http\Controllers\StudentController::class, 'purgeStudentRecords'))
-                    ->invoke(app(\App\Http\Controllers\StudentController::class), (int) $student->id);
+                // Deletion belongs to a separate, authorized director request.
+                // Never let the inbound webhook inherit that identity.
+                $webhook = request();
+                $director = \Illuminate\Http\Request::create('/api/v1/students/'.$student->id, 'DELETE');
+                $director->attributes->set('auth_role', 'director');
+                $director->attributes->set('auth_campus_ids', [(int) $this->campus->id]);
+                app()->instance('request', $director);
+                try {
+                    $response = app(\App\Http\Controllers\StudentController::class)->destroy($director, $student);
+                    $this->assertSame(200, $response->getStatusCode());
+                } finally {
+                    app()->instance('request', $webhook);
+                }
             }
         });
         $this->deliver($this->campus, $this->event('孩子的事'));
