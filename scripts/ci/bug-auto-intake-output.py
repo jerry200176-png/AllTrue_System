@@ -112,7 +112,13 @@ def receipt(bug, url):
         return
     require(issue(row['issue']) == url)
     if row['ack'] == 'posted':
-        require(set(row) == {'bug_id', 'issue', 'ack', 'status'} and row['status'] == 'new')
+        # The workflow can update before the server. Its old exact response always meant public.
+        fields = {'bug_id', 'issue', 'ack', 'status'}
+        require(row.get('status') == 'new' and (set(row) == fields or
+                (set(row) == fields | {'visibility'} and row['visibility'] == 'public')))
+    elif row['ack'] == 'recorded':
+        require(set(row) == {'bug_id', 'issue', 'ack', 'status', 'visibility'}
+                and row['status'] == 'new' and row['visibility'] == 'internal')
     else:
         require(set(row) == {'bug_id', 'issue', 'ack'} and row['ack'] == 'skipped')
 

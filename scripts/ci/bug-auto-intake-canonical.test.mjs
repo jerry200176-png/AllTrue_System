@@ -178,7 +178,7 @@ for (const [issues, opts, failedOp] of [[ [issue(1, 'CLOSED')], { writeError: tr
   assert.equal(writes(r, failedOp).length, 1, 'failed mutation never produces acknowledgement pairs');
 }
 
-const ackStep = wf.slice(wf.indexOf('      - name: Triage and acknowledge (idempotent)'));
+const ackStep = wf.slice(wf.indexOf('      - name: Record intake and safety acknowledgement (idempotent)'));
 const ackScript = ackStep.split('        run: |\n')[1].split('\n').map((line) => line.replace(/^          /, '')).join('\n');
 const ackPairs = [
   { bug_id: 701, url: issue(801).url },
@@ -191,7 +191,7 @@ try {
   const helper = 'scripts/ci/bug-auto-intake-output.py';
   mkdirSync(join(ackDir,'scripts/ci'), {recursive:true});
   writeFileSync(join(ackDir, helper), readFileSync(new URL('../../' + helper, import.meta.url)));
-  writeFileSync(join(ackDir, 'ssh'), "#!/bin/bash\ncat >/dev/null\nlast=\"${@: -1}\"\necho \"$last\" >> calls\nid=\"${last##*--bug-id=}\"\nurl=\"${last##*--issue-url=}\"\nprintf '{\"bug_id\":%s,\"status\":\"new\",\"ack\":\"posted\",\"issue\":\"%s\"}\\n' \"${id%% *}\" \"$url\"\n", { mode: 0o700 });
+  writeFileSync(join(ackDir, 'ssh'), "#!/bin/bash\ncat >/dev/null\nlast=\"${@: -1}\"\necho \"$last\" >> calls\nid=\"${last##*--bug-id=}\"\nurl=\"${last##*--issue-url=}\"\nprintf '{\"bug_id\":%s,\"status\":\"new\",\"ack\":\"recorded\",\"visibility\":\"internal\",\"issue\":\"%s\"}\\n' \"${id%% *}\" \"$url\"\n", { mode: 0o700 });
   const ack = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', ackScript], {
     cwd: ackDir, encoding: 'utf8', timeout: 10000,
     env: {
