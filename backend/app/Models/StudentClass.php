@@ -365,6 +365,121 @@ class StudentClass extends Model
             || in_array((string) $this->getAttribute('closed_reason'), self::USAGE_LOCK_CLOSURES, true);
     }
 
+    /** #6996 (in-app #708): markers written by addSession() on manual makeup / backfill lessons. */
+    public const CLOSED_MAKEUP_NOTE_MARKERS = ['系統加課', '系統補登加課', '系統調整堂次'];
+
+    /**
+     * #6996 (in-app #708): completed count contracts with unused purchased lessons may book a direct makeup lesson.
+     * Refunded, waived, early-settled, amended, or converted-trial closures remain blocked; null means allowed.
+     */
+    public function addSessionClosureBlockMessage(bool $isSessionMode): ?string
+    {
+        $closedReason = (string) ($this->getAttribute('closed_reason') ?? '');
+        $blocked = $this->isUsageSettlementLocked()
+            || in_array($closedReason, ['settled', 'converted_trial'], true)
+            || ($isSessionMode && $closedReason === 'settled_pending');
+        if (!$blocked) {
+            return null;
+        }
+        return match ($closedReason) {
+            'refunded' => '此課程已退費結案，無法補課或補登。',
+            'waived' => '此課程已標記確認不收，無法補課或補登。',
+            'converted_trial' => '此試聽課程已轉為正式課程，無法補課或補登。',
+            default => '此課程已提前結清或結案鎖定，無法補課或補登。',
+        };
+    }
+
+    public function isCompletedMakeupEligibleCourse(): bool
+    {
+        return (int) ($this->getAttribute('Stop') ?? 0) === 1
+            && strtolower((string) ($this->getAttribute('closed_reason') ?? '')) === 'completed'
+            && $this->getAttribute('settlement_locked_at') === null
+            && strtolower((string) ($this->getAttribute('ScheduleMode') ?? 'count')) === 'count';
+    }
+
+    public static function hasManualMakeupNote(?string $note): bool
+    {
+        $text = (string) ($note ?? '');
+        foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+            if (str_contains($text, $marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * #6996: for completed unlocked count courses only, preserve (or establish when $defaultMarker is given)
+     * the addSession() provenance marker across note edits and reused slots. Active courses keep the raw note unchanged.
+     */
+    public function noteForUpdatedMakeupSession(?string $existingNote, ?string $newNote, ?string $defaultMarker = null): string
+    {
+        if (!$this->isCompletedMakeupEligibleCourse()) {
+            return (string) ($newNote ?? '');
+        }
+        $cleaned = trim((string) ($newNote ?? ''));
+        $prior = (string) ($existingNote ?? '');
+        $markerToKeep = null;
+        foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+            if (str_contains($prior, $marker)) {
+                $markerToKeep = $marker;
+                break;
+            }
+        }
+        $markerToKeep ??= $defaultMarker;
+        if ($markerToKeep === null || $markerToKeep === '') {
+            return (string) ($newNote ?? '');
+        }
+        if (str_contains($cleaned, $markerToKeep)) {
+            return mb_strlen($cleaned) > 255 ? mb_substr($cleaned, -255) : $cleaned;
+        }
+        $combined = $cleaned === '' ? $markerToKeep : ($cleaned . '; ' . $markerToKeep);
+        return mb_strlen($combined) > 255 ? mb_substr($combined, -255) : $combined;
+    }
+
+    /** #6996: activating a previously hidden unmarked row on a completed course creates a new capacity reservation. */
+    public function existingSessionNeedsCapacityCheck(?ClassSession $existing): bool
+    {
+        return $existing === null
+            || ($this->isCompletedMakeupEligibleCourse() && !self::hasManualMakeupNote($existing->Note));
+    }
+
+    /** SQL predicate matching a legitimate manual makeup/backfill booked on a completed unlocked count course. */
+    public static function isClosedMakeupSessionSql(string $scAlias = 'sc', string $csAlias = 'cs'): string
+    {
+        return "(COALESCE({$scAlias}.Stop, 0) = 1"
+            . " AND LOWER(COALESCE({$scAlias}.closed_reason, '')) = 'completed'"
+            . " AND {$scAlias}.settlement_locked_at IS NULL"
+            . " AND LOWER(COALESCE({$scAlias}.ScheduleMode, 'count')) = 'count'"
+            . " AND (COALESCE({$csAlias}.Note, '') LIKE '%系統加課%'"
+            . " OR COALESCE({$csAlias}.Note, '') LIKE '%系統補登加課%'"
+            . " OR COALESCE({$csAlias}.Note, '') LIKE '%系統調整堂次%'))";
+    }
+
+    /** Scope a ClassSession query to active courses OR completed-course manual makeup sessions for RFID swipe. */
+    public static function applySwipeSessionFilter($sessionQuery, int $studentId, int $studentCampusId, int $targetCampusId): void
+    {
+        $sessionQuery->where(function ($outer) use ($studentId, $studentCampusId, $targetCampusId) {
+            $outer->whereHas('studentClass', function ($query) use ($studentId, $studentCampusId, $targetCampusId) {
+                $query->where('StudentID', $studentId)->where('Stop', 0);
+                \App\Support\TeachingCampus::scopeStudentCourseToCampus($query, $studentCampusId, $targetCampusId);
+            })->orWhere(function ($makeup) use ($studentId, $studentCampusId, $targetCampusId) {
+                $makeup->where(function ($noteQ) {
+                    foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+                        $noteQ->orWhere('Note', 'like', "%{$marker}%");
+                    }
+                })->whereHas('studentClass', function ($query) use ($studentId, $studentCampusId, $targetCampusId) {
+                    $query->where('StudentID', $studentId)
+                        ->where('Stop', 1)
+                        ->where('closed_reason', 'completed')
+                        ->whereNull('settlement_locked_at')
+                        ->where(fn ($m) => $m->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'));
+                    \App\Support\TeachingCampus::scopeStudentCourseToCampus($query, $studentCampusId, $targetCampusId);
+                });
+            });
+        });
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Subject, $this> */
     public function subjectRecord()
     {

@@ -44,10 +44,7 @@ class StudentPresenceBackfillService
 
         $sessions = ClassSession::query()
             ->with('studentClass')
-            ->whereHas('studentClass', function ($q) use ($student, $campusId) {
-                $q->where('StudentID', $student->id)->where('Stop', 0);
-                TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $campusId);
-            })
+            ->tap(static fn ($q) => StudentClass::applySwipeSessionFilter($q, (int) $student->id, (int) $student->CampusID, $campusId))
             ->whereDate('SessionDate', $today)
             ->whereTime('StartTime', '>=', $signInDT->format('H:i:s'))
             ->whereTime('StartTime', '<=', $signOutDT->format('H:i:s'))
@@ -69,11 +66,14 @@ class StudentPresenceBackfillService
                 ? ClassSession::query()->where('StudentClassID', $sc->ID)
                     ->where('id', $candidate->id)->lockForUpdate()->first()
                 : null;
+            $eligibleClosedMakeup = $sc && $session
+                && $sc->isCompletedMakeupEligibleCourse()
+                && StudentClass::hasManualMakeupNote($session->Note);
             // Current read: a cancel/leave/teacher decision, campus move, or sign-in committed
             // after the candidate snapshot wins; skip, never overwrite.
             if (!$sc || !$session
                 || (int) $sc->StudentID !== (int) $student->id
-                || (int) $sc->Stop !== 0
+                || ((int) $sc->Stop !== 0 && !$eligibleClosedMakeup)
                 || TeachingCampus::effectiveCampusId($sc, (int) $student->CampusID) !== $campusId
                 || strtolower((string) $session->Status) !== SessionStatus::SCHEDULED
                 || StudentSignIn::query()->where('ClassSessionID', $session->id)->lockForUpdate()->exists()

@@ -38,7 +38,7 @@ final class ScheduleGuardWindowLoader
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->when($onlyRoom, fn ($q) => $q->where('sc.room_id', $onlyRoom))
             ->whereIn('sc.TeacherID', $teacherIds)
-            ->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->whereIn(DB::raw(StudentClass::teachingCampusSql()), $querySiteIds)
             ->whereDate('cs.SessionDate', '>=', $horizonStart)
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());

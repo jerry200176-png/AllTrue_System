@@ -231,7 +231,8 @@ class ClassSessionMaterializationService
         $packageId = (int) $studentClass->getAttribute('PackageID');
         if ($studentId <= 0
             || ((int) $studentClass->getAttribute('Stop') === 1
-                && (int) $studentClass->getAttribute('RemainingSessions') <= 0)) {
+                && (int) $studentClass->getAttribute('RemainingSessions') <= 0
+                && !$studentClass->isCompletedMakeupEligibleCourse())) {
             return;
         }
 
@@ -272,18 +273,12 @@ class ClassSessionMaterializationService
             ->when($excludeSessionId !== null, fn ($query) => $query->where('cs.id', '!=', $excludeSessionId))
             ->when($excludeSessionIds !== [], fn ($query) => $query->whereNotIn('cs.id', $excludeSessionIds))
             ->whereDate('cs.SessionDate', $sessionDate)
-            ->where(function ($query) {
-                $query->where('sc.Stop', 0)->orWhereNull('sc.Stop');
-            })
-            // Legacy ClassSession rows outside the other contract's effective
-            // period are historical residue and must not block a new slot.
             ->where(function ($query) use ($sessionDate) {
-                $query->whereNull('sc.StartDate')
-                    ->orWhereDate('sc.StartDate', '<=', $sessionDate);
-            })
-            ->where(function ($query) use ($sessionDate) {
-                $query->whereNull('sc.EndDate')
-                    ->orWhereDate('sc.EndDate', '>=', $sessionDate);
+                $query->where(function ($active) use ($sessionDate) {
+                    $active->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+                        ->where(fn ($q) => $q->whereNull('sc.StartDate')->orWhereDate('sc.StartDate', '<=', $sessionDate))
+                        ->where(fn ($q) => $q->whereNull('sc.EndDate')->orWhereDate('sc.EndDate', '>=', $sessionDate));
+                })->orWhereRaw(StudentClass::isClosedMakeupSessionSql('sc', 'cs'));
             })
             ->whereNotIn('cs.Status', $activeStatuses)
             ->where('cs.StartTime', '<', $endTime)

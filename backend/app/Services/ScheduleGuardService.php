@@ -569,7 +569,7 @@ class ScheduleGuardService
 
         return $this->otherCampusCache[$teacherId . '|' . $branchId] ??= DB::table('UserCampus')->where('UserID', $teacherId)->pluck('CampusID')
             ->merge(DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+                ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop')->orWhere(fn ($c) => $c->where('sc.Stop', 1)->where('sc.closed_reason', 'completed')->whereNull('sc.settlement_locked_at')))
                 ->selectRaw(StudentClass::teachingCampusSql().' as teaching_campus')->distinct()->pluck('teaching_campus'))
             ->merge(DB::table('schedules as s')->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
                 ->where('s.teacher_id', $teacherId)->where('s.status', 'scheduled')->where('s.schedule_date', '>=', $today)
@@ -809,7 +809,8 @@ class ScheduleGuardService
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->where(function ($query) use ($course) {
                 $query->where('sc.Stop', 0)->orWhereNull('sc.Stop')
-                    ->orWhere('cs.StudentClassID', (int) $course->getKey());
+                    ->orWhere('cs.StudentClassID', (int) $course->getKey())
+                    ->orWhereRaw(StudentClass::isClosedMakeupSessionSql('sc', 'cs'));
             })
             ->orderBy('cs.StartTime')->orderBy('cs.id')
             ->select(['cs.id', 'cs.StudentClassID', 'cs.StartTime', 'cs.EndTime'])
@@ -1877,7 +1878,7 @@ class ScheduleGuardService
             ->when($singleDay, fn ($q) => $q->where('s.schedule_date', $start), fn ($q) => $q->where('s.schedule_date', '>=', $start)->when($end, fn ($r) => $r->where('s.schedule_date', '<=', $end)))
             ->where('s.status', 'scheduled')->when($lock, fn ($q) => $q->sharedLock())->distinct()->pluck('s.teacher_id');
         $sessions = DB::table('StudentClass as sc')->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
-            ->where('sc.room_id', $roomId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->where('sc.room_id', $roomId)->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->when($singleDay, fn ($q) => $q->where('cs.SessionDate', $start), fn ($q) => $q->where('cs.SessionDate', '>=', $start)->when($end, fn ($r) => $r->where('cs.SessionDate', '<=', $end)))
             ->when($lock, fn ($q) => $q->sharedLock())->distinct()->pluck('sc.TeacherID');
 
@@ -2601,7 +2602,8 @@ class ScheduleGuardService
             ->whereIn(DB::raw(StudentClass::teachingCampusSql()), $site)];
         $sessions = collect();
         foreach ($queries as $query) {
-            $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)->where('sc.Stop', 0)
+            $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
                 ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
                 ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
                 ->select([$lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',

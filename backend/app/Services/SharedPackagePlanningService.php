@@ -151,15 +151,34 @@ class SharedPackagePlanningService
     private function plannedSlotsOf(Collection $packages, bool $lock): array
     {
         $today = Carbon::today()->toDateString();
-        $packageOf = $this->activeMembers($packages)->pluck('PackageID', 'ID');
-        $rows = ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
-            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
-            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $packageIds = $packages->map(static fn (CoursePackage $p): int => (int) $p->getKey())->filter()->values()->all();
+        $members = $packageIds === []
+            ? collect()
+            : StudentClass::query()
+                ->whereIn('PackageID', $packageIds)
+                ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop')
+                    ->orWhere(static fn ($closed) => $closed->where('Stop', 1)
+                        ->where('closed_reason', 'completed')
+                        ->whereNull('settlement_locked_at')
+                        ->where(static fn ($m) => $m->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))))
+                ->orderBy('ID')->get(['ID', 'PackageID', 'Stop'])->toBase();
+        $packageOf = $members->pluck('PackageID', 'ID');
+        $closedMakeupCourseIds = $members->filter(static fn (StudentClass $m): bool => (bool) $m->Stop)
+            ->pluck('ID')->map(static fn ($id): int => (int) $id)->flip()->all();
+        $rows = $packageOf->isEmpty()
+            ? new \Illuminate\Database\Eloquent\Collection()
+            : ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
+                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
+                ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get()
+                ->filter(static fn (ClassSession $s): bool => !isset($closedMakeupCourseIds[(int) $s->StudentClassID])
+                    || StudentClass::hasManualMakeupNote($s->Note))
+                ->values();
         // A lesson can acquire an assessment or booking after the first plain read. Lock its references too.
         $referenced = Scheduling\ClassSessionDeleteGuard::referencedSessionIds($rows->pluck('id')->all(), $lock)
             + Scheduling\ClassSessionDeleteGuard::datedScheduleSessionIds($rows, $lock);
         $removable = static fn (ClassSession $s): bool => $s->Status === 'scheduled' && empty($s->IsContractException)
-            && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id]);
+            && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id])
+            && !isset($closedMakeupCourseIds[(int) $s->StudentClassID]);
         $out = [];
         foreach ($packages as $package) {
             $isGroup = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true);
@@ -288,7 +307,8 @@ class SharedPackagePlanningService
         $fields = ['cs.id', 'cs.SessionDate', 'cs.StartTime'];
         $unmarked = ContractSessionSchedule::poolPastUnrecordedQuery($ids)->select([...$fields, 'sc.PackageID as package_id']);
         $held = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->whereIn('sc.PackageID', $ids)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->whereIn('sc.PackageID', $ids)
+            ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->where(fn ($q) => $q->where('cs.Status', 'completed')->orWhere(fn ($planned) => $planned
                 ->where('cs.SessionDate', '>=', Carbon::today()->toDateString())
                 ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])))
@@ -311,9 +331,12 @@ class SharedPackagePlanningService
     {
         if ($package->billing_mode !== CoursePackage::BILLING_MODE_SESSION) return false;
         $joins = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true)
-            && ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID'))
-                ->whereDate('SessionDate', $date)->where('StartTime', 'like', substr($startTime, 0, 5) . '%')
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
+            && DB::table('ClassSession as cs')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+                ->where('sc.PackageID', $package->getKey())
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
+                ->whereDate('cs.SessionDate', $date)->where('cs.StartTime', 'like', substr($startTime, 0, 5) . '%')
+                ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
 
         return !$joins && ($available ?? $this->manualAvailable($package, $this->summarize($package))) === 0;
     }
@@ -342,25 +365,22 @@ class SharedPackagePlanningService
             ->groupBy('PackageID')
             ->map(static fn (Collection $members): array => $members->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
 
-        $allMemberIds = $memberIdsByPackage->flatten()->map(static fn ($id): int => (int) $id)->filter()->values()->all();
         $plannedByPackage = [];
         $groupSlotKeys = [];
         $packageClassTypes = $packages->mapWithKeys(static function (CoursePackage $package): array {
             return [(int) $package->getKey() => (string) ($package->class_type ?? 'one_on_one')];
         })->all();
-        if ($allMemberIds !== []) {
-            $plannedRows = ClassSession::query()
-                ->whereIn('StudentClassID', $allMemberIds)
-                ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
-                ->get(['StudentClassID', 'SessionDate', 'StartTime']);
+        if ($packageIds !== []) {
+            $plannedRows = DB::table('ClassSession as cs')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+                ->whereIn('sc.PackageID', $packageIds)
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
+                ->whereDate('cs.SessionDate', '>=', Carbon::today()->toDateString())
+                ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])
+                ->get(['sc.PackageID as package_id', 'cs.SessionDate', 'cs.StartTime']);
 
-            $packageByMember = $members->mapWithKeys(static function (StudentClass $member): array {
-                return [(int) $member->getKey() => (int) $member->getAttribute('PackageID')];
-            })->all();
             foreach ($plannedRows as $row) {
-                $memberId = (int) $row->StudentClassID;
-                $packageId = (int) ($packageByMember[$memberId] ?? 0);
+                $packageId = (int) ($row->package_id ?? 0);
                 if ($packageId <= 0) {
                     continue;
                 }

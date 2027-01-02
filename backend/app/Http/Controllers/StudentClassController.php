@@ -4273,7 +4273,7 @@ class StudentClassController extends Controller
             $existing = $conflict['_existing_session'];
             $adds = !$existing || $existing->Status === SessionStatus::CANCELLED; // not an edit
 
-            if (!$existing) {
+            if ($studentClass->existingSessionNeedsCapacityCheck($existing)) {
                 $teacherConflicts = $this->teacherCapacityConflictsForSession(
                     $studentClass,
                     $sessionDate,
@@ -4302,11 +4302,17 @@ class StudentClassController extends Controller
             }
 
             if ($existing) {
+                $activatingDormant = $studentClass->existingSessionNeedsCapacityCheck($existing);
                 $classSession = $existing;
                 $classSession->EndTime = $endTime;
                 $classSession->Status = $isEnded ? 'completed' : 'scheduled';
-                if ($note !== '') {
+                if ($studentClass->isCompletedMakeupEligibleCourse()) {
+                    $classSession->Note = $studentClass->noteForUpdatedMakeupSession($classSession->Note, $note !== '' ? $note : $classSession->Note, $isEnded ? '系統補登加課' : '系統加課');
+                } elseif ($note !== '') {
                     $classSession->Note = $note;
+                }
+                if ($activatingDormant) {
+                    app(ClassSessionMaterializationService::class)->assertStudentSlotAvailableForSession($classSession);
                 }
                 $classSession->save();
             } else {
@@ -4505,7 +4511,7 @@ class StudentClassController extends Controller
             $result['suggested_actions'] = [$refusal];
         }
 
-        if ($canAdd && empty($result['_existing_session'])) {
+        if ($canAdd && $studentClass->existingSessionNeedsCapacityCheck($result['_existing_session'] ?? null)) {
             $teacherConflicts = $this->teacherCapacityConflictsForSession(
                 $studentClass,
                 $sessionDate,
@@ -4701,6 +4707,9 @@ class StudentClassController extends Controller
         ?\Illuminate\Database\Eloquent\Collection $lockedSlots = null
     ): array {
         [$lockedSessionIdMap, $approved, $attendance] = ExtraLessonRoom::locks([$classId]);
+        if ($studentClass && ($closureBlockMsg = $studentClass->addSessionClosureBlockMessage($isSessionMode)) !== null) {
+            return ['conflict_type' => 'course_closed', 'error_code' => 'COURSE_CLOSED_NO_ADD_SESSION', 'message' => $closureBlockMsg, 'suggested_actions' => ['查看課程帳務紀錄'], '_existing_session' => null, '_movable_session' => null];
+        }
         // 月結 bills only the lessons inside the contract dates (MonthlyBillingService), so a lesson added outside
         // them would be saved as taught on this contract and never billed. Same rule as ManualSessionBookingService.
         if ($studentClass && (string) ($studentClass->ScheduleMode ?? 'count') === 'date'
@@ -4774,6 +4783,13 @@ class StudentClassController extends Controller
         }
 
         $movableSession = null;
+        if ($existing && $isSessionMode && !$ended && $studentClass && $studentClass->existingSessionNeedsCapacityCheck($existing) && ($pkgId = (int) $studentClass->getAttribute('PackageID')) > 0) {
+            $pkg = CoursePackage::query()->where('id', $pkgId)->where('student_id', (int) $studentClass->getAttribute('StudentID'))->first();
+            $planning = app(SharedPackagePlanningService::class);
+            if ($pkg && $planning->isSharedPackage($pkg) && $planning->overPlanIfAdded($pkg, $sessionDate, $startTime)) {
+                return ['conflict_type' => 'full_capacity', 'error_code' => 'SESSIONS_FULL', 'message' => '共用方案可用堂數已排滿，請先續課（增加方案總堂數），或調課、請假後再排。', 'suggested_actions' => ['續課', '調課', '請假'], '_existing_session' => null, '_movable_session' => null];
+            }
+        }
         if (!$existing) {
             // #6686: while a cancelled lesson waits to be booked again, 補排 adds that lesson instead of pulling another one here.
             $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);

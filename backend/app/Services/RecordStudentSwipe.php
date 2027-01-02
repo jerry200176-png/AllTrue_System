@@ -242,17 +242,14 @@ class RecordStudentSwipe
      */
     private function findMatchingClass(Student $student, Carbon $swipeAt, int $campusId): array
     {
-        $sessions = ClassSession::with('studentClass')
+        $sessionQuery = ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
             ->whereNotIn(DB::raw('LOWER(Status)'), array_merge(
                 [\App\Support\SessionStatus::CANCELLED],
                 \App\Support\SessionStatus::leaveFamily()
-            ))
-            ->whereHas('studentClass', function ($q) use ($student, $campusId) {
-                $q->where('StudentID', $student->id)->where('Stop', 0);
-                TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $campusId);
-            })
-            ->get();
+            ));
+        StudentClass::applySwipeSessionFilter($sessionQuery, (int) $student->id, (int) $student->CampusID, $campusId);
+        $sessions = $sessionQuery->get();
 
         if (!$sessions->isEmpty()) {
             // TD-011: 窗口從「距 StartTime ≤ 30 min」擴展為「StartTime-30min ≤ swipeAt ≤ EndTime」

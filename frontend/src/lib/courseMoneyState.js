@@ -221,6 +221,28 @@ export const canWaiveClosedCourse = (course) => closedPaymentState(course) === '
   && !isPackageMember(course)
   && !hasMonthOpenPeriod(course);
 
+/**
+ * #6996 (in-app #708): a completed count-mode contract that still has unused purchased lessons
+ * (e.g. an attended lesson was cancelled after closure) may book a direct makeup/backfill lesson
+ * from history without reopening the whole course. Refunded, waived, and early-settled closures stay blocked.
+ */
+const MAKEUP_BLOCKED_CLOSURES = ['settled', 'settled_pending', 'usage_settled', 'contract_amended', 'waived', 'refunded', 'converted_trial'];
+
+export const canMakeupClosedCourse = (course) => {
+  if (!course || classificationUnknown(course) || !isSessionPayment(course)) return false;
+  if (course?.settlement_locked_at) return false;
+  // Require persisted closed_reason === 'completed' so frontend eligibility matches backend
+  // StudentClass::isCompletedMakeupEligibleCourse() / attendance / RFID / shared-pool predicates 1:1.
+  const persisted = String(course?.closed_reason ?? '').toLowerCase();
+  if (!persisted || MAKEUP_BLOCKED_CLOSURES.includes(persisted) || persisted !== 'completed') return false;
+  if (isPackageMember(course)) {
+    const poolRem = poolRemainingSessions(course);
+    return poolRem !== null && poolRem > 0;
+  }
+  const rem = ownRemainingSessions(course);
+  return purchasedSessions(course) > 0 && rem !== null && rem > 0;
+};
+
 // ── payment-status labels (display only; the server owns the status itself) ──
 export const TUITION_STATUS_CONFIG = {
   unpaid: { label: '未繳', cls: 'st-unpaid' },
