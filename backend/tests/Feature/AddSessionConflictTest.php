@@ -1311,6 +1311,27 @@ class AddSessionConflictTest extends TestCase
         }
     }
 
+    // #6997: approving the evaluation after a backfill that already deducted must not deduct a second time.
+    public function test_approving_after_a_deducting_backfill_does_not_deduct_twice(): void
+    {
+        Carbon::setTestNow('2026-09-20 12:00:00');
+        try {
+            $token = $this->createDirectorToken([1]);
+            $student = $this->createStudent(1);
+            $sc = $this->createStudentClass($student->id, ['SessionCount' => 4]);
+            $url = "/api/v1/student-classes/{$sc->ID}/add-session";
+            $form = ['session_date' => '2026-09-19', 'start_time' => '10:00', 'duration_minutes' => 120];
+
+            $first = $this->withToken($token)->postJson($url, $form)->assertCreated()->assertJsonPath('deducted', true);
+            $this->withToken($token)->postJson($url, $form + ['auto_approve' => true]);
+
+            $this->assertSame(1, StudentSignIn::where('ClassSessionID', $first->json('class_session_id'))
+                ->where('SessionDeducted', true)->count());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_expired_session_check_requires_confirmation_before_auto_approval(): void
     {
         Carbon::setTestNow('2026-09-20 09:55:00');
