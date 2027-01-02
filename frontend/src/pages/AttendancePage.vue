@@ -161,8 +161,9 @@
             <p role="status">打卡紀錄已變更，請重新載入完整清單。</p>
             <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入打卡紀錄</Button>
           </div>
-          <div v-if="isDirectorOrAdmin && branchId && punchSheet && !teacherAdjustBlocked && !teacherRecordsError && !adjustModal.visible" class="tw:px-4 tw:py-4 tw:md:px-5">
-            <a :href="punchSheet.href" :download="punchSheet.filename" :class="cn(buttonVariants({ variant: 'outline' }), control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal')">
+          <div v-if="isDirectorOrAdmin && branchId && punchSheet && !adjustModal.visible" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:px-4 tw:py-4 tw:md:px-5">
+            <TeacherWorkSheet :key="[branchId, userId, userRole, exportMonthRef].join(':')" :campus-id="branchId" :month="exportMonthRef" />
+            <a v-if="!teacherAdjustBlocked && !teacherRecordsError" :href="punchSheet.href" :download="punchSheet.filename" :class="cn(buttonVariants({ variant: 'outline' }), control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal')">
               下載 {{ exportMonthRef }} 缺卡工時核對表
             </a>
           </div>
@@ -1118,6 +1119,7 @@ import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import TeacherCorrectionRequests from '../components/TeacherCorrectionRequests.vue';
+import TeacherWorkSheet from '../components/TeacherWorkSheet.vue';
 import { ArrowRight, CircleCheck, Flag, RefreshCw, Search, Trash2 } from 'lucide-vue-next';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Label } from '../components/ui/label';

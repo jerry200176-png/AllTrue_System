@@ -20,6 +20,7 @@ use App\Http\Controllers\SubjectController;
 use App\Http\Controllers\SubstituteController;
 use App\Http\Controllers\TeacherLeaveController;
 use App\Http\Controllers\TeacherTodaySessionsController;
+use App\Http\Controllers\TeacherWorkSheetController;
 use App\Http\Controllers\TrueFitController;
 
 Route::middleware(['role:director,teacher', 'require_campus', 'require_password_change', 'refuse_terminal'])->group(function () {
@@ -99,6 +100,11 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
     Route::post('teacher-attendance/clock', [\App\Http\Controllers\TeacherAttendanceController::class, 'clock'])->middleware(['role:teacher,director', 'throttle:20,1']);
     Route::get('teacher-attendance/unclosed', [\App\Http\Controllers\TeacherAttendanceController::class, 'unclosed'])->middleware('role:director,super_admin');
     Route::get('teacher-attendance/export', [\App\Http\Controllers\TeacherAttendanceController::class, 'export'])->middleware('role:director,super_admin');
+    Route::middleware('role:director,super_admin')->group(function () {
+        Route::get('teacher-attendance/work-sheets/staff', [TeacherWorkSheetController::class, 'staff']);
+        Route::get('teacher-attendance/work-sheets', [TeacherWorkSheetController::class, 'show']);
+        Route::post('teacher-attendance/work-sheets', [TeacherWorkSheetController::class, 'store'])->middleware('throttle:30,1');
+    });
     Route::get('teacher-attendance/monthly', [\App\Http\Controllers\TeacherAttendanceController::class, 'monthly'])->middleware('role:teacher,director,super_admin');
     Route::get('teacher-attendance/export-monthly', [\App\Http\Controllers\TeacherAttendanceController::class, 'exportMonthly'])->middleware('role:director,super_admin');
     Route::get('teacher-attendance', [\App\Http\Controllers\TeacherAttendanceController::class, 'index'])->middleware('role:director,super_admin');
