@@ -32,7 +32,8 @@ describe('one change of price in the billing tab', () => {
     expect(w.find('form').exists()).toBe(false);
     await fill(w);
     expect(w.text()).toContain('一對一');
-    expect(w.text()).toContain('7 堂 × 1,500');
+    expect(w.text()).toContain('一對一 1 堂，每堂 2,200 元');
+    expect(w.text()).toContain('一對二 7 堂，每堂 1,500 元');
     expect(w.text()).toContain('10,500');
     expect(w.text()).toContain('12,700');
     expect(authedFetch).toHaveBeenCalledTimes(1);

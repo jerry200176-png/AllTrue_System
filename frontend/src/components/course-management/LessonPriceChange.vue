@@ -130,9 +130,9 @@ onMounted(() => request());
       <p v-else-if="preview" class="tw:mt-2">只調整學費。確認後無法再次改價。</p>
     </template>
     <div v-if="lines" class="tw:mt-3 tw:grid tw:gap-2 tw:rounded-xl tw:bg-muted tw:p-3" aria-live="polite">
-      <div v-for="(line, i) in lines" :key="i" class="tw:flex tw:flex-wrap tw:justify-between tw:gap-1">
-        <span>{{ classTypeLabel(line.class_type) }}　{{ line.sessions }} 堂 × {{ amount(line.unit_price) }}</span>
-        <span>{{ amount(line.amount) }} 元</span>
+      <div v-for="(line, i) in lines" :key="i" class="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-1">
+        <span class="tw:text-[length:var(--tpl-text-caption)]">{{ classTypeLabel(line.class_type) }} {{ line.sessions }} 堂，每堂 {{ amount(line.unit_price) }} 元</span>
+        <span class="tw:ml-auto tw:whitespace-nowrap">{{ amount(line.amount) }} 元</span>
       </div>
       <strong class="tw:flex tw:justify-between"><span>合計</span>{{ amount(total) }} 元</strong>
     </div>
