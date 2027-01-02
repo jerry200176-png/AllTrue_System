@@ -143,7 +143,7 @@ class SameStudentExcludeBusyTest extends TestCase
         UserCampus::create(['CampusID' => $campusId, 'UserID' => $sub->id, 'Admin' => 0, 'Approved' => 1]);
 
         $student = Student::create([
-            'name' => '沈宇璿203', 'CampusID' => $campusId, 'ClassID' => 1,
+            'name' => '學生壬203', 'CampusID' => $campusId, 'ClassID' => 1,
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
 

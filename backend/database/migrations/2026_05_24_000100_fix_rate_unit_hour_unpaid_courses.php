@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
  * Bug #129: Fix rate_unit='hour' on unpaid courses where rate was intended per-session.
  *
  * Scope:  Only courses where Paid=0 (no money has changed hands).
- *         IDs 182, 671, 673, 1054 (蔡羽絜 / 吳睿哲 at CampusID=9).
+ *         IDs 182, 671, 673, 1054 (學生己 / 學生庚 at CampusID=9).
  *
  * Action: Set rate_unit='session', recalculate Charge = SessionCount × Rate.
  *         Paid courses (Paid=1) are intentionally excluded; director must review those manually.

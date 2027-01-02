@@ -332,7 +332,7 @@ PAYROLL-ALGORITHM-CHANGE（財務規則變更）。資料表 schema 不變；歷
 
 ### Problem
 
-興隆主任回報：鄭翔祐 × 吳艾潼 2026-04-19（日）15:00-17:00 堂次在班級行事曆/課表上未顯示。資料端 `ClassSession` 與 `/api/v1/class-sessions` 均正確返回該堂次，卻在 SmartCalendar 畫面被整格吃掉。
+興隆主任回報：老師甲 × 吳艾潼 2026-04-19（日）15:00-17:00 堂次在班級行事曆/課表上未顯示。資料端 `ClassSession` 與 `/api/v1/class-sessions` 均正確返回該堂次，卻在 SmartCalendar 畫面被整格吃掉。
 
 ### Root cause
 
@@ -501,7 +501,7 @@ Ruth 教的 StudentClasses 恰好是兄弟姊妹（張家 sc#620/#621/#622 同�
 
 ### Problem
 
-主任儀表板「今日課表」widget 中，沈宇璿 17:00 這堂雖已完成刷卡/點名（`StudentSingIn.Status=present`, `VoidedAt IS NULL`），但行顯示仍為「缺席」。
+主任儀表板「今日課表」widget 中，學生壬 17:00 這堂雖已完成刷卡/點名（`StudentSingIn.Status=present`, `VoidedAt IS NULL`），但行顯示仍為「缺席」。
 
 ### 根因
 
@@ -535,7 +535,7 @@ Ruth 教的 StudentClasses 恰好是兄弟姊妹（張家 sc#620/#621/#622 同�
 
 ### Problem
 
-老師（鄭翔祐）反映：學生沈宇璿 4/18 有兩堂課 15:00–17:00（已填待審）與 17:00–19:00（未填）。從課表點 17:00 堂的「編輯評量」時，系統卻開啟第五堂（15:00）的評量記錄；儲存第五堂後，回來點第六堂又跳回第五堂。
+老師甲反映：學生壬 4/18 有兩堂課 15:00–17:00（已填待審）與 17:00–19:00（未填）。從課表點 17:00 堂的「編輯評量」時，系統卻開啟第五堂（15:00）的評量記錄；儲存第五堂後，回來點第六堂又跳回第五堂。
 
 ### 根因（兩個連環 bug，純前端邏輯）
 
@@ -847,7 +847,7 @@ Ruth 教的 StudentClasses 恰好是兄弟姊妹（張家 sc#620/#621/#622 同�
 
 ### Problem
 當一堂課在短時間內「先代課後調課」或「先調課後代課」（老師請假情境最常發生），`CourseManagement` 的 tooltip「授課老師」欄仍顯示原任老師姓名，而非實際代課老師。具體案例：
-- 游家豫數學課（StudentClass=143）4/22：主任先指定陳章華代課，再將時段調至週三 → 課程管理顯示鄭翔祐（原任老師）
+- 游家豫數學課（StudentClass=143）4/22：主任先指定陳章華代課，再將時段調至週三 → 課程管理顯示老師甲（原任老師）
 - 先前 4/18 學生丙案例（§2026-04-18 Substitute hotfix）已修一部分，但 SmartCalendar 拖曳調課路徑仍會重複觸發此 bug
 
 ### Root Cause
@@ -865,7 +865,7 @@ Ruth 教的 StudentClasses 恰好是兄弟姊妹（張家 sc#620/#621/#622 同�
 - `frontend/src/pages/SmartCalendar.vue::submitReschedule`：取得 `originalId` 後，新增 `alreadySubstituted` 偵測——用 `exceptions.value.some(ex => ex.status === 'scheduled' && ex.original_schedule_id != null && String(ex.original_schedule_id) === String(originalId) && String(ex.student_course_id) === String(...))` 判斷該 anchor 是否已有代課 scheduled 行。若有，**完全跳過 payload2 的 Supabase insert**（包含 rollback 與衝突提示區塊），直接進入後端 `/reschedule-session` 呼叫，由 `syncSchedulesForRescheduledSession` 把既有代課行移到新日期。Fallback：`exceptions` 未載入或 row 缺 `original_schedule_id` 時照舊插入，由後端 FR-002 清理（FR-001）。
 
 **Data Hotfix**
-- 直接刪除 `schedules.id = 606`（游家豫 4/22 19:00 鄭翔祐 stale scheduled 行，orig_id=604），使 derived subquery 改選 id=605（陳章華）。刪除前以 `student_course_id=143 AND schedule_date='2026-04-22' AND teacher_id=17 AND status='scheduled' AND original_schedule_id=604 AND id=606` 五重條件驗證後才執行（FR-003）。
+- 直接刪除 `schedules.id = 606`（游家豫 4/22 19:00 老師甲 stale scheduled 行，orig_id=604），使 derived subquery 改選 id=605（陳章華）。刪除前以 `student_course_id=143 AND schedule_date='2026-04-22' AND teacher_id=17 AND status='scheduled' AND original_schedule_id=604 AND id=606` 五重條件驗證後才執行（FR-003）。
 
 **Tests**
 - `backend/tests/Feature/SubstituteReschedulesCombinationTest.php`（新檔）：4 個 case——先代課後調課（scheduled 行僅 1 筆且為代課老師）、先調課後代課（同）、注入重複 scheduled 行後呼叫 reschedule-session 驗證 FR-002 清除、無代課純調課回歸。Helper `doReschedule()` 內含 FR-001 的鏡像 guard，使兩道防線在 Feature Test 中同時驗證。
@@ -2018,7 +2018,7 @@ PRD 第 13 節標示的三個 `[TODO: 需確認]` 本次一併處理：
 ## 2026-04-16 (M) — Bug Fix：智慧排課近期課堂不顯示
 
 ### Fixed
-- **孤兒 `schedules` 調課記錄遮蔽已上課堂**：鄭翔祐 × 黃品皓 4/16 課堂（ClassSession status=attended）因 `schedules` 表存在 `status=rescheduled` 但無對應目標日期的孤兒記錄，SmartCalendar 的 `hasReschedule` 判斷將該堂隱藏。已刪除孤兒記錄（schedule id=272），並在 `filteredCourses` 中新增防禦邏輯：若 ClassSession 已為 `attended`，則忽略 `rescheduled` 遮蔽。
+- **孤兒 `schedules` 調課記錄遮蔽已上課堂**：老師甲 × 黃品皓 4/16 課堂（ClassSession status=attended）因 `schedules` 表存在 `status=rescheduled` 但無對應目標日期的孤兒記錄，SmartCalendar 的 `hasReschedule` 判斷將該堂隱藏。已刪除孤兒記錄（schedule id=272），並在 `filteredCourses` 中新增防禦邏輯：若 ClassSession 已為 `attended`，則忽略 `rescheduled` 遮蔽。
 - **SmartCalendar `fetchClassSessions` 未傳日期範圍**（預防性修復）：`GET /api/v1/class-sessions` 以 `SessionDate ASC` 排序分頁（每頁 2000），歷史堂次多的課程近期日期可能被截斷。現已補上 `start`/`end` 參數，與 schedules 窗口（顯示月份 ±2 個月）對齊。
 - **LearningRecordsPage 同問題**：老師端與主任端的 `fetchClassSessions` 呼叫（`perPage: 500`）同樣無日期範圍，已補上 ±2 個月窗口。
 - **CourseManagement 批次載入**：`useCourseSessionsDisplay` 的 `loadClassSessionsForCourses` 同樣缺少日期範圍，已補上 ±2 個月窗口（單課程展開仍載入全量，不受影響）。

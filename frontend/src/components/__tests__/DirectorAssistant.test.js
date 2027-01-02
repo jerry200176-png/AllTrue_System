@@ -301,6 +301,26 @@ describe('DirectorAssistant (#6468)', () => {
     expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute', intent: 'substitute', has_student: true });
   });
 
+  it('takes 「到了」 to the roll call of that lesson, and never for a negation or after the director left', async () => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, session_date: '2026-12-24' }] });
+    await open();
+    for (const text of ['王小明 今天 還沒到', '王小明 今天 沒到', '王小明 昨天 到了']) await send(text);
+    expect(view.emitted('navigate')).toBeUndefined();
+    await send('王小明 今天 遲到');
+    expect(log()).toContain('已選「遲到」，再按一次才會存');
+    const [[{ target, action }]] = view.emitted('navigate');
+    expect([target, action]).toEqual(['attendance', { branchId: 3, sessionId: 7, studentName: '王小明', startTime: '16:00', status: 'late', isCurrent: expect.any(Function), report: expect.any(Function) }]);
+    await action.report('confirmed');
+    expect(kept.at(-2)[2]).toEqual({ branch_id: 3, intent: 'mark-attendance', has_student: true, date_kind: 'near', has_time: false, has_teacher: false, has_subject: false, understood: true, action: 'mark-attendance' });
+    expect(kept.at(-1)).toEqual(['PATCH', '/api/v1/assistant-sentences/41', { branch_id: 3, outcome: 'confirmed', key: 'k41' }]);
+
+    const answer = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, options) => { if (url.includes('/projection')) invalidateRequestScope(); return answer(url, options); });
+    await send('王小明 今天 到了');
+    expect(log()).toContain('請再送出一次');
+    expect(view.emitted('navigate')).toHaveLength(1);
+  });
+
   it.each(['陳老師 下週三 請假', '陳大文 下週三 請假'])('opens the teacher leave window for that day: %s', async (text) => {
     projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, teacher_id: 21 }] });
     await open();

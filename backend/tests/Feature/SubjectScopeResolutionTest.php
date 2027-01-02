@@ -221,7 +221,7 @@ class SubjectScopeResolutionTest extends TestCase
     {
         $teacher = User::create([
             'LoginName' => $loginName,
-            'Name' => '鄭翔祐',
+            'Name' => '老師甲',
             'PSW' => 'secret',
             'type' => 'T',
             'phone' => '0922111111',

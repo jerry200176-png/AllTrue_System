@@ -485,8 +485,8 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         await expect(page.getByRole('heading', { name: '科目管理', exact: true })).toBeVisible();
 
         const pages = [
-          ['老師管理', 'teachers', '老師管理', '新增老師'],
           ['教室', 'classroom', '教室管理', '新增教室'],
+          ['老師管理', 'teachers', '老師管理', '新增老師'],
           ['科目', 'subject-settings', '科目管理', '新增科目'],
           ['家長 LINE 通知', 'line-integration', '家長 LINE 通知設定', '重新整理'],
           ['家長 LINE 綁定', 'binding-management', '家長 LINE 綁定', '重新整理'],

@@ -16,9 +16,10 @@ const REPORT_TABS = [
 // A page that moved into another page's tab: its menu entry, old ?app_page= links and bookmarks open the new place.
 // 當月學收 became 帳務中心 > 月對帳表 (Jerry 2026-11-18: one page, one set of numbers).
 export const MOVED_PAGES = { 'tuition-report': { page: 'tuition-collect', tab: 'roster' } };
+// The first tab is what the menu entry opens, so it must not be a PIN page (pinGate.js): closing the PIN box leaves 設定.
 const SETTINGS_TABS = [
-  { page: 'teachers', label: '老師管理', badgeTypes: ['pending_teachers'] },
   { page: 'classroom', label: '教室' },
+  { page: 'teachers', label: '老師管理', badgeTypes: ['pending_teachers'] },
   { page: 'subject-settings', label: '科目' },
   { page: 'line-integration', label: '家長 LINE 通知' },
   { page: 'binding-management', label: '家長 LINE 綁定' },

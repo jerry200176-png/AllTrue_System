@@ -7,18 +7,22 @@ return [
     'campus_ids' => env('SEASON_PLAN_CAMPUS_IDS', ''),
     'current' => env('SEASON_PLAN_KEY', 'winter-2027'),
     // Share of students (stable per season) who are never suggested, to measure how many lessons are really extra.
+    // Do not change it during a season: students would switch groups.
     'holdout_percent' => (int) env('SEASON_PLAN_HOLDOUT_PERCENT', 20),
 
     'active_days' => 28,       // a student without a lesson in this many days is dormant and is left out
+    'order_days' => 56,        // students with fewer lessons in this many days come first
     'record_days' => 90,       // older stuck points and scores are not used
     'score_drop_points' => 10, // points out of 100 between the last two exams
     'max_slots' => 4,
+    'result_weeks' => 8,       // the result also counts this many weeks after the season
 
     'seasons' => [
         'winter-2027' => [
             'name' => '寒假',
             'starts_on' => '2027-01-21',
             'ends_on' => '2027-02-10',
+            'closure' => '過年', // named in the reason and in the message to the parent
             'closed_dates' => ['2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09', '2027-02-10'],
         ],
     ],

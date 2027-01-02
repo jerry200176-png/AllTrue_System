@@ -79,6 +79,12 @@ function assistantLessons(url) {
   }
   return rows;
 }
+// Today's two lessons on the 點名 page (apiMocks.js), so 「測試學生乙 今天 到了」 finds one whatever today is.
+function rollCallToday() {
+  const session_date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  return [[901, 801, 2000, '測試學生甲', '16:00', '17:00', 'Math'], [902, 802, 2001, '測試學生乙', '18:00', '19:00', 'English']]
+    .map(([id, student_class_id, student_id, student_name, start_time, end_time, subject]) => ({ id, student_class_id, student_id, student_name, start_time, end_time, subject, session_date, teacher_name: '測試老師', status: 'scheduled', branch_id: 1 }));
+}
 const cache = new Map();
 async function handlerFor(mode, page) {
   const key = `${mode}:${page}`;
@@ -125,7 +131,7 @@ export async function previewResponse(url, req) {
     }
     if (/^\/student-classes\/\d+\/add-session\/check$/.test(p)) return ok({ can_add: true, is_ended: false, conflict_type: 'none' }); // a read sent as POST
     if (p === '/schedule-chain') return ok({ enabled: true, notes_count: 0 });
-    if (p === '/class-sessions/projection') return ok({ api_kind: 'projection', completeness: 'full', data: assistantLessons(url), by_class: {} });
+    if (p === '/class-sessions/projection') return ok({ api_kind: 'projection', completeness: 'full', data: [...assistantLessons(url), ...(appPage === 'calendar' ? [] : rollCallToday())], by_class: {} });
     if (p === '/teacher-leaves/preview') { // a read sent as POST
       const { teacher_id, date_start, date_end } = await req.clone().json();
       const days = new URL(`?start=${date_start}&end=${date_end}`, url);

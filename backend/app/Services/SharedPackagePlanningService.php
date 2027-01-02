@@ -139,22 +139,45 @@ class SharedPackagePlanningService
      */
     public function plannedSlots(CoursePackage $package, bool $lock = false): array
     {
+        return $this->plannedSlotsOf(collect([$package]), $lock)[(int) $package->getKey()];
+    }
+
+    /**
+     * plannedSlots() of many packages, read at once.
+     *
+     * @param  Collection<array-key,CoursePackage>  $packages
+     * @return array<int,array{0: Collection<int, \Illuminate\Database\Eloquent\Collection<int, ClassSession>>, 1: int}>
+     */
+    private function plannedSlotsOf(Collection $packages, bool $lock): array
+    {
         $today = Carbon::today()->toDateString();
-        $memberIds = $this->activeCourseIds((int) $package->getKey());
-        $rows = ClassSession::whereIn('StudentClassID', $memberIds)->whereDate('SessionDate', '>=', $today)
+        $packageOf = $this->activeMembers($packages)->pluck('PackageID', 'ID');
+        $rows = ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
             ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
-        $isGroup = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true);
         // A lesson can acquire an assessment or booking after the first plain read. Lock its references too.
         $referenced = Scheduling\ClassSessionDeleteGuard::referencedSessionIds($rows->pluck('id')->all(), $lock)
             + Scheduling\ClassSessionDeleteGuard::datedScheduleSessionIds($rows, $lock);
         $removable = static fn (ClassSession $s): bool => $s->Status === 'scheduled' && empty($s->IsContractException)
             && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id]);
-        [$free, $fixed] = $rows->groupBy(static fn (ClassSession $s): string => $isGroup
-            ? substr((string) $s->SessionDate, 0, 10) . '|' . substr((string) $s->StartTime, 0, 5) : '#' . $s->id)
-            ->partition(static fn (Collection $slot): bool => $slot->every($removable));
+        $out = [];
+        foreach ($packages as $package) {
+            $isGroup = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true);
+            [$free, $fixed] = $rows->filter(static fn (ClassSession $s): bool => (int) $packageOf[$s->StudentClassID] === (int) $package->getKey())
+                ->groupBy(static fn (ClassSession $s): string => $isGroup
+                    ? substr((string) $s->SessionDate, 0, 10) . '|' . substr((string) $s->StartTime, 0, 5) : '#' . $s->id)
+                ->partition(static fn (Collection $slot): bool => $slot->every($removable));
+            $out[(int) $package->getKey()] = [$free->values(), $fixed->count()];
+        }
 
-        return [$free->values(), $fixed->count()];
+        return $out;
+    }
+
+    /** @return Collection<int,StudentClass> */
+    private function activeMembers(Collection $packages): Collection
+    {
+        return StudentClass::query()->whereIn('PackageID', $packages->map(static fn (CoursePackage $p): int => (int) $p->getKey()))
+            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->orderBy('ID')->get()->toBase();
     }
 
     /**
@@ -168,23 +191,46 @@ class SharedPackagePlanningService
      */
     public function slotToGiveUp(CoursePackage $package, string $date, bool $lock = false): ?Collection
     {
-        $weekly = StudentClass::whereIn('ID', $this->activeCourseIds((int) $package->getKey()))->get()
+        return $this->slotsToGiveUp(collect([$package]), $date, $lock)[(int) $package->getKey()][0] ?? null;
+    }
+
+    /**
+     * What slotToGiveUp() takes one after another, farthest first, for many packages at once.
+     *
+     * @param  Collection<array-key,CoursePackage>  $packages
+     * @return array<int,list<Collection<int, ClassSession>>> by package id; a package with nothing to give up may be absent
+     */
+    public function slotsToGiveUp(Collection $packages, string $date, bool $lock = false): array
+    {
+        $weekly = $this->activeMembers($packages)
             ->filter(static fn (StudentClass $m): bool => (string) ($m->scheduling_policy ?? '') !== ManualSessionBookingService::POLICY
                 && ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
-        if ($weekly->isEmpty()) return null;
+        if ($weekly->isEmpty()) return [];
 
-        $free = $this->plannedSlots($package, $lock)[0];
-        $manualIds = $this->explicitlyBookedSessionIds($free->flatten(1)->pluck('id')->all());
+        $free = array_map(static fn (array $slots): Collection => $slots[0],
+            $this->plannedSlotsOf($packages->whereIn('id', $weekly->pluck('PackageID')), $lock));
+        $manualIds = $this->explicitlyBookedSessionIds(collect($free)->flatten()->pluck('id')->all());
+        $left = ClassSession::whereIn('StudentClassID', $weekly->keys())->toBase()->pluck('StudentClassID')->countBy()->all();
+        $out = [];
+        foreach ($free as $id => $slots) {
+            foreach ($slots->reverse() as $slot) {
+                $rows = $slot->countBy('StudentClassID');
+                if (substr((string) $slot->first()->SessionDate, 0, 10) <= substr($date, 0, 10)
+                    || !$slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
+                        && !isset($manualIds[(int) $s->id])
+                        && !str_contains(trim((string) ($s->Note ?? '')), '手動排課')
+                        // Placed by a person through calendar 補排 (ExtraLessonRoom::systemMayMove's markers, #6442).
+                        && !str_contains((string) $s->Note, '系統加課') && !str_contains((string) $s->Note, '系統調整堂次')
+                        // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
+                        && $left[$s->StudentClassID] > $rows[$s->StudentClassID])) {
+                    continue;
+                }
+                foreach ($rows as $course => $count) $left[$course] -= $count;
+                $out[$id][] = $slot;
+            }
+        }
 
-        return $free->reverse()->first(static fn (Collection $slot): bool
-            => substr((string) $slot->first()->SessionDate, 0, 10) > substr($date, 0, 10)
-            && $slot->every(static fn (ClassSession $s): bool => $weekly->has((int) $s->StudentClassID)
-                && !isset($manualIds[(int) $s->id])
-                && !str_contains(trim((string) ($s->Note ?? '')), '手動排課')
-                // Placed by a person through calendar 補排 (StudentClassController::systemMayMoveSession's markers, #6442).
-                && !str_contains((string) $s->Note, '系統加課') && !str_contains((string) $s->Note, '系統調整堂次')
-                // A started subject left with no row at all would be backfilled as taught lessons (SharedPoolFill::plan): keep its last one.
-                && ClassSession::where('StudentClassID', $s->StudentClassID)->whereNotIn('id', $slot->pluck('id'))->exists()));
+        return $out;
     }
 
     /**
@@ -224,25 +270,41 @@ class SharedPackagePlanningService
     /** manualAvailable() before it stops at 0: negative = more lessons are already held than the pool has left. */
     public function manualBalance(CoursePackage $package, array $usage): int
     {
-        $available = max(0, (int) $usage['remaining_sessions']);
-        if (!$available) return 0;
-        $group = in_array($package->class_type, self::GROUP_CLASS_TYPES, true);
-        $key = fn ($s) => $group ? substr($s->SessionDate, 0, 10).'|'.substr($s->StartTime, 0, 5) : $s->id;
+        return $this->manualBalances(collect([$package]), [(int) $package->id => $usage])[(int) $package->id];
+    }
+
+    /**
+     * manualBalance() of many packages with one read.
+     *
+     * @param  Collection<array-key,CoursePackage>  $packages
+     * @param  array<int,array<string,mixed>>  $usage  summarizeMany() rows by package id
+     * @return array<int,int>
+     */
+    public function manualBalances(Collection $packages, array $usage): array
+    {
+        $available = $packages->mapWithKeys(fn (CoursePackage $p) => [(int) $p->id => max(0, (int) $usage[(int) $p->id]['remaining_sessions'])])->all();
+        $ids = array_keys(array_filter($available));
+        if ($ids === []) return $available;
         $fields = ['cs.id', 'cs.SessionDate', 'cs.StartTime'];
-        $unmarked = ContractSessionSchedule::poolPastUnrecordedQuery((int) $package->id)->select($fields);
+        $unmarked = ContractSessionSchedule::poolPastUnrecordedQuery($ids)->select([...$fields, 'sc.PackageID as package_id']);
         $held = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->where('sc.PackageID', $package->id)
+            ->whereIn('sc.PackageID', $ids)
             ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->where(fn ($q) => $q->where('cs.Status', 'completed')->orWhere(fn ($planned) => $planned
                 ->where('cs.SessionDate', '>=', Carbon::today()->toDateString())
                 ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])))
-            ->select($fields)->unionAll($unmarked)->get()->keyBy($key);
+            ->select([...$fields, 'sc.PackageID as package_id'])->unionAll($unmarked)->get()->groupBy('package_id');
         if ($held->isEmpty()) return $available;
-        $net = DB::table('package_session_ledger as l')->join('ClassSession as cs', 'cs.id', '=', 'l.class_session_id')
-            ->where('l.package_id', $package->id)->get([...$fields, 'l.delta'])->groupBy($key);
-        $unposted = $held->reject(fn ($s, $k) => ($net->get($k)?->sum('delta') ?? 0) < 0);
+        $posted = DB::table('package_session_ledger as l')->join('ClassSession as cs', 'cs.id', '=', 'l.class_session_id')
+            ->whereIn('l.package_id', $held->keys())->get([...$fields, 'l.delta', 'l.package_id'])->groupBy('package_id');
+        foreach ($packages->whereIn('id', $held->keys()) as $package) {
+            $group = in_array($package->class_type, self::GROUP_CLASS_TYPES, true);
+            $key = fn ($s) => $group ? substr($s->SessionDate, 0, 10).'|'.substr($s->StartTime, 0, 5) : $s->id;
+            $net = $posted->get($package->id, collect())->groupBy($key);
+            $available[(int) $package->id] -= $held[$package->id]->keyBy($key)->reject(fn ($s, $k) => ($net->get($k)?->sum('delta') ?? 0) < 0)->count();
+        }
 
-        return $available - $unposted->count();
+        return $available;
     }
 
     /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */

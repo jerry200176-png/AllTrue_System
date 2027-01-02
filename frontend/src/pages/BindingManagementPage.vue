@@ -88,7 +88,7 @@
       </div>
     </div>
 
-    <BindingRequestsReview ref="requestsReview" :campus-id="activeCampusId" @approved="refreshBindings" />
+    <BindingRequestsReview ref="requestsReview" :campus-id="reviewCampusId" @approved="refreshBindings" />
 
     <SectionCard v-if="loading" role="status" aria-label="載入中" class="tw:grid tw:gap-3 tw:p-4">
       <Skeleton v-for="row in 4" :key="row" class="tw:h-11 tw:motion-reduce:animate-none" aria-hidden="true" />
@@ -305,6 +305,9 @@ const activeCampusId = computed(() => {
   if (!isSuperAdmin.value && props.branchId != null && props.branchId !== '') return Number(props.branchId);
   return null;
 });
+
+// Requests are reviewed one campus at a time: on 「全部」 use the campus chosen in the top bar, never hide them.
+const reviewCampusId = computed(() => activeCampusId.value ?? (Number(props.branchId) || null));
 
 // No campus selected (a super admin on 「全部（限權限）」) means no campus_id
 // is sent and the list and stats cover every permitted campus (#3945).
