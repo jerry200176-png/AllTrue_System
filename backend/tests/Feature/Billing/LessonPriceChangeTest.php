@@ -74,7 +74,21 @@ class LessonPriceChangeTest extends TestCase
         $this->assertNull($billing->monthTuition($course, collect([$unknown]))['amount']);
     }
 
-    public function test_an_unused_course_keeps_the_agreed_lesson_ids_when_its_opening_date_changes(): void
+    public function test_unknown_lessons_never_turn_into_partial_or_full_period_charges(): void
+    {
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $billing = app(\App\Services\MonthlyBillingService::class);
+        foreach (['2026-08-18', '2026-09-18'] as $day) {
+            $lesson = ClassSession::create(['StudentClassID' => $this->course->ID, 'SessionDate' => $day,
+                'StartTime' => '14:00', 'EndTime' => '16:00', 'Status' => 'attended']);
+            $period = $billing->summarizePeriod($this->course->refresh(), substr($day, 0, 7));
+            $this->assertNull($period['charge']);
+            $this->assertSame('review_required', $period['source']);
+            $this->assertNull($billing->reviewSessions($this->course, collect([$lesson]))['estimated_charge']);
+        }
+    }
+
+    public function test_an_unused_course_refuses_a_new_opening_date_and_keeps_agreed_ids_on_a_time_edit(): void
     {
         $this->travelTo(now('Asia/Taipei')->setDate(2026, 7, 1));
         DB::table('session_deduction_ledger')->where('student_class_id', $this->course->ID)->delete();
@@ -83,10 +97,14 @@ class LessonPriceChangeTest extends TestCase
         $this->postJson($this->url, $this->requestData())->assertOk();
         $this->putJson("/api/v1/student-classes/{$this->course->ID}", [
             'first_class_date' => '2026-08-08', 'end_date' => '2026-09-26',
-        ])->assertOk();
+        ])->assertUnprocessable()->assertJsonPath('message', '已分段計價，不能直接更改開課日、班型、單價、堂數或計費方式。');
+        $this->assertSame('2026-08-01', substr($this->course->refresh()->StartDate, 0, 10));
+        $this->assertSame('2026-09-19', substr($this->course->EndDate, 0, 10));
+        $this->assertSame('2026-08-01', (string) $this->lessons[1]->refresh()->SessionDate);
+        $this->assertSame('2026-09-19', (string) $this->lessons[8]->refresh()->SessionDate);
         $this->assertSame(array_column($this->lessons, 'id'), ClassSession::where('StudentClassID', $this->course->ID)->orderBy('id')->pluck('id')->all());
         $this->putJson("/api/v1/student-classes/{$this->course->ID}", [
-            'days_of_week' => [6], 'start_time' => '17:00', 'day_time_slots' => [['day' => 6, 'start_time' => '17:00']],
+            'first_class_date' => '2026-08-01', 'days_of_week' => [6], 'start_time' => '17:00', 'day_time_slots' => [['day' => 6, 'start_time' => '17:00']],
         ])->assertOk()->assertJsonPath('session_sync.rebuilt', false);
         $this->assertSame(array_column($this->lessons, 'id'), ClassSession::where('StudentClassID', $this->course->ID)->orderBy('id')->pluck('id')->all());
         $this->assertSame('17:00:00', $this->lessons[2]->refresh()->StartTime);

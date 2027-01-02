@@ -32,7 +32,7 @@ class MonthlyBillingService
 
     /**
      * @return array{
-     *   charge:int,
+     *   charge:int|null,
      *   period_sessions:int,
      *   period_start:string,
      *   period_end:string,
@@ -293,7 +293,7 @@ class MonthlyBillingService
      * display a different month's session count.
      *
      * @return array{
-     *   charge:int,
+     *   charge:int|null,
      *   period_sessions:int,
      *   period_start:string,
      *   period_end:string,
@@ -343,6 +343,10 @@ class MonthlyBillingService
         $pricingRows = $sessions->mapWithKeys(function (ClassSession $session) use ($course): array {
             return [$session->getKey() => $this->pricing->forLesson($course, $session)];
         });
+        if ($pricingRows->containsStrict('rate', null)) {
+            return ['charge' => null, 'period_sessions' => $sessions->count(), 'period_start' => $periodStart,
+                'period_end' => $periodEnd, 'source' => 'review_required'];
+        }
         if ($pricingRows->every(fn (array $pricing): bool => $pricing['rate'] <= 0)) {
             return [
                 'charge' => $storedCharge,

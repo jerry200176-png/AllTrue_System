@@ -122,12 +122,10 @@ class StudentClassPricingService
     public function forLesson(Model $course, ClassSession $lesson): array
     {
         $row = $this->lessonSplit($course);
-        if (!$row) {
-            return $this->forDate($course, (string) $lesson->SessionDate);
-        }
-
-        return ['rate' => $row->lessonRate((int) $lesson->getKey()) ?? 0, 'rate_unit' => 'session',
-            'source' => 'pricing_amendment', 'amendment_id' => (int) $row->getKey()];
+        return $row
+            ? ['rate' => $row->lessonRate((int) $lesson->getKey()), 'rate_unit' => 'session',
+                'source' => 'pricing_amendment', 'amendment_id' => (int) $row->getKey()]
+            : $this->forDate($course, (string) $lesson->SessionDate);
     }
 
     public function matchesLessonTotal(StudentClass $course, int $amount): bool

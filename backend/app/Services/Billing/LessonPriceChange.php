@@ -28,15 +28,16 @@ final class LessonPriceChange
         if (!self::hasSplit($course)) {
             return;
         }
-        foreach (['StudentID', 'ClassType', 'Rate', 'rate_unit', 'SessionCount', 'ScheduleMode', 'deduction_basis',
+        foreach (['StudentID', 'StartDate', 'ClassType', 'Rate', 'rate_unit', 'SessionCount', 'ScheduleMode', 'deduction_basis',
             'Charge', 'Disconunt', 'PackageID', 'scheduling_policy', 'agreed_renewal_price'] as $key) {
             if (!array_key_exists($key, $fields)) {
                 continue;
             }
             $old = $course->getAttribute($key);
             $sameNumber = is_numeric($old) && is_numeric($fields[$key]) && (float) $old === (float) $fields[$key];
-            abort_unless($fields[$key] === $old || $sameNumber, 422,
-                '已分段計價，不能直接更改班型、單價、堂數或計費方式。');
+            $sameDay = $key === 'StartDate' && substr((string) $fields[$key], 0, 10) === substr((string) $old, 0, 10);
+            abort_unless($fields[$key] === $old || $sameNumber || $sameDay, 422,
+                '已分段計價，不能直接更改開課日、班型、單價、堂數或計費方式。');
             unset($fields[$key]);
         }
     }
