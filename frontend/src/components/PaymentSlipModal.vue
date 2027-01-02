@@ -7,9 +7,17 @@
       @open-auto-focus="focusPanel"
       @close-auto-focus="giveFocusBack"
     >
-      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+      <DialogHeader class="tw:p-4 tw:pr-12 tw:pb-3 tw:text-left tw:sm:p-6 tw:sm:pr-14 tw:sm:pb-4">
         <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">繳費單預覽</DialogTitle>
         <DialogDescription class="tw:sr-only">下載的圖片與這裡看到的完全一樣</DialogDescription>
+        <LineBindingEntry
+          v-if="raw && !error && !loading"
+          :name="raw.student_name || '學生'"
+          :bound="lineBound"
+          :can-issue="canIssuePairing"
+          :disabled="sending || exporting"
+          @issue="openPairing"
+        />
       </DialogHeader>
 
       <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-4 tw:pb-4 tw:text-tpl-body tw:sm:px-6">
@@ -25,6 +33,7 @@
         </Alert>
 
         <template v-else-if="doc">
+          <p class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:sm:hidden">左右滑動可查看完整繳費單</p>
           <div class="slip-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
             <!-- What you see here is exactly the exported PNG. -->
             <BillingDocument ref="docRef" :doc="doc" />
@@ -50,7 +59,7 @@
         :data-testid="sharedEstimate ? 'slip-estimate' : 'slip-not-bound'">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <p v-if="sharedEstimate" class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">這筆共用課還沒開帳單。請到帳務中心核對並傳送正式帳單。</p>
-          <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">目前沒有已驗證且可接收學費通知的家長。請核對本校的家長綁定與通知設定。</p>
+          <p v-else class="tw:m-0 tw:flex-1 tw:basis-56 tw:text-tpl-body">目前沒有已驗證且可接收學費通知的家長。請核對本校的家長綁定與通知設定{{ canIssuePairing ? '，或先按「產生綁定 QR」。' : '。' }}</p>
           <Button v-if="sharedEstimate && reviewBilling" type="button" :class="control.row" data-testid="slip-review-billing" @click="reviewBilling()">帳務中心</Button>
           <Button type="button" variant="outline" :class="control.row" data-testid="slip-refresh"
             :disabled="sending || exporting || copying" @click="refreshEligibility">重新查詢</Button>
@@ -86,12 +95,15 @@
           下載圖片
         </Button>
       </DialogFooter>
+      <LinePairingDialog v-if="pairingStudent" :student="pairingStudent" @close="closePairing" />
     </DialogContent>
   </Dialog>
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
+import { ref, computed, watch, nextTick, effectScope, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
+import LineBindingEntry from './LineBindingEntry.vue';
+import LinePairingDialog from './LinePairingDialog.vue';
 import { Copy, Download, FileText, Send } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
 import { Alert } from '@/components/ui/alert';
@@ -104,9 +116,13 @@ import { control } from '@/components/ui/page';
 import { useSlipDeliveryPreview } from '../composables/useSlipDeliveryPreview.js';
 import { formatAmount, paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
 import { loadSlipData, sendSlipToParents, recipientCount, deliveryChannels } from '../lib/slipData.js';
+import { captureRequestScope, changedPageOwner, storedPageOwner, watchRequestScope } from '../lib/requestScope.js';
+import { usePageLifetime } from '../composables/usePageLifetime.js';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
-import { captureRequestScope } from '../lib/requestScope.js';
 
+const owner = storedPageOwner();
+let previewScope;
+let previewLifetime = { active: false };
 const props = defineProps({
   show: Boolean,
   invoiceId: { type: Number, default: null },
@@ -138,6 +154,25 @@ const sending = ref(false);
 const sentNotice = ref('');
 const deliveryPending = ref('');
 const notBound = ref(false);
+const pairingStudent = ref(null);
+const lineBound = computed(() => {
+  const count = raw.value?.parent_line_bound;
+  return Number.isSafeInteger(count) && count >= 0 ? count > 0 : null;
+});
+const canIssuePairing = computed(() => {
+  const entry = raw.value?.line_pairing_student;
+  return lineBound.value === false && [entry?.id, entry?.branch_id].every((n) => Number.isSafeInteger(n) && n > 0);
+});
+function openPairing() {
+  if (!previewLifetime.active || !currentScope() || !props.show || !canIssuePairing.value || sending.value || exporting.value || pairingStudent.value) return;
+  const { line_pairing_student: entry, student_name: name, campus_name } = raw.value;
+  pairingStudent.value = { id: entry.id, branch_id: entry.branch_id, name, campus_name };
+}
+function closePairing() {
+  if (!pairingStudent.value) return;
+  pairingStudent.value = null;
+  if (props.show) void load();
+}
 let returnFocusEl = null;
 let panelEl = null;
 
@@ -160,28 +195,32 @@ function giveFocusBack(event) {
 }
 
 // ─── Export (modern-screenshot, MIT) ─────────────────────────────
-async function renderBlob(options = {}) {
+async function renderBlob(options = {}, pageLifetime = previewLifetime) {
+  const slip = raw.value;
   const { domToBlob } = await import('modern-screenshot');
+  if (!pageLifetime.active || !slip || slip !== raw.value) throw new Error('繳費單已變更');
   // font: false — the slip uses system fonts, nothing to embed.
-  return domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false, ...options });
+  const blob = await domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false, ...options });
+  if (!pageLifetime.active || slip !== raw.value) throw new Error('繳費單已變更');
+  return blob;
 }
 // LINE shows a picture only up to 1MB: JPEG, and a smaller one when a long slip is still too big.
 const LINE_IMAGE_MAX_BYTES = 1000 * 1000;
-async function renderLineImage() {
+async function renderLineImage(pageLifetime) {
   await document.fonts?.ready;
   for (const scale of [2, 1.5, 1]) {
-    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
+    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale }, pageLifetime);
     if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
   }
   throw new Error('繳費單圖片太大，無法直接傳送。請改用下載圖片。');
 }
 
-async function warmUp() {
+async function warmUp(pageLifetime) {
   // Fonts and the logo must be ready before capture; the first capture on
   // iOS Safari can come out blank, so render once up front and discard it.
   await document.fonts?.ready;
   await docRef.value?.$el?.querySelector('img')?.decode?.().catch(() => {});
-  await renderBlob().catch(() => {});
+  await renderBlob({}, pageLifetime).catch(() => {});
 }
 
 // A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
@@ -189,17 +228,28 @@ let loadSeq = 0;
 let lastTarget;
 let currentScope = () => false;
 function invalidate() {
+  previewScope?.stop();
+  pairingStudent.value = null;
   ++loadSeq;
   raw.value = null;
+  loading.value = false;
   copying.value = false;
   textCopy.value = '';
 }
 async function load(target = { invoiceId: props.invoiceId, studentClassId: props.studentClassId }) {
-  invalidate();
-  if (!target.invoiceId && !target.studentClassId) return;
+  const pageLifetime = previewLifetime;
+  if (!pageLifetime.active) return;
+  if (!target.invoiceId && !target.studentClassId) {
+    ++loadSeq;
+    raw.value = null;
+    return;
+  }
+  const seq = ++loadSeq;
+  raw.value = null;
+  copying.value = false;
+  textCopy.value = '';
   lastTarget = target;
   currentScope = captureRequestScope();
-  const seq = loadSeq;
   loading.value = true;
   error.value = '';
   actionError.value = '';
@@ -210,47 +260,62 @@ async function load(target = { invoiceId: props.invoiceId, studentClassId: props
   sending.value = false;
   try {
     const data = await loadSlipData(target);
+    if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
     if (!currentScope()) throw new Error('使用者或分校已變動，請重新開啟。');
     raw.value = data;
     notBound.value = recipientCount(data) === 0;
     loading.value = false;
     await nextTick();
+    if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
     exporting.value = true;
-    await warmUp();
+    await warmUp(pageLifetime);
   } catch (e) {
+    if (!pageLifetime.active) return;
     if (seq !== loadSeq) return;
     error.value = e.message || '載入失敗';
     loading.value = false;
   } finally {
     if (seq === loadSeq) exporting.value = false;
     // The retry button unmounts while loading; keep keyboard focus inside the dialog.
-    if (seq === loadSeq && props.show) nextTick(() => panelEl?.focus?.());
+    if (seq === loadSeq && props.show) nextTick(() => {
+      if (pageLifetime.active && seq === loadSeq) panelEl?.focus?.();
+    });
   }
 }
-watch(() => [active.value, props.show, props.invoiceId, props.studentClassId], () => {
-  if (active.value && props.show) load();
-  else invalidate();
-}, { immediate: true });
+function closePreview() {
+  invalidate();
+  if (props.show) emit('close');
+}
 onBeforeUnmount(invalidate);
 // KeepAlive retains the owner's props, and the portal can outlive its page.
 // Close the dialog now. An owner that retains it must get a fresh preview on return.
 onDeactivated(() => {
   active.value = false;
-  invalidate();
-  if (props.show) emit('close');
+  closePreview();
 });
 onActivated(() => { active.value = true; });
+watchRequestScope(closePreview);
+watch([() => active.value, () => props.show, () => props.invoiceId, () => props.studentClassId], ([isActive, visible]) => {
+  invalidate();
+  if (!isActive || !visible || changedPageOwner(owner, storedPageOwner())) return;
+  // A new preview can belong to a different campus even while this modal stays mounted.
+  previewScope = effectScope();
+  previewLifetime = previewScope.run(usePageLifetime);
+  void load();
+}, { immediate: true });
 
 async function downloadPng() {
+  const lifetime = previewLifetime;
   const slip = raw.value;
-  if (!docRef.value || !slip || sending.value) return;
+  const isCurrent = () => lifetime.active && slip === raw.value && currentScope();
+  if (!isCurrent() || !docRef.value || sending.value) return;
   actionError.value = '';
   exporting.value = true;
   try {
-    const blob = await renderBlob();
-    if (raw.value !== slip || !currentScope()) return;
+    const blob = await renderBlob({}, lifetime);
+    if (!isCurrent()) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.download = doc.value.filename;
@@ -258,9 +323,9 @@ async function downloadPng() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    if (raw.value === slip) actionError.value = '圖片產生失敗，請再試一次';
+    if (isCurrent()) actionError.value = '圖片產生失敗，請再試一次';
   } finally {
-    if (raw.value === slip) exporting.value = false;
+    if (isCurrent()) exporting.value = false;
   }
 }
 
@@ -308,8 +373,9 @@ async function sendToParents() {
   if (sentNotice.value || invalidChannels.value || exporting.value) return;
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
+  const pageLifetime = previewLifetime;
   const slip = raw.value;
-  if (!slip || sending.value || deliveryPending.value) return;
+  if (!pageLifetime.active || !slip || sending.value || pairingStudent.value || deliveryPending.value) return;
   if (!currentScope()) {
     actionError.value = '使用者或分校已變動，請重新開啟。';
     return;
@@ -320,7 +386,7 @@ async function sendToParents() {
   // The preview replaces the confirmation dialog only while its recipient summary is on this page.
   const ask = directSend.value ? () => summary.value?.isConnected === true : confirmForSlip().ask;
   if (!await ask({ title: '傳給家長？', message: `會把這張繳費單傳給${recipients}（${deliveryChannels(slip)}）。傳出後收不回。`, confirmLabel: '傳送' })) return;
-  if (raw.value !== slip || sending.value || exporting.value || deliveryPending.value || !currentScope()) return;
+  if (!pageLifetime.active || raw.value !== slip || sending.value || exporting.value || deliveryPending.value || !currentScope()) return;
   sending.value = true;
   actionError.value = '';
   recipientNote.value = '';
@@ -333,15 +399,15 @@ async function sendToParents() {
     // the check and the text all come from one payload.
     if (!slip.invoice_id && slip.payable_invoice_id > 0) {
       const bill = await loadSlipData({ invoiceId: slip.payable_invoice_id });
-      if (raw.value === slip && currentScope()) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
+      if (pageLifetime.active && raw.value === slip && currentScope()) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
       return;
     }
     const fresh = await loadSlipData(slipTarget(slip));
-    if (raw.value !== slip || !currentScope() || !checkPreview(slip, fresh)) return;
-    const image = await renderLineImage();
-    if (raw.value !== slip || !currentScope()) return;
+    if (!pageLifetime.active || raw.value !== slip || !currentScope() || !checkPreview(slip, fresh)) return;
+    const image = await renderLineImage(pageLifetime);
+    if (!pageLifetime.active || raw.value !== slip || !currentScope()) return;
     const body = await sendSlipToParents(slip, image);
-    if (raw.value !== slip || !currentScope()) return;
+    if (!pageLifetime.active || raw.value !== slip || !currentScope()) return;
     if ((recipientCount(slip) != null && body?.total !== recipientCount(slip)) || !Number.isInteger(body?.sent)
       || !Number.isInteger(body.total) || body.sent < 1 || body.sent > body.total) {
       deliveryPending.value = '無法確認傳送結果，請先與家長核對，避免重複傳送。';
@@ -351,7 +417,7 @@ async function sendToParents() {
       ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位未確認，請先核對。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
-    if (raw.value !== slip || !currentScope()) return;
+    if (!pageLifetime.active || raw.value !== slip || !currentScope()) return;
     if (e.code === 'delivery_unknown') {
       deliveryPending.value = e.message;
       return;
@@ -362,7 +428,7 @@ async function sendToParents() {
     }
     if (e.code === 'slip_changed' || e.code === 'slip_recipients_changed') {
       const fresh = await loadSlipData(slipTarget(slip)).catch(() => null);
-      if (raw.value === slip && currentScope() && fresh && !checkPreview(slip, fresh, e.code === 'slip_recipients_changed')) return;
+      if (pageLifetime.active && raw.value === slip && currentScope() && fresh && !checkPreview(slip, fresh, e.code === 'slip_recipients_changed')) return;
     }
     if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';
   } finally {
@@ -372,7 +438,7 @@ async function sendToParents() {
 
 async function copyText() {
   const slip = raw.value;
-  if (!slip || sending.value || !currentScope()) return;
+  if (!previewLifetime.active || !slip || sending.value || !currentScope()) return;
   try {
     await navigator.clipboard.writeText(slipPlainText(doc.value));
     if (raw.value !== slip) return;
@@ -385,13 +451,16 @@ async function copyText() {
 }
 
 async function copyToClipboard() {
+  const lifetime = previewLifetime;
   const slip = raw.value;
-  if (!docRef.value || !slip || sending.value || !currentScope()) return;
+  if (!lifetime.active || !docRef.value || !slip || sending.value || !currentScope()) return;
   actionError.value = '';
+  const blobPromise = renderBlob({}, lifetime);
+  blobPromise.catch(() => {});
   try {
     // Pass the promise straight in: Safari only allows clipboard writes
     // started synchronously inside the click.
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderBlob() })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
     if (raw.value !== slip) return;
     copying.value = true;
     setTimeout(() => { if (raw.value === slip) copying.value = false; }, 2000);

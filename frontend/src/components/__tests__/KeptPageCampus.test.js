@@ -649,6 +649,21 @@ it('does not carry the unsaved guardian draft to a different student', async () 
   expect(page.guardianForm.display_name).toBe('');
 });
 
+it('keeps the typed guardian draft when returning from the QR dialog', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '學生甲', branch_id: 9, parent_name: '已登記家長', parent_phone: '0900000000' });
+  await flushPromises();
+  expect(page.guardianForm.phone).toBe('0900000000');
+  page.guardianForm.phone = '0900000001';
+  page.openPairing({ id: 99, name: '學生甲', branch_id: 9 });
+  expect(page.pairingStudent?.id).toBe(99);
+  page.closePairing();
+  await flushPromises();
+  expect(page.guardianForm.phone).toBe('0900000001');
+  expect(laterCalls('/guardians', 'POST')).toHaveLength(0);
+});
+
 it.each(['POST', 'DELETE'])('does not reload the previous guardian for a later editor after %s', async method => {
   vi.stubGlobal('confirm', () => true);
   await openPage('students', StudentsList);

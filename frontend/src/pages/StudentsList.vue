@@ -162,6 +162,7 @@
                 <span v-if="student.notes" class="tw:inline-flex tw:cursor-help tw:text-tpl-secondary" role="img" :aria-label="`備註：${student.notes}`" :title="student.notes"><StickyNote class="tw:size-4" :stroke-width="2" /></span>
                 <StatusBadge v-if="student.status && student.status !== 'active'" :tone="student.status === 'paused' ? 'warning' : 'neutral'" data-testid="student-status-badge">{{ studentStatusLabel(student.status) }}</StatusBadge>
               </div>
+              <LineBindingEntry v-if="isDirectorRole(userRole)" class="tw:mt-1" :bound="typeof student.line_bound === 'boolean' ? student.line_bound : null" :can-issue="student.can_issue_pairing_code === true && Number(student.branch_id) === Number(branchId)" :name="student.name" @issue="openPairing(student)" />
               <span :class="[dataTable.sub, dataTable.phoneOnly]">{{ [getGradeLabel(student.grade), student.school].filter(Boolean).join('・') || '—' }}</span>
             </td>
             <td :class="[dataTable.cell, dataTable.stackCell, 'tw:lg:min-w-32 tw:max-md:hidden! tw:md:max-lg:col-start-2 tw:md:max-lg:row-start-2']">
@@ -177,7 +178,6 @@
               <span :class="dataTable.stackLabel">RFID</span>
               <span v-if="student.rfid" class="tw:whitespace-nowrap tw:tabular-nums">{{ student.rfid }}</span>
               <span v-else class="tw:whitespace-nowrap tw:text-tpl-secondary">未綁定</span>
-              <span v-if="student.line_bound" :class="dataTable.sub">LINE</span>
             </td>
             <td :class="[dataTable.cell, dataTable.stackCell, 'tw:max-md:col-span-3 tw:max-md:col-start-2 tw:max-md:row-start-2 tw:md:max-lg:col-span-4 tw:md:max-lg:col-start-2 tw:md:max-lg:row-start-3']">
               <div v-if="getStudentCourses(student.id).length > 0" class="tw:flex tw:flex-wrap tw:gap-1.5">
@@ -690,7 +690,7 @@
                   <span :class="dataTable.sub">{{ lineBindingDisplay(b).date }}</span>
                 </li>
               </ul>
-              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="pairingStudent = students.find((s) => s.id === editingStudentId)">產生綁定 QR</button>
+              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="openPairing(students.find((s) => s.id === editingStudentId))">產生綁定 QR</button>
               <button type="button" :class="rowAction.secondary" @click="goToBindingManagement(students.find((s) => s.id === editingStudentId))">前往家長 LINE 綁定</button>
             </section>
 
@@ -1102,12 +1102,14 @@
   </div>
   <div v-if="toastVisible && studentsPageActive" class="toast-notification tw:fixed tw:bottom-24 tw:left-1/2 tw:z-[var(--ds-z-toast)] tw:max-w-[calc(100vw-2rem)] tw:-translate-x-1/2 tw:rounded-full tw:bg-foreground tw:px-6 tw:py-2.5 tw:text-center tw:text-tpl-caption tw:text-background tw:shadow-tpl-card tw:md:bottom-8" role="status">{{ toastMsg }}</div>
   <ConfirmDialogHost />
-  <LinePairingDialog :student="pairingStudent" @close="pairingStudent = null; fetchLineBindings(editingStudentId)" />
+  <LinePairingDialog :student="pairingStudent" @close="closePairing" />
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { isDirectorRole } from '../lib/roleCapabilities.js';
+import LineBindingEntry from '../components/LineBindingEntry.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { useRenewalSelection } from '../composables/useRenewalSelection.js';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
@@ -1340,6 +1342,21 @@ const studentForm = ref({ name: '', grade: 'J1', phone: '', school: '', parent_n
 const lineBindings = ref([]);
 const canIssuePairingCode = ref(false);
 const pairingStudent = ref(null);
+function openPairing(student) {
+  if (!pageLifetime.active || !studentsPageActive.value || pairingStudent.value || !isDirectorRole(props.userRole) || !student?.branch_id || Number(student.branch_id) !== Number(props.branchId)) return;
+  pairingStudent.value = { id: student.id, name: student.name, branch_id: student.branch_id, campus_name: currentBranchName.value };
+}
+function closePairing() {
+  const student = pairingStudent.value;
+  pairingStudent.value = null;
+  if (!pageLifetime.active || !student || !studentsPageActive.value || Number(student.branch_id) !== Number(props.branchId)) return;
+  void loadStudents({ quiet: true });
+  if (studentEditorOpen.value && student.id === editingStudentId.value) {
+    void fetchLineBindings(student.id);
+    void fetchGuardians(student.id, { prefill: false });
+  }
+}
+watch(() => props.userRole, () => { pairingStudent.value = null; canIssuePairingCode.value = false; });
 const lineBindingsLoading = ref(false);
 const siblings = ref(null); // null = not known (loading or failed): the section stays hidden rather than say there are none
 // null until the server confirms which contact editor owns these fields.
@@ -2589,7 +2606,7 @@ onUnmounted(registerPageDiagnostics('students', () => {
 }));
 
 // The editor is portalled. Hide it during KeepAlive deactivation, preserving the draft.
-onDeactivated(() => { studentsPageActive.value = false; showSessionsModal.value = false; });
+onDeactivated(() => { pairingStudent.value = null; studentsPageActive.value = false; showSessionsModal.value = false; });
 let studentsActivatedOnce = false;
 onActivated(() => {
   studentsPageActive.value = true;
@@ -2635,7 +2652,7 @@ const sessionAuthHeaders = () => {
   };
 };
 
-const fetchGuardians = async (studentId) => {
+const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   const form = studentForm.value;
   if (!studentId || !ownsStudentForm(form)) return;
   guardiansLoading.value = true;
@@ -2655,7 +2672,7 @@ const fetchGuardians = async (studentId) => {
     multiGuardianEnabled.value = true;
     guardians.value = json.guardians || [];
     // Prefill add form from legacy parent_* when no guardians yet (compat import path).
-    if (!hasContactGuardian.value && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
+    if (prefill && !hasContactGuardian.value && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
       guardianForm.value = {
         display_name: studentForm.value.parent_name || '',
         phone: studentForm.value.parent_phone || '',
@@ -4058,6 +4075,7 @@ const importStudents = async (event) => {
 
 watch(() => props.branchId, (branch, previous) => {
   if (Number(branch) !== Number(previous)) {
+    pairingStudent.value = null;
     // A same-campus refresh can keep its rows. A new campus never inherits them, even on failure.
     students.value = [];
     studentsLoaded.value = false;

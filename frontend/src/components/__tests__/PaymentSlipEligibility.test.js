@@ -228,7 +228,7 @@ describe('#6814 payment notice eligibility', () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it('aborts after a campus change while a recipient check is in flight', async () => {
+  it('aborts and clears the preview after a campus change while a recipient check is in flight', async () => {
     const w = await open(bill);
     let finish;
     global.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -237,8 +237,8 @@ describe('#6814 payment notice eligibility', () => {
     finish(ok(bill));
     await flushPromises();
     expect(posts()).toHaveLength(0);
-    await click(w);
-    expect(w.text()).toContain('分校已變動');
+    expect(w.find('.slip').exists()).toBe(false);
+    expect(w.find('[data-testid="slip-send-line"]').exists()).toBe(false);
     expect(askConfirm).toHaveBeenCalledTimes(1);
   });
 

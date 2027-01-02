@@ -804,7 +804,8 @@ class BillingController extends Controller
         );
 
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
-        return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload)]);
+        return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload)]
+            + \App\Services\ParentBinding\LinePairingService::slipEntry($invoice->student, $payload['parent_line_bound']));
     }
 
     /**
@@ -814,7 +815,7 @@ class BillingController extends Controller
      */
     public static function slipSnapshot(array $payload): string
     {
-        unset($payload['delivery_channels'], $payload['recipient_count'], $payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot']);
+        unset($payload['delivery_channels'], $payload['recipient_count'], $payload['parent_line_bound'], $payload['recipient_snapshot'], $payload['send_snapshot'], $payload['line_pairing_student']);
 
         return md5(json_encode(json_decode(json_encode($payload), true))); // as the client receives it: models and dates flattened
     }

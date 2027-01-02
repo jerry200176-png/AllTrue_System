@@ -57,11 +57,22 @@ class StudentController extends Controller
         });
     }
 
-    private function transformStudent($s, $boundIds = null): array
+    /** @return array<string, true> Same campus + verified, matching ParentLinePush::bindings without N+1. */
+    private function verifiedLinePairs($students): array
+    {
+        $pairs = [];
+        foreach (StudentLineBinding::whereIn('student_id', $students->pluck('id'))->verified()->get(['student_id', 'campus_id']) as $binding) {
+            $pairs[$binding->student_id . ':' . $binding->campus_id] = true;
+        }
+
+        return $pairs;
+    }
+
+    private function transformStudent($s, $boundIds = null, bool $mayIssue = false): array
     {
         $lineBound = $boundIds !== null
-            ? isset($boundIds[$s->id])
-            : StudentLineBinding::where('student_id', $s->id)->verified()->exists();
+            ? isset($boundIds[$s->id . ':' . $s->CampusID])
+            : StudentLineBinding::where('student_id', $s->id)->where('campus_id', $s->CampusID)->verified()->exists();
 
         return [
             'id'            => $s->id,
@@ -79,6 +90,7 @@ class StudentController extends Controller
             'RFID'          => $s->RFID ?? '',
             '_laravelId'    => $s->id,
             'line_bound'    => $lineBound,
+            ...($mayIssue && LinePairingService::canOffer($s) ? ['can_issue_pairing_code' => true] : []),
         ];
     }
 
@@ -136,20 +148,17 @@ class StudentController extends Controller
             $query->where('RFID', $request->input('rfid'));
         }
 
+        $mayIssue = in_array($role, ['director', 'super_admin'], true);
         $perPage = $request->input('per_page');
         if ($perPage === 'all' || (int) $perPage >= 1000) {
             $students = $query->orderBy('name')->get();
-            $boundIds = StudentLineBinding::whereIn('student_id', $students->pluck('id'))
-                ->verified()
-                ->pluck('student_id')->flip();
-            return response()->json($students->map(fn($s) => $this->transformStudent($s, $boundIds))->values());
+            $boundIds = $this->verifiedLinePairs($students);
+            return response()->json($students->map(fn($s) => $this->transformStudent($s, $boundIds, $mayIssue))->values());
         }
 
         $paginated = $query->orderBy('name')->paginate(min((int) ($perPage ?? 50), 500));
-        $boundIds = StudentLineBinding::whereIn('student_id', $paginated->getCollection()->pluck('id'))
-            ->verified()
-            ->pluck('student_id')->flip();
-        $paginated->getCollection()->transform(fn($s) => $this->transformStudent($s, $boundIds));
+        $boundIds = $this->verifiedLinePairs($paginated->getCollection());
+        $paginated->getCollection()->transform(fn($s) => $this->transformStudent($s, $boundIds, $mayIssue));
         return response()->json($paginated);
     }
 
@@ -796,17 +805,27 @@ class StudentController extends Controller
                 'bound_at'             => $b->bound_at,
                 'verified_at'          => $b->verified_at,
                 'verification_method'  => $b->verification_method,
+                'can_receive_slip'      => $b->verified_at !== null && (int) $b->campus_id === (int) $student->CampusID,
             ]);
 
         return response()->json([
             'bindings' => $bindings,
-            ...(\App\Helpers\FeatureFlag::enabled(LinePairingService::FLAG, (int) $student->CampusID) ? ['can_issue_pairing_code' => true] : []),
+            ...(LinePairingService::canOffer($student) ? ['can_issue_pairing_code' => true] : []),
         ]);
+    }
+
+    private function denyChangedPairingCampus(Request $request, Student $student): ?\Illuminate\Http\JsonResponse
+    {
+        $expected = $request->validate(['expected_campus_id' => 'sometimes|required|integer|min:1']);
+        if (isset($expected['expected_campus_id']) && (int) $expected['expected_campus_id'] !== (int) $student->CampusID) {
+            return response()->json(['message' => 'Student changed. Reload before issuing a pairing code.'], 409);
+        }
+        return null;
     }
 
     public function issueLinePairingCode(Request $request, Student $student, LinePairingService $pairing)
     {
-        if ($deny = $this->denyOutsideCampus($student)) {
+        if ($deny = $this->denyOutsideCampus($student) ?? $this->denyChangedPairingCampus($request, $student)) {
             return $deny;
         }
         $campusId = (int) $student->CampusID;
@@ -840,7 +859,7 @@ class StudentController extends Controller
 
     public function linePairingCodes(Request $request, Student $student, LinePairingService $pairing)
     {
-        if ($deny = $this->denyOutsideCampus($student)) {
+        if ($deny = $this->denyOutsideCampus($student) ?? $this->denyChangedPairingCampus($request, $student)) {
             return $deny;
         }
 
@@ -849,7 +868,7 @@ class StudentController extends Controller
 
     public function revokeLinePairingCode(Request $request, Student $student, int $code, LinePairingService $pairing)
     {
-        if ($deny = $this->denyOutsideCampus($student)) {
+        if ($deny = $this->denyOutsideCampus($student) ?? $this->denyChangedPairingCampus($request, $student)) {
             return $deny;
         }
         $actorId = $request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->getKey(); // bearer logins set only auth_user

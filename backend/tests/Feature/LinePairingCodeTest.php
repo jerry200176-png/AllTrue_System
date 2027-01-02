@@ -136,6 +136,104 @@ class LinePairingCodeTest extends TestCase
         $this->issue($student, ['ttl_hours' => 24])->assertCreated();
     }
 
+    public function test_list_reports_only_verified_recipients_at_the_students_current_campus(): void
+    {
+        Http::fake();
+        $student = $this->student();
+        $other = CampusFactory::new()->create();
+        $headers = $this->hdr($this->director);
+        $list = "/api/v1/students?branch_id={$this->campus->id}&per_page=";
+        $binding = StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => $this->line('a'), 'campus_id' => $other->id,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $this->getJson($list . 'all', $headers)->assertOk()->assertJsonPath('0.line_bound', false)
+            ->assertJsonPath('0.can_issue_pairing_code', true)->assertJsonMissing(['line_user_id' => $this->line('a')]);
+        $this->getJson($list . '25', $headers)->assertOk()->assertJsonPath('data.0.line_bound', false)
+            ->assertJsonPath('data.0.can_issue_pairing_code', true);
+        $this->getJson("/api/v1/students/{$student->id}", $headers)->assertOk()->assertJsonPath('line_bound', false);
+        $bindings = fn () => $this->getJson("/api/v1/students/{$student->id}/line-bindings", $headers)->assertOk();
+        $bindings()->assertJsonPath('bindings.0.can_receive_slip', false);
+        $binding->update(['campus_id' => $student->CampusID, 'verified_at' => null]);
+        $bindings()->assertJsonPath('bindings.0.can_receive_slip', false);
+        $this->getJson($list . 'all', $headers)->assertOk()->assertJsonPath('0.line_bound', false);
+        $binding->update(['verified_at' => now()]);
+        $bindings()->assertJsonPath('bindings.0.can_receive_slip', true);
+        $this->getJson($list . 'all', $headers)->assertOk()->assertJsonPath('0.line_bound', true);
+        $this->getJson($list . '25', $headers)->assertOk()->assertJsonPath('data.0.line_bound', true);
+        config(['feature_flags.values' => []]);
+        $this->getJson($list . 'all', $headers)->assertOk()->assertJsonMissingPath('0.can_issue_pairing_code');
+        config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING' => true]]);
+        $student->update(['enable' => 0]);
+        $this->getJson($list . '25', $headers)->assertOk()->assertJsonMissingPath('data.0.can_issue_pairing_code');
+        $this->getJson("/api/v1/students/{$student->id}/line-bindings", $headers)->assertOk()->assertJsonMissingPath('can_issue_pairing_code');
+        $this->assertSame(0, PairingCredential::count());
+        Http::assertNothingSent();
+    }
+
+    public function test_student_list_keeps_pairing_and_verified_recipients_specific_to_each_row_and_branch(): void
+    {
+        Http::fake();
+        $other = CampusFactory::new()->create();
+        $bound = $this->student();
+        $unbound = $this->student();
+        $paused = $this->student();
+        $paused->update(['enable' => 0]);
+        $outside = $this->student($other);
+        foreach ([[$bound, 'a', $this->campus], [$unbound, 'b', $other], [$outside, 'c', $other]] as [$pupil, $tag, $at]) {
+            StudentLineBinding::create(['student_id' => $pupil->id, 'line_user_id' => $this->line($tag),
+                'campus_id' => $at->id, 'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone']);
+        }
+        $headers = $this->hdr($this->director);
+        foreach (['all', '25'] as $limit) {
+            $url = '/api/v1/students?per_page='.$limit;
+            $result = $this->getJson($url, $headers)->assertOk();
+            $rows = collect($limit === 'all' ? $result->json() : $result->json('data'))->keyBy('id');
+            $this->assertCount(3, $rows);
+            $this->assertFalse($rows->has($outside->id));
+            $this->assertTrue($rows[$bound->id]['line_bound']);
+            $this->assertFalse($rows[$unbound->id]['line_bound']);
+            $this->assertTrue($rows[$unbound->id]['can_issue_pairing_code']);
+            $this->assertArrayNotHasKey('can_issue_pairing_code', $rows[$paused->id]);
+            foreach ($rows as $row) $this->assertArrayNotHasKey('line_user_id', $row);
+            $this->getJson($url.'&branch_id='.$other->id, $headers)->assertForbidden();
+        }
+        $teacher = $this->userFor($this->campus, UserFactory::new()->teacher());
+        // The teaching route permits the roster, never the QR action.
+        $roster = $this->getJson('/api/v1/students?per_page=all', $this->hdr($teacher))->assertOk();
+        $this->assertCount(3, $roster->json());
+        foreach ($roster->json() as $row) {
+            $this->assertArrayNotHasKey('can_issue_pairing_code', $row);
+            $this->assertNotSame($outside->id, $row['id']);
+        }
+        $this->issue($unbound, [], $teacher)->assertForbidden();
+        $this->getJson('/api/v1/students?per_page=25&branch_id='.$other->id, $this->hdr($teacher))->assertForbidden();
+        $this->getJson("/api/v1/students/{$outside->id}/line-bindings", $headers)->assertForbidden();
+        $this->assertSame(0, PairingCredential::count());
+        Http::assertNothingSent();
+    }
+
+
+    public function test_pairing_rechecks_campus_before_external_lookup_and_under_the_student_lock(): void
+    {
+        $student = $this->student();
+        $other = CampusFactory::new()->create();
+        UserCampusFactory::new()->create(['UserID' => $this->director->id, 'CampusID' => $other->id, 'Approved' => true]);
+        Http::fake(function () use ($student, $other) {
+            Student::whereKey($student->id)->update(['CampusID' => $other->id]);
+
+            return Http::response(['basicId' => '@abc123'], 200);
+        });
+        $this->issue($student, ['expected_campus_id' => 0])->assertUnprocessable();
+        $this->issue($student, ['expected_campus_id' => $other->id])->assertStatus(409);
+        $base = "/api/v1/students/{$student->id}/line-pairing-codes";
+        $this->getJson("{$base}?expected_campus_id={$other->id}", $this->hdr($this->director))->assertStatus(409);
+        $this->deleteJson("{$base}/8?expected_campus_id={$other->id}", [], $this->hdr($this->director))->assertStatus(409);
+        Http::assertNothingSent();
+        $this->issue($student, ['expected_campus_id' => $student->CampusID])->assertStatus(409);
+        $this->assertSame(0, PairingCredential::count());
+    }
+
     public function test_scope_role_and_flag_guards(): void
     {
         $this->fakeLine();

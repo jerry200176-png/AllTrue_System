@@ -203,12 +203,30 @@ class InvoiceSendToParentsTest extends TestCase
         InvoiceItem::create(['InvoiceID' => $bill->id, 'Description' => '學費', 'Amount' => 6600]);
 
         // No bound parent: the slip says so, and a send is refused with nothing pushed.
-        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 0);
+        // The optional staff control is outside the document. Merely opening either slip never issues a credential.
+        $urls = [$slipUrl($unbilled), "/api/v1/invoices/{$bill->id}/slip-data"];
+        config(['feature_flags.values' => []]);
+        $before = [];
+        foreach ($urls as $url) {
+            $before[$url] = $this->getJson($url, $headers)->assertOk()->assertJsonMissingPath('line_pairing_student')->json('send_snapshot');
+        }
+        config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING_CAMPUS_1' => true]]);
+        foreach ($urls as $url) {
+            $this->getJson($url, $headers)->assertOk()->assertJsonPath('parent_line_bound', 0)
+                ->assertJsonPath('line_pairing_student', ['id' => (int) $student->id, 'branch_id' => 1])
+                ->assertJsonPath('send_snapshot', $before[$url]);
+        }
+        $this->assertSame(0, \App\Models\PairingCredential::count());
+        Http::assertNothingSent();
         $send($unbilled, $snapshot($unbilled))->assertStatus(422);
         StudentLineBinding::create([
             'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
             'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
         ]);
+        foreach ($urls as $url) {
+            $this->getJson($url, $headers)->assertOk()->assertJsonPath('parent_line_bound', 1)
+                ->assertJsonMissingPath('line_pairing_student')->assertJsonPath('send_snapshot', $before[$url]);
+        }
         $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1)
             ->assertJsonPath('charge_semantics', 'contract_fee')->assertJsonPath('estimated_amount', 8800);
 

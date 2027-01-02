@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-student-line-qr-entry
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 直接開 LINE 綁定碼
+    summary: 綠色表示本校已有綁定。未綁定且分校已開放時，可直接按「產生綁定 QR」。
+    items:
+      - category: added
+        text: 核對學生姓名後讓家長用 LINE 掃碼並送出。每張 QR 只綁一位學生，限用一次。
+      - category: improved
+        text: 關閉 QR 後會更新狀態。仍須按「傳給家長」並確認，系統才會傳送繳費單。
+    source_refs:
+      - "changelog:2026-12-26:student-line-qr-entry"

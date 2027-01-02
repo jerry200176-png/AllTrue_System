@@ -27,18 +27,18 @@ const course = (id, studentId, remaining) => ({
 // 2001 has a healthy course, 2002 has a nearly used-up one.
 const COURSES = [course(7001, 2001, 18), course(7002, 2002, 1)];
 
-async function mountRows() {
+async function mountRows(rows = STUDENTS) {
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = String(input);
     const body = url.includes('/student-classes') ? { data: COURSES }
-      : url.includes('/students?') ? { data: STUDENTS, total: STUDENTS.length }
+      : url.includes('/students?') ? { data: rows, total: rows.length }
         : url.includes('/class-sessions') ? { byClass: {} }
           : { data: [] };
     return { ok: true, json: async () => body };
   }));
   const wrapper = shallowMount(StudentsList, {
-    props: { branchId: 1 },
-    global: { stubs: { StatusBadge: false, ActionMenu: false, Input: false }, renderStubDefaultSlot: true },
+    props: { branchId: 1, userRole: 'director' },
+    global: { stubs: { LineBindingEntry: false, StatusBadge: false, ActionMenu: false, Input: false }, renderStubDefaultSlot: true },
   });
   await flushPromises();
   return wrapper;
@@ -67,8 +67,8 @@ describe('student table rows', () => {
   it('gives each non-active status one badge: paused warning, graduated and transferred neutral, active none', async () => {
     const wrapper = await mountRows();
     try {
-      const badge = (id) => rowOf(wrapper, id).find('[data-slot="status-badge"]');
-      expect(rowOf(wrapper, 2001).findAll('[data-slot="status-badge"]')).toHaveLength(0);
+      const badge = (id) => rowOf(wrapper, id).find('[data-testid="student-name-cell"] [data-slot="status-badge"]');
+      expect(rowOf(wrapper, 2001).findAll('[data-testid="student-name-cell"] [data-slot="status-badge"]')).toHaveLength(0);
       expect(badge(2002).attributes('data-tone')).toBe('warning');
       expect(badge(2002).text()).toBe('暫停中');
       expect(badge(2003).attributes('data-tone')).toBe('neutral');
@@ -152,14 +152,59 @@ describe('student table rows', () => {
     }
   });
 
-  it('writes RFID and LINE as plain text, with 未綁定 on one line in the secondary colour', async () => {
+  it('keeps RFID separate from the mobile-visible LINE state and the issue control', async () => {
     const wrapper = await mountRows();
     try {
       const bound = rowOf(wrapper, 2001).findAll('td')[6];
       expect(bound.text()).toContain('TEST2001');
-      expect(bound.text()).toContain('LINE');
+      expect(bound.text()).not.toContain('LINE');
+      const row = rowOf(wrapper, 2001);
+      expect(row.findAll('td')[2].find('[data-testid="line-binding-state"]').text()).toBe('LINE 已綁定');
+      expect(row.find('[data-testid="line-binding-issue"]').exists()).toBe(false);
+      expect(rowOf(wrapper, 2002).find('[data-testid="line-binding-state"]').text()).toBe('LINE 未綁定');
+      expect(rowOf(wrapper, 2002).find('[data-testid="line-binding-issue"]').exists()).toBe(false);
       const unbound = rowOf(wrapper, 2002).findAll('td')[6].findAll('span').find((s) => s.text() === '未綁定');
       expect(unbound.classes()).toEqual(expect.arrayContaining(['tw:whitespace-nowrap', 'tw:text-tpl-secondary']));
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('does not open a QR from a roster loaded by a different login', async () => {
+    const rows = STUDENTS.map(s => ({ ...s, branch_id: 1, can_issue_pairing_code: true }));
+    const wrapper = await mountRows(rows);
+    try {
+      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 79, role: 'director' } }));
+      await rowOf(wrapper, 2002).find('[data-testid="line-binding-issue"]').trigger('click');
+      expect(wrapper.findComponent({ name: 'LinePairingDialog' }).props('student')).toBeNull();
+    } finally {
+      wrapper.unmount();
+      localStorage.removeItem('alltrue_session');
+    }
+  });
+
+  it('only opens an eligible student at this campus and closes on context change', async () => {
+    const rows = STUDENTS.map((s, i) => ({ ...s, branch_id: i === 2 ? 2 : 1, can_issue_pairing_code: true }));
+    rows[3].line_bound = undefined;
+    const wrapper = await mountRows(rows);
+    try {
+      const issue = '[data-testid="line-binding-issue"]';
+      expect(wrapper.findAll(issue)).toHaveLength(1);
+      expect(rowOf(wrapper, 2004).text()).toContain('LINE 待確認');
+      await rowOf(wrapper, 2002).find(issue).trigger('click');
+      const pairing = wrapper.findComponent({ name: 'LinePairingDialog' });
+      expect(pairing.props('student')).toMatchObject({ id: 2002, name: '暫停學生', branch_id: 1 });
+      expect(pairing.props('student')).not.toHaveProperty('phone');
+      expect(wrapper.vm.expandedId).toBeNull();
+      const calls = global.fetch.mock.calls.length;
+      pairing.vm.$emit('close');
+      await flushPromises();
+      expect(global.fetch.mock.calls.slice(calls).some(([url]) => String(url).includes('/students?'))).toBe(true);
+      await rowOf(wrapper, 2002).find(issue).trigger('click');
+      await wrapper.setProps({ branchId: 2 });
+      expect(pairing.props('student')).toBeNull();
+      await wrapper.setProps({ userRole: 'teacher' });
+      expect(wrapper.find(issue).exists()).toBe(false);
     } finally {
       wrapper.unmount();
     }

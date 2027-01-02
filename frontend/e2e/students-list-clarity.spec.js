@@ -693,3 +693,108 @@ test.describe('4970 student learning profile', () => {
     });
   }
 });
+
+// Local fixtures only. The synthetic LINE address cannot pair a student or contact a parent.
+test.describe('LINE QR entry for one student', () => {
+  for (const width of [320, 375, 768, 1280]) {
+    for (const source of ['students', 'slip']) {
+      test(`${source} verifies campus, no send and no extra issue @${width}`, async ({ page }, info) => {
+        const errors = [], writes = [];
+        const origin = new URL(info.project.use.baseURL).origin;
+        const identity = { id: 702, branch_id: 1 };
+        const students = [701, 702].map((id) => ({
+          id, branch_id: 1, name: '測試' + (id === 701 ? '甲' : '乙'), school: '合成中學', grade: 'J1',
+          status: 'active', line_bound: id === 701, can_issue_pairing_code: true,
+        }));
+        const path = '/api/v1/students/702/line-pairing-codes';
+        const state = page.getByTestId('line-binding-state').last();
+        const issue = page.getByTestId('line-binding-issue');
+        const dialog = page.getByTestId('line-pairing-dialog');
+        const shot = async (stage) => {
+          const file = `line-${source}-${stage}-${width}.png`;
+          await page.screenshot({ path: process.env.UI_FOUNDATION_SHOT_DIR ? `${process.env.UI_FOUNDATION_SHOT_DIR}/${file}` : info.outputPath(file), animations: 'disabled' });
+        };
+        await page.setViewportSize({ width, height: width === 320 ? 568 : width < 768 ? 812 : 900 });
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.addInitScript((narrow) => {
+          // The isolated payment preview normally mounts without a signed-in owner.
+          if (location.pathname === '/payment-slip-pilot-mount.html') {
+            localStorage.setItem('alltrue_session', JSON.stringify({
+              access_token: 'e2e-foundation-token', user: { id: 9001, role: 'director', campuses: [1] },
+            }));
+          }
+          if (narrow) localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        }, width === 320);
+        await page.route('**/*', (route) => {
+          const request = route.request(), url = new URL(request.url()), p = url.pathname;
+          if (url.origin !== origin) return route.abort();
+          if (!p.startsWith('/api/')) return route.continue();
+          const json = (body, status = 200) => route.fulfill({ status, json: body });
+          if (request.method() === 'POST' && p === '/api/v1/adoption/events') return route.fulfill({ status: 204 });
+          if (p === path && request.headers().authorization !== 'Bearer e2e-foundation-token') {
+            errors.push('QR request did not use the current owner');
+            return json({}, 401);
+          }
+          if (request.method() !== 'GET') {
+            writes.push([request.method(), p, request.postData()]);
+            if (p !== path || request.method() !== 'POST') return route.abort();
+            return json({ id: 91, expires_at: '2099-12-31T12:00:00+08:00', url: 'https://line.me/R/oaMessage/%40TEST-INVALID/?NO-ACTIVE-CREDENTIAL' }, 201);
+          }
+          if (p === path) return json({ codes: [] });
+          if (p === '/api/v1/me') return json({ id: 9001, role: 'director', name: '合成帳號', campuses: [1], must_change_password: false });
+          if (p === '/api/v1/me/pin/status') return json({ verified: true, pin_set: true });
+          if (p.endsWith('/branches') || p.endsWith('/campuses')) return json([{ id: 1, name: '測試分校', code: 'test' }]);
+          if (p === '/api/v1/students') return json({ data: students, total: 2, last_page: 1 });
+          if (p === '/api/v1/alerts/tuition-slip/9') return json({
+            student_class_id: 9, student_name: students[1].name, campus_name: '測試分校', subject: '數學',
+            schedule_mode: 'count', sessions_purchased: 8, remaining_sessions: 4, estimated_amount: 8000, sessions: [],
+            parent_line_bound: students[1].line_bound ? 1 : 0, line_pairing_student: identity,
+          });
+          return json({ data: [], last_page: 1, unread_count: 0 });
+        });
+        if (source === 'students') {
+          await page.goto('/pilot-mount.html?page=app&app_page=students&role=director');
+          await expect(page.getByTestId('line-binding-state').first()).toHaveText('LINE 已綁定');
+        } else {
+          await page.goto('/payment-slip-pilot-mount.html');
+          await page.getByRole('button', { name: '預覽繳費通知' }).click();
+          await expect(page.getByTestId('slip-send-line')).toBeVisible();
+          await expect(page.locator('.slip')).not.toContainText('綁定');
+        }
+        await expect(state).toHaveText('LINE 未綁定');
+        await expect(issue).toHaveCount(1);
+        await expect(issue).toBeEnabled();
+        await expect(issue).toHaveAccessibleName('為測試乙產生 LINE 綁定 QR');
+        expect(writes).toEqual([]);
+        await issue.scrollIntoViewIfNeeded();
+        await expect(issue).toBeInViewport({ ratio: 1 });
+        if (source === 'slip') {
+          const panel = page.getByTestId('slip-modal-panel');
+          expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+          await expect(page.getByTestId('slip-download')).toBeInViewport({ ratio: 1 });
+          await page.getByTestId('slip-send-line').click();
+          await expect(page.getByTestId('slip-not-bound')).toContainText('產生綁定 QR');
+          await expect(issue).toBeInViewport({ ratio: 1 });
+        }
+        await shot('open');
+        await issue.click();
+        await expect(dialog).toContainText('測試乙 的 LINE 綁定 QR');
+        await expect(dialog.getByTestId('line-pairing-qr').locator('svg')).toBeVisible();
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await dialog.getByTestId('line-pairing-copy').scrollIntoViewIfNeeded();
+        await expect(dialog.getByTestId('line-pairing-copy')).toBeInViewport();
+        await shot('qr');
+        students[1].line_bound = true;
+        if (width === 768) await page.keyboard.press('Escape');
+        else await dialog.getByTestId('line-pairing-refresh').click();
+        await expect(dialog).toBeHidden();
+        await expect(state).toHaveText('LINE 已綁定');
+        await expect(issue).toHaveCount(0);
+        if (source === 'slip') await expect(page.getByTestId('slip-send-line')).toBeVisible();
+        expect(writes).toEqual([['POST', path, JSON.stringify({ expected_campus_id: 1 })]]);
+        expect(errors).toEqual([]);
+      });
+    }
+  }
+});
