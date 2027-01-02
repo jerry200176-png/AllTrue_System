@@ -98,7 +98,7 @@ final class SeasonPlanDecisionTest extends TestCase
         $first = $this->makeStuckCourse();
         $second = $this->makeStuckCourse();
         $slots = fn () => array_column($this->plan()->assertOk()->json('items'), 'slots', 'course_id');
-        $only = [['date' => '2027-01-27', 'start_time' => '20:00', 'end_time' => '21:30', 'shared' => false]];
+        $only = [['date' => '2027-01-27', 'start_time' => '20:00', 'end_time' => '21:30', 'shared' => false, 'booked' => false]];
         $this->assertSame([$first->ID => $only], $slots());
 
         $this->decide($first, 'skipped')->assertOk();
@@ -112,6 +112,7 @@ final class SeasonPlanDecisionTest extends TestCase
         DB::table('LearningRecord')->where('StudentClassID', $second->ID)->update(['VoidedAt' => now()]);
         $this->makeLesson($second, '2027-01-27', '20:00', '21:30');
         $item = array_column($this->plan()->json('items'), null, 'course_id')[$second->ID];
+        $only[0]['booked'] = true;
         $this->assertSame($only, $item['slots']);
         $this->assertSame([], $item['reasons']);
 
@@ -169,6 +170,18 @@ final class SeasonPlanDecisionTest extends TestCase
         $this->assertDatabaseMissing('season_plan_decisions', ['decision' => 'approved']);
     }
 
+    public function test_approvals_one_after_another_without_a_reload_keep_the_dates_on_the_page(): void
+    {
+        $courses = array_map(fn () => $this->makeStuckCourse(), range(1, 6)); // one teacher
+        $page = array_column($this->plan()->json('items'), null, 'course_id');
+        $this->assertCount(6, $page);
+        foreach (array_reverse($courses) as $course) { // not in the order the seats were given out
+            $slots = $page[$course->ID]['slots'];
+            $this->decide($course, 'approved', null, ['slots' => $slots])->assertOk()->assertJsonPath('slots', $slots)->assertJsonPath('message', $page[$course->ID]['message']);
+        }
+        $this->assertSame(array_map(fn ($i) => $i['slots'], $page), array_column($this->plan()->json('items'), 'slots', 'course_id'));
+    }
+
     public function test_two_directors_cannot_both_approve_the_last_seat(): void
     {
         [$a, $b] = [$this->makeStuckCourse(), $this->makeStuckCourse()];
@@ -204,7 +217,7 @@ final class SeasonPlanDecisionTest extends TestCase
         $approved = $this->makeStuckCourse();
         $skipped = $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id]);
         $undone = $this->makeStuckCourse(7, ['TeacherID' => $this->makeStaff('T', $this->campus)->id]);
-        $slots = [['date' => '2027-02-02', 'start_time' => '14:00', 'end_time' => '15:30', 'shared' => false]];
+        $slots = [['date' => '2027-02-02', 'start_time' => '14:00', 'end_time' => '15:30', 'shared' => false, 'booked' => false]];
         $this->decide($approved, 'approved', null, ['slots' => $slots])->assertOk()->assertJsonPath('slots', $slots);
         $this->decide($skipped, 'skipped')->assertOk();
         $this->decide($undone, 'skipped')->assertOk();
@@ -312,7 +325,7 @@ final class SeasonPlanDecisionTest extends TestCase
 
         // Nobody took it: the date is back.
         $this->decide($first, 'approved', 'yes', ['slots' => []])->assertOk()->assertJsonPath('slots', $slots);
-        $this->assertEquals($slots, $stored());
+        $this->assertEquals(array_map(fn ($s) => array_diff_key($s, ['booked' => 1]), $slots), $stored());
     }
 
     public function test_a_student_gets_one_added_lesson_a_day_also_when_it_is_booked(): void
