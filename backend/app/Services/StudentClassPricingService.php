@@ -64,9 +64,7 @@ class StudentClassPricingService
     public function slipBreakdown(Model $course, int $total): array
     {
         $row = $this->lessonSplit($course);
-        if (!$row) {
-            return [];
-        }
+        if (!$row) return [];
         $split = $row->getAttribute('lesson_split');
         $count = count($split['lesson_ids']);
         $first = $split['first_count'];
@@ -88,9 +86,7 @@ class StudentClassPricingService
     {
         $this->preloadAmendments(array_keys($observed));
         $splits = array_filter(array_map($this->lessonSplit(...), array_intersect_key($courses, $observed)));
-        if (!$splits) {
-            return [];
-        }
+        if (!$splits) return [];
         $debits = DB::table('session_deduction_ledger')->whereIn('student_class_id', array_keys($splits))
             ->whereIn('source', SessionDeductionService::USAGE_LEDGER_SOURCES)
             ->groupBy('student_class_id', 'class_session_id')
@@ -104,8 +100,9 @@ class StudentClassPricingService
             $amount = 0;
             $valid = isset($counts[$id]) && $rows->count() === max($observed[$id], $counts[$id]['used'])
                 && !array_diff_key($evidence[$id] ?? [], $rows->keyBy('class_session_id')->all());
+            $billed = [];
             foreach ($rows as $debit) {
-                $rate = $row->lessonRate((int) $debit->class_session_id);
+                $rate = $row->lessonRate((int) $debit->class_session_id, $billed);
                 if ($rate === null || (int) $debit->net !== 1) {
                     $valid = false;
                     break;
@@ -130,9 +127,7 @@ class StudentClassPricingService
 
     public function matchesLessonTotal(StudentClass $course, int $amount): bool
     {
-        if ($this->lessonSplit($course)) {
-            return $this->slipBreakdown($course, $amount) !== [];
-        }
+        if ($this->lessonSplit($course)) return $this->slipBreakdown($course, $amount) !== [];
         $lessons = (int) $course->SessionCount;
         $hourly = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour';
         $units = $hourly ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60 : $lessons;

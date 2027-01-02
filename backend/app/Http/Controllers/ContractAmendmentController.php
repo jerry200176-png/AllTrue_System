@@ -67,11 +67,8 @@ final class ContractAmendmentController extends Controller
     {
         return $this->guardedLesson($studentClass, function () use ($studentClass, $price) {
             $offer = $price->options($studentClass);
-            if (!$offer['available']) {
-                $offer += app(\App\Services\StudentClassPricingService::class)->slipBreakdown($studentClass, (int) $studentClass->Charge);
-            }
-
-            return $offer;
+            return $offer['available'] ? $offer : $offer
+                + app(\App\Services\StudentClassPricingService::class)->slipBreakdown($studentClass, (int) $studentClass->Charge);
         });
     }
 

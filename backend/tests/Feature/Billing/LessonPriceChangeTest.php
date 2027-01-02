@@ -57,6 +57,84 @@ class LessonPriceChangeTest extends TestCase
         ];
     }
 
+    private function beforeFirstLesson(): void
+    {
+        $this->travelTo(now('Asia/Taipei')->setDate(2026, 7, 1));
+        DB::table('session_deduction_ledger')->where('student_class_id', $this->course->ID)->delete();
+        DB::table('ClassSession')->where('StudentClassID', $this->course->ID)->update(['Status' => 'scheduled']);
+        $this->course->forceFill(['week' => 6, 'time' => '14:00:00', 'UsedSessions' => 0, 'RemainingSessions' => 8])->save();
+    }
+
+    private function leaveAndGetMakeup(ClassSession $lesson): ClassSession
+    {
+        $this->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $lesson->id])->assertOk();
+        $tail = ClassSession::where('StudentClassID', $this->course->ID)->latest('id')->firstOrFail();
+        $this->assertGreaterThan($this->lessons[8]->id, $tail->id);
+        return $tail;
+    }
+
+    public function test_makeup_after_leave_keeps_its_price_through_month_end_and_early_close(): void
+    {
+        $id = $this->course->ID;
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $tail = $this->leaveAndGetMakeup($this->lessons[3]);
+        $tail->update(['SessionDate' => '2026-08-10', 'Status' => 'attended']);
+        $this->assertTrue(SessionDeductionService::deductForSession($id, $tail->id));
+        SessionDeductionService::recomputeCounters($id);
+        $this->assertSame(1500, app(\App\Services\MonthlyBillingService::class)->monthTuition($this->course->refresh(), collect([$tail]))['amount']);
+        $this->course->update(['Stop' => 1, 'closed_reason' => 'completed']);
+        $this->assertSame(5200, app(\App\Services\BillingPayableResolver::class)->endedCountOwed($id));
+        $payload = ['StudentID' => $this->course->StudentID, 'StudentClassID' => $id, 'IssueDate' => '2026-08-11'];
+        $this->postJson('/api/v1/invoices', $payload + ['TotalAmount' => 12700])->assertUnprocessable();
+        $this->postJson('/api/v1/invoices', $payload + ['TotalAmount' => 5200])->assertSuccessful();
+    }
+
+    public function test_makeup_of_first_lesson_keeps_original_rate_after_two_leaves_and_undo(): void
+    {
+        $first = $this->lessons[1];
+        $this->beforeFirstLesson();
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $tail = $this->leaveAndGetMakeup($first);
+        $price = app(StudentClassPricingService::class);
+        $later = $this->leaveAndGetMakeup($tail);
+        $this->assertSame(2200, $price->forLesson($this->course, $later)['rate']);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $tail->id])->assertOk();
+        $this->assertSame(2200, $price->forLesson($this->course, $tail->refresh())['rate']);
+        $this->assertNull($price->forLesson($this->course, $later)['rate']);
+        // The intermediate lesson now has attendance history. Its ordinary deletion guard still applies.
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $first->id])->assertUnprocessable()
+            ->assertJsonPath('message', '順延尾堂已經過期或已有使用紀錄，無法自動撤銷請假');
+        $this->assertSame(2200, $price->forLesson($this->course, $tail)['rate']);
+    }
+
+    public function test_makeup_needs_a_real_origin_and_cannot_bill_one_purchased_lesson_twice(): void
+    {
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $original = $this->lessons[3];
+        $tail = $this->leaveAndGetMakeup($original);
+        $price = app(StudentClassPricingService::class);
+        $this->assertSame(1500, $price->forLesson($this->course, $tail)['rate']);
+        $used = [];
+        $agreement = $this->course->pricingAmendments()->sole();
+        $this->assertSame(1500, $agreement->lessonRate($original->id, $used));
+        $this->assertNull($agreement->lessonRate($tail->id, $used));
+        $this->assertSame(1, DB::table('schedule_audit_logs')->where('action_type', 'create')->where('session_id', $tail->id)->delete());
+        $this->assertNotEmpty($tail->Note);
+        $this->assertNull($price->forLesson($this->course, $tail)['rate']);
+    }
+
+    public function test_makeup_removed_on_undo_gives_the_original_lesson_its_price_back(): void
+    {
+        $this->beforeFirstLesson();
+        $this->postJson($this->url, $this->requestData())->assertOk();
+        $first = $this->lessons[1];
+        $tail = $this->leaveAndGetMakeup($first);
+        $price = app(StudentClassPricingService::class);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $first->id])->assertOk();
+        $this->assertSame(2200, $price->forLesson($this->course, $first->refresh())['rate']);
+        $this->assertNull($price->forLesson($this->course, $tail)['rate']);
+    }
+
     public function test_monthly_prices_follow_the_purchased_lessons_after_moving_across_the_price_change(): void
     {
         $this->postJson($this->url, $this->requestData())->assertOk();
@@ -90,10 +168,7 @@ class LessonPriceChangeTest extends TestCase
 
     public function test_an_unused_course_refuses_a_new_opening_date_and_keeps_agreed_ids_on_a_time_edit(): void
     {
-        $this->travelTo(now('Asia/Taipei')->setDate(2026, 7, 1));
-        DB::table('session_deduction_ledger')->where('student_class_id', $this->course->ID)->delete();
-        DB::table('ClassSession')->where('StudentClassID', $this->course->ID)->update(['Status' => 'scheduled']);
-        $this->course->forceFill(['week' => 6, 'time' => '14:00:00', 'UsedSessions' => 0, 'RemainingSessions' => 8])->save();
+        $this->beforeFirstLesson();
         $this->postJson($this->url, $this->requestData())->assertOk();
         $this->putJson("/api/v1/student-classes/{$this->course->ID}", [
             'first_class_date' => '2026-08-08', 'end_date' => '2026-09-26',
