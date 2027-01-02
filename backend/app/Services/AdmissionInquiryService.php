@@ -63,7 +63,7 @@ final class AdmissionInquiryService
         return hash_hmac('sha256', "admission-v1|{$kind}|{$campusId}|{$value}", $key);
     }
 
-    /** @return array{inquiry: AdmissionInquiry, duplicate: bool} */
+    /** @return array{inquiry: AdmissionInquiry, duplicate: bool, reopened: bool} */
     public function submit(array $data): array
     {
         $campusId = (int) $data['campus_id'];
@@ -72,8 +72,18 @@ final class AdmissionInquiryService
         $phoneHash = self::identityHash($campusId, $phone, 'phone');
         $nameHash = self::identityHash($campusId, $name, 'student');
 
+        $request = [
+            'parent_name' => trim((string) $data['parent_name']),
+            'grade' => $data['grade'],
+            'school_name' => $data['school_name'] ?? null,
+            'subject' => trim((string) $data['subject']),
+            'preferred_slots' => $data['preferred_slots'] ?? [],
+            'public_notes' => $data['public_notes'] ?? null,
+            'consent_at' => now(),
+        ];
+
         try {
-            return DB::transaction(function () use ($data, $campusId, $phone, $phoneHash, $nameHash) {
+            return DB::transaction(function () use ($request, $data, $campusId, $phone, $phoneHash, $nameHash) {
                 $inquiry = AdmissionInquiry::query()
                     ->where('campus_id', $campusId)
                     ->where('parent_phone_hash', $phoneHash)
@@ -82,26 +92,27 @@ final class AdmissionInquiryService
                     ->first();
 
                 if ($inquiry) {
-                    return ['inquiry' => $inquiry, 'duplicate' => true];
+                    // #6951: the parent is told 已收到, so a closed inquiry must come back to the staff list.
+                    $closed = $inquiry->status === AdmissionInquiry::STATUS_LOST;
+                    if ($closed) {
+                        $inquiry->fill(array_filter($request)); // what the parent asks for now; a blank keeps the old answer
+                        $inquiry->reopen($inquiry->isDirty('subject'));
+                    }
+
+                    return ['inquiry' => $inquiry, 'duplicate' => true, 'reopened' => $closed];
                 }
 
                 $inquiry = AdmissionInquiry::create([
                     'campus_id' => $campusId,
                     'status' => AdmissionInquiry::STATUS_NEW,
-                    'parent_name' => trim((string) $data['parent_name']),
                     'parent_phone' => $phone,
                     'parent_phone_hash' => $phoneHash,
                     'student_name' => trim((string) $data['student_name']),
                     'student_name_hash' => $nameHash,
-                    'grade' => $data['grade'],
-                    'school_name' => $data['school_name'] ?? null,
-                    'subject' => trim((string) $data['subject']),
-                    'preferred_slots' => $data['preferred_slots'] ?? [],
-                    'public_notes' => $data['public_notes'] ?? null,
-                    'consent_at' => now(),
+                    ...$request,
                 ]);
 
-                return ['inquiry' => $inquiry, 'duplicate' => false];
+                return ['inquiry' => $inquiry, 'duplicate' => false, 'reopened' => false];
             });
         } catch (\Illuminate\Database\QueryException $exception) {
             // A unique-key race can happen when two public submissions arrive together.
@@ -117,7 +128,7 @@ final class AdmissionInquiryService
                 ->value('id');
             $inquiry = AdmissionInquiry::findOrFail($identityKey);
 
-            return ['inquiry' => $inquiry, 'duplicate' => true];
+            return ['inquiry' => $inquiry, 'duplicate' => true, 'reopened' => false];
         }
     }
 }

@@ -56,7 +56,7 @@ describe('openSessionEdit reload-on-miss (#177)', () => {
   });
 
   it('reloads the course and opens the modal when the row is initially missing', async () => {
-    const course = { id: 42, student_name: '沈宇璿', subject: '化學', duration_hours: 2 };
+    const course = { id: 42, student_name: '學生壬', subject: '化學', duration_hours: 2 };
     let loaded = false;
     const getSessionDisplayRow = vi.fn(() => (loaded ? makeRow() : null));
     const reloadCourseSessions = vi.fn(async () => { loaded = true; return true; });

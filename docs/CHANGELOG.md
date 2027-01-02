@@ -2581,20 +2581,20 @@
   - 新增建立老師帳號時的重複姓名檢查（`ProfileController::store()`）：偵測到同名的既有在職老師帳號時預設擋下（409 `DUPLICATE_TEACHER_NAME`），需明確帶 `allow_duplicate_name=true` 才能建立第二個帳號——把「這是刻意的」變成一個明確的選擇，而不是資料輸入意外。
 - **另一個發現：我自己這次資料修復造成的評量記錄遺失，其實系統已經有審計基礎設施，只是被繞過了**——`maybeRebuildSessionsAfterUpdate()` 的整批重建路徑用 `Model::where(...)->delete()`（query builder 批次刪除），這種寫法不會觸發 Eloquent model events，導致既有的 `ScheduleAuditLog`／`ClassSessionObserver::deleted()` 完全沒有記錄到刪除，資料一旦被覆蓋就真的無跡可尋（這正是稍早試聽課評量內容遺失、無法還原的原因）。修法：`LearningRecord` 在刪除前先寫入 `ScheduleAuditLog` 快照；`ClassSession` 改成逐筆 `->delete()`（讓既有 observer 正常觸發），而不是新增一套獨立機制——重用系統既有的、已經在其他地方運作的審計基礎設施，而不是每次遇到問題就發明一套新的。
 - **測試**：`teacherAliasMatch` 相關單元測試維持；新增 `TeacherDuplicateControllerTest`（duplicates 列表、merge-preview、merge 需 confirm、拒絕非老師帳號）、`RebuildDestructiveDeleteAuditTest`（驗證整批重建前會先把被刪除的評量內容寫進審計記錄，且刪除堂次本身也會留下記錄）、`ProfileStoreTeacherTest` 新增重複姓名擋下與明確覆蓋兩種情境；`calendarCourseLoad.test.js` 新增 `resolveCalendarRoleScopeParams` 單元測試。`--filter='Course|Session|Materiali'`（588 tests）、`--filter='Teacher|Merge|Schedule|Rebuild'`（482 tests）、`--filter='Profile|Teacher'`（257 tests）皆綠燈。
-- **後續**：上線後將透過新的 `merge` 端點，把「高為澎」的重複帳號（ID 260，此次 in-app #219/#223 的根因）正式合併進主帳號（ID 73），從資料層徹底解決，而不是只靠前端 alias 邏輯兜底。
-- **關於稍早遺失的評量內容（吳宥萱 6/18 試聽）**：確認系統對 `LearningRecord` 內容沒有任何備份或歷史版本機制，且無法聯繫到當事老師本人核實，CEO 已核准結案不再追查——這筆內容視為不可挽回，堂數與收費不受影響。
+- **後續**：上線後將透過新的 `merge` 端點，把「老師乙」的重複帳號（ID 260，此次 in-app #219/#223 的根因）正式合併進主帳號（ID 73），從資料層徹底解決，而不是只靠前端 alias 邏輯兜底。
+- **關於稍早遺失的評量內容（學生辛 6/18 試聽）**：確認系統對 `LearningRecord` 內容沒有任何備份或歷史版本機制，且無法聯繫到當事老師本人核實，CEO 已核准結案不再追查——這筆內容視為不可挽回，堂數與收費不受影響。
 
 ## 2026-08-06 — fix(calendar): 同一位老師掛兩個帳號時，「輸家」帳號的課程在日檢視消失
 
-- **背景**：schedules teacher_id 洩漏 bug 修復並上線後，回報者（鄭宇志）新提交 in-app #223（含截圖），確認 6/17、6/18 高為澎老師的試聽學生（吳宥萱）依然沒有顯示在課表上——但同一天同一位老師底下其他學生的課程都正常顯示。這代表問題不是「整層資料消失」，而是更精準地卡在某一筆特定課程。
-- **根因**：查詢 `/api/v1/student-classes` 確認該筆課程（ID 3153）本身資料正確、後端也正確回傳；問題出在前端 `SmartCalendar.vue`——「高為澎」在系統裡其實掛了兩個帳號（ID 73，實際上課用的主帳號；ID 260，幾乎沒用過的重複帳號），`filterTeacherOptions` 會把顯示名稱相同的帳號合併成一欄（`alias_ids`），欄位代表 ID 取課程數較多的那個（73）。但日檢視實際渲染課程的 `getCoursesForTeacherAt()` / `getSlotOccupancy()` 只比對 `course.teacher_id === 合併後代表 ID`，從未比對別名帳號集合——課程 3153 的 `teacher_id` 是 260（輸家帳號），永遠比對不到欄位代表 ID 73，於是直接消失，即使欄位本身確實叫「高為澎」也一樣。同一支檔案裡週檢視篩選老師 chip 用的 `weekViewExpandedTeacherIdSet` 其實已經正確處理別名展開，只是日檢視這兩處被遺漏。
+- **背景**：schedules teacher_id 洩漏 bug 修復並上線後，回報者甲新提交 in-app #223（含截圖），確認 6/17、6/18 老師乙的試聽學生（學生辛）依然沒有顯示在課表上——但同一天同一位老師底下其他學生的課程都正常顯示。這代表問題不是「整層資料消失」，而是更精準地卡在某一筆特定課程。
+- **根因**：查詢 `/api/v1/student-classes` 確認該筆課程（ID 3153）本身資料正確、後端也正確回傳；問題出在前端 `SmartCalendar.vue`——「老師乙」在系統裡其實掛了兩個帳號（ID 73，實際上課用的主帳號；ID 260，幾乎沒用過的重複帳號），`filterTeacherOptions` 會把顯示名稱相同的帳號合併成一欄（`alias_ids`），欄位代表 ID 取課程數較多的那個（73）。但日檢視實際渲染課程的 `getCoursesForTeacherAt()` / `getSlotOccupancy()` 只比對 `course.teacher_id === 合併後代表 ID`，從未比對別名帳號集合——課程 3153 的 `teacher_id` 是 260（輸家帳號），永遠比對不到欄位代表 ID 73，於是直接消失，即使欄位本身確實叫「老師乙」也一樣。同一支檔案裡週檢視篩選老師 chip 用的 `weekViewExpandedTeacherIdSet` 其實已經正確處理別名展開，只是日檢視這兩處被遺漏。
 - **修法**：抽出 `frontend/src/lib/teacherAliasMatch.js`（`resolveTeacherAliasIds` / `courseBelongsToTeacherAlias`），`getCoursesForTeacherAt()`、`getSlotOccupancy()`、`visibleTeachers` 內的排序用 `teacherHasCourseToday()` 都改為比對別名帳號集合，與週檢視既有的正確邏輯一致。
 - **測試**：新增 `teacherAliasMatch.test.js`，鎖住「課程掛在合併後的輸家帳號仍要能命中該欄位」；`npm run test:calendar` 全綠。
 - **記錄**：`docs/AI_REGRESSION_LESSONS.md`（新增條目）。
 
 ## 2026-08-06 — fix(calendar): 主任／管理員角色的行事曆「schedules」層永遠回傳空陣列
 
-- **背景**：in-app #219（鄭宇志回報試聽課不顯示）修復後，回報者反映問題仍存在。用真實主任帳號（非 Super Admin）實測發現：週檢視整週 0 堂課，即使載入進度顯示「112/112」項目都抓到了。
+- **背景**：in-app #219（回報者甲回報試聽課不顯示）修復後，回報者反映問題仍存在。用真實主任帳號（非 Super Admin）實測發現：週檢視整週 0 堂課，即使載入進度顯示「112/112」項目都抓到了。
 - **根因**：`frontend/src/lib/calendarCourseLoad.js` 的 `buildSchedulesApiUrl()` 條件寫反——非老師角色（主任／管理員）呼叫 `/api/v1/schedules` 時，把自己的登入者 ID 當成 `teacher_id` 帶進去（`!isTeacher && userId` 應該是 `isTeacher && userId`，比對同檔案 `buildStudentClassesApiUrl()` 的正確寫法）。後端 `ScheduleController::index()` 對 `teacher_id` 是無條件套用 `where()`，不分角色；主任自己的 user ID 不可能等於任何老師的 ID，於是 schedules 這層永遠查到空陣列。行事曆週檢視需要 `schedules`（模板／例外層）+ `class-sessions`（已物化層）合併才是完整資料（G-007），只要某筆課程當週只活在 schedules 模板還沒物化，主任視角就會直接看不到——這正是「主任改不過去、CEO 改得過去」的根本原因，也比 in-app #219 原本回報的單一個案範圍更大。
 - **修法**：`calendarCourseLoad.js` 與 `useCalendarDataLoad.js`（legacy fallback 路徑同一個 bug）的 `teacher_id` 判斷條件改為 `isTeacher && userId`，與 `student-classes` 端點的既有正確邏輯一致。
 - **測試**：`calendarCourseLoad.test.js` 新增回歸測試，鎖住「主任/管理員視角的 schedules URL 絕不能帶 teacher_id」；`npm run test:calendar` 全綠。

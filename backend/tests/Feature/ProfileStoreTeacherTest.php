@@ -97,7 +97,7 @@ class ProfileStoreTeacherTest extends TestCase
 
         User::create([
             'LoginName' => 'existing-teacher-account',
-            'Name' => '高為澎',
+            'Name' => '老師乙',
             'PSW' => password_hash('secret-123', PASSWORD_DEFAULT),
             'type' => 'T',
             'status' => 'active',
@@ -108,7 +108,7 @@ class ProfileStoreTeacherTest extends TestCase
             'Authorization' => "Bearer {$token}",
             'Accept' => 'application/json',
         ])->postJson('/api/v1/profiles', [
-            'name' => '高為澎',
+            'name' => '老師乙',
             'account' => 'duplicate-teacher-account',
             'password' => 'teacher123',
             'role' => 'teacher',
@@ -123,7 +123,7 @@ class ProfileStoreTeacherTest extends TestCase
             'Authorization' => "Bearer {$token}",
             'Accept' => 'application/json',
         ])->postJson('/api/v1/profiles', [
-            'name' => '高為澎',
+            'name' => '老師乙',
             'account' => 'duplicate-teacher-account',
             'password' => 'teacher123',
             'role' => 'teacher',
@@ -132,7 +132,7 @@ class ProfileStoreTeacherTest extends TestCase
         ]);
 
         $allowed->assertStatus(201);
-        $this->assertDatabaseHas('User', ['LoginName' => 'duplicate-teacher-account', 'Name' => '高為澎']);
+        $this->assertDatabaseHas('User', ['LoginName' => 'duplicate-teacher-account', 'Name' => '老師乙']);
     }
 
     public function test_subjects_endpoint_bootstraps_default_subjects_when_empty(): void

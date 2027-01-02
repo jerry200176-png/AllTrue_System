@@ -15,7 +15,7 @@ use Tests\TestCase;
 /**
  * PRD-E (2026-04-18, plan 8c1673b9) — missing session regression.
  *
- * Background: 主任 reported that 鄭翔祐 × 吳艾潼 的 4/19 15:00-17:00 堂次未顯示於
+ * Background: 主任 reported that 老師甲 × 吳艾潼 的 4/19 15:00-17:00 堂次未顯示於
  * SmartCalendar。Root cause was purely frontend: SmartCalendar suppressed ALL base
  * weekly-pattern cells on a date whenever any schedules row with status='scheduled'
  * existed for that course on that date — losing the co-existing weekly slot for
@@ -37,7 +37,7 @@ class MultiSlotCourseWithExceptionTest extends TestCase
     {
         $campusId = 16;
         $token = $this->createDirectorToken([$campusId], 'director-prd-e@example.com');
-        $teacherId = $this->createTeacher($campusId, 'teacher-prd-e@example.com', '鄭翔祐測試');
+        $teacherId = $this->createTeacher($campusId, 'teacher-prd-e@example.com', '老師甲測試');
         $student = $this->createStudent($campusId, '吳艾潼測試');
 
         // Multi-slot weekly pattern: Wed 16:00-18:00 (week/time) + Sun 15:00-17:00 (week1/time1)

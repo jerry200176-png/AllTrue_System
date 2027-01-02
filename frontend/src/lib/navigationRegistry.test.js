@@ -1,3 +1,4 @@
+import { PIN_PROTECTED_PAGES } from './pinGate.js';
 import { describe, expect, it } from 'vitest';
 import { findNavItem, getMobileTabItems, getNavigationGroups, getTodoPages, getToolbarItems, MOVED_PAGES, navigationPages, requiredContextForPage } from './navigationRegistry';
 
@@ -79,7 +80,7 @@ describe('navigation registry', () => {
     const hubs = role => getNavigationGroups(role).flatMap(g => g.items).filter(i => i.tabs);
     expect(hubs('director').map(h => [h.label, h.tabs.map(t => t.label)])).toEqual([
       ['報表與薪資', ['科目數統計', '兼職薪資', '正職薪資要件', '當月學收']],
-      ['設定', ['老師管理', '教室', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度', '公告']],
+      ['設定', ['教室', '老師管理', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度', '公告']],
     ]);
     expect(hubs('super_admin').map(h => h.label)).toEqual(['報表與薪資', '設定', '系統管理']);
     expect(hubs('super_admin')[2].tabs.map(t => t.page)).toEqual([
@@ -87,6 +88,12 @@ describe('navigation registry', () => {
     ]);
     expect(hubs('teacher')).toEqual([]);
     for (const hub of hubs('super_admin')) expect(hub.page).toBe(hub.tabs[0].page);
+  });
+
+  it('no menu entry opens on a PIN page, so its other tabs stay reachable without a PIN', () => {
+    const hubs = getNavigationGroups('director').flatMap(g => g.items).filter(i => i.tabs);
+    expect(hubs.filter(h => PIN_PROTECTED_PAGES.includes(h.page)).map(h => h.label)).toEqual([]);
+    expect(PIN_PROTECTED_PAGES).toContain('teachers');
   });
 
   it('keeps the director sidebar short and the hub badge equal to its tabs', () => {

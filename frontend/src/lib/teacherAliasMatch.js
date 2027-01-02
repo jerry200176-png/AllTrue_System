@@ -4,7 +4,7 @@
  * 但個別課程的 teacher_id 仍是原本各自的帳號 ID，不會跟著改。
  * 判斷「這門課是否屬於這個（合併後的）老師欄位」時，必須比對別名帳號集合，
  * 不能只比對合併後的單一 ID——否則掛在「輸家」帳號下的課程會直接消失
- * （in-app #219/#223：吳宥萱試聽掛在「高為澎」的第二個帳號，欄位被合併後課程再也比對不到）。
+ * （in-app #219/#223：學生辛試聽掛在「老師乙」的第二個帳號，欄位被合併後課程再也比對不到）。
  */
 export function resolveTeacherAliasIds(teacherEntry, fallbackId) {
   const ids = Array.isArray(teacherEntry?.alias_ids) && teacherEntry.alias_ids.length > 0

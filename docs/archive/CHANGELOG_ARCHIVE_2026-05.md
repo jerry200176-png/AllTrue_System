@@ -235,7 +235,7 @@
 
 - Fixed 調課後老師評量頁面仍顯示舊時間（`schedules` 已更新但 `ClassSession` 未同步）
 - Fixed 課程費率顯示：課程設定頁新增「按堂 / 按時」切換按鈕，舊 `rate_unit='hour'` 資料問題不再隱藏
-- Fixed 4 筆未付費課程費用計算錯誤（蔡羽絜 SC#182/#1054、吳睿哲 SC#671/#673），金額從 ~17,600 修正為正確的 8,800 / 8,000
+- Fixed 4 筆未付費課程費用計算錯誤（學生己 SC#182/#1054、學生庚 SC#671/#673），金額從 ~17,600 修正為正確的 8,800 / 8,000
 - 開發備註：ScheduleController `ensureClassSessionForScheduleData` 改用 updateOrCreate 避免 cancelled 狀態被 firstOrCreate 跳過；migration 2026_05_24_000100 backfill unpaid courses
 - 待確認：已收費 8 筆課程（CampusID=9/17）需主任確認退費意向後再處理
 

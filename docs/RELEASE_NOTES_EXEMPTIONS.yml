@@ -763,3 +763,8 @@ exemptions:
     changelog_date: "2026-10-05"
     changelog_title: "chore(ops): POP catch-up billing for 宥翰 Jun–Aug + void orphan invoice 1053"
     reason: POP 修復需部署後另經 Founder 核准執行；教職員卡片於正式站執行並驗證成功後另 PR 發布
+
+  - id: silent-2026-12-31-docs-pseudonyms
+    changelog_date: "2026-12-31"
+    changelog_title: "docs: 文件與註解改用代稱"
+    reason: 只把文件、註解與測試資料的稱呼改成代稱，教職員看到的畫面與功能不變。
