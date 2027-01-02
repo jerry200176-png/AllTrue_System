@@ -11,11 +11,11 @@ export const buttonVariants = cva(
         destructive:
           'tw:bg-destructive tw:text-white tw:hover:bg-destructive/90 tw:active:bg-destructive/75 tw:focus-visible:ring-destructive/20 tw:dark:focus-visible:ring-destructive/40 tw:dark:bg-destructive/60',
         outline:
-          'tw:border tw:bg-background tw:text-foreground tw:shadow-xs tw:hover:bg-accent tw:hover:text-accent-foreground tw:dark:bg-input/30 tw:dark:border-input tw:dark:hover:bg-input/50 tw:active:bg-accent/70',
+          'tw:border tw:bg-background tw:shadow-xs tw:hover:bg-accent tw:hover:text-accent-foreground tw:dark:bg-input/30 tw:dark:border-input tw:dark:hover:bg-input/50 tw:active:bg-accent/70',
         secondary:
           'tw:bg-secondary tw:text-secondary-foreground tw:hover:bg-secondary/80 tw:active:bg-secondary/60',
         ghost:
-          'tw:text-foreground tw:hover:bg-accent tw:hover:text-accent-foreground tw:dark:hover:bg-accent/50 tw:active:bg-accent/70',
+          'tw:hover:bg-accent tw:hover:text-accent-foreground tw:dark:hover:bg-accent/50 tw:active:bg-accent/70',
         link: 'tw:text-primary tw:underline-offset-4 tw:hover:underline',
       },
       size: {

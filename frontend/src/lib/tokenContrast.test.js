@@ -69,18 +69,19 @@ it('warm soft fills always set color: var(--ds-on-brand)', async () => {
 });
 
 // #6993: without Tailwind preflight, native <button> falls back to browser black text (`rgb(0,0,0)`)
-// on dark-mode surfaces unless button variants set an explicit foreground token and `button[data-slot]` inherits color.
-it('shared Button variants set explicit foreground text color and button[data-slot] inherits color (#6993)', () => {
+// on dark-mode surfaces unless `:where(button[data-slot])` sets `color: var(--ui-foreground)` at zero specificity
+// (avoiding `!important` `tw:text-foreground` on outline/ghost variants, which would clobber semantic `.action-btn.*` colors).
+it('ui.css sets button[data-slot] text color to var(--ui-foreground) at zero specificity without clobbering outline/ghost semantic colors (#6993)', () => {
   const buttonSrc = readFileSync('src/components/ui/button/index.js', 'utf8');
   const uiCss = readFileSync('src/ui.css', 'utf8');
+  const resetBlock = uiCss.match(/:where\(button\[data-slot\]\)\s*\{([^}]*)\}/)?.[1] || '';
+  expect(resetBlock).toMatch(/(^|[;\s])color\s*:\s*var\(--ui-foreground\)\s*;/);
   const variantBlock = buttonSrc.match(/variant:\s*\{([\s\S]*?)\n\s*\},\s*\n\s*size:/)?.[1] || '';
   expect(variantBlock).toBeTruthy();
-  for (const name of ['default', 'destructive', 'outline', 'secondary', 'ghost', 'link']) {
+  for (const name of ['outline', 'ghost']) {
     const m = variantBlock.match(new RegExp(`${name}:\\s*(?:'([^']+)'|"([^"]+)")`));
     const classes = m?.[1] || m?.[2] || '';
     expect(classes, `button variant "${name}" missing`).toBeTruthy();
-    expect(classes, `button variant "${name}" must set an explicit tw:text-* foreground`).toMatch(/(?:^|\s)tw:text-/);
+    expect(classes, `button variant "${name}" must not force !important tw:text-foreground`).not.toMatch(/(?:^|\s)tw:text-foreground(?:\s|$)/);
   }
-  const resetBlock = uiCss.match(/button\[data-slot\]\s*\{([^}]*)\}/)?.[1] || '';
-  expect(resetBlock).toMatch(/(^|[;\s])color\s*:\s*inherit\s*;/);
 });

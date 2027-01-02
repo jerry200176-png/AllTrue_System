@@ -147,13 +147,19 @@
   border-color: var(--ui-border);
 }
 
-/* Without preflight a native <button> keeps the browser's background, outset border, and black text, so reset them for ui buttons only.
-   Utilities are !important, so every variant still sets its own background, border, and foreground color. */
+/* Without preflight a native <button> keeps the browser's background and outset border, so reset them for ui buttons only.
+   Utilities are !important, so every variant still sets its own background and border. */
 button[data-slot] {
   background-color: transparent;
   border-width: 0;
   border-style: solid;
-  color: inherit;
+}
+
+/* #6993: without preflight a native <button> also keeps browser UA black text (`buttontext`), which becomes unreadable on
+   dark surfaces. Set `var(--ui-foreground)` at zero specificity (`:where`) so semantic button classes (e.g. `.action-btn.leave`)
+   and `tw:text-*` utilities still win, while every outline/ghost/slot button gets readable theme foreground even inside legacy wrappers. */
+:where(button[data-slot]) {
+  color: var(--ui-foreground);
 }
 
 /* ---- premium layer classes (template pages) ---- */
