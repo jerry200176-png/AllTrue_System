@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2027-01-02-backfill-deducts-at-once
+    published_at: "2027-01-02"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 補登已上過的課，當場扣堂
+    summary: 補登已經上過的課，剩餘堂數立刻少 1。
+    items:
+      - category: fixed
+        text: 補登已上過的課時，當場完成簽到並扣堂，不必等評量核准；評量仍待老師填寫，之後核准也不會重複扣。
+    source_refs:
+      - "changelog:2027-01-02:backfill-lesson-deducts-at-once"
