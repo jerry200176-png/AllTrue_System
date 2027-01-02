@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CoursePackage;
+use App\Models\SeasonPlanDecision;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\ManualSessionBookingService;
@@ -416,6 +417,39 @@ final class SeasonPlanBookingTest extends TestCase
                 $this->manual($course, $slot)->assertCreated();
             }
         }
+    }
+
+    public function test_an_approval_at_another_campus_keeps_its_seat_open_only_until_it_is_booked(): void
+    {
+        $campus = $this->makeCampus();
+        config(['season_plan.campus_ids' => "{$this->campus},$campus"]);
+        $this->makeLesson($this->makeCourse($this->makeStudent(), ['ClassType' => 'one_on_three'], '英文', false), '2027-01-26', '17:00', '18:30');
+        // A one-on-two student of the other campus, taught here, is approved into the same class.
+        $pair = $this->makeCourse($this->makeStudent(7, $campus), ['ClassType' => 'one_on_two', 'teaching_campus_id' => $this->campus]);
+        $slot = ['date' => '2027-01-26', 'start_time' => '17:00', 'end_time' => '18:30', 'shared' => true];
+        SeasonPlanDecision::create(['campus_id' => $campus, 'season_key' => 'winter-2027', 'student_id' => $pair->StudentID,
+            'student_class_id' => $pair->ID, 'decision' => 'approved', 'decided_by' => $this->director->id, 'slots' => [$slot]]);
+        $this->makeStuckCourse(7, ['ClassType' => 'one_on_three']);
+        $joins = fn (): bool => in_array($slot + ['booked' => false], $this->onlyItem()['slots'], true);
+
+        $this->assertFalse($joins());
+        $this->makeLesson($pair, '2027-01-26', '17:00', '18:30');
+        $this->assertTrue($joins());
+    }
+
+    public function test_the_row_goes_only_to_a_contract_that_covers_every_approved_date(): void
+    {
+        $old = $this->makeStuckCourse(7, ['RemainingSessions' => 2, 'SessionCount' => 4]);
+        $this->planLessons($old, 2);
+        $slots = $this->approve($old)->json('slots');
+        $this->assertGreaterThan($slots[0]['date'], end($slots)['date']);
+        $monthly = $this->makeCourse(Student::findOrFail($old->StudentID), ['ScheduleMode' => 'date', 'StartDate' => '2026-12-01', 'EndDate' => $slots[0]['date']], '數學', false);
+
+        $item = $this->onlyItem();
+        $this->assertSame([$old->ID, $slots], [$item['course_id'], $item['slots']]);
+        DB::table('StudentClass')->where('ID', $monthly->ID)->update(['EndDate' => end($slots)['date']]);
+        $item = $this->onlyItem();
+        $this->assertSame([$monthly->ID, $slots], [$item['course_id'], $item['slots']]);
     }
 
     private function addSession(StudentClass $course, array $slot)

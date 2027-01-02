@@ -364,10 +364,10 @@ final class SeasonPlanSlots
             }
             $same = $courses->filter(fn (StudentClass $c) => $subject($c) === $subject($own));
             foreach ($d->slots ?? [] as $slot) {
-                $isGone = $same->contains(fn (StudentClass $c) => ($this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0) === 1);
-                if (in_array($slot['date'], $dates, true) && !$isGone) {
+                $lessons = $same->map(fn (StudentClass $c) => $this->booked["{$c->ID}|{$slot['date']}|{$slot['start_time']}"] ?? 0);
+                if (in_array($slot['date'], $dates, true) && !$lessons->contains(1)) {
                     $this->occupy($slot['date'], (int) $course->TeacherID, $slot['start_time'], $slot['end_time'], (string) $course->ClassType,
-                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false, toBook: true);
+                        $this->site($course, $d->campus_id)[0], $d->student_id, (int) $course->room_id, false, toBook: !$lessons->contains(2));
                 }
             }
         }
