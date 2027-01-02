@@ -36,6 +36,7 @@ class FixOrphanScheduledSessions extends Command
             ->where('sc.Stop', 1)
             ->where('cs.Status', 'scheduled')
             ->where('cs.SessionDate', '>=', $today)
+            ->whereRaw('NOT ' . \App\Models\StudentClass::isClosedMakeupSessionSql('sc', 'cs'))
             ->select('cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'sc.StudentID')
             ->orderBy('cs.SessionDate')
             ->get();

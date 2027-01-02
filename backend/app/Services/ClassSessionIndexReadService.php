@@ -255,16 +255,17 @@ class ClassSessionIndexReadService
             $closedMakeupSql = \App\Models\StudentClass::isClosedMakeupSessionSql('sc', 'cs');
             $query->whereRaw(
                 "NOT (
-                    ((COALESCE(sc.Stop, 0) = 1 OR LOWER(COALESCE(sc.closed_reason, '')) IN ('settled', 'completed', 'usage_settled'))
-                        AND NOT {$closedMakeupSql}
-                        AND cs.SessionDate > ? AND LOWER(cs.Status) IN ('scheduled', 'rescheduled'))
-                    OR (LOWER(COALESCE(sc.ScheduleMode, 'count')) = 'count'
-                        AND COALESCE(sc.SessionCount, 0) > 0
-                        AND cs.SessionDate > ?
-                        AND LOWER(cs.Status) IN ('scheduled', 'rescheduled')
-                        AND (SELECT COUNT(*) FROM ClassSession AS used_cs
-                             WHERE used_cs.StudentClassID = cs.StudentClassID
-                               AND LOWER(used_cs.Status) IN ('completed', 'attended', 'late')) >= sc.SessionCount)
+                    NOT {$closedMakeupSql} AND (
+                        ((COALESCE(sc.Stop, 0) = 1 OR LOWER(COALESCE(sc.closed_reason, '')) IN ('settled', 'completed', 'usage_settled'))
+                            AND cs.SessionDate > ? AND LOWER(cs.Status) IN ('scheduled', 'rescheduled'))
+                        OR (LOWER(COALESCE(sc.ScheduleMode, 'count')) = 'count'
+                            AND COALESCE(sc.SessionCount, 0) > 0
+                            AND cs.SessionDate > ?
+                            AND LOWER(cs.Status) IN ('scheduled', 'rescheduled')
+                            AND (SELECT COUNT(*) FROM ClassSession AS used_cs
+                                 WHERE used_cs.StudentClassID = cs.StudentClassID
+                                   AND LOWER(used_cs.Status) IN ('completed', 'attended', 'late')) >= sc.SessionCount)
+                    )
                 )",
                 [Carbon::today()->toDateString(), Carbon::today()->toDateString()]
             );

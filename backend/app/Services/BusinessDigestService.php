@@ -628,7 +628,8 @@ class BusinessDigestService
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->where('sc.Stop', 1)
             ->whereRaw("LOWER(cs.Status) = 'scheduled'")
-            ->where('cs.SessionDate', '>=', now()->toDateString());
+            ->where('cs.SessionDate', '>=', now()->toDateString())
+            ->whereRaw('NOT ' . \App\Models\StudentClass::isClosedMakeupSessionSql('sc', 'cs'));
         if ($campusId !== null && $campusId > 0) {
             $q->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
         }
