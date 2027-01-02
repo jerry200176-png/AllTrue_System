@@ -581,4 +581,51 @@ class TeachingCampusRfidSwipeTest extends TestCase
             ->assertOk()
             ->assertJsonPath('sent', 1);
     }
+
+    public function test_presence_window_backfill_records_closed_course_makeup_on_signout(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-MAKEUP-BF');
+        $completed = $this->makeCourse($student, null);
+        $completed->update([
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        $makeup = ClassSession::create([
+            'StudentClassID' => $completed->ID,
+            'SessionDate' => '2026-08-10',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '系統加課',
+        ]);
+        // Non-makeup stopped course row in the same presence window (non-overlapping slot) must still be skipped.
+        $paused = $this->makeCourse($student, null);
+        $paused->update(['Stop' => 1, 'closed_reason' => null]);
+        $pausedSession = $this->makeSession($paused, '17:00:00', '18:00:00');
+
+        // Student arrives early at 14:00 (>30 min before the 15:00 makeup) and signs in on campus.
+        Carbon::setTestNow(Carbon::parse('2026-08-10 14:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-tpda'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'tpda-p3', 'rfid' => 'CARD-MAKEUP-BF'])
+            ->assertCreated()
+            ->assertJsonPath('action', 'sign_in');
+        $this->assertSame('scheduled', (string) $makeup->fresh()->Status);
+
+        // Student swipes out at 18:05 after both windows -> presence-window backfill must record only the makeup.
+        Carbon::setTestNow(Carbon::parse('2026-08-10 18:05:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-tpda'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'tpda-p3', 'rfid' => 'CARD-MAKEUP-BF'])
+            ->assertOk()
+            ->assertJsonPath('action', 'sign_out');
+
+        $this->assertSame('attended', (string) $makeup->fresh()->Status);
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $makeup->id)->where('Memo', 'presence-window')->count());
+        $this->assertSame(0, (int) $completed->fresh()->RemainingSessions);
+        $this->assertSame('scheduled', (string) $pausedSession->fresh()->Status);
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $pausedSession->id)->count());
+    }
 }

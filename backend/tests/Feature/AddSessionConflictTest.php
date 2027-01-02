@@ -2618,4 +2618,110 @@ class AddSessionConflictTest extends TestCase
         $digestAfter = app(\App\Services\BusinessDigestService::class)->metrics(1, false);
         $this->assertSame(0, (int) ($digestAfter['data_quality']['orphan_stop_scheduled'] ?? -1));
     }
+
+    public function test_shared_package_total_reduction_counts_closed_course_makeup_and_cancels_excess_active_lesson(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+
+        $package = CoursePackage::create([
+            'campus_id' => 1,
+            'student_id' => $student->id,
+            'name' => '共用方案降堂補課測試',
+            'class_type' => 'one_on_one',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 4,
+            'used_sessions' => 1,
+            'remaining_sessions' => 3,
+            'enabled' => true,
+            'stop' => false,
+        ]);
+
+        $completedMember = $this->createStudentClass($student->id, [
+            'PackageID' => $package->id,
+            'PackageTotalSessions' => 4,
+            'SessionCount' => 4,
+            'UsedSessions' => 1,
+            'RemainingSessions' => 3,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SubjectID' => 1,
+        ]);
+        $activeA = $this->createStudentClass($student->id, [
+            'PackageID' => $package->id,
+            'PackageTotalSessions' => 4,
+            'SessionCount' => 4,
+            'UsedSessions' => 1,
+            'RemainingSessions' => 3,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'SubjectID' => 2,
+        ]);
+        $activeB = $this->createStudentClass($student->id, [
+            'PackageID' => $package->id,
+            'PackageTotalSessions' => 4,
+            'SessionCount' => 4,
+            'UsedSessions' => 1,
+            'RemainingSessions' => 3,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'SubjectID' => 3,
+        ]);
+
+        $past = ClassSession::create([
+            'StudentClassID' => $completedMember->ID,
+            'SessionDate' => '2026-12-20',
+            'StartTime' => '10:00:00',
+            'EndTime' => '12:00:00',
+            'Status' => 'attended',
+        ]);
+        PackageSessionLedger::create([
+            'package_id' => $package->id,
+            'student_class_id' => $completedMember->ID,
+            'class_session_id' => $past->id,
+            'delta' => -1,
+            'reason' => 'attendance_deduct',
+        ]);
+
+        // Two movable active-member future lessons + one booked closed-course makeup = 3 reservations (remaining 3).
+        $activeFirst = ClassSession::create([
+            'StudentClassID' => $activeA->ID,
+            'SessionDate' => '2027-01-11',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+        ]);
+        $activeSecond = ClassSession::create([
+            'StudentClassID' => $activeB->ID,
+            'SessionDate' => '2027-01-18',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $makeupId = (int) $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated()
+            ->json('class_session_id');
+
+        // Reduce total_sessions from 4 to 3 (remaining 3 -> 2): must cancel 1 movable active lesson and keep the makeup.
+        $result = app(\App\Services\PackageTotalSessionsService::class)->apply($package, 3, 1);
+
+        $cancelledIds = array_column($result['cancelled_sessions'], 'session_id');
+        $this->assertSame([$activeSecond->id], $cancelledIds);
+        $this->assertSame('scheduled', (string) ClassSession::findOrFail($makeupId)->Status);
+        $this->assertSame('scheduled', (string) $activeFirst->fresh()->Status);
+        $this->assertSame('cancelled', (string) $activeSecond->fresh()->Status);
+
+        $summary = app(\App\Services\SharedPackagePlanningService::class)->summarize($package->fresh());
+        $this->assertSame(2, (int) $summary['remaining_sessions']);
+        $this->assertSame(2, (int) $summary['future_planned_sessions']);
+    }
 }

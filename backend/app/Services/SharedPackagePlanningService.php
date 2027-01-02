@@ -151,15 +151,34 @@ class SharedPackagePlanningService
     private function plannedSlotsOf(Collection $packages, bool $lock): array
     {
         $today = Carbon::today()->toDateString();
-        $packageOf = $this->activeMembers($packages)->pluck('PackageID', 'ID');
-        $rows = ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
-            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
-            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $packageIds = $packages->map(static fn (CoursePackage $p): int => (int) $p->getKey())->filter()->values()->all();
+        $members = $packageIds === []
+            ? collect()
+            : StudentClass::query()
+                ->whereIn('PackageID', $packageIds)
+                ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop')
+                    ->orWhere(static fn ($closed) => $closed->where('Stop', 1)
+                        ->where('closed_reason', 'completed')
+                        ->whereNull('settlement_locked_at')
+                        ->where(static fn ($m) => $m->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))))
+                ->orderBy('ID')->get(['ID', 'PackageID', 'Stop'])->toBase();
+        $packageOf = $members->pluck('PackageID', 'ID');
+        $closedMakeupCourseIds = $members->filter(static fn (StudentClass $m): bool => (bool) $m->Stop)
+            ->pluck('ID')->map(static fn ($id): int => (int) $id)->flip()->all();
+        $rows = $packageOf->isEmpty()
+            ? collect()
+            : ClassSession::whereIn('StudentClassID', $packageOf->keys())->whereDate('SessionDate', '>=', $today)
+                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
+                ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get()
+                ->filter(static fn (ClassSession $s): bool => !isset($closedMakeupCourseIds[(int) $s->StudentClassID])
+                    || StudentClass::hasManualMakeupNote($s->Note))
+                ->values();
         // A lesson can acquire an assessment or booking after the first plain read. Lock its references too.
         $referenced = Scheduling\ClassSessionDeleteGuard::referencedSessionIds($rows->pluck('id')->all(), $lock)
             + Scheduling\ClassSessionDeleteGuard::datedScheduleSessionIds($rows, $lock);
         $removable = static fn (ClassSession $s): bool => $s->Status === 'scheduled' && empty($s->IsContractException)
-            && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id]);
+            && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id])
+            && !isset($closedMakeupCourseIds[(int) $s->StudentClassID]);
         $out = [];
         foreach ($packages as $package) {
             $isGroup = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true);
