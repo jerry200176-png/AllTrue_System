@@ -887,7 +887,7 @@
 <script setup>
 import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
-import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, useId, watch } from 'vue';
 import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
@@ -1198,8 +1198,13 @@ function beginSubmitAttempt() {
   formError.value = '';
 }
 // The message sits right above the buttons; keep both on screen after it appears.
-function revealFeedback() {
-  nextTick(() => submitButton.value?.scrollIntoView?.({ block: 'nearest' }));
+async function revealFeedback() {
+  await nextTick();
+  const button = submitButton.value;
+  if (!button || !formActive) return;
+  button.scrollIntoView?.({ block: 'nearest' });
+  const panel = button.closest('.universal-scheduler-modal');
+  if (panel) panel.scrollLeft = 0;
 }
 function refuse(message) {
   formError.value = message;
@@ -1247,15 +1252,31 @@ watch([packageMode, () => props.branchId, pkgForm], () => {
 let dateRevision = 0;
 watch([packageMode, () => props.branchId, form, submitting], () => {
   dateRevision += 1;
-  if (pendingQuestion.value?.date) answerQuestion(false);
+  if (pendingQuestion.value?.checksDates) answerQuestion(false);
 }, { deep: true, flush: 'sync' });
-function dismissQuestions() {
+// Leaving a cached page is neither consent to an action nor acknowledgement of a notice.
+let formActive = true;
+let ownerRevision = 0;
+let resumeCreation;
+function suspendQuestions() {
+  formActive = false;
   pkgRevision += 1;
   dateRevision += 1;
-  answerQuestion(false);
+  answerQuestion(null);
 }
-onBeforeUnmount(dismissQuestions);
-onDeactivated(dismissQuestions);
+function resumePendingCreation() {
+  resumeCreation?.();
+  resumeCreation = null;
+}
+function retireOwner() {
+  ownerRevision += 1;
+  answerQuestion(null);
+  resumePendingCreation();
+}
+watch(() => props.branchId, retireOwner, { flush: 'sync' });
+onBeforeUnmount(() => { suspendQuestions(); retireOwner(); });
+onDeactivated(suspendQuestions);
+onActivated(() => { formActive = true; resumePendingCreation(); });
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -1720,6 +1741,15 @@ const excludedDates = computed(() => sortDates(form.excluded_dates || []));
 const excludedDateSet = computed(() => new Set(excludedDates.value));
 const confirmedDates = computed(() => manualDates.value.filter((date) => isManualDateConfirmed(date)));
 const manualScheduledDates = computed(() => manualDates.value.filter((date) => !isManualDateConfirmed(date)));
+
+// Keep the meaning at selection time even if the director edits the start date afterwards.
+const pickedForLater = new Set();
+watch(manualDates, (dates, previous) => {
+  for (const date of previous) if (!dates.includes(date)) pickedForLater.delete(date);
+  for (const date of dates) {
+    if (!previous.includes(date) && !isManualDateConfirmed(date)) pickedForLater.add(date);
+  }
+}, { flush: 'sync' });
 
 const confirmedSessionCount = computed(() => (
   countSessionsForDates(confirmedDates.value, schedulerExpandCtx())
@@ -2312,14 +2342,25 @@ function clearConfirmedDates() {
   form.excluded_dates = [];
 }
 
-function isManualDateConfirmed(ymd) {
-  const todayYmd = getCurrentTodayYmd();
+function isManualDateConfirmed(ymd, now = new Date()) {
+  const todayYmd = toYmd(now);
   // 產品規則（勿擅自改動）：手動點選「今天以前」＝已上完／補登；「今天」則依是否已過該日「最晚」下課時間（同日多時段）。
   // 詳見 docs/MANUAL_SCHEDULE_DATE_SEMANTICS.md
   if (ymd < todayYmd) return true;
   if (ymd > todayYmd) return false;
   const latestEnd = getLatestSlotEndDateTime(ymd);
-  return Boolean(latestEnd && new Date() >= latestEnd);
+  return Boolean(latestEnd && now >= latestEnd);
+}
+
+// EnrollmentService checks the end of each slot even for a date still sent as future.
+function endedPlannedSlots(now) {
+  return manualDates.value.filter(date => pickedForLater.has(date) && date <= toYmd(now))
+    .flatMap(date => buildSessionEntriesForDate(date))
+    .filter(slot => {
+      const end = slotEndDateTimeFromParts(slot.ymd, slot.start_time, slot.duration_minutes / 60);
+      return isManualDateConfirmed(slot.ymd, now) || (end && end <= now);
+    })
+    .map(slot => `${slot.ymd} ${slot.start_time}`).join('、');
 }
 
 async function onDateClick(cell) {
@@ -2344,11 +2385,11 @@ async function onDateClick(cell) {
     do {
       asCompleted = isManualDateConfirmed(ymd);
       const accepted = await ask({
-        date: ymd,
+        checksDates: true,
         title: asCompleted ? '這天早於開課日，要當成已上過的課補登嗎？' : '要預排早於開課日的課嗎？',
         description: `${ymd} 早於開課日 ${courseStart}。` + (asCompleted
           ? '補登後會記為已上課。'
-          : '預排不會記為已上課。建立課程前，請先把開課日調到這天或更早。'),
+          : '建立時已下課的時段會補登，其餘預排。請先把開課日調到這天或更早。'),
         confirmLabel: asCompleted ? '補登這一天' : '預排這一天',
       });
       if (!accepted) return;
@@ -2396,7 +2437,7 @@ async function onDateClick(cell) {
 }
 
 async function submitPackage() {
-  if (submitting.value) return;
+  if (!formActive || submitting.value || pendingQuestion.value) return;
   const branchId = Number(props.branchId || 0);
   beginSubmitAttempt();
   if (branchId <= 0) { refuse('請先選擇分校後再建立課程'); return; }
@@ -2423,13 +2464,14 @@ async function submitPackage() {
   const dupes = subjectNames.filter((v, i) => subjectNames.indexOf(v) !== i);
   if (dupes.length > 0) {
     const askedAt = pkgRevision;
-    const askedBy = storedPageOwner();
+    const isCurrentPage = captureRequestScope();
     if (!(await ask({
       title: '科目重複了，還是要建立嗎？',
       description: `「${[...new Set(dupes)].join('、')}」出現不只一次。`,
       confirmLabel: '繼續建立',
     }))) return;
-    if (askedAt !== pkgRevision || changedPageOwner(askedBy, storedPageOwner()) || submitting.value) return;
+    await nextTick();
+    if (askedAt !== pkgRevision || !isCurrentPage() || submitting.value) return;
   }
   if (!isMonthly && pkgAllocatedSlotCount.value > pkgForm.total_sessions) {
     showPkgToast(`補登與逐堂預排堂數合計（${pkgAllocatedSlotCount.value}）超過總堂數（${pkgForm.total_sessions}）`, 'error');
@@ -2504,8 +2546,7 @@ async function submitPackage() {
     if (err?.scheduleConflict) {
       if (stale) return;
       pkgConflict.value = { message: err.message, slot: err.scheduleConflict.slot };
-      await nextTick();
-      submitButton.value?.scrollIntoView?.({ block: 'nearest' }); // the box above it pushes both below the fold on a phone
+      await revealFeedback();
       return;
     }
     const message = err?.message || '建立方案失敗，請稍後再試';
@@ -2518,6 +2559,7 @@ async function submitPackage() {
 }
 
 async function submit() {
+  if (!formActive || submitting.value || pendingQuestion.value) return;
   const branchId = Number(props.branchId || 0);
   beginSubmitAttempt();
   if (branchId <= 0) {
@@ -2707,10 +2749,30 @@ async function submit() {
     return;
   }
 
+  // A confirmation covers exactly the slots shown. Recheck if another class ends while asking.
+  let decisionTime = new Date();
+  let ended = endedPlannedSlots(decisionTime);
+  while (ended) {
+    const askedAt = dateRevision;
+    const isCurrentPage = captureRequestScope();
+    if (!(await ask({
+      checksDates: true,
+      title: '預排的時段已下課，要補登並建立課程嗎？',
+      description: `${ended} 已下課，建立後會記為已上課，可能扣堂。`,
+      confirmLabel: '補登並建立',
+    }))) return;
+    await nextTick();
+    if (askedAt !== dateRevision || !isCurrentPage()) return;
+    decisionTime = new Date();
+    const updated = endedPlannedSlots(decisionTime);
+    if (updated === ended) break;
+    ended = updated;
+  }
+
   // 摘要堂數與 session_plan 共用 expand（見 schedulerSessionExpand.js）
   let sessionPlan = expandManualDatesToSessionPlan(
     manualDates.value,
-    (ymd) => isManualDateConfirmed(ymd),
+    (ymd) => isManualDateConfirmed(ymd, decisionTime),
     schedulerExpandCtx()
   );
   for (const fs of futureSessionOccurrences.value) {
@@ -2732,7 +2794,7 @@ async function submit() {
     sessionPlan = finalMonthlySessionPlan.value.map((entry) => ({
       session_date: entry.ymd,
       start_time: entry.start_time,
-      kind: isManualDateConfirmed(entry.ymd) ? 'confirmed' : 'future',
+      kind: isManualDateConfirmed(entry.ymd, decisionTime) ? 'confirmed' : 'future',
       subject: String(entry.subject || form.subject),
       ...(entry.teacher_id ? { teacher_id: Number(entry.teacher_id) } : {}),
     }));
@@ -2810,6 +2872,8 @@ async function submit() {
     }
 
     const offer = heldReview.value?.captureOffer();
+    const isCurrentPage = captureRequestScope();
+    const ownerAtSubmit = ownerRevision;
     const result = await createUniversalClassSchedule(payload);
     const createdConfirmed = Number(result?.created_confirmed_sessions ?? sessionPlan.filter((r) => r.kind === 'confirmed').length);
     const createdFuture = Number(result?.created_future_sessions ?? sessionPlan.filter((r) => r.kind === 'future').length);
@@ -2832,12 +2896,22 @@ async function submit() {
       msg += `\n\n⚠️ 學段提示：${result.scope_warning}`;
     }
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
-    if (result?.dual_teacher_warning || result?.scope_warning) {
-      await ask({ title: '課程已建立，請看一下這個提醒', description: msg, confirmLabel: '知道了', cancelLabel: '關閉' });
-    } else {
-      useToast().success(msg);
+    const warned = Boolean(result?.dual_teacher_warning || result?.scope_warning);
+    let needsRead = warned;
+    while (ownerAtSubmit === ownerRevision && isCurrentPage()) {
+      if (!formActive) {
+        // Keep the completed request and the submit lock until this exact form returns.
+        await new Promise(resolve => { resumeCreation = resolve; });
+      } else if (needsRead) {
+        const read = await ask({ title: '課程已建立，請看一下這個提醒', description: msg, confirmLabel: '知道了', cancelLabel: '關閉' });
+        needsRead = read === null;
+        await nextTick();
+      } else {
+        if (!warned) useToast().success(msg);
+        completeCreation(result, offer);
+        break;
+      }
     }
-    completeCreation(result, offer);
   } catch (err) {
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
@@ -3437,8 +3511,19 @@ async function submit() {
 
 @media (max-width: 980px) {
   .scheduler-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (max-width: 520px) {
+  .weekday-slot-row.per-day-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .weekday-slot-row select { width: auto; min-width: 0; }
+  .slot-teacher-picker { max-width: 100%; }
 }
 
 @media (max-width: 760px) {

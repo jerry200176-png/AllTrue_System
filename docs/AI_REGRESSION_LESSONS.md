@@ -6,7 +6,7 @@ last_reviewed: 2026-12-05
 
 # AI／工程師防再犯紀錄（必讀）
 
-**F3 手動排課的確認需要核對時間與表單（#6884／#6893，2026-12-30）**　確認框開啟期間仍會跨過最晚下課時間或午夜。「預排」不能當成「補登」的同意。沿用[手動排課規則](MANUAL_SCHEDULE_DATE_SEMANTICS.md)，回答後重算同一天的分類，變了就重新問。分校、表單、頁面或使用者已變時捨棄舊回答。回歸要在同一次問答內調時鐘，包含同日多時段、取消及換回原分校的情形，見 `UniversalClassSchedulerInlineFeedback.test.js`。
+**F3 手動排課的確認需要核對時間與表單（#6884／#6893，2027-01-02）**　依[手動排課規則](MANUAL_SCHEDULE_DATE_SEMANTICS.md)，按預排時核對整日分類，按建立時再核對每個時段。若新增已下課時段，須先確認補登。分校、表單、頁面或使用者變更就捨棄舊同意。已建課的提醒遇 KeepAlive 切頁，回原表單才接續，不能當成已讀或重送。見 `UniversalClassSchedulerInlineFeedback.test.js` 的跨時、取消、同日兩堂、分校去回與離頁測試。
 
 歷史事故中的指令與路徑用於追溯。現在的正式站操作、權限、部署與復原依 [AGENTS.md](../AGENTS.md) 和 [交付流程](sop/DELIVERY_LIFECYCLE.md)。
 

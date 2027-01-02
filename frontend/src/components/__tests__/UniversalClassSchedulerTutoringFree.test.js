@@ -24,7 +24,7 @@ const mountScheduler = () => shallowMount(UniversalClassScheduler, {
   },
   global: {
     stubs: {
-      SearchableSelect: { template: '<select><slot /></select>' },
+      SearchableSelect: { props: ['options'], template: '<select><slot /></select>' },
       TeacherAvailabilityPlanner: { template: '<div />' },
       CoursePaymentDateField: { template: '<input data-payment-date />' },
     },
