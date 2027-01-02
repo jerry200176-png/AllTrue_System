@@ -4,6 +4,7 @@ namespace App\Services\StaffReads;
 
 use App\Models\Invoice;
 use App\Models\PaymentReport;
+use App\Services\InvoiceAmountReconciliationService;
 use Carbon\Carbon;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
@@ -85,6 +86,19 @@ final class BillingStatusLookup implements ReadOperation
             }
         }
 
+        // Same settlement source as the billing screens: a monthly invoice that settles lower than its stored total
+        // must report the settled amount, not the stored one (#6984).
+        $amounts = app(InvoiceAmountReconciliationService::class);
+        $invoices = $invoiceIds === [] ? collect() : Invoice::query()
+            ->with(['items', 'payments', 'studentClass'])
+            ->whereIn('id', $invoiceIds)
+            ->get()
+            ->keyBy(static fn (Invoice $inv) => (int) $inv->getKey());
+        $monthlyCourseIds = $invoices
+            ->filter(static fn (Invoice $inv) => (string) ($inv->studentClass->ScheduleMode ?? '') === 'date')
+            ->pluck('StudentClassID')->filter()->map(static fn ($id) => (int) $id)->unique()->values()->all();
+        $amounts->preloadSessions($monthlyCourseIds);
+
         $counts = ['paid' => 0, 'pending_reconciliation' => 0, 'unpaid' => 0];
         $totals = ['total_amount' => 0, 'paid_amount' => 0, 'unpaid_amount' => 0];
         $billingLink = StaffCampusScope::appUrl('/tuition-collection');
@@ -95,7 +109,10 @@ final class BillingStatusLookup implements ReadOperation
             $sid = (int) $row->student_id;
             $rawStatus = strtolower((string) $row->Status);
             $totalAmt = max(0, (int) $row->TotalAmount);
-            $paidAmt = max(0, (int) $row->PaidAmount);
+            if ($invoices->has($invId)) {
+                $totalAmt = max(0, (int) $amounts->resolve($invoices->get($invId))['total_amount']);
+            }
+            $paidAmt = min($totalAmt, max(0, (int) $row->PaidAmount));
             $unpaidAmt = max(0, $totalAmt - $paidAmt);
 
             // #5187: only confirmed 'paid' counts as paid; pending payment reports stay pending_reconciliation.
@@ -127,6 +144,8 @@ final class BillingStatusLookup implements ReadOperation
                 'link' => $billingLink,
             ];
         }
+
+        $amounts->forgetPreloadedSessions();
 
         $truncated = count($items) > self::MAX_ITEMS;
 

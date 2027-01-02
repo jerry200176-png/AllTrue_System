@@ -91,6 +91,7 @@ class BugAutoIntakeCommandTest extends TestCase
         elseif (in_array($field, ['bug_id', 'campus_id', 'author_id', 'comment_id'], true)) $metadata[$field] += 999;
         elseif ($field === 'body_sha256') $metadata[$field] = str_repeat('0', 64);
         elseif ($field === 'producer') $metadata[$field] = 'caller_says_support';
+        elseif ($field === 'internal_note') $metadata[$field] = false;
         elseif ($field === 'context') $metadata[$field] = ['caller_origin' => 'support'];
         elseif ($field === 'duplicate') {
             $copy = $proof->getAttributes(); unset($copy['id']); $copy['source_ref'] .= ':duplicate';
@@ -119,7 +120,7 @@ class BugAutoIntakeCommandTest extends TestCase
         $cases = array_combine($keys = ['body', 'version', 'bug_id', 'campus_id', 'author_id', 'comment_id', 'body_sha256',
             'producer', 'context', 'duplicate', 'verified_by', 'verified_at', 'source_ref', 'evidence_type',
             'production_revision', 'deploy_run_id'], array_map(static fn ($key) => [$key, false], $keys));
-        foreach (['version', 'bug_id', 'campus_id', 'author_id', 'comment_id', 'body_sha256', 'producer', 'context'] as $key)
+        foreach (['version', 'bug_id', 'campus_id', 'author_id', 'comment_id', 'body_sha256', 'producer', 'internal_note', 'context'] as $key)
             $cases['coherent reference / ' . $key] = [$key, true];
         return $cases;
     }
@@ -161,10 +162,17 @@ class BugAutoIntakeCommandTest extends TestCase
 
         foreach ([$flagged, $plain] as $b) {
             Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $b->id, '--issue-url' => self::ISSUE]);
+            $receipt = json_decode(trim(Artisan::output()), true);
+            $this->assertSame($b->id === $flagged->id ? 'posted' : 'recorded', $receipt['ack']);
+            $this->assertSame($b->id === $flagged->id ? 'public' : 'internal', $receipt['visibility']);
             Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $b->id, '--issue-url' => self::ISSUE]);
         }
-        $this->assertSame([BugAutoIntakeCommand::SAFETY_ACK_TEXT], BugReportComment::query()->where('bug_report_id', $flagged->id)->pluck('body')->all());
-        $this->assertSame([BugAutoIntakeCommand::ACK_TEXT], BugReportComment::query()->where('bug_report_id', $plain->id)->pluck('body')->all());
+        $flaggedReply = BugReportComment::query()->where('bug_report_id', $flagged->id)->firstOrFail();
+        $plainReceipt = BugReportComment::query()->where('bug_report_id', $plain->id)->firstOrFail();
+        $this->assertSame(BugAutoIntakeCommand::SAFETY_ACK_TEXT, $flaggedReply->body);
+        $this->assertFalse((bool) $flaggedReply->is_internal_note, 'flagged reports keep the public neutral safety reply');
+        $this->assertSame(BugAutoIntakeCommand::INTAKE_NOTE_TEXT, $plainReceipt->body);
+        $this->assertTrue((bool) $plainReceipt->is_internal_note, 'ordinary intake is internal and not exposed to the reporter');
         // Held: the neutral reply carries no issue link and no promise, and nothing moved the report along.
         $this->assertStringNotContainsString('github.com', BugAutoIntakeCommand::SAFETY_ACK_TEXT);
         $this->assertSame(0, BugReportStatusLog::query()->whereIn('bug_report_id', [$flagged->id, $plain->id])->count(), 'ack writes no status log');
@@ -248,19 +256,24 @@ class BugAutoIntakeCommandTest extends TestCase
         $this->assertStringNotContainsString('王小明', $out);
     }
 
-    public function test_ack_posts_once_keeps_status_new_and_writes_no_status_log(): void
+    public function test_ack_records_once_keeps_status_new_and_writes_no_status_log(): void
     {
         [, $reporter] = $this->users();
         $bug = $this->bug($reporter, 'new', '2026-10-07 09:00:00');
 
         $this->assertSame(0, Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $bug->id, '--issue-url' => self::ISSUE]));
-        // A generic ack is not triage: SLA metrics count breaches only while `new`.
+        $receipt = json_decode(trim(Artisan::output()), true);
+        $this->assertSame('recorded', $receipt['ack']);
+        $this->assertSame('internal', $receipt['visibility']);
+        // An internal intake receipt is not triage: SLA metrics count breaches only while `new`.
         $this->assertSame('new', $bug->fresh()->status);
         $this->assertSame(0, BugReportStatusLog::where('bug_report_id', $bug->id)->count(), 'no status log, so adoption metrics never count the automation actor');
         $comments = BugReportComment::where('bug_report_id', $bug->id)->get();
         $this->assertCount(1, $comments);
-        $this->assertSame(BugAutoIntakeCommand::ACK_TEXT, $comments[0]->body);
-        $this->assertFalse((bool) $comments[0]->is_internal_note);
+        $this->assertSame(BugAutoIntakeCommand::INTAKE_NOTE_TEXT, $comments[0]->body);
+        $this->assertTrue((bool) $comments[0]->is_internal_note);
+        $this->assertSame([], BugReportService::getDetail($bug->id)['comments'], 'the reporter receives no ordinary intake reply');
+        $this->assertSame('support', BugReportService::getDetail($bug->id, true)['comments'][0]['origin']);
         $this->assertNull(BugReportService::latestDispositionWithKind($bug->id));
 
         $this->assertSame(0, Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $bug->id, '--issue-url' => self::ISSUE]));
@@ -271,12 +284,17 @@ class BugAutoIntakeCommandTest extends TestCase
     {
         [$admin, $reporter] = $this->users();
         $acked = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString());
+        $legacy = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString());
         $waiting = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString());
         Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $acked->id, '--issue-url' => self::ISSUE]);
+        BugReportComment::create(['bug_report_id' => $legacy->id, 'author_user_id' => $admin->id,
+            'body' => BugAutoIntakeCommand::ACK_TEXT, 'is_internal_note' => false]);
 
         Artisan::call('bugs:auto-intake', ['--candidates' => true]);
         $ids = array_column(json_decode(trim(Artisan::output()), true)['candidates'], 'bug_id');
-        $this->assertSame([$waiting->id], $ids, 'backlog drains: acked reports are not listed again');
+        $this->assertSame([$waiting->id], $ids, 'new internal receipts and legacy public acknowledgements both drain the backlog');
+        Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $legacy->id, '--issue-url' => self::ISSUE]);
+        $this->assertSame(1, BugReportComment::where('bug_report_id', $legacy->id)->count(), 'legacy public acknowledgement is not resent');
 
         // A reporter quoting the ack text does not count as the automation's acknowledgement.
         $quoted = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString());

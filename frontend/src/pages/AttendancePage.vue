@@ -1135,6 +1135,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs'
 import { useTimeoutFn } from '@vueuse/core';
 import { statusOptions, allStatusOptions, statusLabelMap } from '../lib/attendanceStatusChoices';
 import { useTodayAttendance } from '../composables/useTodayAttendance';
+import { useAttendanceSentence } from '../composables/useAttendanceSentence';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
 import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
@@ -1154,9 +1155,10 @@ const props = defineProps({
   branchId: [String, Number],
   userRole: String,
   userId: [String, Number],
+  initialAction: { type: Object, default: null },
   appShell: Boolean,
 });
-const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-context']);
+const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-context', 'clear-initial-action']);
 const leaveBlockers = ref([]);
 const leaveBlockerDate = ref('');
 const leaveConfirmOwner = ref(null);
@@ -1656,6 +1658,8 @@ const {
   visiblePending, visibleReview, visibleMarked, matchesToday, pendingMarkStatus, setStatus,
   canMarkPresent, selection, retainChoices, resetChoices,
 } = useTodayAttendance(pendingSessions, reviewSessions, sessionStatusRows);
+const fromSentence = useAttendanceSentence({ action: props.initialAction, branchId: () => props.branchId, pendingSessions, pendingLoading, pendingLoadError, findToday, todayQuery, setStatus });
+if (props.initialAction) emit('clear-initial-action');
 const batchResults = ref([]);
 let attendanceScope = 0;
 
@@ -2230,6 +2234,7 @@ async function doSubmitPendingMark(s, status) {
     if (status === 'leave') {
       const failPending = (msg) => { if (current()) { pendingMarkMsg.value = msg; pendingMarkMsgType.value = 'error'; } };
       const shift = await leaveUnmarkedWithShift(s.class_session_id, token, failPending);
+      if (shift === 'done') fromSentence.saved(s.class_session_id, status);
       if (!current()) return;
       if (shift === 'done') {
         retireMakeup(new Set([s.class_session_id]));
@@ -2252,6 +2257,7 @@ async function doSubmitPendingMark(s, status) {
         mark_mode: 'arrival',
       })
     });
+    if (res.ok) fromSentence.saved(s.class_session_id, status);
     if (!current()) return;
     if (res.ok) {
       const json = await res.json().catch(() => ({}));
@@ -2411,6 +2417,7 @@ async function batchMarkAllPresent(scope) {
     });
 
     const json = await res.json().catch(() => ({}));
+    for (const r of json.results || []) if (r.success === true) fromSentence.saved(Number(r.class_session_id), 'present');
 
     if (scope !== attendanceScope) return;
     if (json.results) {

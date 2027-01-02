@@ -389,6 +389,7 @@ PUT api/v1/profiles/{id}
 PUT api/v1/rooms/{room}
 PUT api/v1/schedule-discrepancies/{id}
 PUT api/v1/schedules/{schedule}
+PUT api/v1/season-plan/decision => PUT api/v1/season-plan/decision
 PUT api/v1/student-classes/{studentClass}
 PUT api/v1/student-identities/{groupId}/access
 PUT api/v1/students/{student}

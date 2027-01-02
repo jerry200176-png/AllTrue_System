@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2027-01-01-assistant-attendance
+    published_at: "2027-01-01"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會幫忙點名
+    summary: 試點分校在首頁打一句話，就能打開那堂課的點名。
+    items:
+      - category: added
+        text: 打「王小明 今天 到了」，會打開點名頁並選好狀態，再按一次才會存。遲到、缺席也可以。
+    source_refs:
+      - "changelog:2027-01-01:assistant-attendance"

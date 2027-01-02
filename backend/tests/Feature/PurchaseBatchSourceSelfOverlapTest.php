@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AuthToken;
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -225,6 +227,50 @@ class PurchaseBatchSourceSelfOverlapTest extends TestCase
             ->whereIn('SessionDate', $sourceDates)
             ->where('Status', 'scheduled')
             ->count());
+    }
+
+    /**
+     * #6612: a shared plan's course is settled when the plan's ledger is used up, not when its own column says 0.
+     *
+     * @dataProvider planSources
+     */
+    public function test_a_shared_plan_source_is_settled_only_when_the_plan_is_used_up(?int $column, int $used, bool $ownPlan, bool $closed): void
+    {
+        $token = $this->createDirectorToken();
+        $student = $this->createStudent();
+        // The plan's cached counters say the opposite of its ledger, so reading the cache fails too.
+        $plan = CoursePackage::create(['student_id' => $ownPlan ? $student->id : $this->createStudent()->id, 'campus_id' => 1, 'name' => 'P',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10,
+            'remaining_sessions' => $used === 10 ? 7 : 0, 'used_sessions' => $used === 10 ? 3 : 10,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $source = $this->createSourceCourse($student->id, ['PackageID' => $plan->id, 'RemainingSessions' => $column]);
+        PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $source->ID, 'delta' => -$used, 'reason' => 'attendance']);
+        $this->seedSourceFutureSessions($source, 2);
+        $request = ['sessions' => 3, 'start_date' => $this->base->toDateString()];
+        // A source that stays open keeps its two lessons, so the batch starts after them.
+        $first = $this->weeksAfterBase($closed ? 0 : 2);
+
+        $this->withHeaders($this->headers($token))
+            ->postJson("/api/v1/student-classes/{$source->ID}/renewal-preview", $request + ['mode' => 'purchase_batch'])
+            ->assertOk()->assertJsonPath('schedule.first_session_date', $first);
+        $res = $this->withHeaders($this->headers($token))
+            ->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch", $request + ['mode' => 'new_purchase']);
+
+        $this->assertSame(201, $res->status(), (string) $res->getContent());
+        $res->assertJsonPath('source_closed', $closed)->assertJsonPath('new_course.first_session_date', $first);
+        $this->assertSame($closed ? 1 : 0, (int) $source->fresh()->Stop);
+        $this->assertSame($closed ? 0 : 2, ClassSession::query()->where('StudentClassID', $source->ID)->where('Status', 'scheduled')->count());
+    }
+
+    /** @return array<string, array{?int, int, bool, bool}> */
+    public static function planSources(): array
+    {
+        return [
+            'column 0, plan has 7 left' => [0, 3, true, false],
+            'column empty, plan has 7 left' => [null, 3, true, false],
+            'column 3, plan used up' => [3, 10, true, true],
+            "another student's plan is not read" => [0, 3, false, true],
+        ];
     }
 
     public function test_renewal_preview_shows_the_same_shifted_batch_dates(): void

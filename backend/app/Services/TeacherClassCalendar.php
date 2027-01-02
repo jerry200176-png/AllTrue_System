@@ -194,6 +194,19 @@ class TeacherClassCalendar
             ->where(fn ($q) => $q->whereNull('sc.Stop')->orWhere('sc.Stop', 0));
     }
 
+    /**
+     * Times that lessons of these students were moved away from.
+     *
+     * @return list<string> course|Y-m-d|HH:MM
+     */
+    public static function movedAwaySlots(array $studentIds, string $from, string $to): array
+    {
+        return DB::table('schedules as s')->join('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+            ->whereIn('sc.StudentID', $studentIds)->whereBetween('s.schedule_date', [$from, $to])->where('s.status', 'rescheduled')
+            ->get(['sc.ID', 's.schedule_date', 's.start_time'])
+            ->map(fn ($s) => self::key($s->ID, $s->schedule_date, $s->start_time))->values()->all();
+    }
+
     private static function teachingCampusSql(): string
     {
         $campus = TeachingCampus::listCampusSql('r.campus_id', 's.CampusID');

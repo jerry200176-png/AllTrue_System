@@ -13,6 +13,7 @@ use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\ReleasedClassSession;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -38,7 +39,7 @@ class ManualSessionBookingService
         $date = Carbon::parse($sessionDate)->toDateString();
         $start = Carbon::createFromFormat('H:i', substr($startTime, 0, 5));
         $startHm = $start->format('H:i');
-        $duration = $this->durationForDate($course, $date);
+        $duration = self::durationForDate($course, $date);
         $end = $start->copy()->addMinutes($duration);
         $packageId = (int) $course->getAttribute('PackageID');
         $studentId = (int) $course->getAttribute('StudentID');
@@ -401,7 +402,53 @@ class ManualSessionBookingService
         return (int) $query->count();
     }
 
-    private function durationForDate(StudentClass $course, string $date): int
+    /**
+     * How many more lessons each contract can book now without buying, by the limits of check(); null = no limit (monthly).
+     * A shared package counts only its free balance: giving up its farthest lesson (in-app #693) adds none. One read for all.
+     *
+     * @param  Collection<array-key,StudentClass>  $courses
+     * @return array<int,?int> by contract id
+     */
+    public function openLessons(Collection $courses): array
+    {
+        $planning = app(SharedPackagePlanningService::class);
+        $packages = CoursePackage::query()->whereIn('id', $courses->pluck('PackageID')->filter()->unique())->get()->keyBy('id');
+        $usage = $planning->summarizeMany($packages);
+        $balances = $planning->manualBalances($packages, $usage);
+        $single = app(LessonBalance::class)->forContracts($courses->filter(fn (StudentClass $c) => (int) $c->PackageID <= 0)->pluck('ID')->all());
+        $members = StudentClass::query()->whereIn('PackageID', $packages->keys())->get(['ID', 'PackageID', 'StudentID', 'Stop'])->groupBy('PackageID');
+        $reserved = ClassSession::query()->whereIn('StudentClassID', $courses->pluck('ID')->merge($members->flatten()->pluck('ID'))->unique())
+            ->whereDate('SessionDate', '>=', Carbon::now()->toDateString())->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses())
+            ->groupBy('StudentClassID')->selectRaw('StudentClassID, COUNT(*) as held')->pluck('held', 'StudentClassID');
+
+        return $courses->mapWithKeys(function (StudentClass $course) use ($packages, $usage, $balances, $single, $members, $reserved): array {
+            $id = (int) $course->ID;
+            $packageId = (int) $course->getAttribute('PackageID');
+            $package = $packages->get($packageId);
+            $mode = (string) ($course->getAttribute('ScheduleMode') ?? 'count');
+            if ($packageId > 0 && (int) $package?->student_id !== (int) $course->StudentID) {
+                return [$id => 0];
+            }
+            if ($mode === 'date') {
+                return [$id => null];
+            }
+            if ($mode !== 'count' || (int) $course->SessionCount <= 0) {
+                return [$id => 0];
+            }
+            if ($package === null) {
+                return [$id => max(0, (int) ($single[$id]['remaining'] ?? 0) - (int) ($reserved[$id] ?? 0))];
+            }
+            if ($members[$packageId]->filter(fn (StudentClass $m) => !$m->Stop)->count() > 1) {
+                return [$id => $package->billing_mode === CoursePackage::BILLING_MODE_SESSION ? max(0, $balances[$packageId]) : null];
+            }
+            $own = $members[$packageId]->where('StudentID', $course->StudentID)->pluck('ID');
+
+            return [$id => max(0, $usage[$packageId]['remaining_sessions'] - (int) $reserved->only($own->all())->sum())];
+        })->all();
+    }
+
+    /** Minutes of a lesson booked on this day. */
+    public static function durationForDate(StudentClass $course, string $date): int
     {
         $isoDow = (int) Carbon::parse($date)->dayOfWeekIso;
         $duration = (int) $course->resolveSessionDurationForWeekday($isoDow);

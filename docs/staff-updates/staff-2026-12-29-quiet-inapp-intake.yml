@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-29-quiet-inapp-intake
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 一般回報不再多收一則制式留言
+    summary: 送出後可在「意見與建議」查看回報。看到新留言時，再打開看處理進度或需要補充的資訊。
+    items:
+      - category: improved
+        text: 一般回報仍會自動列入追蹤，不會再先留言說已收到。
+    source_refs:
+      - "changelog:2026-12-29:quiet-inapp-intake"

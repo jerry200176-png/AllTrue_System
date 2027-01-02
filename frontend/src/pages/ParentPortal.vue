@@ -1159,9 +1159,7 @@ onMounted(async () => {
 .pp-tab-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--ds-z-sticky, 10);
   display: flex; max-width: 520px; margin: 0 auto;
-  background: var(--tpl-glass-bg, var(--ds-canvas));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--ds-canvas);
   border-top: 1px solid var(--tpl-line, var(--ds-border));
   padding-bottom: env(safe-area-inset-bottom);
 }

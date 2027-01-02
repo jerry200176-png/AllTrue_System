@@ -693,3 +693,83 @@ test.describe('4970 student learning profile', () => {
     });
   }
 });
+
+test.describe('6993 dark-mode outline button contrast >= 4.5', () => {
+  test('students and director-dashboard outline buttons stay readable in dark mode', async ({ page }, info) => {
+    const origin = new URL(info.project.use.baseURL).origin;
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_theme', 'dark');
+      document.documentElement.setAttribute('data-theme', 'dark');
+      sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+    });
+    await page.route('**/*', (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (!url.pathname.startsWith('/api/')) return route.continue();
+      const json = (body) => route.fulfill({ json: body });
+      if (url.pathname === '/api/v1/me') return json({ id: 9001, role: 'director', name: '合成主任', campuses: [1], must_change_password: false });
+      if (url.pathname === '/api/v1/me/pin/status') return json({ verified: true, pin_set: true });
+      if (url.pathname.endsWith('/branches') || url.pathname.endsWith('/campuses')) return json([{ id: 1, name: '合成測試分校', code: 'test' }]);
+      if (url.pathname === '/api/v1/students') {
+        return json({ data: [{ id: 701, name: '合成學生', grade: 'J1', branch_id: 1, status: 'active' }], total: 1, last_page: 1 });
+      }
+      return json({ data: [], items: [], total: 0, last_page: 1, unread_count: 0 });
+    });
+
+    async function assertOutlineContrast(appPage, expectedLabels) {
+      await page.goto(`/pilot-mount.html?page=app&app_page=${appPage}&role=director`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      for (const label of expectedLabels) {
+        await expect(page.getByRole('button', { name: label }).first()).toBeVisible();
+      }
+      const checked = await page.evaluate(() => {
+        const parse = (s) => {
+          const m = String(s).match(/rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)/);
+          return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+        };
+        const lum = ({ r, g, b }) => {
+          const c = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        };
+        const out = [];
+        for (const el of document.querySelectorAll('button[data-slot="button"][data-variant="outline"]')) {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const st = getComputedStyle(el);
+          let cur = el.parentElement;
+          let pBg = { r: 15, g: 23, b: 42, a: 1 };
+          while (cur) {
+            const cb = parse(getComputedStyle(cur).backgroundColor);
+            if (cb && cb.a > 0) { pBg = cb; break; }
+            cur = cur.parentElement;
+          }
+          const ownBg = parse(st.backgroundColor) || { r: 0, g: 0, b: 0, a: 0 };
+          const effBg = {
+            r: ownBg.r * ownBg.a + pBg.r * (1 - ownBg.a),
+            g: ownBg.g * ownBg.a + pBg.g * (1 - ownBg.a),
+            b: ownBg.b * ownBg.a + pBg.b * (1 - ownBg.a),
+          };
+          const fg = parse(st.color) || { r: 0, g: 0, b: 0 };
+          const l1 = lum(fg);
+          const l2 = lum(effBg);
+          const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          out.push({ text: (el.innerText || el.getAttribute('aria-label') || '').trim(), color: st.color, ratio: Number(ratio.toFixed(2)) });
+        }
+        return out;
+      });
+      expect(checked.length).toBeGreaterThan(0);
+      for (const item of checked) {
+        expect(item.color, `${appPage} outline button "${item.text}" fell back to black`).not.toBe('rgb(0, 0, 0)');
+        expect(item.ratio, `${appPage} outline button "${item.text}" contrast ${item.ratio} < 4.5`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    await assertOutlineContrast('students', ['匯入名單', '下載範例', '跨分校身份', '年級升級', '學校整理']);
+    await assertOutlineContrast('director-dashboard', ['重新整理']);
+  });
+});

@@ -163,7 +163,7 @@ const sessionStatusTone = (status) => {
             :key="subject"
             class="tw:flex tw:flex-col tw:gap-0.5 tw:rounded-2xl tw:bg-muted/70 tw:px-4 tw:py-3"
           >
-            <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:truncate">{{ String(subject).replace('（共用）', '（多科）') }}</span>
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:break-words tw:leading-snug">{{ String(subject).replace('（共用）', '（多科）') }}</span>
             <span class="tw:text-tpl-unit tw:font-bold tw:tabular-nums" :class="remainingCountClass(count)">
               {{ count }}<span class="tw:ml-0.5 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">堂</span>
             </span>
@@ -187,7 +187,7 @@ const sessionStatusTone = (status) => {
                   <span class="tw:text-tpl-caption tw:leading-tight tw:text-tpl-secondary">{{ formatWeekday(s.SessionDate) }}</span>
                 </div>
                 <div class="tw:min-w-0">
-                  <p class="tw:m-0 tw:truncate tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ s.Subject || '課程' }}</p>
+                  <p class="tw:m-0 tw:break-words tw:leading-snug tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ s.Subject || '課程' }}</p>
                   <p class="tw:m-0 tw:mt-0.5 tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
                     {{ formatHM(s.StartTime) }}–{{ formatHM(s.EndTime) }}<template v-if="s.campus_name">・{{ s.campus_name }}</template>
                   </p>

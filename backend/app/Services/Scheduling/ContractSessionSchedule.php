@@ -1056,9 +1056,10 @@ class ContractSessionSchedule
         return (int) self::poolPastUnrecordedQuery($packageId)->count();
     }
 
-    public static function poolPastUnrecordedQuery(int $packageId): \Illuminate\Database\Query\Builder
+    /** @param  int|list<int>  $packageId */
+    public static function poolPastUnrecordedQuery(int|array $packageId): \Illuminate\Database\Query\Builder
     {
-        return self::pastUnrecordedQuery()->where('sc.PackageID', $packageId)
+        return self::pastUnrecordedQuery()->whereIn('sc.PackageID', (array) $packageId)
             ->where(static fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'));
     }
 
