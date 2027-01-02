@@ -1212,7 +1212,18 @@ const PAGES = [
       });
       const firstCell = page.locator('.score-cell').first();
       await expect(firstCell.getByRole('spinbutton')).toHaveCSS('font-size', expectedFont);
-      await expect(firstCell.getByRole('button', { name: '清除' })).toHaveCSS('font-size', expectedFont);
+      // 清除 is a shared 44px row action (caption size, follows 字級), not a raw-sized control.
+      const clear = firstCell.getByRole('button', { name: '清除' });
+      const captionFont = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = 'var(--tpl-text-caption)';
+        document.body.append(probe);
+        const font = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return font;
+      });
+      await expect(clear).toHaveCSS('font-size', captionFont);
+      expect((await clear.boundingBox()).height).toBeGreaterThanOrEqual(43.5);
     },
   },
   {
