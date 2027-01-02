@@ -97,7 +97,9 @@ describe('CourseManagement high-risk flow characterization', () => {
     expect(batch).toContain("post('purchase-batch', { ...body, mode: 'new_purchase' }");
     expect(batch).toContain("post('renewal-preview'");
     expect(batch).toContain("post('renewal-confirm'");
-    expect(flow).toContain('await updatePackage(packageId, { total_sessions: nextTotal });');
+    expect(flow).toContain("await changePackage(packageOp === 'set' ? 'set' : 'add', sessions, owns)");
+    const pool = readFileSync(resolve(__dirname, '../../composables/course-management/usePackageSessionChange.js'), 'utf8');
+    expect(pool).toContain('await updatePackage(data.package_id, { total_sessions: next.nextTotal, session_change: operation });');
     expect(flow).toContain('purchaseSubmitting.value = false;');
   });
 

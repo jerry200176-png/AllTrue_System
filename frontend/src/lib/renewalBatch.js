@@ -52,20 +52,47 @@ export function renewalTimeError(slots) {
 const invalidPreview = '無法核對新批次，請重新預覽。';
 const invalidReceipt = '未能核對新批次結果。請先重新整理課程，確認是否已建立。';
 
-export async function submitRenewalBatch({ course, body, token, replacement, request, ask, owns }) {
+function matchesSelection(preview, scope) {
+  const source = preview?.source_course;
+  return preview?.mode === 'purchase_batch' && source?.id === scope.courseId
+    && source.student_id === scope.studentId && source.billing_campus_id === scope.branchId && source.schedule_mode === 'count';
+}
+
+function unresolved(recheck) {
+  return Object.assign(new Error('尚未核對建立結果，請先查詢，勿重複送出。'), { recheck });
+}
+
+export async function submitRenewalBatch({ course, body, token, replacement, request, ask, owns, scope }) {
+  if (scope && (scope.courseId !== Number(course.id) || scope.studentId !== Number(course.student_id)
+    || !Number.isSafeInteger(scope.branchId) || scope.branchId < 1)) throw new Error(invalidPreview);
   const base = '/api/v1/student-classes/' + course.id;
+  const teacherId = Number(replacement?.id || course.teacher_id || course.TeacherID || 0);
+  const payload = { ...body, ...(replacement || scope ? { teacher_id: teacherId } : {}) };
+  const mode = 'purchase_batch';
+  const recheck = async () => {
+    const fresh = await post('renewal-preview', { ...payload, mode }, invalidPreview);
+    if (!matchesSelection(fresh, scope)) throw new Error(invalidPreview);
+    const found = fresh.blockers?.find(b => b.code === 'possible_duplicate_batch')?.duplicate_course_id;
+    return Number.isSafeInteger(found) && found > 0
+      ? '找到可能相同的批次 #' + found + '，請至課程管理核對，勿再次建立。'
+      : '目前尚未找到可確認的批次，請先至課程管理核對。此操作沒有再送出續課。';
+  };
   const post = async (action, data, failure) => {
+    const confirming = scope && action === 'renewal-confirm';
     let res, json;
     try {
       res = await request(base + '/' + action, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(data),
+        ...(scope && !confirming ? { signal: scope.signal } : {}),
       }, token);
       json = await res.json();
     } catch {
+      if (confirming) throw unresolved(recheck);
       throw new Error(failure);
     }
     if (!res.ok) {
+      if (confirming && ![400, 401, 403, 404, 409, 422, 429].includes(res.status)) throw unresolved(recheck);
       const message = Object.values(json?.errors || {}).flat().join(' ') || json?.blockers?.[0]?.message
         || json?.message || failure;
       const duplicate = json?.duplicate_course?.id || json?.blockers?.some(b => b.code === 'possible_duplicate_batch');
@@ -76,15 +103,17 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
   };
   if (!owns()) return;
   let result;
-  if (!replacement && !body.day_time_slots) {
+  if (!scope && !replacement && !body.day_time_slots) {
     result = await post('purchase-batch', { ...body, mode: 'new_purchase' }, invalidReceipt);
   } else {
-    const payload = { ...body, ...(replacement ? { teacher_id: replacement.id } : {}) };
-    const mode = 'purchase_batch';
+    if (scope && (!Number.isSafeInteger(teacherId) || teacherId < 1)) throw new Error('請先指定上課老師。');
     const preview = await post('renewal-preview', { ...payload, mode }, invalidPreview);
     if (!owns()) return;
     const { preview_id, state_hash, proposed_course: proposed, schedule, billing } = preview || {};
-    const teacherId = Number(replacement?.id || course.teacher_id || course.TeacherID || 0);
+    if (scope) {
+      if (!matchesSelection(preview, scope)) throw new Error(invalidPreview);
+      if (preview.blockers?.length) throw new Error(preview.blockers[0]?.message || invalidPreview);
+    }
     const slotLines = scheduleDisplayLines(schedule);
     if (!slotLines.length || slotLines.length !== schedule.day_time_slots.length
       || !preview_id || !state_hash || preview.mode !== mode || !['ok', 'warning'].includes(preview.severity)
@@ -93,7 +122,7 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
       || schedule.created_sessions <= 0 || schedule.created_sessions > body.sessions || !schedule.first_session_date || !schedule.last_session_date
       || !Number.isFinite(billing?.amount_due) || billing.amount_due !== proposed.charge) throw new Error(invalidPreview);
     const accepted = await ask({
-      title: '核對新批次',
+      title: scope ? [scope.progress, course.student_name, course.subject_name || course.subject].join(' · ') : '核對新批次',
       message: [
         [course.student_name, course.subject_name || course.subject, replacement?.name || course.teacher_name || '沿用原老師'].filter(Boolean).join(' · '),
         schedule.first_session_date + ' ～ ' + schedule.last_session_date,
@@ -108,14 +137,14 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
     if (!accepted || !owns()) return;
     result = await post('renewal-confirm', { mode, preview_id, state_hash, payload }, invalidReceipt);
     const next = result?.new_course;
-    if (!result?.receipt_id || result.preview_id !== preview_id || result.mode !== mode || next?.teacher_id !== teacherId
+    if ((scope && result?.source_course?.id !== scope.courseId) || !result?.receipt_id || result.preview_id !== preview_id || result.mode !== mode || next?.teacher_id !== teacherId
       || next?.created_sessions !== schedule.created_sessions || next?.charge !== billing.amount_due || next?.first_session_date !== schedule.first_session_date || next?.last_session_date !== schedule.last_session_date) {
-      throw new Error(invalidReceipt);
+      throw scope ? unresolved(recheck) : new Error(invalidReceipt);
     }
   }
   const next = result?.new_course;
   if (!Number.isInteger(next?.id) || next.id <= 0 || next.id === Number(course.id)
     || next.paid !== 0 || next.session_count !== body.sessions || !Number.isInteger(next.created_sessions)
-    || next.created_sessions < 0 || next.created_sessions > next.session_count) throw new Error(invalidReceipt);
+    || next.created_sessions < 0 || next.created_sessions > next.session_count) throw scope ? unresolved(recheck) : new Error(invalidReceipt);
   return next;
 }

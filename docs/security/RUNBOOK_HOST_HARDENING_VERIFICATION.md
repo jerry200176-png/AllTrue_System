@@ -1,58 +1,32 @@
 ---
 owner: jerry (CEO)
 review_cycle: quarterly
-last_reviewed: 2026-08-08
+last_reviewed: 2026-12-30
 ---
 
 # Production Host Hardening Verification
 
-> Addresses [#887](https://github.com/jerry200176-png/AllTrue_System/issues/887). Read-only audit of `pi.lifenet.com.tw`, 2026-08-08. **No host configuration was changed** — this is findings + recommendations only, per this repo's own R6 rule (no direct production config changes outside PR/CI).
+[Tracking issue #887](https://github.com/jerry200176-png/AllTrue_System/issues/887) remains open. The quarterly review on 2026-12-30 checked the repository's workflow and reporting rules only. No host was contacted, tested or changed. Current production status remains unverified.
 
-## Daily automated audit (2026-11-27, #887)
+## Reading the daily check
 
-`pi-health.yml` (daily 09:00 Asia/Taipei) runs `scripts/pi-host-hardening-audit.sh` on the host: firewall active, SSH password login off, SSH root login off, fail2ban active, and listening ports limited to 22/80/443. It changes no host setting and needs no password. Because this repository is public, the run log shows only the number of findings; which checks failed and the port list go to the private ops channel, on Mondays while a finding stays open. A finding is a warning on that run; it does not turn the run red. Fixing a finding changes the host (`scripts/pi-host-hardening.sh`) and needs a separate Founder go.
+[Pi Health Monitor](../../.github/workflows/pi-health.yml) is scheduled daily at 09:00 Asia/Taipei (01:00 UTC). Its read-only [host controls check](../../scripts/pi-host-hardening-audit.sh) covers firewall, SSH policy, login protection and listener policy in the evaluated context. It does not establish external reachability.
 
-## ⚠️ Most urgent finding: services bound to all interfaces (`0.0.0.0`), not just localhost
+The listener policy accepts the standard ports plus any the owner lists on the host in `/etc/alltrue-audit-ports`: a regular file owned by root, mode `644`, one port number per line and nothing else. Without the file the policy is strict, and an unreadable, writable-by-others or malformed file fails the check. Only the owner edits it. Never put its contents in this repository or a public ticket. To undo, remove the file.
 
-```
-0.0.0.0:445    ← SMB/CIFS (Windows file sharing)
-0.0.0.0:139    ← NetBIOS (SMB-related)
-0.0.0.0:1883   ← MQTT (unencrypted)
-0.0.0.0:8883   ← MQTT over TLS
-0.0.0.0:9993   ← ZeroTier
-0.0.0.0:5678   ← unidentified (n8n default port, or similar)
-0.0.0.0:3000   ← unidentified (commonly Grafana/dev server)
-0.0.0.0:51821  ← unidentified (commonly wg-easy WireGuard admin UI)
-0.0.0.0:2222   ← alternate SSH
-*:11434        ← Ollama (local LLM server)
-*:80, *:443    ← expected (the web app)
-*:22           ← expected (SSH, used by deploy.yml)
-127.0.0.1:3306 ← MySQL — correctly localhost-only
-127.0.0.1:631  ← CUPS — correctly localhost-only
-```
-
-**Why this matters**: MySQL and CUPS are correctly scoped to localhost, which shows someone already applied that discipline somewhere — but SMB/NetBIOS, MQTT, Ollama, and several unidentified services are bound to all interfaces on the same box that serves this production education app. Whether these are actually internet-reachable depends on router-level port forwarding, which **cannot be verified from inside the host** — this audit only confirms what the host itself is listening on, not what's reachable from outside. That verification (checking the router/NAT config, or running an external port scan against the public IP) is the concrete next step and needs to happen from outside this network.
-
-**Not touched, not guessed at**: I did not identify what's running on 3000/5678/51821/9993/2222 beyond common-default guesses — flagging as unidentified rather than asserting.
-
-## Other findings
-
-| Check | Result |
+| Evidence from the same run | Interpretation |
 |---|---|
-| `ufw` | Not installed. No host-level firewall confirmed active via ufw; iptables rules not checked (would need root) |
-| `fail2ban` | **Active** — SSH brute-force protection is running |
-| OS version | Debian 12 (bookworm) |
-| MySQL bind | `127.0.0.1:3306` only — correct |
+| `Host hardening audit (read-only)` succeeds with the expected `OK` summary | The evaluated controls passed for that run. Record the run link, time and revision. |
+| The step fails, is skipped, or the result is missing | Treat the evidence as unconfirmed. `continue-on-error` allows other checks to finish. The later `Enforce host hardening result` step fails the job if the audit outcome is anything other than success. |
+| The overall job fails | Inspect the step outcomes. Other health checks can fail independently of host controls. |
+| No completed run is available | Leave verification open. A schedule alone provides no evidence. |
 
-## Owner decisions needed
+## Reporting and remediation
 
-- [ ] Confirm from **outside** the network (e.g. `nmap` against the public IP, or check router port-forward rules) which of the non-web/SSH ports are actually internet-reachable — this audit can't answer that from inside.
-- [ ] For each internet-reachable non-essential service (SMB especially — Windows file sharing on a public-facing Linux box is unusual and worth explaining or closing): either firewall it to localhost/LAN-only, or document why it's intentionally exposed.
-- [ ] Identify the services on 3000/5678/51821/9993/2222 and confirm each is intentional.
-- [ ] Consider `ufw` (or equivalent) as a host-level firewall layer — currently absent; `fail2ban` alone only protects against repeated auth failures, not an open port with no auth at all.
+On a scheduled failure, the workflow attempts to open or update the single `[ops-alert] Pi Health Monitor failing` issue. The operations notification also depends on the workflow's configuration check. Keep public records to aggregate status and a run link. Use the approved private channel for details.
 
-## Acceptance against #887
+Record the owner and follow-up decision on [#887](https://github.com/jerry200176-png/AllTrue_System/issues/887). Host changes require separate Founder approval, a reviewed change and a rollback plan. A fresh successful run after that change is needed to document the outcome. This guide grants no authority to change production.
 
-- [x] UFW/SSH/fail2ban/service-exposure audit — done, findings above.
-- [x] Findings documented, not silently fixed (matches R6 — production config changes need PR/CI, not ad hoc SSH edits).
-- [ ] Remediation — **explicitly not done this pass**; needs owner confirmation on external reachability first, since closing a port that's actually load-bearing (e.g. ZeroTier for remote access) would be a self-inflicted lockout.
+## Historical record
+
+The [2026-08-08 report and 2026-11-27 automation note](https://github.com/jerry200176-png/AllTrue_System/blob/65fbbdc75e1966d13b3565ff8d35ae0520ebcc4d/docs/security/RUNBOOK_HOST_HARDENING_VERIFICATION.md) documented observations and proposed follow-up. That review left remediation open. The previous warning-only description has been superseded by the enforcement step above. Historical service details and proposed checks are excluded from current operating instructions.

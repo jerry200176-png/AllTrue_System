@@ -26,6 +26,7 @@ Route::middleware(['role:super_admin'])->group(function () {
     Route::get('admin/branch-health', [BranchHealthController::class, 'index']);
     Route::get('admin/parent-message-weeks', \App\Http\Controllers\ParentMessageWeeksController::class); // #6440
     Route::get('admin/campuses', [AdminCampusController::class, 'index']);
+    Route::get('admin/campuses/{id}/reader-status', [AdminCampusController::class, 'readerStatus'])->whereNumber('id');
     Route::post('admin/campuses', [AdminCampusController::class, 'store']);
     Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');
     Route::delete('admin/campuses/{id}', [AdminCampusController::class, 'destroy'])->whereNumber('id');

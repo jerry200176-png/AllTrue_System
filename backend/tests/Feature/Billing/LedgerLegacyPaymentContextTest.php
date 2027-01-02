@@ -5,6 +5,7 @@ namespace Tests\Feature\Billing;
 use App\Models\AuthToken;
 use App\Models\CoursePackage;
 use App\Models\Invoice;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -110,6 +111,39 @@ class LedgerLegacyPaymentContextTest extends TestCase
         $member = $courses->firstWhere('id', $datedMember->ID);
         $this->assertSame([true, true, '2026-10-10'], [$member['paid'], $member['trial_fee_recorded_by_date'], $member['paid_at']]);
         $this->assertFalse($flag($undatedMember), 'a trial package marked paid without paid_at stays unexempted');
+    }
+
+    /**
+     * #6612: the panel folds a paid, ended contract away once it has 0 lessons left. A shared plan's course must say what the
+     * plan's ledger has left: its own column (and the plan's cached counter) can read 0 while the plan still has lessons.
+     */
+    public function test_a_shared_plan_course_shows_the_lessons_the_plan_has_left(): void
+    {
+        $student = $this->student();
+        $plan = fn (int $studentId, array $over = []): int => (int) CoursePackage::create($over + ['student_id' => $studentId, 'campus_id' => 1, 'name' => 'P',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10, 'remaining_sessions' => 0, 'used_sessions' => 10,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true])->id;
+        $count = ['ScheduleMode' => 'count', 'SessionCount' => 10];
+        $own = $plan($student->id);
+        $zero = $this->course($student, $count + ['PackageID' => $own, 'RemainingSessions' => 0]);
+        $unknown = $this->course($student, $count + ['PackageID' => $own, 'RemainingSessions' => null, 'SubjectID' => 2]);
+        // Not this student's plan, and a monthly plan (it buys no lessons): the course keeps its own count.
+        $foreign = $this->course($student, $count + ['PackageID' => $plan($this->student()->id), 'RemainingSessions' => 4, 'SubjectID' => 3]);
+        $monthly = $this->course($student, $count + ['PackageID' => $plan($student->id, ['billing_mode' => CoursePackage::BILLING_MODE_MONTHLY]), 'RemainingSessions' => 5, 'SubjectID' => 4]);
+        $single = $this->course($student, $count + ['RemainingSessions' => 0, 'SubjectID' => 5]);
+        $singleUnknown = $this->course($student, $count + ['RemainingSessions' => null, 'SubjectID' => 6]);
+        $use = fn (int $lessons) => PackageSessionLedger::create(['package_id' => $own, 'student_class_id' => $zero->ID, 'delta' => -$lessons, 'reason' => 'attendance']);
+        $left = function () use ($student, $zero, $unknown, $foreign, $monthly, $single, $singleUnknown): array {
+            $rows = collect($this->ledger($student))->keyBy('id');
+
+            return array_map(fn (StudentClass $c) => $rows[$c->ID]['remaining_sessions'], [$zero, $unknown, $foreign, $monthly, $single, $singleUnknown]);
+        };
+
+        $use(3);
+        $this->assertSame([7, 7, 4, 5, 0, null], $left());
+
+        $use(7);
+        $this->assertSame([0, 0, 4, 5, 0, null], $left(), 'a plan that is really used up says 0');
     }
 
     /** @return array<int, array<string, mixed>> */

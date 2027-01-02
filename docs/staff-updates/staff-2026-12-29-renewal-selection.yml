@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-29-renewal-selection
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 堂數制續課可一次選多門
+    summary: 到「學費收取」選「堂數制續課」，勾選後按「逐門續課」。每門都能單獨調整老師和固定時段。
+    items:
+      - category: improved
+        text: 預覽時先核對學生、老師、上課時間與金額。確認後才建立這一門，再開下一門。不確定的課可以先略過。
+      - category: improved
+        text: 若送出後斷線，按「查詢結果」核對是否已經建立。切換分校會清空未送出的選取。
+    source_refs:
+      - "changelog:2026-12-29:renewal-selection"

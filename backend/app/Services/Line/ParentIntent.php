@@ -324,6 +324,26 @@ final class ParentIntent
     }
 
     /**
+     * Every subject a sentence touches with the words that matched, for finding what may still be open (#6797).
+     * classify() names one subject and stops at a complaint or an illness, so 「發燒要請假」 would not read as a leave there.
+     *
+     * @return array<string, list<string>> intent => matched labels
+     */
+    public static function topics(string $text): array
+    {
+        $normalized = self::normalize($text);
+        $topics = [];
+        foreach (self::STRONG_RULES as $intent => $rules) {
+            $hits = self::matchRuleSet($normalized, $rules + self::WEAK_RULES[$intent]);
+            if ($hits !== []) {
+                $topics[$intent] = $hits;
+            }
+        }
+
+        return $topics;
+    }
+
+    /**
      * Nobody can tell what is asked: the director answers without a draft, and headquarters sees only a fixed
      * topic and how many, never the sentence.
      *

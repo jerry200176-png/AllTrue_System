@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-31-attendance-hide-system-lesson-notes
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 出勤頁不再出現看不懂的英文備註
+    summary: 「今日已標記狀態堂次」只顯示人寫的備註。
+    items:
+      - category: fixed
+        text: 出勤頁下方的已標記堂次，不會再出現一串英文代碼；老師或主任自己寫的備註照常顯示。
+    source_refs:
+      - "changelog:2026-12-31:attendance-hide-system-lesson-notes"

@@ -203,6 +203,7 @@ export function useCalendarSubstitute({
   const substituteV2SessionId = ref(null);
   const substituteV2Submitting = ref(false);
   const showTeacherLeaveBatchModal = ref(false);
+  const teacherLeavePrefill = ref(null); // { teacherId, dateStart, dateEnd } from the assistant; null when opened by hand
 
   const branchNameMap = computed(() => {
     const m = {};
@@ -332,11 +333,13 @@ export function useCalendarSubstitute({
     }
   };
 
-  const openTeacherLeaveBatch = () => {
+  const openTeacherLeaveBatch = (prefill = null) => {
+    teacherLeavePrefill.value = prefill;
     showTeacherLeaveBatchModal.value = true;
   };
 
-  const onBatchSubstituteSubmitted = async (resp) => {
+  const onBatchSubstituteSubmitted = async (resp, saved, prefill) => {
+    if (prefill) onCommitted?.(prefill, saved);
     const sum = resp?.summary || {};
     toastRef.value?.show?.({
       title: '批次代課完成',
@@ -354,6 +357,6 @@ export function useCalendarSubstitute({
     showSubstituteV2Modal, substituteV2PickerRef, toastRef, substituteV2Context,
     substituteV2SessionId, substituteV2Submitting, branchNameMap,
     openSubstituteV2Modal, onSubstituteV2Submit, showTeacherLeaveBatchModal,
-    openTeacherLeaveBatch, onBatchSubstituteSubmitted,
+    openTeacherLeaveBatch, teacherLeavePrefill, onBatchSubstituteSubmitted,
   };
 }

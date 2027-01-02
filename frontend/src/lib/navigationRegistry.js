@@ -91,6 +91,8 @@ const DIRECTOR_TOOLBAR = [
 const DIRECTOR_TODO_PAGES = [
   { page: 'schedule-discrepancy', label: '課表回報管理', icon: 'flag', badgeTypes: ['schedule_discrepancy'] },
   { page: 'duplicate-review', label: '重疊課程審核', icon: 'compare_arrows' },
+  // pilot = switched on per campus: opened from its own card on the workbench and left out of the feature map.
+  { page: 'season-plan', label: '假期加課', icon: 'ac_unit', pilot: true },
 ];
 
 /** Routable director pages that live in the workbench to-do list instead of the sidebar. */

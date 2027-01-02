@@ -96,6 +96,8 @@ Route::middleware(['super_admin', 'require_password_change'])->group(function ()
     Route::post('admin/lessons/keep-one', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'keepOne']);
     Route::post('admin/lessons/{id}/move-from-waived', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'moveFromWaived'])->whereNumber('id');
     Route::post('admin/lessons/{id}/move-from-waived/undo', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'undoMoveFromWaived'])->whereNumber('id');
+    Route::post('admin/lessons/{id}/return-cancelled-debit', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'returnCancelledDebit'])->whereNumber('id');
+    Route::post('admin/lessons/{id}/return-cancelled-debit/undo', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'undoReturnCancelledDebit'])->whereNumber('id');
 });
 
 // ── Duplicate Sessions P2 Review (director + super_admin) ──
@@ -112,4 +114,9 @@ Route::middleware(['require_auth', 'role:director,super_admin', 'require_campus'
     Route::get('bindings/{id}', [BindingController::class, 'show'])->whereNumber('id');
     Route::post('bindings', [BindingController::class, 'store']);
     Route::delete('bindings/{id}', [BindingController::class, 'destroy'])->whereNumber('id');
+    // PB-06 (#1442): parents' own requests, decided by their campus.
+    Route::get('binding-requests', [\App\Http\Controllers\BindingRequestController::class, 'index']);
+    Route::get('binding-requests/pending-count', [\App\Http\Controllers\BindingRequestController::class, 'pendingCount']);
+    Route::post('binding-requests/students', [\App\Http\Controllers\BindingRequestController::class, 'students']);
+    Route::post('binding-requests/review', [\App\Http\Controllers\BindingRequestController::class, 'review']);
 });

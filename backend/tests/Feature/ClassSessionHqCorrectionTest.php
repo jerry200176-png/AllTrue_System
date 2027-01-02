@@ -445,28 +445,32 @@ final class ClassSessionHqCorrectionTest extends TestCase
     public function test_ambiguous_group_debits_stay_with_manual_review(): void
     {
         $body = $this->groupPair();
+        $messages = [];
         foreach ([
-            'different subject' => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['SubjectID' => 2]),
-            'different report campus' => fn () => DB::table('bug_reports')->where('id', $this->bugId)->update(['CampusID' => Campus::factory()->create()->getKey()]),
-            'stale course counters' => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 5, 'RemainingSessions' => 3]),
-            'unrelated lesson' => fn () => $this->lesson($this->course($this->oldTeacher), self::FIRST, '13:00:00'),
-            'partially charged' => fn () => DB::table('session_deduction_ledger')->where('class_session_id', $this->duplicate->id)->update(['minutes' => 30]),
-            'duration' => fn () => DB::table('ClassSession')->where('id', $this->kept->id)->update(['EndTime' => '15:30:00']),
-            'signed' => fn () => $this->signIn($this->kept, $this->planTeacher),
-            'written' => fn () => DB::table('LearningRecord')->where('ClassSessionID', $this->kept->id)->update(['Content' => '學生這堂已經完成']),
-            'signature missing' => fn () => DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['VoidedAt' => now()]),
-            'stopped' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['stop' => 1]),
-            'different campus' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['campus_id' => Campus::factory()->create()->getKey()]),
-            'counters' => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['used_sessions' => 4]),
-            'course debit' => fn () => SessionDeductionService::deductForSession((int) $this->member->ID, (int) $this->kept->id),
-        ] as $name => $change) {
+            'different subject' => ['subject_differs', fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['SubjectID' => 2])],
+            'different report campus' => ['needs_director_statement', fn () => DB::table('bug_reports')->where('id', $this->bugId)->update(['CampusID' => Campus::factory()->create()->getKey()])],
+            'stale course counters' => ['course_count_differs', fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update(['UsedSessions' => 5, 'RemainingSessions' => 3])],
+            'unrelated lesson' => ['another_lesson_in_slot', fn () => $this->lesson($this->course($this->oldTeacher), self::FIRST, '13:00:00')],
+            'partially charged' => ['kept_debit_not_single', fn () => DB::table('session_deduction_ledger')->where('class_session_id', $this->duplicate->id)->update(['minutes' => 30])],
+            'duration' => ['time_or_status_differs', fn () => DB::table('ClassSession')->where('id', $this->kept->id)->update(['EndTime' => '15:30:00'])],
+            'signed' => ['sign_in_not_single', fn () => $this->signIn($this->kept, $this->planTeacher)],
+            'written' => ['dropped_assessment_written', fn () => DB::table('LearningRecord')->where('ClassSessionID', $this->kept->id)->update(['Content' => '學生這堂已經完成'])],
+            'signature missing' => ['sign_in_not_single', fn () => DB::table('StudentSingIn')->where('ClassSessionID', $this->duplicate->id)->update(['VoidedAt' => now()])],
+            'stopped' => ['plan_not_eligible', fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['stop' => 1])],
+            'different campus' => ['', fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['campus_id' => Campus::factory()->create()->getKey()])],
+            'counters' => ['plan_count_differs', fn () => DB::table('course_packages')->where('id', $this->plan->id)->update(['used_sessions' => 4])],
+            'course debit' => ['kept_debit_not_single', fn () => SessionDeductionService::deductForSession((int) $this->member->ID, (int) $this->kept->id)],
+        ] as $name => [$reason, $change]) {
             DB::beginTransaction();
             $change();
             $original = $this->database();
-            $this->keepOne($body)->assertOk()->assertJsonPath('eligible', false);
+            $refused = $this->keepOne($body)->assertOk()->assertJsonPath('eligible', false)->json('refusals.0');
+            $this->assertSame($reason, $refused['reason'] ?? '', $name);
+            $messages[] = $refused['message'];
             $this->assertSame($original, $this->database(), $name);
             DB::rollBack();
         }
+        $this->assertCount(11, array_unique($messages), 'each cause has its own words, not one sentence for all');
     }
 
     public function test_keeping_the_waived_contracts_lesson_returns_the_plans_debit_and_undoes(): void

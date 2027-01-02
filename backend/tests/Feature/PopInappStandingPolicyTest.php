@@ -59,7 +59,7 @@ final class PopInappStandingPolicyTest extends TestCase
 
         self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
         $event = DB::table('pop_approval_events')->where('operation_id', $id)->sole();
-        self::assertSame(['approved', 'policy', 'policy:founder-standing-inapp-lifecycle@10', 'FSD-2026-10-14-II:#4069:#4073:#6022:FSD-2026-12-14-DECLINE', null, str_repeat('a', 40), true, 'approved'],
+        self::assertSame(['approved', 'policy', 'policy:founder-standing-inapp-lifecycle@11', 'FSD-2026-10-14-II:#4069:#4073:#6022:FSD-2026-12-14-DECLINE:FSD-2026-12-30-INAPP-REISSUE', null, str_repeat('a', 40), true, 'approved'],
             [$event->event_type, $event->approver_role, $event->approver, $event->approval_reference, $event->approver_id, $event->commit_sha, $event->token_hash !== null, $this->storedStatus($id)]);
 
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
@@ -117,7 +117,7 @@ final class PopInappStandingPolicyTest extends TestCase
         match ($switch) {
             'flag' => config(['pop_inapp.standing_policy_enabled' => false]),
             'frozen' => $this->editPolicy('lifecycle: active', 'lifecycle: frozen'),
-            'version' => $this->editPolicy('version: 10', 'version: 11'),
+            'version' => $this->editPolicy('version: 11', 'version: 12'),
             'requester' => $this->allowRequester(false),
         };
 
@@ -206,7 +206,7 @@ final class PopInappStandingPolicyTest extends TestCase
     {
         $id = $this->bug('resolved');
         $at = now()->subDays(20);
-        BugReportComment::create(['bug_report_id' => $id, 'author_user_id' => $this->admin, 'body' => '請再試一次', 'is_internal_note' => false, 'created_at' => $at]);
+        Carbon::withTestNow($at, fn () => \App\Services\BugReportService::addComment($id, $this->admin, '請再試一次'));
         BugReportStatusLog::create(['bug_report_id' => $id, 'changed_by' => $this->admin, 'from_status' => 'in_progress',
             'to_status' => 'resolved', 'note' => '[resolution_evidence]{"production_revision":"662960e5"}', 'created_at' => $at]);
 

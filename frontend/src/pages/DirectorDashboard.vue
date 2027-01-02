@@ -188,20 +188,24 @@
 
           <aside class="director-workbench-v2__aside tw:lg:col-span-2" aria-label="課表正確度">
             <details v-if="decisionCenter" class="director-trust-note tpl-card tw:rounded-3xl tw:px-5 tw:py-0 tw:text-tpl-body tw:shadow-tpl-card">
-              <summary class="tw:min-h-18 tw:gap-4 tw:px-0 tw:text-tpl-body tw:font-semibold tw:text-foreground" title="依課表衝突、缺漏與待確認事項計算的分數，滿分 100。">
+              <summary class="tw:min-h-18 tw:gap-4 tw:px-0 tw:text-tpl-body tw:font-semibold tw:text-foreground">
                 <span class="tpl-tile tpl-g-green tw:rounded-[0.6875rem] tw:shadow-tpl-tile"><ShieldCheck :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                 <span class="tw:flex-1">課表正確度</span>
-                <strong class="director-num tw:text-tpl-body" :class="`director-trust-note__score--${decisionCenter.status}`">{{ decisionCenter.score }}/{{ decisionCenter.max }}</strong>
+                <strong class="director-num tw:text-tpl-body" :class="`director-trust-note__count--${trustSummary.tone}`">{{ trustSummary.label }}</strong>
               </summary>
               <p class="tw:m-0 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">
                 {{ decisionCenter.critical_count > 0 ? `今天有 ${decisionCenter.critical_count} 件需要優先處理。` : decisionCenter.headline }}
               </p>
               <div v-if="trustDecisionRows.length" ref="trustDecisionsEl" class="tw:grid tw:gap-3 tw:pb-3">
-                <article v-for="{ item, students } in trustDecisionRows" :key="item.key" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:pt-3 tw:[overflow-wrap:anywhere]">
+                <article v-for="{ item, students, direct } in trustDecisionRows" :key="item.key" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:pt-3 tw:[overflow-wrap:anywhere]">
                   <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ trustDecisionTitle(item) }}</h3>
                   <p v-if="item.why" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">{{ item.why }}</p>
                   <p v-if="item.next_step" class="tw:m-0 tw:text-tpl-body">{{ item.next_step }}</p>
-                  <details v-if="students.length" class="tw:group/trust-list">
+                  <Button v-if="direct" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:max-w-xl tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-body tw:whitespace-normal" @click="handleTrustDecision(item, direct.person)">
+                    <span class="tw:font-semibold">到課程查找：{{ direct.label }}</span>
+                    <span v-for="(line, index) in direct.details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                  </Button>
+                  <details v-else-if="students.length" class="tw:group/trust-list">
                     <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-2 tw:rounded-lg tw:text-tpl-caption tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:[&::-webkit-details-marker]:hidden">
                       <ChevronRight class="tw:size-5 tw:shrink-0 tw:group-open/trust-list:rotate-90" aria-hidden="true" />
                       {{ item.target === 'duplicate-review' ? '查看學生名單' : item.action_label }}
@@ -210,7 +214,7 @@
                       <li v-for="{ person, label, details } in students" :key="person.student_id" class="tw:min-w-0">
                         <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
                           <span class="tw:font-semibold">{{ label }}</span>
-                          <span v-for="line in details" :key="line" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
+                          <span v-for="(line, index) in details" :key="index" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
                         </Button>
                       </li>
                     </ul>
@@ -320,7 +324,37 @@
             <aside class="director-workbench-v2__full-side">
               <section id="payments-sec" class="surface-panel" aria-labelledby="director-payments-title"><header class="surface-panel__header"><div><h3 id="director-payments-title">繳費與續課</h3><p>{{ dashboardLoading || unavailable.has('繳費與續課') ? '' : paymentActionLaneLabel }}</p></div><span class="surface-panel__count">{{ dashboardLoading || unavailable.has('繳費與續課') ? '—' : lowBalanceStudents.length }}</span></header>
                 <div v-if="dashboardLoading || unavailable.has('繳費與續課')" class="director-state director-state--compact">{{ dashboardLoading ? '更新中…' : '繳費與續課尚未確認' }}</div>
-                <div v-else-if="!lowBalanceStudents.length" class="director-state director-state--compact"><span>目前沒有需要跟進的繳費提醒。</span></div><div v-else class="director-payment-list"><div v-for="student in displayPaymentAlerts" :key="student.id" class="director-payment-row"><div><strong>{{ student.name }}</strong><span :class="paymentAlertBadgeClass(student)">{{ paymentAlertBadgeText(student) }}</span></div><div class="director-payment-row__actions"><button v-if="isPaymentNoticeAvailable(student)" type="button" class="text-action" @click="openPaymentSlip(student)">繳費單</button><button type="button" class="text-action" @click="openPaymentCenter(student)">前往帳務中心</button><button v-if="student.alert_type === 'unpaid' && isPaymentNoticeAvailable(student) && student.student_id" type="button" class="text-action" :disabled="sendingPaymentId === student.student_id" @click="sendPaymentMessageToParents(student)">傳給家長</button><button type="button" class="text-action" @click="copyPaymentMessage(student)">複製通知</button></div></div></div><footer v-if="lowBalanceStudents.length > paymentAlertLimit" class="surface-panel__footer"><button type="button" class="text-action" @click="showAllPayments = !showAllPayments">{{ showAllPayments ? '收起' : `顯示全部 ${lowBalanceStudents.length} 筆` }}</button></footer></section>
+                <div v-else-if="!lowBalanceStudents.length" class="director-state director-state--compact">
+                  <span>目前沒有需要跟進的繳費提醒。</span>
+                </div>
+                <div v-else class="director-payment-list">
+                  <div v-for="student in displayPaymentAlerts" :key="student.id">
+                    <div class="director-payment-row">
+                      <div>
+                        <strong>{{ student.name }}</strong>
+                        <span :class="paymentAlertBadgeClass(student)">{{ paymentAlertBadgeText(student) }}</span>
+                      </div>
+                      <div class="director-payment-row__actions">
+                        <button v-if="isPaymentNoticeAvailable(student)" type="button" class="text-action" @click="openPaymentSlip(student)">繳費單</button>
+                        <button type="button" class="text-action" @click="openPaymentCenter(student)">前往帳務中心</button>
+                        <button v-if="student.alert_type === 'unpaid' && isPaymentNoticeAvailable(student) && student.student_id"
+                          type="button" class="text-action" :disabled="sendingPaymentId != null" :aria-busy="sendingPaymentId === student.student_id" @click="sendPaymentMessageToParents(student)">
+                          傳給家長
+                        </button>
+                        <button type="button" class="text-action" @click="copyPaymentMessage(student)">複製通知</button>
+                      </div>
+                    </div>
+                    <div v-if="deliveryResult && deliveryResult.row === student.id && deliveryResult.student === student.student_id"
+                      class="director-payment-result" data-testid="payment-delivery-result" :role="deliveryResult.success ? 'status' : 'alert'">
+                      <div>{{ deliveryResult.text }}</div>
+                      <button type="button" class="text-action" aria-label="關閉繳費通知結果" @click="deliveryResult = null">關閉</button>
+                    </div>
+                  </div>
+                </div>
+                <footer v-if="lowBalanceStudents.length > paymentAlertLimit" class="surface-panel__footer">
+                  <button type="button" class="text-action" @click="showAllPayments = !showAllPayments">{{ showAllPayments ? '收起' : `顯示全部 ${lowBalanceStudents.length} 筆` }}</button>
+                </footer>
+              </section>
               <section class="surface-panel" aria-labelledby="director-discrepancy-title"><header class="surface-panel__header"><div><h3 id="director-discrepancy-title">課表回報</h3><p>老師回報的差異需要主任留下處理結果。</p></div><span class="surface-panel__count">{{ sdLoading || unavailable.has('課表回報') ? '—' : sdSummary.pending }}</span></header><div v-if="sdLoading" class="director-state director-state--compact" role="status">載入中…</div>
                 <div v-else-if="unavailable.has('課表回報')" class="director-state director-state--compact">課表回報尚未確認</div>
                 <div v-else-if="sdSummary.pending" class="director-state director-state--compact"><span>{{ sdSummary.pending }} 筆待確認</span><button type="button" class="text-action" @click="goToScheduleDiscrepancy">查看回報</button></div><div v-else class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待確認的課表回報。</span></div></section>
@@ -379,6 +413,7 @@
           :show="paymentSlipOpen"
           :invoice-id="paymentSlipInvoiceId"
           :student-class-id="paymentSlipStudentClassId"
+          :review-billing="reviewPaymentAlert"
           @close="paymentSlipOpen = false"
         />
 
@@ -389,13 +424,15 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, watch, computed, nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
+import { deliveryChannels, recipientCount } from '../lib/slipData.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { isPaymentNoticeStatus, paymentCenterIntentFor } from '../lib/paymentStatus.js';
 import { getBranchName } from '../lib/useBranches';
 import { getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchDiscrepancySummary } from '../lib/scheduleDiscrepanciesApi';
 import { fetchP2ReviewGroups } from '../lib/duplicateReviewApi';
+import { fetchBindingRequestCount } from '../lib/bindingsApi';
 import { authedFetchRetry401 } from '../lib/authedFetch';
 import logoUrl from '../assets/logo.png';
 import { Clock, Wallet, RefreshCw, ClipboardCheck, Bell, UserRound, CalendarDays, ChevronRight, RotateCcw, Copy, MessageCircle, ListChecks, ShieldCheck } from 'lucide-vue-next';
@@ -437,6 +474,8 @@ import {
   trustPeopleSlice as trustPeople,
   trustStudentRows,
   trustDecisionTitle,
+  trustCardSummary,
+  trustCourseLines,
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
@@ -444,7 +483,8 @@ import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorDayTotals, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { useScopedConfirm } from '../composables/useConfirmDialog';
+import { captureRequestScope } from '../lib/requestScope.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 
 const props = defineProps({
@@ -474,6 +514,7 @@ const paymentAlertLimit = 5;
 const paymentSlipOpen = ref(false);
 const paymentSlipInvoiceId = ref(null);
 const paymentSlipStudentClassId = ref(null);
+const paymentSlipAlert = ref(null);
 const pendingMakeupCount = ref(0);
 const MAKEUP_CANDIDATE_LIMIT = 20;
 const exceptionWorkflows = ref([]);
@@ -538,6 +579,7 @@ const workflowDecisionDescription = computed(() => {
 
 // Schedule-discrepancy summary card
 const duplicateReviewPending = ref(0);
+const bindingRequestPending = ref(0);
 const sdSummary = ref({ pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 });
 const sdLoading = ref(true);
 
@@ -792,6 +834,7 @@ const dashboardTasks = computed(() => buildDirectorDashboardTasks({
   unreadFeedbackCount: props.unreadFeedbackCount,
   scheduleDiscrepancyCount: sdSummary.value.pending,
   duplicateReviewCount: duplicateReviewPending.value,
+  bindingRequestCount: bindingRequestPending.value,
   inboxCount: unreadNotificationCount.value,
   adoptionTasks: directorTodoCards.value.map((item) => ({
     ...item,
@@ -836,15 +879,17 @@ const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
     ? trustStudentRows(item, 20)
     : [];
   const students = rows.map(row => row.person);
-  return {
-    item,
-    students: rows.map(({ person, details }) => {
-      const name = formatDirectorPersonName(person);
-      const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
-      return { person, details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
-    }),
-  };
+  const labelled = rows.map(({ person, details }) => {
+    const name = formatDirectorPersonName(person);
+    const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
+    // #6894: a course line (subject and lessons left) says which course; the generic reason repeats the title.
+    const courses = item.target === 'course-mgmt' ? trustCourseLines(item, person.student_id) : [];
+    return { person, details: courses.length ? courses : details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+  });
+  // One student on a course-search item: the button sits on the card, with no list to open first.
+  return { item, students: labelled, direct: labelled.length === 1 && item.target === 'course-mgmt' ? labelled[0] : null };
 }));
+const trustSummary = computed(() => trustCardSummary(decisionCenter.value) ?? { label: '', tone: 'neutral' });
 
 const trustDecisionsEl = ref(null);
 let trustImpressionObserver = null;
@@ -1004,6 +1049,7 @@ const openPaymentSlip = (student) => {
   }
   paymentSlipInvoiceId.value = invoiceId || null;
   paymentSlipStudentClassId.value = invoiceId ? null : studentClassId;
+  paymentSlipAlert.value = student;
   paymentSlipOpen.value = true;
 };
 
@@ -1017,6 +1063,12 @@ const openPaymentCenter = (student) => {
     courseId: paymentStudentClassId(student) || null,
   });
 };
+
+function reviewPaymentAlert() {
+  if (!paymentSlipAlert.value || !paymentSlipOpen.value) return;
+  paymentSlipOpen.value = false;
+  openPaymentCenter(paymentSlipAlert.value);
+}
 
 const formatTime = (timeStr) => timeStr || '--:--';
 
@@ -1360,6 +1412,9 @@ const loadData = async ({ quiet = false } = {}) => {
       duplicates: load('重疊課程', () => fetchP2ReviewGroups({ campusId: branch, signal }), (list) => {
         duplicateReviewPending.value = list.total;
       }, () => { duplicateReviewPending.value = 0; }),
+      bindingRequests: load('家長綁定申請', () => fetchBindingRequestCount(branch, signal), (summary) => {
+        bindingRequestPending.value = directorTaskCount(summary?.pending);
+      }, () => { bindingRequestPending.value = 0; }),
     });
     if (!current()) return;
     const finished = new Date();
@@ -1474,7 +1529,7 @@ const openDashboardTask = async (task) => {
   if (task.target?.page === 'attendance') return goToAttendance();
   if (task.target?.page === 'tuition-collect') return goToTuitionCollect();
   if (task.target?.page === 'schedule-discrepancy') return goToScheduleDiscrepancy();
-  if (task.target?.page === 'duplicate-review') return emit('navigate', { target: 'duplicate-review' });
+  if (['duplicate-review', 'binding-management'].includes(task.target?.page)) return emit('navigate', { target: task.target.page });
   if (task.target?.page === 'notifications') return goToNotifications();
   if (task.target?.section) {
     if (dashboardViewMode.value !== 'full') setDashboardViewMode('full');
@@ -1532,40 +1587,71 @@ const requestEvaluationChanges = async (evalItem) => {
 };
 
 const sendingPaymentId = ref(null);
+const deliveryResult = ref(null);
+function showDelivery(student, text, success = false) {
+  deliveryResult.value = { row: student.id, student: student.student_id, text, success };
+}
+const paymentConfirmation = useScopedConfirm(() => props.branchId);
+// The old request loses ownership when KeepAlive hides the page. Its finally must
+// not unlock the next request after return, so release this visit's busy state here.
+onDeactivated(() => {
+  sendingPaymentId.value = null;
+  deliveryResult.value = null;
+});
 const sendPaymentMessageToParents = async (student) => {
-  const scope = campusVersion;
   const studentId = student.student_id;
   if (!studentId || sendingPaymentId.value) return;
-  const name = student.raw_name || String(student.name || '').split(' — ')[0];
-  if (!await askConfirm({ title: '傳給家長？', message: `要把繳費通知傳給 ${name} 的家長嗎？`, confirmLabel: '傳送' })) return;
+  const { owns, ask } = paymentConfirmation();
+  const current = captureRequestScope();
+  const url = `${getBaseUrl()}/v1/parent/payment-message/${studentId}`;
+  const headers = { Authorization: `Bearer ${getToken()}`, Accept: 'application/json' };
+  let submitted = false;
+  deliveryResult.value = null;
   sendingPaymentId.value = studentId;
   try {
-    const res = await trackedFetch(`${getBaseUrl()}/v1/parent/payment-message/${studentId}/send`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${getToken()}`, Accept: 'application/json' }
+    const preview = await trackedFetch(`${url}?for_delivery=1`, { headers });
+    const summary = await preview.json();
+    if (!owns() || !current()) return;
+    if (!preview.ok || !summary.delivery_snapshot || !(recipientCount(summary) > 0) || !(summary.total_amount > 0)) {
+      showDelivery(student, !preview.ok || summary.total_amount == null ? summary.message || '目前無法傳送，請重新核對。' : '資料已更新，請重整後再核對通知。');
+      return;
+    }
+    const amount = Number(summary.total_amount).toLocaleString('zh-TW');
+    const message = `${summary.student_name} 整份繳費通知合計 NT$ ${amount}，會傳給本校 ${recipientCount(summary)} 位已驗證家長（${deliveryChannels(summary)}）。傳出後收不回。`;
+    if (!await ask({ title: '傳給家長？', message, confirmLabel: '傳送' }) || !owns() || !current()) return;
+    submitted = true;
+    const res = await trackedFetch(`${url}/send`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot: summary.delivery_snapshot }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (scope !== campusVersion) return;
-    alert(res.ok ? (data.sent < data.bound ? `已傳給 ${data.sent} 位，另有 ${data.bound - data.sent} 位沒送成，請改用複製通知` : `已傳給 ${data.sent} 位家長`) : (data.message || '傳送失敗，請改用複製通知'));
-  } catch (e) {
-    if (scope === campusVersion) alert('傳送失敗，請改用複製通知');
+    const data = await res.json();
+    if (!owns() || !current()) return;
+    if (!res.ok) return showDelivery(student, data.message || '未確認傳送結果，請先核對。');
+    if (data.bound !== recipientCount(summary) || !Number.isInteger(data.sent) || data.sent < 0 || data.sent > data.bound) {
+      return showDelivery(student, '無法確認傳送結果，請先核對，避免重複傳送。');
+    }
+    showDelivery(student, data.sent < data.bound ? `已傳給 ${data.sent} 位，另有 ${data.bound - data.sent} 位未確認，請先核對。` : `已傳給 ${data.sent} 位家長`, data.sent === data.bound);
+  } catch {
+    if (owns() && current()) showDelivery(student, submitted ? '無法確認傳送結果，請先核對，避免重複傳送。' : '無法載入繳費通知，尚未傳送。');
   } finally {
-    sendingPaymentId.value = null;
+    if (owns()) sendingPaymentId.value = null;
   }
 };
 
 const copyPaymentMessage = async (student) => {
-  const scope = campusVersion;
+  const { owns } = paymentConfirmation();
+  const sameRequest = captureRequestScope();
+  const active = () => owns() && sameRequest();
   const token = getToken();
   const baseUrl = getBaseUrl();
   const studentId = student.student_id;
   const copy = async (message, success = '繳費通知已複製到剪貼簿！') => {
-    if (scope !== campusVersion) return;
+    if (!active()) return;
     try {
       await navigator.clipboard.writeText(message);
-      if (scope === campusVersion) alert(success);
+      if (active()) showWorkflowToast(success);
     } catch {
-      if (scope === campusVersion) prompt('請手動複製以下訊息：', message);
+      if (active()) prompt('請手動複製以下訊息：', message);
     }
   };
 
@@ -1603,7 +1689,7 @@ const copyPaymentMessage = async (student) => {
     if (!res.ok) throw new Error(data.message || '取得失敗');
     return copy(data.message);
   } catch (e) {
-    if (scope === campusVersion) alert('無法取得繳費通知：' + (e.message || ''));
+    if (active()) showDelivery(student, e.message || '無法取得繳費通知，請重新查詢。');
   }
 };
 
@@ -1681,6 +1767,7 @@ watch(() => props.branchId, () => {
   notificationSummary.value = [];
   unreadNotificationCount.value = 0;
   duplicateReviewPending.value = 0;
+  bindingRequestPending.value = 0;
   sdSummary.value = { pending: 0 };
   exceptionWorkflows.value = [];
   exceptionWorkflowError.value = '';
@@ -1694,6 +1781,9 @@ watch(() => props.branchId, () => {
   paymentSlipOpen.value = false;
   paymentSlipInvoiceId.value = null;
   paymentSlipStudentClassId.value = null;
+  paymentSlipAlert.value = null;
+  deliveryResult.value = null;
+  sendingPaymentId.value = null;
   showAllPayments.value = false;
   secondaryLoaded.value = false;
   secondaryLoading.value = false;
@@ -3247,9 +3337,9 @@ onBeforeUnmount(endDashboardScope);
 .director-trust-note > summary::-webkit-details-marker { display: none; }
 .director-trust-note > summary::after { content: '＋'; color: var(--ds-ink-mute); }
 .director-trust-note[open] > summary::after { content: '−'; }
-.director-trust-note__score--green { color: var(--ds-success); }
-.director-trust-note__score--yellow { color: var(--ds-warning); }
-.director-trust-note__score--red { color: var(--ds-danger); }
+.director-trust-note__count--ok { color: var(--ds-success-text); }
+.director-trust-note__count--warn { color: var(--ds-warning-text); }
+.director-trust-note__count--danger { color: var(--ds-danger-text); }
 .director-workbench-v2__full { padding-top: 24px; }
 .director-workbench-v2__subheader { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
 .director-workbench-v2__subheader h2 { font-size: 22px; font-weight: 800; }
@@ -3323,6 +3413,9 @@ onBeforeUnmount(endDashboardScope);
 .director-evaluation-row span, .director-payment-row span, .director-notification-list span { color: var(--ds-ink-mute); font-size: 11px; }
 .director-evaluation-row > div:last-child { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .director-payment-row span { display: inline-block; margin-top: 2px; }
+.director-payment-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin: 4px 0 12px; background: var(--ds-success-wash); border-radius: var(--ds-radius-sm); color: var(--ds-ink); overflow-wrap: anywhere; }
+.director-payment-result[role="alert"] { background: var(--ds-warning-wash); }
+.director-payment-result button { flex: none; min-height: 44px; }
 .director-payment-row__actions { display: flex !important; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .director-other-work-list { padding: 0 22px 8px; }
 .director-other-work-list button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--ds-hairline); background: transparent; color: var(--ds-ink); text-align: left; cursor: pointer; }

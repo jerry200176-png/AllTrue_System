@@ -8,9 +8,9 @@
     :open="show"
     :title="edit ? '改這堂課' : '調課'"
     :description="edit ? studentName + ' · ' + subjectLabel : rescheduleDesc"
-    :submit-label="edit?.label || '確認調課'"
+    :submit-label="!form.new_date ? '請選擇新日期' : edit?.label || '確認調課'"
     :loading="submitting"
-    :submit-disabled="!form.new_date || submitDisabled || (edit && !edit.ready)"
+    :submit-disabled="!!dateError || !form.new_date || submitDisabled || (edit && !edit.ready)"
     @update:open="(open) => { if (!open) $emit('close'); }"
     @submit="$emit('submit')"
   >
@@ -31,7 +31,8 @@
       <div :class="edit ? 'change-fields' : 'tw:grid tw:grid-cols-1 tw:gap-4 tw:border-t tw:pt-4 tw:sm:grid-cols-2'">
         <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
           <Label for="cal-reschedule-date">新日期</Label>
-          <Input id="cal-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting || edit?.uncertain" class="tw:h-11" />
+          <Input id="cal-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting || edit?.uncertain" class="tw:h-11"
+            :aria-invalid="!!dateError" :aria-describedby="dateError ? 'cal-date-error' : undefined" />
         </div>
         <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
           <Label for="cal-reschedule-start">新開始時間</Label>
@@ -50,22 +51,26 @@
           <p class="tw:m-0 tw:flex tw:h-11 tw:items-center tw:rounded-md tw:bg-muted tw:px-3 tw:text-tpl-body tw:font-semibold tw:tabular-nums">{{ edit ? (edit.slot?.end || '—') : newEndTime }}</p>
         </div>
       </div>
-      <LessonTeacherChoice v-if="edit" :edit="edit" :disabled="submitting || edit?.uncertain" />
-      <Alert v-if="edit?.keep && !edit.slot" tone="warning">請選擇當天能上完整堂課的時間。</Alert>
-      <Alert v-if="(!edit || (edit.keep && !edit.uncertain && edit.timeChanged && edit.slot)) && preview && preview.status === 'ready'" :tone="preview.blocked ? 'warning' : 'success'" :title="preview.blocked ? '送出前提醒：可能有衝堂' : '送出前檢查'">
-        <p class="tw:m-0 tw:text-tpl-caption">{{ preview.message }}</p>
-        <ul v-if="preview.blocked && preview.conflicts.length" class="tw:mt-2 tw:mb-0 tw:pl-5 tw:text-tpl-caption">
-          <li v-for="item in preview.conflicts" :key="item">{{ item }}</li>
-        </ul>
-      </Alert>
-      <Alert v-if="error && (!edit || (edit.keep && !edit.uncertain))" tone="danger"><span class="tw:text-tpl-caption">{{ error }}</span></Alert>
-      <slot />
+      <Alert v-if="dateError" id="cal-date-error" tone="warning">{{ dateError }}</Alert>
+      <template v-else>
+        <LessonTeacherChoice v-if="edit" :edit="edit" :disabled="submitting || edit?.uncertain" />
+        <Alert v-if="edit?.keep && !edit.slot" tone="warning">請選擇當天能上完整堂課的時間。</Alert>
+        <Alert v-if="(!edit || (edit.keep && !edit.uncertain && edit.timeChanged && edit.slot)) && preview && preview.status === 'ready'" :tone="preview.blocked ? 'warning' : 'success'" :title="preview.blocked ? '送出前提醒：可能有衝堂' : '送出前檢查'">
+          <p class="tw:m-0 tw:text-tpl-caption">{{ preview.message }}</p>
+          <ul v-if="preview.blocked && preview.conflicts.length" class="tw:mt-2 tw:mb-0 tw:pl-5 tw:text-tpl-caption">
+            <li v-for="item in preview.conflicts" :key="item">{{ item }}</li>
+          </ul>
+        </Alert>
+        <Alert v-if="error && (!edit || (edit.keep && !edit.uncertain))" tone="danger"><span class="tw:text-tpl-caption">{{ error }}</span></Alert>
+        <slot />
+      </template>
     </div>
   </FormDialog>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import { pastRescheduleError } from '@/lib/rescheduleDate';
 import LessonTeacherChoice from '../LessonTeacherChoice.vue';
 import { FormDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
@@ -88,6 +93,7 @@ const props = defineProps({
   submitDisabled: { type: Boolean, default: false }, // a proposed plan is open: its own button confirms
 });
 defineEmits(['close', 'submit', 'new-start-change']);
+const dateError = computed(() => pastRescheduleError(props.form.original_date, props.form.new_date));
 const rescheduleDesc = RESCHEDULE_ACTION_DESC;
 const slots = computed(() => props.edit && props.form.original_start && !props.timeOptions.includes(props.form.original_start)
   ? [...props.timeOptions, props.form.original_start].sort() : props.timeOptions);

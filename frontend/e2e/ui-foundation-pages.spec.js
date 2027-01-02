@@ -196,7 +196,7 @@ test.describe('billing correction on iPhone', () => {
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, preview: true },
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, confirmation_token: 'a'.repeat(64) },
       ]);
-      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00' }]);
+      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00', duration_minutes: 60 }]);
       expect(unexpectedWrites).toEqual([]);
     });
   }
@@ -413,6 +413,16 @@ test.describe('course settings on iPhone', () => {
       await expect(form.getByRole('heading', { name: '基本資料' })).toHaveCSS('font-size', '24px');
       await expect(form.getByRole('combobox', { name: '科目' })).toHaveCSS('font-size', '19px');
       await expect(form.getByRole('combobox', { name: '老師' }).locator('option:checked')).toHaveText('測試老師');
+      await form.getByRole('combobox', { name: '老師' }).selectOption('3001');
+      const effectiveDate = form.getByTestId('teacher-effective-date');
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+      await expect(effectiveDate).toHaveAttribute('max', today);
+      await effectiveDate.fill('2099-12-31');
+      await expect(form.getByRole('alert').filter({ hasText: '今天或更早' })).toBeVisible();
+      await expect(form.getByRole('alert').filter({ hasText: /調課或換老師|代課/ })).toBeVisible();
+      await effectiveDate.fill(today);
+      await expect(effectiveDate).toHaveAttribute('aria-invalid', 'false');
+      await expect(form.getByRole('alert').filter({ hasText: /調課或換老師|代課/ })).toHaveCount(0);
       await expect(form.getByLabel('繳費日期（選填）')).toHaveCSS('font-size', '19px');
       await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
       for (const control of await form.locator('input, select, textarea').all()) {

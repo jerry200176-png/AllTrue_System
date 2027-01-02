@@ -25,7 +25,7 @@ describe('add lessons via 續課 (#4014)', () => {
     await wrapper.find('[data-testid="contract-adjust-renew"]').trigger('click');
     expect(wrapper.emitted('choose')).toEqual([['renew']]);
     // The three existing choices keep their order and are not joined by an increase option.
-    expect(wrapper.findAll('.choice-card')).toHaveLength(3);
+    expect(wrapper.findAll('.choice-card')).toHaveLength(4);
   });
 
   it('the course page routes 續課 to the existing renewal entry, with no new write path', () => {

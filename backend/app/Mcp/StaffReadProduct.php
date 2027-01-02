@@ -6,6 +6,7 @@ use App\Mcp\Tools\AuditedTool;
 use App\Services\StaffReads\BillingStatusLookup;
 use App\Services\StaffReads\DirectorBriefing;
 use App\Services\StaffReads\DirectorDay;
+use App\Services\StaffReads\DirectorSecretary;
 use App\Services\StaffReads\ExamStudyPlanPreview;
 use App\Services\StaffReads\FindAvailableSlots;
 use App\Services\StaffReads\LeaveAndMakeupList;
@@ -25,7 +26,7 @@ final class StaffReadProduct
     private const READS = [
         ['whoami', MyCampuses::class, '身分與分校', '查自己的角色與可見分校，含分校編號和名稱。', null,
             '你的身分，和你可以看的分校名稱'],
-        ['search_help', SearchHelp::class, '操作說明查詢', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null,
+        ['search_help', SearchHelp::class, '操作說明查詢', '用完整問句或操作關鍵字查操作說明。依身分回傳問答庫的操作步驟或更新公告摘要，附標題和日期。查不到時可改用畫面或按鈕名稱，仍不確定請先澄清。無法查即時狀態或代操作。', null,
             '系統操作說明與更新公告'],
         ['my_reports', MyReports::class, '我的回報進度', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null,
             '你自己送出的回報：編號、處理進度和回覆時間（不含內容）'],
@@ -43,6 +44,8 @@ final class StaffReadProduct
             '每月帳單：每位學生的應繳、已繳金額、期限與繳費狀態，以及分校合計（姓名遮字，附編號）'],
         ['exam_study_plan', ExamStudyPlanPreview::class, '學生段考讀書規劃', '依單一分校指定學生的學籍學校與年級，查詢已登記的未來段考日期、考前實際可上堂數與學習計畫倒排進度（含複習堂保留與缺堂預警；缺學校、缺段考或無學習計畫時明確標示，不猜測考期也不改課）。師生姓名遮罩並附編號。先用 whoami 確認分校編號。', ['director', 'super_admin'],
             '學生段考讀書規劃：對照表內校名、已登記段考日期、各科考前課堂數與學習計畫倒排進度（姓名遮字，附編號）'],
+        ['director_secretary', DirectorSecretary::class, '主任秘書：今天四件事', '查單一分校今天的四件事：今天的課與點名狀態、堂數快用完該續課的課、家長在 LINE 提過排課請假補課但課表還沒變動的、提過費用但還沒開單或收款的。後兩段是比對出來的「可能還沒處理」，不是確定漏做；status 為 not_enabled 時要說分校還沒開啟，不能說沒有事。學生姓名遮罩並附編號，不含家長訊息原文。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '今天四件事：學生的上課時間與點名狀態、快用完的堂數，以及哪些家長在 LINE 提過排課、請假、補課或費用而可能還沒處理（姓名遮字，附編號，不含訊息原文）'],
     ];
 
     /** @return list<AuditedTool> */

@@ -739,6 +739,17 @@
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
             </section>
 
+            <section v-if="editingStudentId && siblings" class="tw:grid tw:gap-3" data-testid="student-siblings">
+              <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">手足（同一位家長）</h3>
+              <ul v-if="siblings.length" class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
+                <li v-for="s in siblings" :key="s.id" class="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-2 tw:py-2">
+                  <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ s.name }}</span>
+                  <span :class="dataTable.sub">{{ [getGradeLabel(s.grade), s.status === 'active' ? '' : '目前沒有在學'].filter(Boolean).join('・') }}</span>
+                </li>
+              </ul>
+              <p v-else :class="['tw:m-0', dataTable.sub]">沒有找到。兩位學生的家長手機填同一支，就會自動出現在這裡。</p>
+            </section>
+
             <section class="tw:grid tw:gap-3">
               <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">其他</h3>
               <div v-if="editingStudentId" class="tw:grid tw:gap-1.5">
@@ -838,7 +849,7 @@
     <UniversalClassScheduler
       v-if="showCourseModal && !editingCourseId"
       title="新增課程"
-      submit-label="建立課程並寫入堂次"
+      submit-label="建立課程"
       :branch-id="props.branchId"
       :branch-name="currentBranchName"
       :partner-campuses="partnerCampuses"
@@ -872,21 +883,36 @@
       @submit="submitRenewMonthly"
     />
 
+    <Dialog :open="studentsPageActive && Boolean(renewals.loading || renewals.problem || renewals.summary)"
+      @update:open="open => { if (!open) closeRenewalNotice(); }">
+      <DialogContent :show-close-button="false" data-private-clicks>
+        <DialogTitle>{{ renewals.scope?.progress || '逐門續課' }}</DialogTitle>
+        <DialogDescription role="status">{{ renewals.summary || renewals.problem || '正在核對學生與課程…' }}</DialogDescription>
+        <DialogFooter :class="STUDENT_TOOL_FOOTER">
+          <Button type="button" variant="outline" :class="control.row" @click="closeRenewalNotice">{{ renewals.summary ? '完成' : '結束' }}</Button>
+          <Button v-if="renewals.problem" type="button" variant="outline" :class="control.row" @click="renewals.advance()">略過</Button>
+          <Button v-if="renewals.problem" type="button" :class="control.row" @click="renewals.retry">重新查詢</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <!-- Add Sessions Modal -->
-    <Dialog :open="showSessionsModal && studentsPageActive" @update:open="open => { if (!open && !addSessionsSubmitting) showSessionsModal = false; }">
-      <DialogContent aria-modal="true" :class="STUDENT_TOOL_DIALOG" :show-close-button="false">
+    <Dialog :open="showSessionsModal && studentsPageActive" @update:open="open => { if (!open) closeSessionForm(); }">
+      <DialogContent data-private-clicks aria-modal="true" :class="STUDENT_TOOL_DIALOG" :show-close-button="false">
         <header :class="STUDENT_TOOL_HEADER">
+          <p v-if="renewals.scope" class="tw:mb-1 tw:text-tpl-body tw:break-words tw:text-tpl-secondary" role="status">
+            {{ renewals.scope.progress }} · {{ selectedStudent?.name }} · 已建立 {{ renewals.reviewed }} 門
+          </p>
           <DialogTitle class="tw:text-tpl-list"><span id="sessions-modal-title">{{ isTutoringCourse(selectedCourse) ? '延續輔導課（不收費）' : RENEW_LESSONS_LABEL }} — {{ getStudentCourseSubjectDisplayLabel(selectedCourse) }}</span></DialogTitle>
           <DialogDescription class="tw:sr-only">確認學生、原課程安排、剩餘堂數與新批次資料。</DialogDescription>
         </header>
-        <div :class="STUDENT_TOOL_BODY">
+        <div :key="renewals.scope?.courseId" :class="STUDENT_TOOL_BODY">
           <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-3">
             <div class="tw:min-w-0">
               <dt :class="factRow.label">學生</dt>
               <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere']">{{ selectedStudent?.name }}</dd>
             </div>
-            <div class="tw:min-w-0">
-              <dt :class="factRow.label">{{ isPackageMember(selectedCourse) ? '目前剩餘（方案池）' : '目前剩餘（此課程）' }}</dt>
+            <div v-if="!isPackageMember(selectedCourse)" class="tw:min-w-0">
+              <dt :class="factRow.label">目前剩餘（此課程）</dt>
               <dd :class="[isLowRemaining(modalRemainingSessions(selectedCourse)) ? toneText.warning : 'tw:text-foreground', 'tw:m-0 tw:text-tpl-list tw:font-bold tw:tabular-nums']">
                 {{ modalRemainingSessions(selectedCourse) }} 堂
               </dd>
@@ -903,37 +929,34 @@
               <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere tw:tabular-nums']">{{ renewalScheduleLabel }}</dd>
             </div>
           </dl>
-          <p :class="[toneText.warning, 'tw:m-0 tw:text-tpl-caption']">
+          <p v-if="!isPackageMember(selectedCourse)" :class="[toneText.warning, 'tw:m-0 tw:text-tpl-caption']">
             {{ isTutoringCourse(selectedCourse)
               ? '複製原課程設定建立下一期，保留前後期關聯。固定排課沿用原星期時段，手動排課仍需逐堂安排。費用 0 元、不建立帳單或付款義務；原課程及歷史紀錄不變。'
-              : isPackageMember(selectedCourse)
-              ? '此課程屬於多科共用方案，續課會增加整個方案的共用總堂數，所有方案科目一起沿用同一個堂數池。'
               : '加買堂數：原本還沒上完的課照常上，不會被結案。新買的堂數會建立一筆新的未繳課程批次，接在最後一堂之後排課。原課程要等已繳費、堂數全部用完，才會自動結清。'
             }}
           </p>
           <div v-if="!(isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly')" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-count">{{ isTutoringCourse(selectedCourse) ? '下一期堂數' : `${RENEW_LESSONS_LABEL}堂數` }}</Label>
-            <Input :disabled="addSessionsSubmitting" id="student-renew-count" v-model.number="addSessionCount" type="number" inputmode="numeric" min="1" step="1" aria-label="續課堂數" placeholder="8" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting || renewals.uncertain" id="student-renew-count" v-model.number="addSessionCount" type="number" inputmode="numeric" min="1" step="1" aria-label="續課堂數" placeholder="8" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <div v-if="!isPackageMember(selectedCourse)" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-start">{{ isTutoringCourse(selectedCourse) ? '下一期開始日期（須在原課程最後堂次之後）' : '新批次開始日期' }}</Label>
-            <Input :disabled="addSessionsSubmitting" id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting || renewals.uncertain" id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
           </div>
-          <div v-if="addSessionPrice != null" class="tw:grid tw:gap-1.5">
+          <div v-if="!isPackageMember(selectedCourse) && addSessionPrice != null" class="tw:grid tw:gap-1.5">
             <Label for="student-renewal-session-price">新批次單堂費用</Label>
-            <Input :disabled="addSessionsSubmitting" id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting || renewals.uncertain" id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <RenewalTimeFields v-if="!isPackageMember(selectedCourse) && !isTutoringCourse(selectedCourse)"
-            :form="newBatch" :disabled="addSessionsSubmitting" />
+            :form="newBatch" :disabled="addSessionsSubmitting || renewals.uncertain" />
           <div v-if="isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly'" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-end">下一期結束日期</Label>
-            <Input :disabled="addSessionsSubmitting" id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting || renewals.uncertain" id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
           </div>
-          <p v-if="addSessionCount > 0" :class="['tw:m-0', dataTable.sub]">
+          <PackageRenewalHistory v-if="isPackageMember(selectedCourse)" :state="packageHistory" :value="addSessionCount"
+            :disabled="addSessionsSubmitting" @reload="addSessionsError = ''; addSessionCount = ''; reloadHistory()" />
+          <p v-else-if="addSessionCount > 0" :class="['tw:m-0', dataTable.sub]">
             <template v-if="isTutoringCourse(selectedCourse)">下一期費用：<strong>0 元，無須繳費</strong></template>
-            <template v-else-if="isPackageMember(selectedCourse)">
-              將共用方案總堂數增加 <strong>{{ addSessionCount }}</strong> 堂（不拆成單科新契約）
-            </template>
             <template v-else>
               將新增一筆 <strong>{{ addSessionCount }}</strong> 堂的未繳課程批次（不再併入原課程）
             </template>
@@ -943,9 +966,12 @@
           </p>
         </div>
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
-          <Button type="button" variant="outline" :class="control.row" :disabled="addSessionsSubmitting" @click="showSessionsModal = false">取消</Button>
-          <Button type="button" :class="control.row" :disabled="addSessionsSubmitting" @click="submitAddSessions">
-            {{ addSessionsSubmitting ? '處理中…' : isTutoringCourse(selectedCourse) ? '確認建立下一期輔導課' : '確認續課' }}
+          <Button type="button" variant="outline" :class="control.row" :disabled="addSessionsSubmitting || renewals.checking" @click="closeSessionForm">{{ renewals.scope ? '結束' : '取消' }}</Button>
+          <Button v-if="renewals.scope" type="button" variant="outline" :class="control.row"
+            :disabled="addSessionsSubmitting || renewals.checking" @click="renewals.advance()">{{ renewals.uncertain ? '保留待查' : '略過' }}</Button>
+          <Button v-if="renewals.uncertain" type="button" :class="control.row" :disabled="renewals.checking" @click="checkRenewalResult">查詢結果</Button>
+          <Button v-else type="button" :class="control.row" :disabled="addSessionsSubmitting || (isPackageMember(selectedCourse) && !packageHistory.data?.editable)" @click="submitAddSessions">
+            {{ addSessionsSubmitting ? '處理中…' : renewals.scope ? '預覽續課' : isTutoringCourse(selectedCourse) ? '確認建立下一期輔導課' : '確認續課' }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1083,6 +1109,7 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
+import { useRenewalSelection } from '../composables/useRenewalSelection.js';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
 import { usePageLifetime } from '../composables/usePageLifetime';
@@ -1095,7 +1122,7 @@ import { dayLabel } from '../lib/calendarFormat';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
 import {
   closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isActiveCourse, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
-  modalRemainingSessions, ownRemainingSessions, poolTotalSessions, REPORT_STATUS_LABELS, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, closedPaymentState,
+  modalRemainingSessions, ownRemainingSessions, REPORT_STATUS_LABELS, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, closedPaymentState,
 } from '../lib/courseMoneyState.js';
 import { closeCourseNoRenew as runCloseCourseNoRenew } from '../lib/closeCourseNoRenew.js';
 import { GRADES, SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
@@ -1132,7 +1159,8 @@ import {
 } from '../lib/studentCourseSessionDisplay.js';
 import StudentCourseSessionRow from '../components/StudentCourseSessionRow.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
-import { updatePackage } from '../lib/coursePackagesApi';
+import PackageRenewalHistory from '../components/course-management/PackageRenewalHistory.vue';
+import { usePackageSessionChange } from '../composables/course-management/usePackageSessionChange.js';
 import CourseEditForm from '../components/CourseEditForm.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import { Loader2 } from 'lucide-vue-next';
@@ -1181,6 +1209,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { trialTargetPayload } from '../lib/trialTarget.js';
+import { fetchSiblings } from '../lib/studentSiblings.js';
 import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
 
 const props = defineProps({
@@ -1188,6 +1217,7 @@ const props = defineProps({
   initialStudentId: [String, Number],
   initialCourseId: [String, Number],
   initialStudentIntent: String,
+  initialRenewals: Object,
   userRole: { type: String, default: '' },
   canOpenCourseSessions: { type: Boolean, default: false },
 });
@@ -1311,6 +1341,7 @@ const lineBindings = ref([]);
 const canIssuePairingCode = ref(false);
 const pairingStudent = ref(null);
 const lineBindingsLoading = ref(false);
+const siblings = ref(null); // null = not known (loading or failed): the section stays hidden rather than say there are none
 // null until the server confirms which contact editor owns these fields.
 const multiGuardianEnabled = ref(null);
 /** Edit + multi-guardian: guardians are SSOT — hide duplicate parent_name/phone editors. */
@@ -1432,7 +1463,6 @@ function normalizeTo30Min(timeStr) {
   const nm = rounded % 60;
   return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
 }
-const getPackageTotalSessions = (course) => poolTotalSessions(course, { fallbackToPurchased: true });
 
 // Grade promotion
 const showGradePromotion = ref(false);
@@ -1447,6 +1477,8 @@ const addSessionsError = ref('');
 const addSessionCount = ref(8);
 const addSessionPrice = ref(null);
 const selectedCourse = ref(null);
+const { history: packageHistory, reload: reloadHistory, submit: changePackage } = usePackageSessionChange(
+  () => showSessionsModal.value ? selectedCourse.value : null, () => props.branchId, () => props.userRole);
 const beginRenewalReview = useScopedConfirm(() => [props.branchId, props.userRole, showSessionsModal.value, selectedCourse.value?.id, newBatch.value]);
 const addSessionStartDate = ref(ymdInTaipei());
 const showRenewMonthlyModal = ref(false);
@@ -2478,6 +2510,7 @@ const resetStudentEditor = () => {
   lineBindingsLoading.value = false;
   guardiansLoading.value = false;
   guardianForm.value = emptyGuardianForm();
+  siblings.value = null;
 };
 const openAddStudent = () => {
   resetStudentEditor();
@@ -2508,7 +2541,18 @@ const editStudent = (student) => {
   if (laravelId) {
     fetchLineBindings(laravelId);
     fetchGuardians(laravelId);
+    loadSiblings(laravelId);
   }
+};
+
+const loadSiblings = async (studentId) => {
+  const form = studentForm.value;
+  const headers = sessionAuthHeaders();
+  if (!headers || !props.branchId) return;
+  try {
+    const rows = await fetchSiblings(props.branchId, studentId, trackedFetch, headers);
+    if (ownsStudentForm(form)) siblings.value = rows;
+  } catch { /* stays hidden */ }
 };
 
 // A save already sent cannot be cancelled. Keep the form open until its result is shown,
@@ -3690,7 +3734,7 @@ const deleteCourse = async (course) => {
 };
 
 // --- Add Sessions (per-course) ---
-const openAddSessionsForCourse = (course) => {
+const openAddSessionsForCourse = (course, student) => {
   if (addSessionsSubmitting.value) return;
   if (isTrialCourse(course)) {
     goToTrialConversion(course);
@@ -3718,7 +3762,7 @@ const openAddSessionsForCourse = (course) => {
     loadRenewMonthlyPreview();
     return;
   }
-  selectedStudent.value = students.value.find(s => s.id === course.student_id);
+  selectedStudent.value = student ?? students.value.find(s => s.id === course.student_id);
   selectedCourse.value = course;
   addSessionsError.value = '';
   addSessionCount.value = 8;
@@ -3738,6 +3782,29 @@ const openAddSessionsForCourse = (course) => {
   showSessionsModal.value = true;
 };
 
+const renewals = useRenewalSelection({
+  props, active: studentsPageActive, token: getAccessToken, request: authedFetch,
+  consume: () => emit('clear-initial-student'), refresh: loadAllStudentCourses,
+  close: () => { showSessionsModal.value = false; },
+  open(course) {
+    if (!pageLifetime.active || addSessionsSubmitting.value || showSessionsModal.value) return false;
+    openAddSessionsForCourse(course, { id: course.student_id, name: course.student_name });
+    return showSessionsModal.value;
+  },
+});
+function closeSessionForm() {
+  if (addSessionsSubmitting.value || renewals.checking) return;
+  if (renewals.scope) renewals.stop();
+  else showSessionsModal.value = false;
+}
+function closeRenewalNotice() {
+  if (renewals.summary) renewals.summary = '';
+  else renewals.stop();
+}
+async function checkRenewalResult() {
+  const message = await renewals.recheck();
+  if (message) addSessionsError.value = message;
+}
 const closeRenewMonthlyModal = () => {
   if (renewMonthlySubmitting.value) return;
   renewMonthlyPreviewRequestId.value += 1;
@@ -3746,7 +3813,8 @@ const closeRenewMonthlyModal = () => {
 };
 
 const submitAddSessions = async () => {
-  if (addSessionsSubmitting.value) return;
+  if (addSessionsSubmitting.value || renewals.uncertain || renewals.loading || renewals.problem) return;
+  const scope = renewals.scope;
   if (!selectedCourse.value) return;
   addSessionsError.value = '';
   const course = { ...selectedCourse.value };
@@ -3758,7 +3826,7 @@ const submitAddSessions = async () => {
   const replacement = form.replacement;
   const times = form.day_time_slots?.map(slot => ({ ...slot }));
   const review = beginRenewalReview();
-  const owns = () => review.owns() && studentsPageActive.value && showSessionsModal.value && props.branchId === submittedBranch
+  const owns = () => review.owns() && !scope?.signal.aborted && pageLifetime.active && studentsPageActive.value && showSessionsModal.value && props.branchId === submittedBranch
     && selectedCourse.value?.id === course.id && newBatch.value === form;
   const submittedStart = addSessionStartDate.value;
   const submittedEnd = tutoringEndDate.value;
@@ -3775,12 +3843,12 @@ const submitAddSessions = async () => {
     addSessionsError.value = '請選擇新批次開始日期';
     return;
   }
-  const timeError = renewalTimeError(times);
+  const timeError = isPackageMember(course) ? '' : renewalTimeError(times);
   if (timeError) {
     addSessionsError.value = timeError;
     return;
   }
-  if (submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
+  if (!isPackageMember(course) && submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
     addSessionsError.value = '請輸入有效的單堂費用';
     return;
   }
@@ -3792,21 +3860,13 @@ const submitAddSessions = async () => {
   addSessionsSubmitting.value = true;
   try {
     if (isPackageMember(course)) {
-      const packageId = Number(course.PackageID ?? course.package_id);
-      const addSessions = Number(submittedCount);
-      const currentTotal = getPackageTotalSessions(course);
-      const nextTotal = currentTotal + addSessions;
-      if (!packageId || currentTotal <= 0) {
-        alert('找不到方案總堂數，請先重新整理後再試');
-        return;
-      }
-      await updatePackage(packageId, { total_sessions: nextTotal });
+      const saved = await changePackage('add', submittedCount, owns);
+      if (!saved || !owns()) return;
+      toastRef.value?.show?.({ ...saved, variant: 'success', durationMs: 7000 });
       showSessionsModal.value = false;
       await loadAllStudentCourses();
-      if (submittedStudent?.id) {
-        await loadStudentCourses(submittedStudent.id);
-      }
-      alert(`已續課：共用方案總堂數由 ${currentTotal} 堂增加為 ${nextTotal} 堂。所有方案科目共用同一個堂數池。`);
+      if (props.branchId !== submittedBranch || !studentsPageActive.value || newBatch.value !== form) return;
+      if (submittedStudent?.id && selectedStudent.value?.id === submittedStudent.id) await loadStudentCourses(submittedStudent.id);
       return;
     }
 
@@ -3843,15 +3903,19 @@ const submitAddSessions = async () => {
     }
     const studentName = submittedStudent?.name || '';
     const newCourse = await submitRenewalBatch({
-      course: { ...course, student_name: studentName, subject_name: getSubjectLabel(course.subject || course.subject_name || '') },
+      course: { ...course, student_name: studentName, subject_name: getStudentCourseSubjectDisplayLabel(course) },
       body: {
         sessions: submittedCount, start_date: submittedStart,
         ...(times ? { day_time_slots: times } : {}),
         ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
       },
-      token, replacement, owns, request: authedFetch, ask: review.ask,
+      token, replacement, owns, scope, request: authedFetch, ask: review.ask,
     });
     if (!newCourse || props.branchId !== submittedBranch) return;
+    if (scope) {
+      if (owns()) void renewals.advance(true);
+      return;
+    }
     const current = owns();
     if (current) showSessionsModal.value = false;
     await loadAllStudentCourses();
@@ -3867,6 +3931,9 @@ const submitAddSessions = async () => {
       }),
     });
   } catch (e) {
+    if (isPackageMember(course) && (!owns() || packageHistory.value.error === e?.message)) return;
+    if (scope && !owns()) return;
+    if (scope && e?.recheck) renewals.hold(e.recheck);
     if (props.branchId === submittedBranch && newBatch.value === form) addSessionsError.value = e?.message || '操作失敗，請稍後再試。';
   } finally {
     addSessionsSubmitting.value = false;

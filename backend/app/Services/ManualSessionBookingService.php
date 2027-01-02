@@ -8,6 +8,9 @@ use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\UserCampus;
+use App\Services\Scheduling\StudentScheduleLock;
+use App\Services\Scheduling\CancelledLessonCapacity;
+use App\Services\Scheduling\ReleasedClassSession;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -280,7 +283,8 @@ class ManualSessionBookingService
         $expected = $expectedGivesUp === null ? null : $this->normalizeGivesUpSlots($expectedGivesUp);
 
         return DB::transaction(function () use ($course, $sessionDate, $startTime, $branchId, $operatorId, $idempotencyKey, $expected) {
-            $lockedCourse = StudentClass::query()->where('ID', (int) $course->ID)->lockForUpdate()->firstOrFail();
+            StudentScheduleLock::acquire((int) $course->StudentID);
+            $lockedCourse = StudentClass::query()->whereKey($course->ID)->where('StudentID', $course->StudentID)->lockForUpdate()->firstOrFail();
             $packageId = (int) $lockedCourse->getAttribute('PackageID');
             if ($packageId > 0) {
                 // Serialize package bookings so two operators cannot consume the
@@ -325,6 +329,7 @@ class ManualSessionBookingService
                 '_extra_occurrence' => true,
                 '_student_class' => $lockedCourse,
             ])['session'];
+            ReleasedClassSession::take($lockedCourse, $session); // #6686
 
             // The lesson given up never happened: deleted, not cancelled (a cancelled weekly date is planned again), as a
             // rebalance does. ClassSessionObserver::deleted audits each row.

@@ -41,7 +41,7 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
         return route.fulfill({ status: 422, json: { message: '測試拒絕：綁定未解除' } });
       }
       audit.removed.push(101);
-      return route.fulfill({ status: 200, json: { ok: true } });
+      return route.fulfill({ status: 200, json: { status: 'deleted', binding_id: Number(url.pathname.split('/').pop()) } });
     }
     audit.reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
     if (url.pathname.endsWith('/me')) {
@@ -53,6 +53,7 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
     if (url.pathname.endsWith('/branches') || url.pathname.endsWith('/campuses')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }]) });
     }
+    if (url.pathname.endsWith('/binding-requests')) return route.fulfill({ json: { enabled: false, data: [] } });
     if (url.pathname.endsWith('/bindings/stats')) {
       if (mode === 'error') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '綁定資料暫時無法載入' }) });
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bound_count: (singleRow ? 1 : 2) - audit.removed.length, student_total: 8, unverified_bound_count: 1 }) });
@@ -377,10 +378,11 @@ test('a campus switch invalidates an open unbind and isolates an in-flight resul
     if (request.method() === 'DELETE') {
       writes.push(url.pathname);
       await accepted.promise;
-      return route.fulfill({ json: { ok: true } });
+      return route.fulfill({ json: { status: 'deleted', binding_id: Number(url.pathname.split('/').pop()) } });
     }
     if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
     const campus = Number(url.searchParams.get('campus_id'));
+    if (url.pathname.endsWith('/binding-requests')) return route.fulfill({ json: { enabled: false, data: [] } });
     if (url.pathname.endsWith('/bindings/stats')) {
       statsReads.push(campus);
       return route.fulfill({ json: { student_total: 1, bound_count: 1, unverified_bound_count: 0 } });
@@ -439,7 +441,7 @@ for (const role of ['director', 'super_admin']) {
         writes.push(url.pathname);
         await finishWrite.promise;
         removed = true;
-        return route.fulfill({ json: { ok: true } });
+        return route.fulfill({ json: { status: 'deleted', binding_id: Number(url.pathname.split('/').pop()) } });
       }
       if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
       if (url.pathname.endsWith('/bindings/stats')) {
@@ -586,5 +588,54 @@ for (const width of [390, 402, 1440]) {
     await confirm.click();
     await expect(dialog).toBeHidden();
     expect(audit.mutations).toEqual(Array(2).fill({ method: 'DELETE', path: '/api/v1/bindings/101', body: null }));
+  });
+}
+
+for (const [width, response] of [
+  [320, { status: 500, json: { message: 'Server Error' } }],
+  [390, { status: 200, json: { status: 'deleted', binding_id: 987 } }],
+  [1280, { status: 200, json: {} }],
+]) {
+  test('in-app 699 + 700: channel evidence and read-only recovery at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width < 768 ? 650 : 880 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const audit = await installMock(page);
+    let deletes = 0;
+    await page.route('**/api/v1/bindings/101', route => {
+      expect(route.request().method()).toBe('DELETE');
+      deletes++;
+      return route.fulfill(response);
+    });
+    await page.route('**/api/v1/bindings/stats**', route => route.fulfill({
+      json: { bound_count: 1, student_total: 2, recent_line_replies: [
+        { at: '2026-12-29T17:51:01+08:00', outcome: 'accepted' },
+        { at: '2026-12-29T17:45:20+08:00', outcome: 'unknown' },
+        { at: '2026-12-29T17:43:11+08:00', outcome: 'rejected' },
+      ] },
+    }));
+    await page.goto('/binding-management-pilot-mount.html');
+    const guide = page.getByTestId('binding-guide');
+    await guide.locator('summary').click();
+    await expect(guide.getByText('家長沒有收到任何回覆')).toBeVisible();
+    await expect(guide).toContainText('17:51');
+    await expect(guide).toContainText('LINE 拒收');
+    await expect(guide).toContainText('LINE 已受理');
+    await expect(guide).not.toContainText('已送達');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await guide.locator('summary').click();
+    await page.getByRole('button', { name: width < 768 ? '解除此筆綁定' : '解除 林小明 的綁定', exact: true }).first().click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: '確認解除' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('還無法確認是否已解除');
+    await expect(dialog).not.toContainText('Server Error');
+    await expect(dialog.getByRole('button', { name: '確認解除' })).toHaveCount(0);
+    const before = audit.reads.filter(r => r.path.endsWith('/bindings')).length;
+    const recheck = dialog.getByRole('button', { name: '重新查詢清單' });
+    await expect(recheck).toBeInViewport();
+    await recheck.click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => audit.reads.filter(r => r.path.endsWith('/bindings')).length).toBe(before + 1);
+    expect(deletes).toBe(1);
+    expect(audit.mutations).toEqual([]);
   });
 }

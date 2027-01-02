@@ -9,12 +9,14 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\Subject;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\CoursePackageSessionHistory;
 use App\Services\EnrollmentService;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\ManualSessionBookingService;
 use App\Services\PackageDeductionService;
 use App\Services\PackagePlannedDates;
 use App\Services\PackageSessionBatchService;
+use App\Services\PackageTotalSessionsService;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Models\UserCampus;
@@ -189,6 +191,10 @@ class CoursePackageController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
+        if ($request->has('changes_for_member')) {
+            return app(CoursePackageSessionHistory::class)->history($request, $id);
+        }
+
         $pkg = CoursePackage::find($id);
         if (!$pkg) {
             return response()->json(['message' => '找不到方案'], 404);
@@ -1482,46 +1488,22 @@ class CoursePackageController extends Controller
      */
     public function update(Request $request, int $id): JsonResponse
     {
-        $pkg = CoursePackage::find($id);
-        if (!$pkg) {
-            return response()->json(['message' => '找不到方案'], 404);
-        }
+        return app(CoursePackageSessionHistory::class)->update($request, $id,
+            fn (CoursePackage $pkg, array $data): JsonResponse => $this->applyUpdate($request, $pkg, $data));
+    }
 
-        $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
-            return response()->json(['message' => 'Forbidden'], 403);
-        }
-
-        $data = $request->validate([
-            'name'           => 'nullable|string|max:128',
-            'paid'           => 'nullable|boolean',
-            'paid_at'        => 'nullable|date',
-            'stop'           => 'nullable|boolean',
-            'closed_reason'  => 'nullable|string|max:32',
-            'settlement_day' => 'nullable|integer|min:1|max:31',
-            'rate'           => 'nullable|numeric|min:0',
-            'total_sessions' => 'nullable|integer|min:1|max:999',
-        ]);
-
+    /** @param array<string,mixed> $data */
+    private function applyUpdate(Request $request, CoursePackage $pkg, array $data): JsonResponse
+    {
         // ── total_sessions guard：月結方案不支援修改總堂數 (RISK-005) ──
         $wantTotalChange = array_key_exists('total_sessions', $data)
             && $data['total_sessions'] !== null
             && (int) $data['total_sessions'] !== (int) $pkg->total_sessions;
         $planning = null;
+        $totalSessions = app(PackageTotalSessionsService::class);
 
-        if ($wantTotalChange && (string) ($pkg->billing_mode ?? 'count') !== 'count') {
-            return response()->json(['message' => '月結方案不支援修改總堂數'], 422);
-        }
-
-        if ($wantTotalChange) {
-            $newTotal = (int) $data['total_sessions'];
-            $usedSessions = (int) ($pkg->used_sessions ?? 0);
-            if ($newTotal < $usedSessions) {
-                return response()->json([
-                    'message' => "新總堂數不可小於已使用堂數（{$usedSessions} 堂）",
-                ], 422);
-            }
+        if ($wantTotalChange && ($refusal = $totalSessions->refusal($pkg, (int) $data['total_sessions'])) !== null) {
+            return response()->json(['message' => $refusal], 422);
         }
 
         if (array_key_exists('name', $data) && $data['name'] !== null) {
@@ -1560,102 +1542,14 @@ class CoursePackageController extends Controller
         $cancelledSessions = [];
         $extendedCount = 0;
         if ($wantTotalChange) {
-            $newTotal = (int) $data['total_sessions'];
-            $oldTotal = (int) $pkg->total_sessions;
-
-            DB::transaction(function () use ($pkg, $newTotal, $oldTotal, &$cancelledSessions, &$extendedCount) {
-                // RISK-002 守護：bulk update 僅更新 SessionCount 與 PackageTotalSessions，
-                // 絕不碰 Charge / Rate / RemainingSessions（這些由 preserved_delta 與 ledger 保護）
-                StudentClass::where('PackageID', $pkg->id)
-                    ->update([
-                        'SessionCount'         => $newTotal,
-                        'PackageTotalSessions' => $newTotal,
-                    ]);
-
-                $members = StudentClass::where('PackageID', $pkg->id)->get();
-                $countMembers = [];
-                $beforeActive = [];
-                $shared = app(SharedPackagePlanningService::class)->isSharedPackage($pkg);
-
-                foreach ($members as $member) {
-                    if ((string) ($member->ScheduleMode ?? 'count') !== 'count') {
-                        continue;
-                    }
-
-                    // 先快照「被取消的 scheduled 排課 id list」：在呼叫 cancelExcessScheduledSessions
-                    // 之前找出所有 non-terminal sessions 超過 newTotal 的 scheduled 列。
-                    $beforeAll = ClassSession::where('StudentClassID', $member->ID)
-                        ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])
-                        ->orderBy('SessionDate')
-                        ->orderBy('StartTime')
-                        ->orderBy('id')
-                        ->get();
-                    $candidateCancelIds = [];
-                    // #6673: a raise cancels nothing; a cut trims a shared pool as a whole below (sharedPoolExcess), not per subject.
-                    if ($newTotal < $oldTotal && !($shared && empty($member->Stop)) && $beforeAll->count() > $newTotal) {
-                        foreach ($beforeAll->slice($newTotal) as $excess) {
-                            if ($excess->Status === 'scheduled') {
-                                $candidateCancelIds[] = (int) $excess->id;
-                            }
-                        }
-                        app(\App\Services\Scheduling\ContractSessionSchedule::class)->cancelExcessScheduledSessions((int) $member->ID, $newTotal);
-                    }
-
-                    $beforeActive[(int) $member->ID] = $beforeAll->count();
-                    if (empty($member->Stop)) {
-                        $countMembers[] = $member;
-                    }
-
-                    foreach ($candidateCancelIds as $sid) {
-                        $cancelledSessions[] = [
-                            'student_class_id' => (int) $member->ID,
-                            'session_id'       => $sid,
-                        ];
-                    }
-                }
-
-                // remaining_sessions 冪等公式（NFR-003）：任何時候重算結果都一致
-                $pkg->total_sessions     = $newTotal;
-                $pkg->remaining_sessions = max(0, $newTotal - (int) $pkg->used_sessions);
-                $pkg->save();
-
+            ['cancelled_sessions' => $cancelledSessions, 'extended_count' => $extendedCount] = $totalSessions->apply(
+                $pkg,
+                (int) $data['total_sessions'],
+                (int) ($request->attributes->get('auth_user')?->id ?? 0),
                 // Pool-wide, after the new total is saved, so the added lessons alternate subjects by date.
-                app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg, $countMembers, $newTotal);
-                // A cut trims the pool, not each subject: cancel the latest planned lessons past what is left (#4734).
-                // Only a cut: a raise never cancels (old over-planned pools are cleaned by a POP operation, #4734).
-                foreach ($newTotal < $oldTotal ? app(SharedPackagePlanningService::class)->sharedPoolExcess($pkg, true)['rows'] : [] as $excess) {
-                    $excess->Status = 'cancelled';
-                    $excess->save();
-                    $cancelledSessions[] = ['student_class_id' => (int) $excess->StudentClassID, 'session_id' => (int) $excess->id];
-                }
-                foreach ($countMembers as $member) {
-                    $afterActive = ClassSession::where('StudentClassID', $member->ID)
-                        ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])
-                        ->count();
-                    $extendedCount += max(0, $afterActive - $beforeActive[(int) $member->ID]);
-                }
-            });
-
-            // in-app #208: the bulk update above only cascades SessionCount /
-            // PackageTotalSessions to members (RISK-002 guard — never blind-write
-            // RemainingSessions there). Without this, each member's RemainingSessions
-            // silently keeps its pre-edit value until someone separately calls
-            // /recompute. Reuse the existing ledger-based reconciliation instead of
-            // writing new remaining-session logic.
-            PackageDeductionService::fullRecompute($pkg->id);
-            $pkg->refresh();
+                static fn (CoursePackage $package, array $countMembers, int $newTotal) => app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($package, $countMembers, $newTotal),
+            );
             $planning = app(SharedPackagePlanningService::class)->summarize($pkg);
-
-            Log::info('CoursePackage totalSessions changed', [
-                'package_id'       => $pkg->id,
-                'campus_id'        => $pkg->campus_id,
-                'before'           => $oldTotal,
-                'after'            => $newTotal,
-                'member_count'     => StudentClass::where('PackageID', $pkg->id)->count(),
-                'extended_count'   => $extendedCount,
-                'cancelled_count'  => count($cancelledSessions),
-                'by_user'          => $request->attributes->get('auth_user')?->id ?? 0,
-            ]);
         }
 
         return response()->json([

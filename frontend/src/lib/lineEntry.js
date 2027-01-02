@@ -9,6 +9,10 @@ export function shouldForceParent({ search = '', hash = '', userAgent = '', hasS
   if (hash === '#/parent' || params.get('parent') === '1') return false; // already there
   if (params.has('liff.state') || params.has('liff.id') || hash.includes('liff.state')) return true;
   if (!/Line/i.test(userAgent)) return false;
+  if (isBindPath(hash)) return false;
   const admissions = hash.split('?')[0] === '#/admissions' || params.get('admissions') === '1';
   return !admissions && params.get('staff') !== '1' && !hasStaffSession;
 }
+
+/** #1442: the form behind 「綁定孩子」 in a campus's LINE chat, /#/bind?campus=<id>. */
+export const isBindPath = (hash) => hash.split('?')[0] === '#/bind';

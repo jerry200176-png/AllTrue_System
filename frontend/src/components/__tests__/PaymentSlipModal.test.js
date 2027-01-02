@@ -6,7 +6,10 @@ import { domToBlob } from 'modern-screenshot';
 import { askConfirm } from '../../composables/useConfirmDialog';
 
 vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn() }));
-vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(async () => true) }));
+vi.mock('../../composables/useConfirmDialog', () => {
+  const askConfirm = vi.fn(async () => true);
+  return { askConfirm, useScopedConfirm: () => () => ({ ask: askConfirm }) };
+});
 
 const ok = (body) => ({ ok: true, json: async () => body });
 const INVOICE = {
@@ -68,6 +71,11 @@ describe('PaymentSlipModal', () => {
     expect(domToBlob).toHaveBeenLastCalledWith(wrapper.find('.slip').element, expect.objectContaining({ type: 'image/jpeg', scale: 2 }));
     expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
 
+    expect(wrapper.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    await wrapper.setProps({ show: false });
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    await wrapper.setProps({ show: true });
+    await flushPromises();
     global.fetch.mockResolvedValueOnce(ok(INVOICE)); // look again before sending (#6537)
     global.fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ message: '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。' }) });
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
@@ -114,6 +122,11 @@ describe('PaymentSlipModal', () => {
 
     const sends = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('send-to-parents')).length;
     const before = sends();
+    expect(wrapper.get('[data-testid="slip-send-line"]').element.disabled).toBe(true);
+    await wrapper.setProps({ show: false });
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    await wrapper.setProps({ show: true });
+    await flushPromises();
     global.fetch.mockResolvedValueOnce(ok(INVOICE)); // look again before sending (#6537)
     domToBlob.mockResolvedValue(big);
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
@@ -240,7 +253,7 @@ describe('PaymentSlipModal', () => {
     askConfirm.mockClear();
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="slip-not-bound"]').text()).toContain('還沒綁定本校 LINE');
+    expect(wrapper.find('[data-testid="slip-not-bound"]').text()).toContain('核對本校的家長綁定與通知設定');
     expect(askConfirm).not.toHaveBeenCalled();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });

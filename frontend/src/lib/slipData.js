@@ -2,6 +2,13 @@
 import { trackedFetch } from './loadingBar';
 import { AMOUNT_PENDING_REASON } from './billingDocState.js';
 
+export const recipientCount = (preview) => preview?.recipient_count ?? preview?.parent_line_bound;
+export function deliveryChannels(preview) {
+  const channels = preview?.delivery_channels;
+  if (!channels?.telegram) return '本校 LINE';
+  return [`Telegram ${channels.telegram} 位`, channels.line ? `LINE ${channels.line} 位` : ''].filter(Boolean).join('、');
+}
+
 function getToken() {
   const session = JSON.parse(localStorage.getItem('alltrue_session') || 'null');
   return session?.access_token;
@@ -33,12 +40,21 @@ export async function loadSlipData({ invoiceId = null, studentClassId = null } =
 export async function sendSlipToParents(slip, image) {
   const form = new FormData();
   form.append('image', image, 'slip.jpg');
+  const count = recipientCount(slip);
+  if (Number.isInteger(count) && count > 0) form.append('expected_parent_count', String(count));
+  if (slip.recipient_snapshot) form.append('recipient_snapshot', slip.recipient_snapshot);
   if (slip.send_snapshot) form.append('snapshot', slip.send_snapshot); // the server refuses a slip that changed since it was drawn
   const path = slip.invoice_id ? `invoices/${slip.invoice_id}` : `alerts/tuition-slip/${slip.student_class_id}`;
   const resp = await trackedFetch(`/api/v1/${path}/send-to-parents`, {
     method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` }, body: form,
-  });
+  }).catch(() => { throw Object.assign(new Error('連線中斷，無法確認傳送結果。請先核對，避免重複傳送。'), { code: 'delivery_unknown' }); });
   const body = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw Object.assign(new Error(body.message || '傳送失敗，請再試一次'), { code: body.code });
+  if (!resp.ok) {
+    const refused = body?.code === 'delivery_rejected' || body?.code === 'slip_store_failed';
+    if (!refused && (body?.code === 'delivery_unknown' || resp.status === 408 || resp.status >= 500)) {
+      throw Object.assign(new Error('無法確認傳送結果，請先與家長核對，避免重複傳送。'), { code: 'delivery_unknown' });
+    }
+    throw Object.assign(new Error(body?.message || '無法確認傳送結果，請先核對。'), { code: body?.code });
+  }
   return body;
 }

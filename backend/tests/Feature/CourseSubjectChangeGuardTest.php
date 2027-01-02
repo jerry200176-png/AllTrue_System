@@ -85,6 +85,27 @@ class CourseSubjectChangeGuardTest extends TestCase
         ]);
     }
 
+    public function test_teacher_date_errors_are_actionable_and_leave_the_teacher_unchanged(): void
+    {
+        Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));
+        [$token, $course, $old, $new] = $this->fixture('English');
+        $url = "/api/v1/student-classes/{$course->ID}";
+        foreach ([
+            '2026-10-01' => '新老師的生效日只能選今天或更早。若要更換未來某一堂的老師，請到該堂選「調課或換老師」。',
+            '2026-13-01' => '請選擇有效的新老師生效日。',
+        ] as $date => $message) {
+            $this->withToken($token)->putJson($url, [
+                'teacher_id' => $new, 'teacher_effective_date' => $date,
+            ])->assertUnprocessable()->assertJsonPath('message', $message)
+                ->assertJsonPath('errors.teacher_effective_date', [$message]);
+            $this->assertSame($old, (int) $course->fresh()->TeacherID);
+        }
+        $this->withToken($token)->putJson($url, [
+            'teacher_id' => $new, 'teacher_effective_date' => '2026-09-30',
+        ])->assertOk();
+        $this->assertSame($new, (int) $course->fresh()->TeacherID);
+    }
+
     public function test_teacher_effective_date_splits_old_and_new_teacher(): void
     {
         Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));

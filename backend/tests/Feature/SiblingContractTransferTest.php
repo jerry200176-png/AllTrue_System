@@ -42,11 +42,14 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame(['kept' => 3, 'moved' => 2], SiblingContractTransferService::split(5, 2, 1)); // 2.5 -> 3 kept
         foreach ([1, 7, 99, 1000, 12345] as $paid) {
             for ($n = 2; $n <= 12; $n++) {
-                for ($moving = 1; $moving < $n; $moving++) {
+                for ($moving = 1; $moving <= $n; $moving++) {
                     $s = SiblingContractTransferService::split($paid, $n, $moving);
                     $this->assertSame($paid, $s['kept'] + $s['moved']); // never creates or loses value
                     $this->assertSame((int) round($paid * ($n - $moving) / $n, 0, PHP_ROUND_HALF_UP), $s['kept']);
                     $this->assertGreaterThanOrEqual(0, $s['moved']);
+                    if ($moving === $n) {
+                        $this->assertSame(['kept' => 0, 'moved' => $paid], $s);
+                    }
                 }
             }
         }
@@ -122,6 +125,185 @@ class SiblingContractTransferTest extends TestCase
         $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
     }
 
+    public function test_paused_source_can_be_transferred(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $src->forceFill(['Stop' => 1])->save();
+        $this->transfer($token, $src, $sibling)->assertCreated();
+        $this->assertSame(1, (int) $src->fresh()->Stop);
+    }
+
+    public function test_whole_unattended_contract_transfers_all_sessions_and_closes_source(): void
+    {
+        [$token, $src, $sibling, $invoice] = $this->setUpFamily(count: 8, used: 0, charge: 12000, rate: 1500);
+        $this->transfer($token, $src, $sibling, ['preview' => true])->assertOk()
+            ->assertJsonPath('plan.remaining_sessions', 8)
+            ->assertJsonPath('plan.moved_sessions', 8)
+            ->assertJsonPath('plan.paid_amount', 12000)
+            ->assertJsonPath('plan.amount', 12000)
+            ->assertJsonPath('plan.source_keeps_amount', 0);
+
+        $res = $this->transfer($token, $src, $sibling)->assertCreated()
+            ->assertJsonPath('replayed', false)
+            ->assertJsonPath('transfer.moved_sessions', 8)
+            ->assertJsonPath('transfer.amount', 12000);
+        $newId = (int) $res->json('transfer.target_course_id');
+
+        $fresh = $src->fresh();
+        $this->assertSame([0, 0, 0, 1, 'completed'], [
+            (int) $fresh->SessionCount, (int) $fresh->Charge, (int) $fresh->Pay, (int) $fresh->Stop, (string) $fresh->closed_reason,
+        ]);
+        $this->assertSame(0, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
+
+        $srcInv = Invoice::find($invoice->id);
+        $newInv = Invoice::where('StudentClassID', $newId)->first();
+        $this->assertSame([0, 0], [(int) $srcInv->TotalAmount, (int) $srcInv->PaidAmount]);
+        $this->assertSame(0, (int) InvoiceItem::where('InvoiceID', $srcInv->id)->sum('Amount'));
+        $this->assertSame([12000, 12000, 'paid', $sibling->id], [
+            (int) $newInv->TotalAmount, (int) $newInv->PaidAmount, $newInv->Status, (int) $newInv->StudentID,
+        ]);
+        $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_out', 'transfer_in'])->sum('Amount'));
+
+        $new = StudentClass::find($newId);
+        $this->assertSame([$sibling->id, 8, 8, 12000, 1], [
+            (int) $new->StudentID, (int) $new->SessionCount, (int) $new->RemainingSessions, (int) $new->Charge, (int) $new->Paid,
+        ]);
+
+        // Canonical verdict & super_admin lookup must read the emptied transferred source as settled, NOT review_required (需核對).
+        $verdict = app(ContractMoneyVerdict::class);
+        $srcVerdict = $verdict->forCourse($fresh);
+        $this->assertSame(['paid', 0, 0, 0, 0], [$srcVerdict->status, $srcVerdict->owed, $srcVerdict->applied, $srcVerdict->outstanding, $srcVerdict->overpaid]);
+        $newVerdict = $verdict->forCourse($new);
+        $this->assertSame(['paid', 12000, 12000, 0, 0], [$newVerdict->status, $newVerdict->owed, $newVerdict->applied, $newVerdict->outstanding, $newVerdict->overpaid]);
+
+        $superAdminToken = $this->token('S', 1);
+        $lookup = $this->withHeaders(['Authorization' => "Bearer {$superAdminToken}"])
+            ->getJson("/api/v1/admin/student-classes/lookup?ids={$src->ID},{$newId}")->assertOk();
+        $rows = collect($lookup->json('data'))->keyBy('id');
+        $this->assertSame('已收', $rows[$src->ID]['money_note']);
+        $this->assertStringNotContainsString('需核對', (string) $rows[$src->ID]['money_note']);
+        $this->assertSame('已收', $rows[$newId]['money_note']);
+
+        // General director course list must also read the emptied full-transferred source as paid with legacy_paid_flag_only=false.
+        $list = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $srcRow = collect($list['data'] ?? $list)->firstWhere('ID', $src->ID);
+        $this->assertNotNull($srcRow);
+        $this->assertSame('paid', $srcRow['payment_status']);
+        $this->assertFalse($srcRow['legacy_paid_flag_only']);
+        $this->assertSame('paid', $srcRow['billing_verdict']['status'] ?? null);
+
+        // Closed emptied source cannot be transferred again.
+        $this->transfer($token, $src, $sibling)->assertStatus(409)->assertJsonPath('code', 'sibling_transfer_already_done');
+    }
+
+    public function test_unexplained_zero_value_completed_contract_still_requires_review_and_extra_payment_reopens_transferred_source(): void
+    {
+        // Unexplained NT$0 completed contract (positive Rate, zero Charge/SessionCount/Invoice, NO transfer_out proof) must stay review_required.
+        [$token, $src, $sibling, $invoice] = $this->setUpFamily(count: 8, used: 0, charge: 12000, rate: 1500);
+        $unexplained = StudentClass::create([
+            'StudentID' => $src->StudentID, 'GradeID' => 1, 'SubjectID' => (int) $src->SubjectID, 'TeacherID' => (int) $src->TeacherID,
+            'by1' => 1, 'Period' => 4, 'StartDate' => '2026-09-02', 'TotalHours' => 0, 'Charge' => 0, 'Pay' => 0, 'Paid' => 1,
+            'Rate' => 1500, 'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 1, 'closed_reason' => 'completed',
+            'ScheduleMode' => 'count', 'SessionCount' => 0, 'SessionDuration' => 120, 'RemainingSessions' => 0, 'UsedSessions' => 0,
+            'ClassType' => 'one_on_one',
+        ]);
+        Invoice::create(['StudentID' => $src->StudentID, 'StudentClassID' => $unexplained->ID, 'IssueDate' => '2026-09-01',
+            'TotalAmount' => 0, 'PaidAmount' => 0, 'Status' => 'paid', 'Note' => '']);
+
+        $verdict = app(ContractMoneyVerdict::class);
+        $this->assertSame('review_required', $verdict->forCourse($unexplained->fresh())->status);
+
+        $superAdminToken = $this->token('S', 1);
+        $lookup = $this->withHeaders(['Authorization' => "Bearer {$superAdminToken}"])
+            ->getJson("/api/v1/admin/student-classes/lookup?ids={$unexplained->ID}")->assertOk();
+        $this->assertSame('需核對', $lookup->json('data.0.money_note'));
+
+        // General course list must still flag the unexplained zero-value contract (legacy_paid_flag_only=true & review_required).
+        $listBefore = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $unexplainedRow = collect($listBefore['data'] ?? $listBefore)->firstWhere('ID', $unexplained->ID);
+        $this->assertNotNull($unexplainedRow);
+        $this->assertSame('review_required', $unexplainedRow['billing_verdict']['status'] ?? null);
+        $this->assertTrue($unexplainedRow['legacy_paid_flag_only']);
+
+        // A cleanly transferred-out source flips back to review_required if an unexplained extra payment appears later.
+        $this->transfer($token, $src, $sibling)->assertCreated();
+        $this->assertSame('paid', $verdict->forCourse($src->fresh())->status);
+        DB::table('Payment')->insert(['InvoiceID' => $invoice->id, 'Amount' => 500, 'PaidAt' => '2026-09-30', 'Method' => 'cash', 'Note' => '']);
+        $this->assertSame('review_required', $verdict->forCourse($src->fresh())->status);
+        $listAfter = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->getJson("/api/v1/student-classes?campus_id=1&student_id={$src->StudentID}")->assertOk()->json();
+        $reopenedRow = collect($listAfter['data'] ?? $listAfter)->firstWhere('ID', $src->ID);
+        $this->assertNotNull($reopenedRow);
+        $this->assertSame('review_required', $reopenedRow['billing_verdict']['status'] ?? null);
+    }
+
+    public function test_paused_unattended_contract_full_transfer_closes_source_and_withholds_all_lessons(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily(count: 6, used: 0, charge: 9000, rate: 1500);
+        $this->pause($token, $src, 'pause')->assertOk()->assertJsonPath('cancelled_count', 6);
+        $this->transfer($token, $src, $sibling)->assertCreated()
+            ->assertJsonPath('transfer.moved_sessions', 6)
+            ->assertJsonPath('transfer.amount', 9000);
+
+        $fresh = $src->fresh();
+        $this->assertSame([0, 0, 1, 'completed'], [
+            (int) $fresh->SessionCount, (int) $fresh->Charge, (int) $fresh->Stop, (string) $fresh->closed_reason,
+        ]);
+        $this->assertSame(0, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
+    }
+
+    public function test_resume_after_a_transfer_restores_only_the_lessons_still_owned(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        $this->pause($token, $src, 'pause')->assertOk()->assertJsonPath('cancelled_count', 4);
+        $this->transfer($token, $src, $sibling, ['sessions' => 3])->assertCreated();
+        $this->pause($token, $src, 'resume')->assertOk()->assertJsonPath('withheld_count', 3);
+
+        $this->assertSame(1, DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('Status', 'scheduled')->count());
+    }
+
+    public function test_a_lesson_paused_after_it_started_blocks_the_transfer_until_resolved(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        Carbon::setTestNow(Carbon::parse('2026-09-30 23:10:00', 'Asia/Taipei'));
+        $this->pause($token, $src, 'pause')->assertOk();
+        foreach ([['preview' => true], []] as $extra) {
+            $this->transfer($token, $src, $sibling, $extra)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_unmarked_sessions');
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+
+        // The way out named in the message: resume, settle that lesson, transfer.
+        $this->pause($token, $src, 'resume')->assertOk();
+        DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30')->update(['Status' => 'cancelled']);
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
+    public function test_a_lesson_that_ended_today_stays_unknown_through_resume_until_marked(): void
+    {
+        [$token, $src, $sibling] = $this->setUpFamily();
+        Carbon::setTestNow(Carbon::parse('2026-09-30 23:59:30', 'Asia/Taipei'));
+        $this->pause($token, $src, 'pause')->assertOk();
+        $this->pause($token, $src, 'resume')->assertOk();
+        $today = DB::table('ClassSession')->where('StudentClassID', $src->ID)->where('SessionDate', '2026-09-30');
+        $this->assertSame('scheduled', $today->value('Status'));
+
+        foreach ([['preview' => true], []] as $extra) {
+            $this->transfer($token, $src, $sibling, $extra)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_unmarked_sessions');
+        }
+        $this->assertSame(0, SiblingContractTransfer::count());
+
+        $today->update(['Status' => 'cancelled', 'Note' => '']);
+        $this->transfer($token, $src, $sibling)->assertCreated();
+    }
+
+    private function pause(string $token, StudentClass $src, string $action)
+    {
+        return $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/student-classes/{$src->ID}/pause", ['action' => $action]);
+    }
+
     public function test_refuses_cross_campus_stopped_and_over_remaining_without_writing(): void
     {
         [$token, $src, , , $stranger] = $this->setUpFamily(withStranger: true);
@@ -130,8 +312,6 @@ class SiblingContractTransferTest extends TestCase
         [$token, $src, $sibling] = $this->setUpFamily();
         $this->transfer($token, $src, $sibling, ['sessions' => 5])->assertStatus(422)
             ->assertJsonPath('code', 'sibling_transfer_over_remaining')->assertJsonPath('remaining_sessions', 4);
-        $src->forceFill(['Stop' => 1])->save();
-        $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
         $src->forceFill(['Stop' => 0, 'closed_reason' => 'usage_settled'])->save();
         $this->transfer($token, $src, $sibling)->assertStatus(422)->assertJsonPath('code', 'sibling_transfer_source_closed');
 
@@ -393,6 +573,32 @@ class SiblingContractTransferTest extends TestCase
     private function mathId(): int
     {
         return (int) \App\Services\FrontendSubjectIdResolver::resolve('Math');
+    }
+
+    /** #6951: the student list and this transfer must agree on who shares a parent. */
+    public function test_the_student_list_names_the_same_siblings_the_transfer_accepts(): void
+    {
+        [$token, $src, $sibling, , $otherCampus] = $this->setUpFamily(withStranger: true);
+        $own = Student::findOrFail($src->StudentID);
+        $mk = fn (string $phone) => Student::create(['name' => '手足名單-' . uniqid(), 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '', 'parent_phone' => $phone]);
+        $spaced = $mk(' ' . $own->parent_phone . ' ');
+        [$noPhone, $stranger, $viaGuardian, $viaQr] = [$mk(''), $mk('0922000111'), $mk('0922000222'), $mk('0922000333')];
+        $link = fn (Student $s, int $guardianId, string $source) => \App\Models\StudentGuardian::create(['student_id' => $s->id, 'guardian_id' => $guardianId, 'status' => 'active', 'source' => $source]);
+        [$parent, $scanned] = [\App\Models\Guardian::create(['display_name' => '家長甲']), \App\Models\Guardian::create(['display_name' => '家長乙'])];
+        $link($own, $parent->id, 'staff');
+        $link($viaGuardian, $parent->id, 'staff');
+        $link($own, $scanned->id, \App\Models\StudentGuardian::SOURCE_PAIRING_QR);
+        $link($viaQr, $scanned->id, \App\Models\StudentGuardian::SOURCE_PAIRING_QR);
+        $listed = fn (string $as, Student $of) => collect($this->withHeaders(['Authorization' => "Bearer {$as}"])
+            ->getJson("/api/v1/students?branch_id=1&siblings_of={$of->id}&per_page=20")->assertOk()->json('data'))->pluck('id')->sort()->values()->all();
+
+        $this->assertSame([$sibling->id, $spaced->id, $viaGuardian->id], $listed($token, $own));
+        $this->assertSame([], $listed($token, $noPhone));
+        $this->assertSame([], $listed($token, $otherCampus)); // a student of a campus this director cannot see
+        foreach ([$sibling, $spaced, $viaGuardian, $noPhone, $stranger, $viaQr] as $s) {
+            $this->transfer($token, $src, $s, ['preview' => true])->assertOk()
+                ->assertJsonPath('plan.family_link', in_array($s->id, [$sibling->id, $spaced->id, $viaGuardian->id], true));
+        }
     }
 
     private function transfer(string $token, StudentClass $src, Student $target, array $extra = [])

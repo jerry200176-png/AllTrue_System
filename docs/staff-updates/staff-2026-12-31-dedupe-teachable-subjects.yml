@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-31-dedupe-teachable-subjects
+    published_at: "2026-12-31"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 可授課科目不再重複顯示
+    summary: 老師註冊頁只顯示共用科目；跨校與總部畫面若有同名科目會標註分校。
+    items:
+      - category: fixed
+        text: 老師註冊頁「可授課科目」不再重複出現地科、自然或其他分校自建科目。
+      - category: improved
+        text: 跨校老師「帳號設定」與「師資管理」若有不同分校的同名科目，會自動加上分校名稱以便區分。
+    source_refs:
+      - "changelog:2026-12-31:dedupe-teachable-subjects"

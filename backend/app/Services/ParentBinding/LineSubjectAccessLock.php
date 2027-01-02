@@ -2,7 +2,10 @@
 
 namespace App\Services\ParentBinding;
 
+use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
+use WeakMap;
 
 /**
  * #4335: Stable per-LINE-subject advisory serialization key shared by LINE login
@@ -14,12 +17,25 @@ use Illuminate\Support\Facades\DB;
  *   2. READ COMMITTED phantom guardian creation between login's lock check and session insert
  *
  * Multiple subjects are locked in canonical sorted order so cross-subject updates
- * cannot AB/BA deadlock. Lock names hash the subject to <= 64 bytes (MySQL GET_LOCK limit)
- * without exposing raw LINE user IDs in performance_schema.
+ * cannot AB/BA deadlock. Lock names hash the subject to <= 64 bytes (MySQL/MariaDB
+ * GET_LOCK limit) without exposing raw LINE user IDs in performance_schema.
+ *
+ * #6827: Pin GET_LOCK/RELEASE_LOCK to the primary write PDO ($useReadPdo = false)
+ * and track active locks per DB session via WeakMap so nested same-session calls
+ * (e.g. deleteBinding -> revokeGuardianAccess -> GuardianSyncService::revoke, or
+ * bindSiblings -> bind -> linkFromLineBinding) never split across read/write PDOs,
+ * never self-deadlock on re-entry, and release only the locks each frame acquired.
  */
 final class LineSubjectAccessLock
 {
     private const DEFAULT_TIMEOUT_SECONDS = 5;
+
+    /**
+     * Active lock names held per DB session (keyed by underlying write PDO or connection).
+     *
+     * @var WeakMap<object, array<string, true>>|null
+     */
+    private static ?WeakMap $heldLocks = null;
 
     public static function lockName(string $lineUserId): string
     {
@@ -42,8 +58,10 @@ final class LineSubjectAccessLock
     }
 
     /**
-     * Acquire MySQL GET_LOCK() for every distinct non-empty LINE user ID in sorted order,
-     * execute $callback, and release all acquired locks in reverse order.
+     * Acquire MySQL/MariaDB GET_LOCK() on the primary write PDO for every distinct
+     * non-empty LINE user ID in sorted order (skipping keys already held by an outer
+     * frame on the same DB session), execute $callback, and release only the locks
+     * acquired by this frame in reverse order.
      *
      * @template T
      * @param  list<string|null>  $lineUserIds
@@ -61,33 +79,70 @@ final class LineSubjectAccessLock
         }
 
         $connection = DB::connection();
-        if ($connection->getDriverName() !== 'mysql') {
+        if (!in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
             return $callback();
         }
 
         sort($ids, SORT_STRING);
+
+        $session = self::sessionKey($connection);
+        $held = self::heldMap();
+        $sessionHeld = $held[$session] ?? [];
+
+        $toAcquire = [];
+        foreach ($ids as $id) {
+            $name = self::lockName($id);
+            if (!isset($sessionHeld[$name])) {
+                $toAcquire[] = $name;
+            }
+        }
+
+        if ($toAcquire === []) {
+            return $callback();
+        }
+
         $timeout = self::timeoutSeconds();
         $acquired = [];
 
         try {
-            foreach ($ids as $id) {
-                $name = self::lockName($id);
-                $row = $connection->selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$name, $timeout]);
+            foreach ($toAcquire as $name) {
+                $row = $connection->selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$name, $timeout], false);
                 if ((int) ($row->acquired ?? 0) !== 1) {
                     throw new LineSubjectLockTimeoutException('Timed out waiting for LINE subject access lock');
                 }
                 $acquired[] = $name;
+                $current = $held[$session] ?? [];
+                $current[$name] = true;
+                $held[$session] = $current;
             }
 
             return $callback();
         } finally {
+            $current = $held[$session] ?? [];
             foreach (array_reverse($acquired) as $name) {
+                unset($current[$name]);
                 try {
-                    $connection->selectOne('SELECT RELEASE_LOCK(?) AS released', [$name]);
+                    $connection->selectOne('SELECT RELEASE_LOCK(?) AS released', [$name], false);
                 } catch (\Throwable) {
-                    // Connection already dropped; MySQL releases session-scoped GET_LOCK automatically.
+                    // Connection already dropped; MySQL/MariaDB releases session-scoped GET_LOCK automatically.
                 }
             }
+            if ($current === []) {
+                unset($held[$session]);
+            } else {
+                $held[$session] = $current;
+            }
         }
+    }
+
+    /** @return WeakMap<object, array<string, true>> */
+    private static function heldMap(): WeakMap
+    {
+        return self::$heldLocks ??= new WeakMap();
+    }
+
+    private static function sessionKey(ConnectionInterface $connection): object
+    {
+        return $connection instanceof Connection ? $connection->getPdo() : $connection;
     }
 }

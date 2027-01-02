@@ -144,6 +144,22 @@
             </StatusBadge>
           </Button>
         </div>
+        <!-- Outside the four status filters: on a phone they must stay on one row, so this appears only while something waits. -->
+        <Button
+          v-if="isSuperAdmin && (awaitingApprovalCount > 0 || filterStatus === 'awaiting_approval')"
+          type="button"
+          :variant="filterStatus === 'awaiting_approval' ? 'default' : 'outline'"
+          :class="control.row"
+          class="tw:mt-2 tw:min-h-11"
+          :aria-pressed="filterStatus === 'awaiting_approval'"
+          data-testid="awaiting-approval-filter"
+          @click="setQuickFilter(filterStatus === 'awaiting_approval' ? 'pending' : 'awaiting_approval')"
+        >
+          待我核准
+          <StatusBadge v-if="awaitingApprovalCount > 0" tone="warning" class="tw:tabular-nums">
+            {{ awaitingApprovalCount }}<span class="tw:sr-only"> 筆</span>
+          </StatusBadge>
+        </Button>
       </div>
 
       <div :class="surface.card" class="tw:mb-4 tw:pt-3 tw:pb-1" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
@@ -155,7 +171,7 @@
               ref="keywordInput"
               v-model="filterKeyword"
               :class="reportFieldControl"
-              placeholder="標題、描述、頁面"
+              placeholder="標題、描述、頁面、編號"
               @input="onKeywordInput"
             />
             <Button
@@ -217,6 +233,7 @@
                 <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
                   <option value="">全部狀態</option>
                   <option value="pending">待處理（全部）</option>
+                  <option v-if="isSuperAdmin" value="awaiting_approval">待我核准</option>
                   <option value="logged">已記錄未做</option>
                   <option value="new">新提交</option>
                   <option value="triaged">已分類</option>
@@ -294,10 +311,10 @@
           <div role="status" class="tw:grid tw:justify-items-center tw:gap-2">
             <ClipboardList aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
             <p class="tw:text-tpl-body tw:font-semibold">
-              {{ hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議' }}
+              {{ filterStatus === 'awaiting_approval' ? '目前沒有等你核准的回報' : hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議' }}
             </p>
             <p class="tw:text-tpl-caption tw:text-tpl-secondary">
-              {{ hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。' }}
+              {{ filterStatus === 'awaiting_approval' ? '有申請等你核准時，會列在這裡。' : hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。' }}
             </p>
           </div>
           <Button v-if="hasActiveFilters" type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="clearAllFilters">
@@ -322,9 +339,11 @@
                   {{ title }}
                 </span>
                 <span class="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <span class="tw:tabular-nums"><span class="tw:sr-only">回報編號 </span>#{{ bug.id }}</span>
                   <StatusBadge :tone="reportStatusTones[bug.logged_not_done ? 'logged' : bug.status]">
                     {{ reportLabel(bug.status, bug.logged_not_done, bug.answered) }}
                   </StatusBadge>
+                  <StatusBadge v-if="isSuperAdmin && bug.awaiting_approval" tone="warning">待我核准</StatusBadge>
                   <StatusBadge v-if="isUnread(bug)" tone="danger">新動態</StatusBadge>
                   <span v-if="bug.severity">嚴重度 <strong>{{ severityLabel(bug.severity) }}</strong></span>
                   <span v-if="pageLabel" class="tw:[overflow-wrap:anywhere]">{{ pageLabel }}</span>
@@ -387,7 +406,11 @@
       <!-- Bug detail -->
       <div v-if="activeBug" ref="detailCardEl" :class="surface.card" class="detail-card tw:mb-4 tw:min-w-0 tw:p-4">
         <div class="tw:flex tw:items-start tw:justify-between tw:gap-3">
-          <h3 ref="detailTitleEl" tabindex="-1" class="tw:m-0 tw:min-w-0 tw:text-tpl-unit tw:leading-tight tw:[overflow-wrap:anywhere]">{{ detail?.title || activeBug.title }}</h3>
+          <div class="tw:min-w-0">
+            <!-- Beside the heading, not in it: the heading's name stays the report's own title. -->
+            <p class="tw:m-0 tw:text-tpl-body tw:tabular-nums tw:text-tpl-secondary" data-testid="report-number"><span class="tw:sr-only">回報編號 </span>#{{ activeBug.id }}</p>
+            <h3 ref="detailTitleEl" tabindex="-1" class="tw:m-0 tw:min-w-0 tw:text-tpl-unit tw:leading-tight tw:[overflow-wrap:anywhere]">{{ detail?.title || activeBug.title }}</h3>
+          </div>
           <Button type="button" variant="ghost" :class="reportIconControl" aria-label="關閉意見與建議詳情" @click="closeDetail">
             <X aria-hidden="true" />
           </Button>
@@ -484,8 +507,8 @@
           </div>
 
           <BugReportLoggedReview
-            v-if="isSuperAdmin && productLoop?.logged_not_done && !detail.safety_hold"
-            :key="detail.id" :bug-id="detail.id" :self-filed="isReporter"
+            v-if="isSuperAdmin && (productLoop?.logged_not_done || detail.status !== 'closed') && !detail.safety_hold"
+            :key="detail.id" :bug-id="detail.id" :self-filed="isReporter" @approved="loadBugs"
           />
 
           <div v-if="isSuperAdmin && triageContext" class="triage-context-card" :class="reportContext">
@@ -544,15 +567,20 @@
                 placeholder="輸入留言..."
                 rows="3"
                 class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
-                :aria-describedby="replyHasPlaceholder ? 'report-comment-draft-hint' : undefined"
+                :aria-describedby="replyHasPlaceholder || replyRetestBlocked || replyAddition ? 'report-comment-draft-hint' : undefined"
               />
               <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                 <label v-if="isSuperAdmin" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption">
                   <input type="checkbox" v-model="commentIsInternal" /> 內部備註（回報者不可見）
                 </label>
-                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</Button>
+                <Button v-if="replyAddition" id="report-comment-complete" type="button" variant="ghost" :class="control.row" :disabled="commentPending" @click="completeReply">補上驗收說明</Button>
+                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!canPostComment" :aria-busy="commentPending" @click="doAddComment">{{ commentPending ? '送出中…' : '送出' }}</Button>
               </div>
-              <div v-if="replyHasPlaceholder" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
+              <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+                <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，並依範本告訴對方現在可以重試。若只回報進度，請清除「更新狀態」的選擇。</template>
+                <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
+              </div>
             </div>
           </div>
 
@@ -614,7 +642,7 @@
             </div>
             <p v-if="newStatus === 'resolved'" id="report-status-evidence" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               已解決必須附上正式站版本 SHA；這會寫入狀態歷程與證據列，供回報者驗收與稽核。僅合併 PR 不算上線。
-              留言框已預填回覆範本：補上修了什麼後先按「送出」，最新一則公開留言要同時寫出「{{ outcomeLabels.confirm }}」與「{{ outcomeLabels.reopen }}」，才能標記已解決。
+              先公開說明修正內容，請回報者重試並選「{{ outcomeLabels.confirm }}」或「{{ outcomeLabels.reopen }}」。送出留言後再更新狀態。
             </p>
             <p v-else-if="showDispositionFields" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               建議填寫定性與工程連結，讓閉環摘要可追溯，不依賴聊天記憶。
@@ -673,7 +701,7 @@ import {
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
   getToken,
 } from '../lib/bugReportsApi';
-import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, resolveOutcomeLabels, shouldPrefillResolveReply } from '../lib/bugResolveReply';
+import { RESOLVE_REPLY_PLACEHOLDER, buildResolveReplyTemplate, hasResolveReplyPlaceholder, insertResolveReplyAddition, isRetestInvitation, resolveOutcomeLabels, resolveReplyAddition, shouldPrefillResolveReply } from '../lib/bugResolveReply';
 import { bugListDisplay, parseBugReportClientInfo, PRODUCT_DISPOSITION_OPTIONS, dispositionLabel, productLoopPhaseLabel, statusLogDisplayNote } from '../lib/bugReportContext';
 import { reportCourseFocusUrl } from '../lib/appNavigationHistory.js';
 import { getNavigationGroups, getTodoPages, getToolbarItems } from '../lib/navigationRegistry';
@@ -714,6 +742,10 @@ const perPage = ref(20);
 const currentPage = ref(1);
 const lastPage = ref(1);
 const total = ref(0);
+// Reports with a request waiting for this head-office approver, across every campus and status.
+const awaitingApprovalCount = ref(0);
+// "687" or "#687": a report quoted by its number is looked up whatever its status.
+const REPORT_NUMBER = /^#?\d{1,9}$/;
 
 const newStatus = ref('');
 const statusNote = ref('');
@@ -726,6 +758,20 @@ const newComment = ref('');
 const commentIsInternal = ref(false);
 // The untouched template must not reach the reporter (#3959); an internal note is not shown to them.
 const replyHasPlaceholder = computed(() => !commentIsInternal.value && hasResolveReplyPlaceholder(newComment.value));
+const commentRequests = ref(new Set());
+const commentPending = computed(() => commentRequests.value.has(activeBug.value?.id));
+const isPublicResolveDraft = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value);
+const replyAddition = computed(() => isPublicResolveDraft.value
+  ? resolveReplyAddition(newComment.value, detail.value?.resolve_reply_outcomes)
+  : '');
+const replyRetestBlocked = computed(() => isPublicResolveDraft.value && !replyAddition.value
+  && Boolean(newComment.value.trim()) && !isRetestInvitation(newComment.value, detail.value?.resolve_reply_outcomes));
+const canPostComment = computed(() => Boolean(newComment.value.trim())
+  && !replyHasPlaceholder.value && !replyRetestBlocked.value && !replyAddition.value && !commentPending.value);
+function completeReply() {
+  if (!replyAddition.value || commentPending.value) return;
+  newComment.value = insertResolveReplyAddition(newComment.value, replyAddition.value);
+}
 const updatingCommentVisibilityIds = ref(new Set());
 const actionFeedback = ref(null);
 const dispositionOptions = PRODUCT_DISPOSITION_OPTIONS;
@@ -1092,7 +1138,7 @@ async function loadBugs() {
   try {
     const filters = {};
     const st = filterStatus.value === 'pending' ? 'new,triaged,in_progress' : filterStatus.value;
-    if (st) filters.status = st;
+    if (st && !REPORT_NUMBER.test(filterKeyword.value.trim())) filters.status = st;
     if (filterSeverity.value) filters.severity = filterSeverity.value;
     if (filterReporter.value) filters.reporter = filterReporter.value;
     if (filterKeyword.value) filters.keyword = filterKeyword.value;
@@ -1113,6 +1159,7 @@ async function loadBugs() {
     currentPage.value = data.current_page || 1;
     lastPage.value = data.last_page || 1;
     total.value = data.total ?? data.data.length;
+    awaitingApprovalCount.value = Number.isSafeInteger(data.awaiting_approval_count) ? data.awaiting_approval_count : 0;
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     const requestedId = String(props.focusBugId || '');
     if (requestedId && requestedId !== lastFocusedBugId) {
@@ -1247,7 +1294,8 @@ async function doAddComment() {
   const scope = captureDetailScope();
   const submittedDraft = newComment.value;
   const submittedAsInternal = commentIsInternal.value;
-  if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;
+  if (!scope.bug || !canPostComment.value) return;
+  commentRequests.value.add(scope.bug.id);
   try {
     await addBugComment(scope.bug.id, submittedDraft.trim(), submittedAsInternal);
     if (!isCurrentDetailScope(scope)) return;
@@ -1259,6 +1307,8 @@ async function doAddComment() {
     if (isCurrentDetailScope(scope)) loadBugs();
   } catch (e) {
     if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
+  } finally {
+    commentRequests.value.delete(scope.bug.id);
   }
 }
 

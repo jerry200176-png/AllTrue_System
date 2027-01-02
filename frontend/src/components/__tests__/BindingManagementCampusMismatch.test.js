@@ -127,4 +127,48 @@ describe('BindingManagementPage (#4075 stale campus-mismatch bindings)', () => {
     expect(wrapper.text()).not.toContain('舊綁定分校：大安舊校（已轉校）');
     wrapper.unmount();
   });
+
+  it('keeps a failed removal in view and rechecks with a read, never another delete', async () => {
+    unbindBinding.mockRejectedValueOnce(Object.assign(new Error('Server Error'), { status: 500 }));
+    const w = mount(BindingManagementPage, { props: { userRole: 'super_admin', branchId: 1 }, attachTo: document.body });
+    await flushPromises();
+    try {
+      await w.get('button[aria-label="解除 轉校學生 的綁定"]').trigger('click');
+      await flushPromises();
+      const button = (label) => [...document.body.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+      button('確認解除').click();
+      await flushPromises();
+      expect(document.body.textContent).not.toContain('Server Error');
+      expect(document.body.textContent).toContain('還無法確認是否已解除');
+      expect(button('確認解除')).toBeUndefined();
+      const before = fetchBindings.mock.calls.length;
+      button('重新查詢清單').click();
+      await flushPromises();
+      expect(fetchBindings).toHaveBeenCalledTimes(before + 1);
+      expect(unbindBinding).toHaveBeenCalledTimes(1);
+      expect(w.text()).toContain('轉校學生');
+    } finally { w.unmount(); }
+  });
+
+  it('separates channel response from delivery and drops it on campus change', async () => {
+    fetchBindingStats.mockResolvedValueOnce({
+      recent_line_replies: [
+        { at: '2026-12-29T17:51:35+08:00', outcome: 'accepted' },
+        { at: '2026-12-29T17:50:35+08:00', outcome: 'rejected' },
+        { at: '2026-12-29T17:48:35+08:00', outcome: 'unknown' },
+      ],
+    });
+    const w = mount(BindingManagementPage, { props: { userRole: 'director', branchId: 1 } });
+    await flushPromises();
+    const guide = () => w.get('[data-testid="binding-guide"]').text();
+    expect(guide()).toContain('家長沒有收到任何回覆');
+    expect(guide()).toContain('17:51');
+    expect(guide()).toContain('LINE 已受理');
+    expect(guide()).toContain('LINE 拒收');
+    expect(guide()).not.toContain('已送達');
+    await w.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(guide()).not.toContain('17:51');
+    w.unmount();
+  });
 });

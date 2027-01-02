@@ -9,8 +9,10 @@ use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentPlanUnit;
 use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
+use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionMismatches;
 use App\Services\SharedPackagePlanningService;
@@ -63,9 +65,12 @@ final class LessonNotHeld
     /** ClassSession.Note is VARCHAR(255). */
     private const NOTE_LIMIT = 255;
     private const RESTORED_SUFFIX = '; recovered-cancelled';
-    private const SOURCE = 'not_held';
+    public const SOURCE = 'not_held';
     /** Tables whose rows on a lesson the preview's version covers => their lesson column. */
-    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'LearningRecord' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
+    /** All an automatic form ever has filled in, plus what voiding it adds. */
+    private const AUTOMATIC_FORM_COLUMNS = ['id', 'StudentID', 'StudentClassID', 'ClassSessionID', 'TeacherID', 'Subject', 'SessionDate', 'StartTime', 'EndTime',
+        'Status', 'SessionDeducted', 'ExcludeFromSubjectCount', 'VoidedAt', 'VoidedByUserID', 'VoidReason', 'created_at', 'updated_at'];
 
     public const BASIS_CONTRACT_CLOSED = 'contract_closed_before_lesson';
     /** Who or what says the lesson was not held. The first two need a note; the last is checked here. */
@@ -212,22 +217,44 @@ final class LessonNotHeld
             substr((string) $session->SessionDate, 0, 10) >= Carbon::today()->toDateString() => self::NOT_PAST,
             $course->isUsageSettlementLocked() => self::LOCKED,
             StudentSignIn::query()->where('ClassSessionID', $id)->whereNull('VoidedAt')->exists() => self::SIGN_IN,
-            // A voided one counts too: someone once wrote about this lesson.
-            LearningRecord::query()->where('ClassSessionID', $id)->exists() => self::LEARNING_RECORD,
+            // A voided one counts too when someone once wrote about this lesson; a voided form nobody filled in does not.
+            LearningRecord::query()->where('ClassSessionID', $id)->get()
+                ->contains(static fn (LearningRecord $record): bool => !self::isVoidedBlankForm($record)) => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
             $linkedSchedule($session) => self::LINKED_SCHEDULE,
             default => null,
         };
-        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too) and
-        // debit row, and the answer. A refusal that went away since is a change as well, never a silent yes.
+        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too),
+        // debit row and learning record, and the answer. A refusal that went away since is a change as well, never a silent yes.
         $evidence = array_map(static fn (string $column, string $table) => DB::table($table)->where($column, $id)->orderBy('id')->get(),
             self::EVIDENCE, array_keys(self::EVIDENCE));
         $version = sha1((string) json_encode([$session->getAttributes(), (int) $course->StudentID, (int) $course->Stop, (int) $campus,
             $packageId, $evidence, $refusal]));
 
         return [$refusal, $session, $version];
+    }
+
+    /**
+     * Until 2026-08-28 every past lesson got an empty pending form by itself, held or not, and the integrity sweep then voided
+     * those on lessons without attendance. Only a row that still looks exactly like that passes: any other filled column
+     * (one added later too), any other void reason and anything a person hung on it count as evidence. Undoing an attendance
+     * writes the same void reason, so any sign-in or debit the lesson ever had, voided or given back too, counts as well.
+     */
+    private static function isVoidedBlankForm(LearningRecord $record): bool
+    {
+        $filled = array_filter($record->getAttributes(), static fn ($value): bool => $value !== null && $value !== '');
+
+        return $record->isVoided() && $record->Status === 'pending'
+            && $record->VoidReason === LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST
+            && !$record->SessionDeducted && !$record->ExcludeFromSubjectCount
+            && array_diff(array_keys($filled), self::AUTOMATIC_FORM_COLUMNS) === []
+            && $record->authorSnapshots()->doesntExist() && $record->feedback()->doesntExist() && $record->teacherComment()->doesntExist()
+            && StudentPlanUnit::query()->where('completed_session_id', $record->ClassSessionID)->doesntExist()
+            && StudentSignIn::query()->where('ClassSessionID', $record->ClassSessionID)->doesntExist()
+            && DB::table('session_deduction_ledger')->where('class_session_id', $record->ClassSessionID)->doesntExist()
+            && PackageSessionLedger::query()->where('class_session_id', $record->ClassSessionID)->doesntExist();
     }
 
     /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */
@@ -275,13 +302,12 @@ final class LessonNotHeld
         }
         $audit->update(['description' => "標記未上課 #{$session->getKey()}：{$evidence['reason']}",
             'new_data' => (array) $audit->getAttribute('new_data') + ['source' => self::SOURCE] + $evidence]);
+        ReleasedClassSession::replacementNotHeld($session); // #6686
     }
 
     /**
-     * Sets ClassSession::$notHeld on every row with one query: true when it is cancelled and the last status change on
-     * record is the one sign() marked. A restore, or an ordinary cancel after it, is a later change and ends the mark; an
-     * edit of the note or the time is not one.
-     *
+     * The last status change must still mark the cancellation. Live replacements spend a release,
+     * but the releaseMark stays on the original so cancelling the replacement can reopen it.
      * @param iterable<ClassSession> $sessions read with id and Status
      */
     public static function flag(iterable $sessions): void
@@ -301,10 +327,18 @@ final class LessonNotHeld
         $lastChange = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($unknown))->where('action_type', 'update')
             ->whereRaw($status('old_data') . ' <> ' . $status('new_data'))->groupBy('session_id')->selectRaw('MAX(id) as id');
         $marked = DB::table('schedule_audit_logs as log')->joinSub($lastChange, 'last', 'last.id', '=', 'log.id')
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) = ?", [self::SOURCE])
-            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])->pluck('log.session_id')->flip();
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) IN (?, ?)", [self::SOURCE, ReleasedClassSession::SOURCE])
+            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])
+            ->selectRaw("log.session_id, log.id, JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) as source")
+            ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$." . ReleasedClassSession::REBOOKED_BY . "')) as rebooked_by")
+            ->get()->keyBy('session_id');
+        $links = $marked->pluck('rebooked_by')->filter()->unique()->all();
+        $live = $links === [] ? collect() : DB::table('ClassSession')->whereIn('id', $links)
+            ->where('Status', '<>', SessionStatus::CANCELLED)->pluck('id')->flip();
         foreach ($unknown as $id => $session) {
-            $session->notHeld = $marked->has($id);
+            $mark = $marked->get($id);
+            $session->notHeld = $mark !== null && !$live->has((int) $mark->rebooked_by);
+            $session->releaseMark = $mark !== null && $mark->source === ReleasedClassSession::SOURCE ? (int) $mark->id : null;
         }
     }
 
@@ -314,31 +348,51 @@ final class LessonNotHeld
      */
     public static function rowsOf(array $courseIds): Collection
     {
+        return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+    }
+
+    /** @return array<int, int> Keep zeroes for rebooked courses that still need live dates. */
+    public static function countByCourse(array $courseIds): array
+    {
+        return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true || $row->releaseMark !== null)
+            ->groupBy('StudentClassID')->map(static fn (Collection $rows): int => $rows->where('notHeld', true)->count())->all();
+    }
+
+    /** @return Collection<int, ClassSession> flagged */
+    public static function cancelledRows(array $courseIds): Collection
+    {
         $rows = ClassSession::query()->whereIn('StudentClassID', $courseIds)->where('Status', SessionStatus::CANCELLED)
             ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'Status'])->toBase();
         self::flag($rows);
 
-        return $rows->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+        return $rows;
     }
 
     /**
      * Plan lessons held back by the marked lessons of its running members, so none is re-planned. In a group plan one date
      * and time is one lesson for all members, held back unless the plan's ledger was already charged for it. Another
      * member's row proves nothing by itself: while one is still unmarked this plans less, never more, as the callers do.
+     * A released lesson (#6686) is different: one that a member still has, or got back, is planned already.
      * A course of another student or campus that is linked to the plan holds nothing back.
      */
     public static function inPool(CoursePackage $package): int
     {
         // CoursePackage::isOwnedBy() in one query.
-        $marked = self::rowsOf(StudentClass::query()->where('PackageID', $package->getKey())
+        $members = array_values(StudentClass::query()->where('PackageID', $package->getKey())
             ->whereIn('StudentID', Student::query()->whereKey($package->student_id)->where('CampusID', $package->campus_id)->select('id'))
             ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
+        $marked = self::rowsOf($members);
         if (!in_array((string) $package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
             return $marked->count();
         }
 
-        return $marked->map(static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)])
-            ->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
+        $slot = static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
+        $released = $marked->whereNotNull('releaseMark');
+        $live = $released->isEmpty() ? [] : ClassSession::query()->whereIn('StudentClassID', $members)->whereIn('SessionDate', $released->pluck('SessionDate')->unique()->all())
+            ->whereNotIn('Status', ContractScheduleQuota::excludedStatuses())->get(['id', 'SessionDate', 'StartTime'])->toBase()->map($slot)->all();
+
+        return $marked->reject(static fn (ClassSession $row): bool => $row->releaseMark !== null && in_array($slot($row), $live, true))
+            ->map($slot)->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
     }
 
     /** @return array{class_session_id: int, eligible: bool, refusal: ?string, before: array{status: ?string}, after: array{status: ?string}, version: ?string} */

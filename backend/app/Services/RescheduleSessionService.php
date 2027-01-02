@@ -12,6 +12,8 @@ use App\Models\ScheduleChangeLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Billing\HourlyContractHours;
+use App\Services\Billing\HourlyReschedule;
 use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Support\LearningRecordMutableOwnership;
 use Carbon\Carbon;
@@ -39,6 +41,21 @@ class RescheduleSessionService
     public function execute(array $data, int $authUserId = 0): array
     {
         return DB::transaction(function () use ($data, $authUserId): array {
+            $settle = true;
+            $result = $this->move($data, $authUserId, $settle);
+            // #6879: a lesson moved to a shorter or longer slot changes the hours an hourly contract is priced on.
+            if ($settle) {
+                app(HourlyContractHours::class)->settle((int) $data['student_class_id']);
+            }
+
+            return $result;
+        }, 3);
+    }
+
+    /** The move itself; execute() owns the transaction, its retries and the contract fee that follows. */
+    private function move(array $data, int $authUserId, bool &$settle): array
+    {
+        { // body kept at the indentation it had as the transaction closure, so its line history stays readable
             $classId = (int) $data['student_class_id'];
             $oldDate = $data['old_date'] ?? null;
             $newDate = Carbon::parse((string) $data['new_date'])->toDateString();
@@ -179,6 +196,7 @@ class RescheduleSessionService
                     : ($oldStartTime ? substr((string) $oldStartTime, 0, 5) : '');
                 $sourceSlot = ($sourceDate !== '' && $sourceHm !== '') ? [$sourceDate, $sourceHm] : null;
 
+                $settle = HourlyReschedule::prepare($studentClass, $session, $newDate, $startTime, $endTime);
                 $session->SessionDate = $newDate;
                 $session->StartTime = $startTime;
                 $session->EndTime = $endTime;
@@ -278,7 +296,27 @@ class RescheduleSessionService
                 'reset_to_scheduled' => false,
                 'committed' => true,
             ];
-        }, 3);
+        }
+    }
+
+    /** Every timetable row of the contract, locked: what an undo of a move compares and puts back. @return array<int, array<string, mixed>> keyed by id */
+    public static function timetable(int $classId): array
+    {
+        return Schedule::query()->where('student_course_id', $classId)->orderBy('id')->lockForUpdate()->toBase()->get()
+            ->mapWithKeys(static fn (object $row): array => [(int) $row->id => (array) $row])->all();
+    }
+
+    /**
+     * Take out the rows a move added and write back the ones it changed. The caller has checked that nothing changed since.
+     * @param list<int> $added
+     * @param array<int, array<string, mixed>> $before
+     */
+    public static function restoreTimetable(int $classId, array $added, array $before): void
+    {
+        Schedule::query()->where('student_course_id', $classId)->whereIn('id', $added)->toBase()->delete();
+        foreach ($before as $row) {
+            Schedule::query()->toBase()->updateOrInsert(['id' => $row['id']], $row);
+        }
     }
 
     private function assertWithinCourseDateBoundary(StudentClass $course, string $newDate): void

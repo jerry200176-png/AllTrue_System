@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Operations\PendingCaseApproval;
 use App\Operations\PopOperationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -60,12 +61,15 @@ final class PopOperationController extends Controller
         return response()->json(['data' => $preview], $preview['ok'] ? 200 : 409);
     }
 
-    public function pendingLoggedReview(Request $request, int $bugId, PopOperationService $service)
+    public function pendingLoggedReview(Request $request, int $bugId, PopOperationService $service, PendingCaseApproval $cases)
     {
+        $declinesOnly = !$request->routeIs('pop.logged-review');
+        $reviewer = [(int) $request->attributes->get('auth_user')?->id,
+            (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', [])];
         try {
-            $draft = $service->pendingLoggedReview($bugId, (int) $request->attributes->get('auth_user')?->id,
-                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []),
-                declinesOnly: !$request->routeIs('pop.logged-review'));
+            $draft = $service->pendingLoggedReview($bugId, ...$reviewer, declinesOnly: $declinesOnly);
+            // A report that is still open can wait for an approval of its own case (#6913).
+            if ($draft === null && !$declinesOnly) $draft = $cases->forReport($bugId, ...$reviewer);
         } catch (RuntimeException $e) {
             return response()->json(['message' => '目前無法核對待審草稿。'], 409);
         }

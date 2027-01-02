@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-28-refund-sibling-paused
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 暫停中的課也能退費、轉給手足
+    summary: 家長說不上了，主任可以先暫停，再直接退費或轉給手足，不用先恢復課程。
+    items:
+      - category: fixed
+        text: 暫停中的課，「退費」和「轉給手足」按鈕不再消失。已結案的課仍然不能退費或轉讓。
+    source_refs:
+      - "changelog:2026-12-28:refund-sibling-paused"

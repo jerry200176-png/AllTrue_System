@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-31-manual-billing-delivery
+    published_at: "2026-12-31"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 繳費單與收據可一鍵傳送
+    summary: 確認入帳後會顯示該筆收據。核對金額、人數和管道後，按下傳送才會通知家長。
+    items:
+      - category: added
+        text: 在「家長 LINE 通知」可讓繳費單與收據優先用 Telegram，預設關閉，不影響刷卡。
+      - category: improved
+        text: 開啟後，已驗證私聊的家長收 Telegram，其他符合資格的家長收 LINE。同一位只收一次。
+      - category: action_required
+        text: 按「傳給家長」或「傳收據給家長」就會送出。結果不明或只送出部分時，請先向家長核對。
+    source_refs:
+      - "changelog:2026-12-31:manual-billing-delivery"

@@ -114,7 +114,7 @@ final class PopInappProgressReplyTest extends TestCase
         $id = $this->drafted($bug, [], 'req-001', $actor);
 
         self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
-        self::assertStringEndsWith('@10', $this->policy->approverRef());
+        self::assertStringEndsWith('@11', $this->policy->approverRef());
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         $comment = BugReportComment::query()->where('bug_report_id', $bug)->sole();
         self::assertSame([Templates::text('received'), $this->admin], [$comment->body, (int) $comment->author_user_id]);
@@ -292,9 +292,11 @@ final class PopInappProgressReplyTest extends TestCase
     {
         $confirm = Templates::text('deployed_please_confirm');
         self::assertSame(1, preg_match(BugReportService::RETEST_REQUEST_PATTERN, $confirm));
+        self::assertTrue(BugReportService::asksForRetest($confirm));
         self::assertSame(1, preg_match(BugReportService::AWAITING_REPORTER_QUESTION_PATTERN, $confirm));
         foreach (['received', 'in_progress'] as $key) {
             self::assertSame(0, preg_match(BugReportService::RETEST_REQUEST_PATTERN, Templates::text($key)), $key);
+            self::assertFalse(BugReportService::asksForRetest(Templates::text($key)), $key);
             self::assertSame(0, preg_match(BugReportService::AWAITING_REPORTER_QUESTION_PATTERN, Templates::text($key)), $key);
         }
     }

@@ -54,8 +54,11 @@ class ClassSession extends Model
 
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
-    /** #6627, transient, set by LessonNotHeld::flag(): cancelled as "not held, no make-up lesson". Null = not looked up. */
+    /** #6627, transient, set by LessonNotHeld::flag(): cancelled, and automatic planning must not refill it. Null = not looked up. */
     public ?bool $notHeld = null;
+
+    /** #6686, transient, set with $notHeld: the audit row that marks it as released by a person (ReleasedClassSession), also after it is booked again. */
+    public ?int $releaseMark = null;
 
     protected $table = 'ClassSession';
 
@@ -76,6 +79,9 @@ class ClassSession extends Model
 
     /** Transient creation receipt for the schedule audit observer. Never a database column. */
     public ?string $manualBatchDigest = null;
+
+    /** Transient provenance for a cancellation written by a selected contract reduction. */
+    public bool $cancelledByContractLessonReduction = false;
 
     /**
      * Explicitly authorised parallel-course write (EnrollmentService force flow).
@@ -210,6 +216,16 @@ class ClassSession extends Model
 
         return !$this->SessionDate || !$this->StartTime
             || \Carbon\Carbon::parse(substr((string) $this->SessionDate, 0, 10) . ' ' . $this->StartTime)->lte(\Carbon\Carbon::parse($this->updated_at ?? now()));
+    }
+
+    /** #6779: the lesson is over — an earlier day, or today past its end time (no end time today counts as over). */
+    public function hasEnded(): bool
+    {
+        $date = substr((string) $this->SessionDate, 0, 10);
+        $today = \Carbon\Carbon::today()->toDateString();
+
+        return $date < $today || ($date === $today && (empty($this->EndTime)
+            || \App\Services\Scheduling\ContractSessionSchedule::sessionEndedByEndTime($date, (string) $this->EndTime)));
     }
 
     private function assertCourseIsMutable(): void

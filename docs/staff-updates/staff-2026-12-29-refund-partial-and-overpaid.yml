@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-29-refund-partial-and-overpaid
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 部分繳費或多收款的課程可直接辦理退費
+    summary: 退費依實際收款扣除已上課金額計算，未繳餘額與多收金額會在退費時一併結清。
+    items:
+      - category: fixed
+        text: 辦理課程退費時，不再因「尚有未繳金額」或「有多收款項」被擋；確認退費後系統會自動取消該課未繳餘額並結清帳單。
+    source_refs:
+      - "changelog:2026-12-29:refund-partial-and-overpaid"

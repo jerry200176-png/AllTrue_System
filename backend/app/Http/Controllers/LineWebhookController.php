@@ -4,10 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Helpers\FeatureFlag;
 use App\Models\Student;
+use App\Services\Line\BindingReply;
 use App\Services\Line\LinePush;
 use App\Services\Line\ParentMessageLog;
+use App\Services\Line\BindingAttempt;
 use App\Models\StudentLineBinding;
 use App\Models\SystemSetting;
+use App\Services\ParentBinding\BindingRequestService;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\LineBindingWriter;
 use App\Services\ParentBinding\LinePairingService;
@@ -20,12 +23,13 @@ use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 
 class LineWebhookController extends Controller
 {
+    private const BIND_LABEL = '綁定孩子';
+
     // ─────────────────────────────────────────────────────────────────────────
     // Webhook: POST /api/v1/line/webhook/{campusId}
     // ─────────────────────────────────────────────────────────────────────────
@@ -117,7 +121,14 @@ class LineWebhookController extends Controller
             case 'message':
                 $text        = $event['message']['text'] ?? '';
                 $replyToken  = $event['replyToken'] ?? null;
-                $this->handleMessage($lineUserId, $text, $replyToken, $campus);
+                try {
+                    $this->handleMessage($lineUserId, $text, $replyToken, $campus, (int) ($event['timestamp'] ?? now()->getTimestampMs()));
+                } catch (\Throwable $e) {
+                    if (is_string($text) && (str_starts_with(trim($text), '綁定') || BindingAttempt::nearMiss($text) || BindingAttempt::containsCode($text))) {
+                        BindingReply::interrupted((int) $campus->id);
+                    }
+                    throw $e;
+                }
                 app(ParentMessageLog::class)->record($event, (int) $campus->id);
                 break;
             case 'unsend':
@@ -151,6 +162,13 @@ class LineWebhookController extends Controller
             return;
         }
 
+        if (BindingRequestService::enabled((int) $campus->id)) {
+            $this->sendFlexMessage($lineUserId, "歡迎加入 {$campus->name}",
+                "點下方按鈕填孩子的姓名和您的手機，分校確認後就完成綁定。\n\n綁定後可以在 LINE 查看課表、出缺勤和學習評量。" . $notice,
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
+            return;
+        }
+
         $this->sendMessage(
             $lineUserId,
             "您好！歡迎加入 {$campus->name} LINE 官方帳號。\n\n" .
@@ -163,7 +181,7 @@ class LineWebhookController extends Controller
         );
     }
 
-    private function handleMessage(string $lineUserId, string $text, ?string $replyToken, object $campus): void
+    private function handleMessage(string $lineUserId, string $text, ?string $replyToken, object $campus, int $sentAtMs): void
     {
         $trimmed = trim($text);
         // 貼圖、圖片等非文字事件沒有 text，不應自動回覆（避免洗版）
@@ -171,9 +189,34 @@ class LineWebhookController extends Controller
             return;
         }
 
+        // TrimStrings handles edge whitespace. Never guess at a name, code or phone containing invisible separators.
+        if (str_starts_with($trimmed, '綁定') && preg_match('/[\x{200B}\x{FEFF}\x{2060}]/u', $trimmed)) {
+            $this->replyMessage($replyToken, '文字中有隱藏字元。請直接輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格。', $campus);
+            return;
+        }
+
+        // PB-06 (#1442): the filled-in form arrives as this message, so LINE itself says who is asking.
+        if (str_starts_with($trimmed, '綁定申請') && BindingRequestService::enabled((int) $campus->id)) {
+            $this->handleBindingRequest($lineUserId, $trimmed, $replyToken, $campus, $sentAtMs);
+            return;
+        }
+        if (($trimmed === '綁定' || $trimmed === self::BIND_LABEL) && BindingRequestService::enabled((int) $campus->id)) {
+            $this->replyFlexMessage($replyToken, self::BIND_LABEL, '點下方按鈕填孩子的姓名和您的手機，分校確認後就完成綁定。',
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
+            return;
+        }
+
         // PB-05: one-time code from the staff-issued chat link. Never logged or echoed.
         if (preg_match('/^綁定碼\s*([0-9A-Za-z]{16})$/u', $trimmed, $m)) {
             $this->handleBindingByCode($lineUserId, $m[1], $replyToken, $campus);
+            return;
+        }
+
+        // A bare code with the wrong length must stay silent. A 17th character is not a closing quote.
+        if (preg_match('/^綁定碼\s*[0-9A-Za-z]+$/u', $trimmed)) return;
+
+        if (BindingAttempt::containsCode($trimmed)) {
+            $this->replyMessage($replyToken, '請重新開啟分校提供的連結，直接送出綁定碼，不要加引號或其他文字。', $campus);
             return;
         }
 
@@ -206,6 +249,18 @@ class LineWebhookController extends Controller
             return;
         }
 
+        if (preg_match('/^綁定(?:$|\s)/u', $trimmed)) {
+            $this->replyMessage($replyToken, '請在一則訊息中輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格。', $campus);
+            return;
+        }
+
+        // #6828: a bind attempt the patterns above cannot read (no space, a colon, quotes, words in front) used to get
+        // no answer at all, so the parent and the campus could not tell it from a lost message.
+        if (BindingAttempt::nearMiss($trimmed)) {
+            $this->replyMessage($replyToken, '還差一點，請只輸入「綁定 學生姓名 家長手機」，各欄之間留一個空格，例如：綁定 王小明 0912345678。', $campus);
+            return;
+        }
+
         // 一般聊天不回覆：避免家長每傳一句就收到「綁定／入口」洗版。
         // 新用戶加好友時由 follow 事件說明綁定；已綁定者由綁定成功／歡迎回來訊息帶入口即可。
     }
@@ -225,15 +280,16 @@ class LineWebhookController extends Controller
             // 不論是查無此人、手機不符、未登記手機或在他校，都回同一句：避免用回覆文字探測學生是否存在（no enumeration）。
             // 精確原因仍由 ParentBindingObservability 記錄給分校（綁定管理）。
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
-            $message = $normalized === ''
-                ? "還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。"
-                : $this->bindMismatchReply($campus, '綁定 王小明 0912345678');
-            $this->replyMessage($replyToken, $message, $campus);
+            if ($normalized === '') {
+                $this->replyMessage($replyToken, "還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。", $campus);
+                return;
+            }
+            $this->replyMismatch($replyToken, $campus, '綁定 王小明 0912345678');
             return;
         }
         $student = $candidates->first(fn ($s) => StudentContactPhone::matchesNormalizedInput($s, $normalized));
         if (!$student) {
-            $this->replyMessage($replyToken, $this->bindMismatchReply($campus, '綁定 王小明 0912345678'), $campus);
+            $this->replyMismatch($replyToken, $campus, '綁定 王小明 0912345678');
             return;
         }
         $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
@@ -249,10 +305,11 @@ class LineWebhookController extends Controller
         $obs->observe($cid, ParentBindingCodes::CHANNEL_LINE, ParentBindingCodes::METHOD_STUDENT_ID, $c, $normalized !== '' ? $normalized : null);
         if ($c['outcome'] === ParentBindingCodes::OUTCOME_FAILURE) {
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
-            $message = $normalized === ''
-                ? "還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。"
-                : $this->bindMismatchReply($campus, '綁定 1234 0912345678');
-            $this->replyMessage($replyToken, $message, $campus);
+            if ($normalized === '') {
+                $this->replyMessage($replyToken, "還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。", $campus);
+                return;
+            }
+            $this->replyMismatch($replyToken, $campus, '綁定 1234 0912345678');
             return;
         }
         $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
@@ -367,6 +424,44 @@ class LineWebhookController extends Controller
             ->exists();
     }
 
+    /** Same answer for every kind of mismatch; where the campus takes requests it offers the form instead of a dead end. */
+    private function replyMismatch(?string $replyToken, object $campus, string $example): void
+    {
+        if (BindingRequestService::enabled((int) $campus->id)) {
+            $this->replyFlexMessage($replyToken, '還沒綁定成功',
+                "姓名或手機和分校登記的不一樣。點下方按鈕送出申請，由 {$campus->name} 幫您確認。\n\n為保護學生資料，系統不會說明是哪一項不符。",
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
+            return;
+        }
+        $this->replyMessage($replyToken, $this->bindMismatchReply($campus, $example), $campus);
+    }
+
+    private function bindRequestUrl(object $campus): string
+    {
+        return $this->resolveCampusBaseUrl($campus) . '/#/bind?campus=' . (int) $campus->id;
+    }
+
+    /** The answer is the same whether or not such a student exists. */
+    private function handleBindingRequest(string $lineUserId, string $text, ?string $replyToken, object $campus, int $sentAtMs): void
+    {
+        $relationships = ['媽媽' => 'mother', '爸爸' => 'father', '其他家人' => 'other'];
+        if (!preg_match('/^綁定申請\s+(\S.{0,31}?)\s+(媽媽|爸爸|其他家人)\s+(09\d{8})$/u', $text, $m)) {
+            $this->replyFlexMessage($replyToken, '申請還沒送出', '內容不完整。請點下方按鈕重新填寫，再直接傳送，不要修改文字。',
+                $this->bindRequestUrl($campus), $campus, self::BIND_LABEL);
+            return;
+        }
+        $kept = app(BindingRequestService::class)->submit((int) $campus->id, $lineUserId, $m[1], $relationships[$m[2]], $m[3], $sentAtMs);
+        $this->replyMessage($replyToken, $kept
+            ? "已收到「{$m[1]}」的綁定申請。{$campus->name} 確認後，會在這裡通知您。"
+            : '您已經送出好幾筆申請，請等分校確認完再送。', $campus);
+    }
+
+    /** @return array<string,mixed> a message with the button that opens this campus's parent portal */
+    public function portalMessage(string $title, string $body, object $campus): array
+    {
+        return $this->buildFlexMessage($title, $body, $this->getPortalUrl($campus));
+    }
+
     /**
      * 綁定比對失敗的統一回覆：告訴家長要檢查什麼、可以找誰，但不透露是姓名還是手機不符、
      * 學生是否存在或在哪一分校（避免被用來探測學生資料）。
@@ -457,7 +552,7 @@ class LineWebhookController extends Controller
 
     // ─────────────────────────────────────────────────────────────────────────
     // Director API: GET/PUT /api/v1/line/notify-settings
-    // 每間分校「哪些事要用 LINE 通知」。主任只能改自己分校。
+    // 每間分校的家長通知設定。主任只能改自己分校。
     // ─────────────────────────────────────────────────────────────────────────
 
     public function notifySettings(Request $request): \Illuminate\Http\JsonResponse
@@ -469,6 +564,7 @@ class LineWebhookController extends Controller
 
         return response()->json([
             'campus_id' => (int) $campus->id,
+            'telegram_ready' => LineNotifySettings::telegramReady($campus),
             'settings' => LineNotifySettings::get((int) $campus->id),
         ]);
     }
@@ -490,6 +586,11 @@ class LineWebhookController extends Controller
             return $campus;
         }
 
+        $enableTelegram = !empty($data['settings']['swipe_telegram']) || !empty($data['settings']['billing_telegram']);
+        if ($enableTelegram && !LineNotifySettings::telegramReady($campus)) {
+            return response()->json(['message' => '請先完成本分校的 Telegram 機器人與私聊驗證設定。'], 422);
+        }
+
         LineNotifySettings::set((int) $campus->id, array_map('boolval', $data['settings']));
         Log::info('[line_notify_settings_changed]', [
             'operator_id' => $request->attributes->get('auth_user')->id ?? null,
@@ -498,7 +599,7 @@ class LineWebhookController extends Controller
         ]);
 
         return response()->json([
-            'message' => 'LINE 通知設定已儲存',
+            'message' => '家長通知設定已儲存',
             'settings' => LineNotifySettings::get((int) $campus->id),
         ]);
     }
@@ -617,7 +718,7 @@ class LineWebhookController extends Controller
     // LINE messaging helpers
     // ─────────────────────────────────────────────────────────────────────────
 
-    private function buildFlexMessage(string $title, string $body, string $url): array
+    private function buildFlexMessage(string $title, string $body, string $url, string $label = '查看學習狀況'): array
     {
         return [
             'type'     => 'flex',
@@ -658,37 +759,27 @@ class LineWebhookController extends Controller
                         'type'   => 'button',
                         'style'  => 'primary',
                         'color'  => '#06C755',
-                        'action' => ['type' => 'uri', 'label' => '查看學習狀況', 'uri' => $url],
+                        'action' => ['type' => 'uri', 'label' => $label, 'uri' => $url],
                     ]],
                 ],
             ],
         ];
     }
 
-    private function sendFlexMessage(string $lineUserId, string $title, string $body, string $url, object $campus): void
+    private function sendFlexMessage(string $lineUserId, string $title, string $body, string $url, object $campus, string $label = '查看學習狀況'): void
     {
         $token = $campus->messaging_channel_token ?? '';
         if (!$token) return;
         try {
-            app(LinePush::class)->send($token, $lineUserId, [$this->buildFlexMessage($title, $body, $url)]);
+            app(LinePush::class)->send($token, $lineUserId, [$this->buildFlexMessage($title, $body, $url, $label)]);
         } catch (\Exception $e) {
             Log::error("LINE push flex [{$campus->name}]: " . $e->getMessage());
         }
     }
 
-    private function replyFlexMessage(?string $replyToken, string $title, string $body, string $url, object $campus): void
+    private function replyFlexMessage(?string $replyToken, string $title, string $body, string $url, object $campus, string $label = '查看學習狀況'): void
     {
-        if (!$replyToken) return;
-        $token = $campus->messaging_channel_token ?? '';
-        if (!$token) return;
-        try {
-            Http::withToken($token)->post('https://api.line.me/v2/bot/message/reply', [
-                'replyToken' => $replyToken,
-                'messages'   => [$this->buildFlexMessage($title, $body, $url)],
-            ]);
-        } catch (\Exception $e) {
-            Log::error("LINE reply flex [{$campus->name}]: " . $e->getMessage());
-        }
+        BindingReply::send($campus, $replyToken, $this->buildFlexMessage($title, $body, $url, $label));
     }
 
     private function sendMessage(string $lineUserId, string $text, object $campus): void
@@ -707,16 +798,6 @@ class LineWebhookController extends Controller
 
     private function replyMessage(?string $replyToken, string $text, object $campus): void
     {
-        if (!$replyToken) return;
-        $token = $campus->messaging_channel_token ?? '';
-        if (!$token) return;
-        try {
-            Http::withToken($token)->post('https://api.line.me/v2/bot/message/reply', [
-                'replyToken' => $replyToken,
-                'messages'   => [['type' => 'text', 'text' => $text]],
-            ]);
-        } catch (\Exception $e) {
-            Log::error("LINE reply [{$campus->name}]: " . $e->getMessage());
-        }
+        BindingReply::send($campus, $replyToken, ['type' => 'text', 'text' => $text]);
     }
 }

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\UserCampus;
 use App\Models\UserCapabilityGrant;
 use App\Services\StaffCapabilityAuthorizer;
+use App\Services\TeacherRfidAssignment;
 use App\Services\TeacherScopeService;
 use App\Support\PinGate;
 use App\Support\Utf8mb3SearchSanitizer;
@@ -885,8 +886,15 @@ class ProfileController extends Controller
         }
         // One save, one transaction: account fields, campus links, cards, subjects and scopes land together or not at all
         // (#3758: a refused card used to arrive after the campus links were already changed).
+        $cardCampuses = TeacherRfidAssignment::campuses($user, $input);
+        $statusChanged = $user->isDirty('status');
         DB::beginTransaction();
         try {
+            if ($cardCampuses && !TeacherRfidAssignment::lockCurrent($user, $cardCampuses)) {
+                DB::rollBack();
+
+                return response()->json(['message' => '老師的帳號或分校已異動，請重新整理再試。'], 409);
+            }
             DB::transaction(function () use ($request, $user, $endTargetSessions) {
                 $user->save();
                 if ($endTargetSessions) {
@@ -943,6 +951,10 @@ class ProfileController extends Controller
                     $updateData = ['CampusID' => $newCampusId];
                     if ((int) $existing->CampusID !== $newCampusId) {
                         $updateData += $linkAttrs($newCampusId);
+                        // A new campus has no prior card. Never bring the old campus's card along.
+                        if ($cardCampuses) {
+                            $updateData['RFID'] = null;
+                        }
                     }
                     DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $existing->CampusID)->update($updateData);
                 } else {
@@ -971,7 +983,10 @@ class ProfileController extends Controller
             }
 
             if ($user->type === 'T') {
-                $rfidErr = $this->applyTeacherRfidInput($user, $input);
+                $rfidErr = $cardCampuses ? $this->applyTeacherRfidInput($user, $input, $statusChanged) : null;
+                if (!$rfidErr && $cardCampuses && $statusChanged && $user->status === 'active' && !TeacherRfidAssignment::retainedCardsAvailable($user)) {
+                    $rfidErr = response()->json(['message' => '原有打卡卡號已被使用，請先確認卡片歸屬再啟用帳號。'], 422);
+                }
                 if ($rfidErr !== null) {
                     DB::rollBack(); // a refused card leaves nothing of this save behind (#3758)
 
@@ -991,6 +1006,9 @@ class ProfileController extends Controller
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
+            if ($cardCampuses && DB::transactionLevel() === 0 && \App\Support\DeadlockRetry::causedBy($e)) {
+                return response()->json(['message' => '另一位同仁正在更新資料，請重新整理再試。'], 409);
+            }
 
             throw $e;
         }
@@ -1195,15 +1213,13 @@ class ProfileController extends Controller
 
     /**
      * 寫入老師 RFID：UserCampus.RFID 是唯一權威來源。
+     * #6830 / in-app #701: 停用（離職）老師帳號不得佔用打卡卡號；
+     * 停用時自動釋放分校卡號，替在職老師綁卡時自動釋放同分校停用帳號遺留的舊卡號。
      *
      * @return \Illuminate\Http\JsonResponse|null 錯誤時回傳 JSON，成功為 null
      */
-    private function applyTeacherRfidInput(User $user, array $input): ?\Illuminate\Http\JsonResponse
+    private function applyTeacherRfidInput(User $user, array $input, bool $statusChanged): ?\Illuminate\Http\JsonResponse
     {
-        if (!Schema::hasColumn('UserCampus', 'RFID')) {
-            return null;
-        }
-
         $allowed = DB::table('UserCampus')
             ->where('UserID', $user->id)
             ->pluck('CampusID')
@@ -1214,6 +1230,37 @@ class ProfileController extends Controller
         if (request()->attributes->get('auth_role') !== 'super_admin') {
             $mine = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
             $allowed = array_values(array_intersect($allowed, $mine));
+        }
+
+        if (TeacherRfidAssignment::disabled($user)) {
+            // The full edit form always resends status. Only an actual suspension clears all managed links.
+            if (!$statusChanged) {
+                $map = $input['rfid_by_branch'] ?? [];
+                if (!array_key_exists('rfid_by_branch', $input) && array_key_exists('rfid', $input)) {
+                    $main = (int) DB::table('UserCampus')->where('UserID', $user->id)->value('CampusID');
+                    $map = [$main => $input['rfid']];
+                }
+                // An unchanged card is a no-op; only a blank returns it and only a different value is a new claim.
+                $current = DB::table('UserCampus')->where('UserID', $user->id)->pluck('RFID', 'CampusID');
+                $returned = [];
+                foreach (array_intersect($allowed, array_map('intval', array_keys($map))) as $campus) {
+                    $val = trim((string) ($map[$campus] ?? ''));
+                    if ($val === '') {
+                        $returned[] = $campus;
+                    } elseif ($val !== trim((string) ($current[$campus] ?? ''))) {
+                        return response()->json(['message' => '停用中的老師只能退卡，請先啟用帳號再綁定。'], 422);
+                    }
+                }
+                $allowed = $returned;
+            }
+            if ($allowed !== []) {
+                DB::table('UserCampus')
+                    ->where('UserID', $user->id)
+                    ->whereIn('CampusID', $allowed)
+                    ->update(['RFID' => null]);
+            }
+
+            return null;
         }
 
         if (array_key_exists('rfid_by_branch', $input)) {
@@ -1237,7 +1284,7 @@ class ProfileController extends Controller
                 if (strlen($val) > 32) {
                     return response()->json(['message' => 'RFID 長度不可超過 32 字元'], 422);
                 }
-                if (!$this->teacherRfidUniqueAtCampus($cid, $val, (int) $user->id)) {
+                if (!TeacherRfidAssignment::available($cid, $val, (int) $user->id)) {
                     $label = $this->campusLabel($cid);
 
                     return response()->json(['message' => "RFID「{$val}」在{$label}已被其他老師使用"], 422);
@@ -1245,33 +1292,31 @@ class ProfileController extends Controller
                 $writes[$cid] = $val;
             }
             foreach ($writes as $cid => $val) {
+                if ($val !== null) {
+                    TeacherRfidAssignment::releaseDisabled($cid, $val, (int) $user->id);
+                }
                 DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $cid)->update(['RFID' => $val]);
             }
         } elseif (array_key_exists('rfid', $input)) {
             $raw = $input['rfid'];
-            $val = $raw === null || $raw === '' ? null : trim((string) $raw);
+            $val = trim((string) $raw);
+            $val = $val === '' ? null : $val;
             if ($val !== null && strlen($val) > 32) {
                 return response()->json(['message' => 'RFID 長度不可超過 32 字元'], 422);
             }
             $mainCampusId = (int) (DB::table('UserCampus')->where('UserID', $user->id)->value('CampusID') ?? 0);
             if ($mainCampusId > 0 && in_array($mainCampusId, $allowed, true)) {
-                if ($val !== null && !$this->teacherRfidUniqueAtCampus($mainCampusId, $val, (int) $user->id)) {
+                if ($val !== null && !TeacherRfidAssignment::available($mainCampusId, $val, (int) $user->id)) {
                     return response()->json(['message' => 'RFID 於主分校已被其他老師使用'], 422);
+                }
+                if ($val !== null) {
+                    TeacherRfidAssignment::releaseDisabled($mainCampusId, $val, (int) $user->id);
                 }
                 DB::table('UserCampus')->where('UserID', $user->id)->where('CampusID', $mainCampusId)->update(['RFID' => $val]);
             }
         }
 
         return null;
-    }
-
-    private function teacherRfidUniqueAtCampus(int $campusId, string $rfid, int $excludeUserId): bool
-    {
-        return !DB::table('UserCampus')
-            ->where('CampusID', $campusId)
-            ->where('RFID', $rfid)
-            ->where('UserID', '!=', $excludeUserId)
-            ->exists();
     }
 
     private function campusLabel(int $campusId): string

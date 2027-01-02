@@ -5,7 +5,6 @@ namespace App\Services\Line;
 use App\Models\Campus;
 use App\Models\Student;
 use App\Models\StudentSignIn;
-use App\Support\LineNotifySettings;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -22,14 +21,18 @@ class SwipePhotoDelivery
     public function pushToParents(Student $student, Campus $campus, string $imageUrl, ?string $flexRatio): int
     {
         $token = (string) ($campus->messaging_channel_token ?? '');
-        if ($token === '' || !LineNotifySettings::enabled((int) $campus->getKey(), 'swipe')) {
+        if ($token === '') {
             return 0;
         }
         $parents = app(ParentLinePush::class);
-        $text = $this->swipePhotoText($student);
+        $latest = StudentSignIn::query()
+            ->where('StudentID', $student->getKey())->where('CampusID', $campus->getKey())
+            ->whereDate('SignInDT', today())->whereNull('VoidedAt')
+            ->whereIn('Memo', ['swipe-rfid', 'self_study'])->orderByDesc('id')->first();
+        $text = $this->swipePhotoText($student, $latest);
 
         return $parents->deliver(
-            $parents->bindings((int) $student->getKey(), (int) $campus->getKey()),
+            app(SwipeTelegramDelivery::class)->route($student, $campus, $latest),
             (int) $student->getKey(),
             (int) $campus->getKey(),
             'swipe_photo',
@@ -123,17 +126,9 @@ class SwipePhotoDelivery
      * 照片配的文字。讀卡機不知道到班/離班，由 swipe-rfid 剛寫的今日刷卡紀錄判斷。
      * 只認 2 分鐘內的簽到/簽退；照片比刷卡先到或找不到紀錄 → 不寫到班/離班，避免講錯。
      */
-    private function swipePhotoText(Student $student): string
+    private function swipePhotoText(Student $student, ?StudentSignIn $latest): string
     {
         $now = now();
-        $latest = StudentSignIn::query()
-            ->where('StudentID', $student->getKey())
-            ->whereDate('SignInDT', $now->toDateString())
-            // 只看刷卡寫的列；簽退後補的 presence-window、人工補登不算。
-            ->whereIn('Memo', ['swipe-rfid', 'self_study'])
-            ->orderByDesc('id')
-            ->first();
-
         $recent = fn ($dt) => $dt && Carbon::parse($dt)->diffInSeconds($now, true) <= self::PHOTO_TEXT_WINDOW_SECONDS;
         $label = '刷卡';
         $at = $now;

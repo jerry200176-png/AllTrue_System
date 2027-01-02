@@ -1620,6 +1620,10 @@ class PaymentReportApiTest extends TestCase
 
         $res->assertOk()
             ->assertJsonPath('session_dates.0.date', '2026/09/15')
+            ->assertJsonPath('session_dates.0.start_time', '16:00')
+            ->assertJsonPath('session_dates.0.end_time', '17:00')
+            ->assertJsonPath('session_dates.0.expected', false)
+            ->assertJsonPath('attended_dates', ['2026/09/15'])
             ->assertJsonCount(1, 'session_dates');
     }
 
@@ -1907,6 +1911,30 @@ class PaymentReportApiTest extends TestCase
         $this->assertCount(7, $attendedOnly);
         $this->assertCount(1, $expectedOnly);
         $this->assertSame('2026/05/29', $expectedOnly[0]['date']);
+        $this->assertSame('18:00', $expectedOnly[0]['start_time']);
+        $this->assertSame('20:00', $expectedOnly[0]['end_time']);
+    }
+
+    public function test_count_receipt_keeps_each_same_day_time_and_caps_only_planned_lessons(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $sc = $this->createCountModeClass($student->id, ['SessionCount' => 3]);
+        foreach ([
+            ['15:00', '16:20', 'completed'], ['00:00', '01:30', 'attended'],
+            ['12:00', '13:00', 'cancelled'], ['19:00', '20:00', 'scheduled'], ['17:15', '18:30', 'rescheduled'],
+        ] as [$start, $end, $status]) {
+            ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => '2026-05-08',
+                'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
+        }
+        $report = $this->createConfirmedReport($student, $sc);
+        $this->withToken($token)->getJson("/api/v1/payment-reports/{$report->id}/receipt")->assertOk()
+            ->assertJsonPath('attended_dates', ['2026/05/08', '2026/05/08'])
+            ->assertJsonPath('session_dates', [
+                ['date' => '2026/05/08', 'expected' => false, 'start_time' => '00:00', 'end_time' => '01:30'],
+                ['date' => '2026/05/08', 'expected' => false, 'start_time' => '15:00', 'end_time' => '16:20'],
+                ['date' => '2026/05/08', 'expected' => true, 'start_time' => '17:15', 'end_time' => '18:30'],
+            ]);
     }
 
     // 已上課堂數已達已購堂數時，不再補預期（即使仍有未來排課）
@@ -2913,6 +2941,57 @@ class PaymentReportApiTest extends TestCase
         $this->assertSame('cancelled', $histRow['first_session_source']);
         $this->assertFalse($histRow['is_prepaid']);
         $this->assertStringContainsString('歷史', $histRow['first_session_note']);
+    }
+
+    /**
+     * #6612: a stopped, paid course of a shared plan is 已完課 when the plan's ledger is used up, not when the course's own
+     * column (or the plan's cached counter) says 0. The receipt list and the single receipt must agree.
+     */
+    public function test_receipts_call_a_shared_plan_course_finished_only_when_the_plan_is_used_up(): void
+    {
+        $auth = ['Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json'];
+        $student = $this->createStudent(1);
+        $plan = fn (int $studentId): int => (int) CoursePackage::create(['student_id' => $studentId, 'campus_id' => 1, 'name' => 'P',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10, 'remaining_sessions' => 0, 'used_sessions' => 10,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true])->id;
+        $own = $plan($student->id);
+        $stopped = ['Stop' => 1, 'Paid' => 1, 'StartDate' => '2026-03-01'];
+        $courses = [
+            'zero' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => 0]),
+            'unknown' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => null, 'SubjectID' => 2]),
+            'stale' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $own, 'RemainingSessions' => 4, 'SubjectID' => 3]),
+            // Another student's plan is never read, and a single contract keeps its own count.
+            'foreign' => $this->createCountModeClass($student->id, $stopped + ['PackageID' => $plan($this->createStudent(1)->id), 'RemainingSessions' => 0, 'SubjectID' => 4]),
+            'single_zero' => $this->createCountModeClass($student->id, $stopped + ['RemainingSessions' => 0, 'SubjectID' => 5]),
+            'single_left' => $this->createCountModeClass($student->id, $stopped + ['RemainingSessions' => 5, 'SubjectID' => 6]),
+        ];
+        $reports = array_map(fn (StudentClass $c) => $this->createConfirmedReport($student, $c), $courses);
+        $use = fn (int $lessons) => \App\Models\PackageSessionLedger::create(['package_id' => $own, 'student_class_id' => $courses['zero']->ID, 'delta' => -$lessons, 'reason' => 'attendance']);
+        $assertShown = function (array $expected) use ($auth, $reports): void {
+            $rows = collect($this->withHeaders($auth)->getJson('/api/v1/accounting/payments?branch_id=1&start=2026-04-01&end=2026-04-30')->assertOk()->json('data'))->keyBy('report_id');
+            foreach ($expected as $key => [$code, $remaining]) {
+                $row = $rows[$reports[$key]->id];
+                $this->assertSame([$code, $remaining], [$row['course_lifecycle'], $row['remaining_sessions']], "list: {$key}");
+                $receipt = $this->withHeaders($auth)->getJson("/api/v1/payment-reports/{$reports[$key]->id}/receipt")->assertOk()->json();
+                $this->assertSame($code, $receipt['course_lifecycle'], "receipt: {$key}");
+                $this->assertSame($code === 'history_completed', str_contains($row['first_session_note'], '歷史'), "list note: {$key}");
+                $this->assertSame($row['first_session_note'], $receipt['first_session_note'], "receipt note: {$key}");
+            }
+        };
+        $unchanged = ['foreign' => ['history_completed', 0], 'single_zero' => ['history_completed', 0], 'single_left' => ['paused', 5]];
+
+        $use(3);
+        $assertShown(['zero' => ['paused', 7], 'unknown' => ['paused', 7], 'stale' => ['paused', 7]] + $unchanged);
+
+        $use(7);
+        $assertShown(['zero' => ['history_completed', 0], 'unknown' => ['history_completed', 0], 'stale' => ['history_completed', 0]] + $unchanged);
+
+        // A course since moved to another student: this student's receipt row does not show the new student's plan.
+        $other = $this->createStudent(1);
+        $moved = $this->createCountModeClass($other->id, $stopped + ['PackageID' => $plan($other->id), 'RemainingSessions' => 0, 'SubjectID' => 7]);
+        $report = $this->createConfirmedReport($student, $moved);
+        $row = collect($this->withHeaders($auth)->getJson('/api/v1/accounting/payments?branch_id=1&start=2026-04-01&end=2026-04-30')->assertOk()->json('data'))->firstWhere('report_id', $report->id);
+        $this->assertSame(['history_completed', 0], [$row['course_lifecycle'], $row['remaining_sessions']]);
     }
 
     /** #4847 review: a confirmed report without InvoiceID whose Payment is on this student's bill is not a mismatch. */

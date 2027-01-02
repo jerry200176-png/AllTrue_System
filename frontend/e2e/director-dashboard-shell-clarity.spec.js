@@ -123,6 +123,10 @@ async function openPilot(page, {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: workflows }) });
       return;
     }
+    if (p.endsWith('/binding-requests/pending-count')) {
+      await route.fulfill({ json: { pending: 0 } });
+      return;
+    }
     if (p.includes('/schedule-discrepancies/summary')) {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 }) });
       return;
@@ -210,6 +214,41 @@ for (const viewport of [
     await trust.screenshot({ path: path.join(shotDir, `trust-actions-${viewport.name}.png`) });
     await secondStudent.click();
     await expect(page.locator('#course-filter-student')).toHaveValue(TRUST_STUDENTS[1].student_name);
+  });
+}
+
+// #6894: one lesson to book used to show as a red 45/100. Routine to-dos are counted, and the card names the course.
+for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
+  test(`director sees a to-do count and the course to open, not a low score @${viewport.name}`, async ({ page }) => {
+    const person = { student_class_id: 8130, student_id: 9130, student_name: '合成補排學生', subject_id: 2, subject_name: '數學', remaining_sessions: 3, why: '還有剩餘堂數，但沒有排未來的課' };
+    const trustCenter = {
+      score: 100, max: 100, status: 'green', critical_count: 0, warning_count: 2,
+      headline: '有 2 件例行待辦：補排課或聯繫家長。不是資料出錯。',
+      decisions: [
+        { key: 'stranded_paid', severity: 'warning', target: 'course-mgmt', title: '3 堂還有剩餘，但沒有排未來的課', why: '還有堂數卻看不到下一堂課，家長可能會來問。', next_step: '補固定時段；暫時不上課就聯繫休眠。', action_label: '打開名單處理', has_drilldown: true, people_total: 1, people: [person] },
+        { key: 'dormant_hold', severity: 'warning', target: 'course-mgmt', title: '1 位已付休眠要聯繫', why: '學生暫停上課但還有堂數，這是正常狀態，不是資料出錯；聯繫家長確認下一步即可。', next_step: '連絡家長：恢復上課、繼續暫停、或討論結案方向。', action_label: '打開聯繫名單', has_drilldown: true, people_total: 1, people: [{ ...person, why: '已付但近 14 天沒排課' }] },
+      ],
+    };
+    await openPilot(page, { viewport, pageName: 'app', trustCenter, studentCourses: [{ id: 8130, student_id: 9130, student_name: person.student_name, subject: '數學' }] });
+    await expect(page.locator('.brand-idle-layer')).toBeHidden();
+    const trust = page.getByRole('complementary', { name: '課表正確度' });
+    const count = trust.locator('summary strong').first();
+    await expect(count).toHaveText('2 件待處理');
+    await expect(trust).not.toContainText('/100');
+    await expect(count).toHaveCSS('color', await trust.locator('summary').first().evaluate(element => getComputedStyle(element).color));
+    await trust.locator('summary').first().press('Enter');
+    const stranded = trust.locator('article').filter({ hasText: '合成補排學生（數學）：還有堂數，沒排未來的課' });
+    const go = stranded.getByRole('button', { name: /合成補排學生/ });
+    await expect(go).toContainText('數學 · 剩 3 堂');
+    expect((await go.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    const { violations } = await new AxeBuilder({ page }).include('.director-workbench-v2__aside')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    fs.mkdirSync(shotDir, { recursive: true });
+    await trust.screenshot({ path: path.join(shotDir, `trust-todo-count-${viewport.name}.png`) });
+    await go.click();
+    await expect(page.locator('#course-filter-student')).toHaveValue(person.student_name);
   });
 }
 

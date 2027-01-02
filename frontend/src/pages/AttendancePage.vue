@@ -161,6 +161,11 @@
             <p role="status">打卡紀錄已變更，請重新載入完整清單。</p>
             <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入打卡紀錄</Button>
           </div>
+          <div v-if="isDirectorOrAdmin && branchId && punchSheet && !teacherAdjustBlocked && !teacherRecordsError && !adjustModal.visible" class="tw:px-4 tw:py-4 tw:md:px-5">
+            <a :href="punchSheet.href" :download="punchSheet.filename" :class="cn(buttonVariants({ variant: 'outline' }), control.row, 'tw:h-auto tw:max-w-full tw:whitespace-normal')">
+              下載 {{ exportMonthRef }} 缺卡工時核對表
+            </a>
+          </div>
         </SectionCard>
       </details>
 
@@ -468,7 +473,7 @@
               <span class="tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
               <span class="tw:wrap-anywhere"><span class="tw:sr-only">老師：</span>{{ s.teacher_name || '—' }}</span>
             </span>
-            <p v-if="s.status_note" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ s.status_note }}</p>
+            <p v-if="userNoteText(s.status_note)" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ userNoteText(s.status_note) }}</p>
           </li>
         </ul>
       </section>
@@ -1104,6 +1109,7 @@
 <script setup>
 import { trackedFetch as fetch, quietly } from '../lib/loadingBar';
 import { ymdInTaipei, recentDaysRangeTaipei } from '@/lib/sessionDates.js';
+import { missingPunchSheet } from '../lib/missingPunchSheet.js';
 import { withPoolNotice } from '../lib/sharedPoolNotice.js';
 import { ref, computed, reactive, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { supabase } from '../supabase';
@@ -1119,7 +1125,8 @@ import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
 import PendingAttendanceStatus from '../components/PendingAttendanceStatus.vue';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
+import { cn } from '../lib/utils';
 import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
@@ -1135,6 +1142,7 @@ import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
 import { undoLeaveWithPreview, requestLeaveReview } from '../lib/leaveUndo';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
+import { userNoteText } from '../lib/sessionNoteDisplay';
 import { previewSuccessorLeave, applySuccessorLeave, successorImpactItems, leaveWithRenewalShift } from '../lib/leaveSuccessorShift.js';
 import SuccessorLeaveBlockers from '../components/course-management/SuccessorLeaveBlockers.vue';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
@@ -1314,6 +1322,7 @@ function showTeacherToast(text) {
 // ── 月報匯出 refs ──
 const exportMonthRef    = ref(ymdInTaipei().slice(0, 7));
 const exportMonthLoading = ref(false);
+const punchSheet = computed(() => missingPunchSheet(exportMonthRef.value));
 
 async function exportTeacherMonthly() {
   if (exportMonthLoading.value) return;

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Scheduling\StudentScheduleLock;
 use App\Services\AttendanceSubjectGuard;
 use App\Models\ClassSession;
 use App\Models\Invoice;
@@ -37,6 +38,7 @@ use App\Services\Scheduling\BillingContractLockGuard;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\FixedWeekdayHistory;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
 use App\Services\SubstituteScheduleService;
@@ -44,6 +46,7 @@ use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
+use App\Services\Scheduling\{CancelledLessonCapacity, LessonNotHeld, ReleasedClassSession};
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\LearningRecordResurrectionPolicy;
@@ -736,6 +739,8 @@ class StudentClassController extends Controller
             // #5776 Phase 5 security: when a teaching-campus-only director views partner-taught courses
             // on their calendar, redact billing-campus financials and L4 student PII.
             $ownerCampusId = (int) ($class->student->CampusID ?? 0);
+            $canReviewAmendment = $role === 'super_admin' || ($role === 'director' && in_array($ownerCampusId, $campusIds, true));
+            $class->setAttribute('has_selected_lesson_amendment', $canReviewAmendment && \App\Services\ContractAmendmentService::hasSelectedLessonAmendment($class));
             if (!empty($campusIds) && ($ownerCampusId <= 0 || !in_array($ownerCampusId, $campusIds, true))) {
                 foreach ([
                     'Rate', 'Charge', 'Pay', 'Paid', 'PayDate', 'Disconunt', 'charge', 'effective_charge',
@@ -795,6 +800,7 @@ class StudentClassController extends Controller
         }
 
         $result = [];
+        $slotHistoryByCourse = [];
         $rangeStart = ContractSessionSchedule::normalizeDateString($request->input('range_start') ?? null)
             ?: Carbon::today()->startOfMonth()->toDateString();
         $rangeEnd = ContractSessionSchedule::normalizeDateString($request->input('range_end') ?? null)
@@ -836,6 +842,7 @@ class StudentClassController extends Controller
                         'StudentID',
                         'PackageID',
                         'scheduling_policy',
+                        'ScheduleMode',
                         'StartDate',
                         'Stop',
                         'week',
@@ -908,6 +915,7 @@ class StudentClassController extends Controller
                         ->keyBy('ID');
                     $bodyClasses = $bodyClasses->merge($packageSiblings);
                 }
+                FixedWeekdayHistory::load($bodyClasses->whereIn('ID', $courseIds), $slotHistoryByCourse);
                 $bodyPackageFallbackDays = $this->buildPackageFallbackDaysMap($bodyClasses);
 
                 $schedulesBody = Schedule::where('branch_id', $branchId)
@@ -946,6 +954,7 @@ class StudentClassController extends Controller
                 }
                 // Body rows are window-bounded; the contract walk needs cancellations on any date.
                 $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass($courseIds);
+                $notRefilled = LessonNotHeld::countByCourse($courseIds); // #6686: a cancelled lesson is not drawn again at the end
                 $leaveByClass = [];
                 $scheduledByClass = [];
                 $sessionDatesByClass = [];
@@ -996,8 +1005,9 @@ class StudentClassController extends Controller
                     if ($cid === null || !isset($authorized[(int) $cid])) {
                         continue;
                     }
+                    $bodyClass = $bodyClasses->firstWhere('ID', (int) $cid);
                     $startDate = isset($c['first_class_date']) ? Carbon::parse($c['first_class_date'])->toDateString() : null;
-                    $n = (int) ($c['sessions_purchased'] ?? 0);
+                    $n = max(0, (int) ($c['sessions_purchased'] ?? 0) - ($notRefilled[(int) $cid] ?? 0));
                     $daysOfWeek = isset($c['days_of_week']) && is_array($c['days_of_week'])
                         ? array_values(array_unique(array_map('intval', array_filter($c['days_of_week'], function ($d) { return $d >= 1 && $d <= 7; }))))
                         : [];
@@ -1013,11 +1023,10 @@ class StudentClassController extends Controller
                     // 行為會把整數鍵重新索引，不能再用 `$bodyClasses[(int) $cid]`；
                     // 用 firstWhere('ID', ...) 才能精確命中該課。
                     if (empty($daysOfWeek)) {
-                        $self = $bodyClasses->firstWhere('ID', (int) $cid);
-                        if ($self) {
+                        if ($bodyClass) {
                             $selfDays = [];
                             foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $wf) {
-                                $d = (int) ($self->{$wf} ?? 0);
+                                $d = (int) ($bodyClass->{$wf} ?? 0);
                                 if ($d >= 1 && $d <= 7 && !in_array($d, $selfDays, true)) {
                                     $selfDays[] = $d;
                                 }
@@ -1043,18 +1052,18 @@ class StudentClassController extends Controller
                             (int) $cid,
                             $list,
                             $classSessionsBodyByClass[(int) $cid] ?? [],
-                            $bodyClasses->firstWhere('ID', (int) $cid),
+                            $bodyClass,
                             $rangeStart,
                             $rangeEnd
                         );
                         continue;
                     }
 
-                    if ($startDate && $n > 0 && !empty($daysOfWeek)) {
+                    if ($startDate && $n > 0 && ($daysOfWeek || !empty($bodyClass->fixedWeekdayHistory))) {
                         // Cancelled dates are skipped by the walk so N contract dates remain after capping.
                         $leaveSet = $leaveByClass[$cid] ?? [];
                         $scheduledSet = $scheduledByClass[$cid] ?? [];
-                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? [], $movedByClass[(int) $cid] ?? []);
+                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? [], $movedByClass[(int) $cid] ?? [], $bodyClass->fixedWeekdayHistory ?? []);
                         $mergedSet = [];
                         foreach ($contractList as $date) {
                             $mergedSet[$date] = true;
@@ -1094,7 +1103,7 @@ class StudentClassController extends Controller
                             (int) $cid,
                             $list,
                             $classSessionsBodyByClass[(int) $cid] ?? [],
-                            $bodyClasses->firstWhere('ID', (int) $cid),
+                            $bodyClass,
                             $rangeStart,
                             $rangeEnd
                         );
@@ -1109,7 +1118,7 @@ class StudentClassController extends Controller
                             (int) $cid,
                             $list,
                             $classSessionsBodyByClass[(int) $cid] ?? [],
-                            $bodyClasses->firstWhere('ID', (int) $cid),
+                            $bodyClass,
                             $rangeStart,
                             $rangeEnd
                         );
@@ -1177,6 +1186,7 @@ class StudentClassController extends Controller
                 )
                 ->get()
                 ->keyBy('ID');
+            FixedWeekdayHistory::load($classes, $slotHistoryByCourse);
             $packageFallbackDaysByClassId = $this->buildPackageFallbackDaysMap($classes);
 
             $schedules = Schedule::where('branch_id', $branchId)
@@ -1222,6 +1232,7 @@ class StudentClassController extends Controller
             }
 
             $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass);
+            $notRefilled = LessonNotHeld::countByCourse(array_map('intval', $classIds)); // #6686
 
             // Keep the same session-then-schedule precedence as the legacy
             // per-class loops, but materialize each class's effective dates
@@ -1291,7 +1302,7 @@ class StudentClassController extends Controller
                     }
                 }
 
-                if ($isSessionMode && $startDate && !empty($daysOfWeek)) {
+                if ($isSessionMode && $startDate && ($daysOfWeek || $class->fixedWeekdayHistory)) {
                     $actualSessionSet = [];
                     foreach ($sessionsByClass[$id] ?? [] as $row) {
                         $status = strtolower((string) ($row->Status ?? ''));
@@ -1303,10 +1314,10 @@ class StudentClassController extends Controller
                             $actualSessionSet[$d] = true;
                         }
                     }
-                    $n = (int) $class->SessionCount;
+                    $n = max(0, (int) $class->SessionCount - ($notRefilled[(int) $id] ?? 0));
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
-                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []), $movedByClass[$id] ?? []);
+                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []), $movedByClass[$id] ?? [], $class->fixedWeekdayHistory ?? []);
 
                     // Regression guard (#440): when a count-mode course already has historical
                     // ClassSession rows but future scheduled rows are missing, we must not return
@@ -1777,7 +1788,6 @@ class StudentClassController extends Controller
         $chargeBeforeEdit = (int) ($studentClass->Charge ?? 0); // #5930 (b)
         $role = $request->attributes->get('auth_role');
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-        $previousStartDate = ContractSessionSchedule::normalizeDateString($studentClass->StartDate ?? null);
         $oldScheduleMode = (string) ($studentClass->ScheduleMode ?? 'count');
 
         if (!empty($campusIds)) {
@@ -1793,12 +1803,6 @@ class StudentClassController extends Controller
         // 前端一律透過 PaymentEntryModal 走 /api/v1/payment-reports/director-record，
         // 不應直接用 payment_status=paid 切換狀態，避免 PayDate 空白、帳務無從查核。
         $rawInput = $request->all();
-        // Snapshot the pre-edit fixed-slot contract. Later we must distinguish
-        // a pure removal from a slot that was added or moved: deleting a slot
-        // must not validate a retained locked occurrence as a new booking.
-        $previousScheduleSlots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass);
-        // With the pre-edit SessionDuration, so a duration-only edit also counts as a slot change (#4435).
-        $previousRecurringSlots = ContractSessionSchedule::recurringSlotsFor($previousScheduleSlots, $studentClass);
         if (($rawInput['payment_status'] ?? null) === 'paid'
             && (!array_key_exists('paid_at', $rawInput) || empty($rawInput['paid_at']))) {
             return response()->json([
@@ -1946,7 +1950,10 @@ class StudentClassController extends Controller
             ], 422), $studentClass, $mapped, $scheduleSlotsForRebuild);
         }
         $teacherEffectiveDate = $request->validate([
-            'teacher_effective_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'teacher_effective_date' => ['bail', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+        ], [
+            'teacher_effective_date.date_format' => '請選擇有效的新老師生效日。',
+            'teacher_effective_date.before_or_equal' => '新老師的生效日只能選今天或更早。若要更換未來某一堂的老師，請到該堂選「調課或換老師」。',
         ])['teacher_effective_date'] ?? null;
 
         if ($studentClass->isPartOfPackage()) {
@@ -1984,10 +1991,7 @@ class StudentClassController extends Controller
             $oldScheduleMode,
             $request,
             $rawInput,
-            $previousStartDate,
             $scheduleSlotsForRebuild,
-            $previousScheduleSlots,
-            $previousRecurringSlots,
             $teacherEffectiveDate,
             $guardContractDates,
             $dateOf,
@@ -2011,6 +2015,9 @@ class StudentClassController extends Controller
         }
         // A rolled-back attempt may already have marked the edited Eloquent attributes clean.
         $studentClass = clone $lockedCourse;
+        $previousStartDate = ContractSessionSchedule::normalizeDateString($lockedCourse->StartDate);
+        $previousScheduleSlots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($lockedCourse);
+        $previousRecurringSlots = ContractSessionSchedule::recurringSlotsFor($previousScheduleSlots, $lockedCourse);
         $newRoomId = (int) (array_key_exists('room_id', $mapped) ? $mapped['room_id'] : $lockedCourse->room_id) ?: null;
         $roomChanged = (int) $newRoomId !== (int) $lockedCourse->room_id;
         $takesRoom = $roomChanged && $newRoomId !== null;
@@ -2228,7 +2235,13 @@ class StudentClassController extends Controller
             // Not in $fillable: only this validated writer (and EnrollmentService::store) may set it.
             $studentClass->forceFill(['teaching_campus_id' => $newTeachingCampusId]);
         }
-        $studentClass->update($mapped);
+        $studentClass->fill($mapped);
+        $retainPastSlots = $scheduleFieldsPresent && FixedWeekdayHistory::recordEdit(
+            $lockedCourse, $studentClass, Carbon::today('Asia/Taipei')->toDateString(),
+            fn () => $this->buildPackageFallbackDaysMap(StudentClass::where('PackageID', $lockedCourse->PackageID)
+                ->where('StudentID', $lockedCourse->StudentID)->orderBy('ID')->get())[(int) $lockedCourse->ID] ?? []
+        );
+        $studentClass->save();
         $studentClass->refresh();
         $billingModeConversion = null;
         if (array_key_exists('ScheduleMode', $mapped)) {
@@ -2341,11 +2354,7 @@ class StudentClassController extends Controller
             $studentClass->refresh();
         }
 
-        // Rate 或 SessionCount 異動時同步 Charge（總費用快照），
-        // 並保留原本由單堂時間調整累積的 delta（老 Charge − 老 Rate×老數量），
-        // 避免老師／主任調漲調降課程費率時，把已經手動微調過的金額一併洗掉。
-        // #798：delta 只在課程實際存在單堂時間調整（session_charge）時才保留；
-        // 否則視為錯誤存量資料，直接以 費率×數量 重算，讓主任能從 UI 改回正確金額。
+        // #798：改單價或堂數時，只有調整過單堂金額（session_charge）才保留舊差額。
         $previousLessonAdjustments = [];
         $unclampedCharge = 0;
         $hourQuantityChanged = $oldScheduleMode === 'count'
@@ -2355,19 +2364,19 @@ class StudentClassController extends Controller
                 ? (int) round($oldRateSnapshot * $oldTotalHoursSnapshot)
                 : (int) round($oldRateSnapshot * $oldSessionCountSnapshot);
             $rateUnit = $studentClass->rate_unit ?? 'session';
-            if ($rateUnit === 'hour') {
-                $newBase = (int) round((float) $studentClass->Rate * (int) $studentClass->TotalHours);
-            } else {
-                $newBase = (int) round((float) $studentClass->Rate * (int) $studentClass->SessionCount);
-            }
+            $newBase = $studentClass->rateTimesQuantity();
+            // #6879: an unchanged hourly form must not reset the precise fee before settle() checks recorded money.
+            $sameHourlyTerms = $oldRateSnapshot === (float) $studentClass->Rate && $oldTotalHoursSnapshot === (int) $studentClass->TotalHours
+                && $oldSessionCountSnapshot === (int) $studentClass->SessionCount && \App\Services\Billing\HourlyContractHours::governs($lockedCourse)
+                && \App\Services\Billing\HourlyContractHours::governs($studentClass);
             if ($newBase > 0 && $lockedCourse->ScheduleMode === 'count' && $studentClass->ScheduleMode === 'count'
                 && $oldRateUnitSnapshot === 'hour' && $rateUnit === 'hour' && $oldRateSnapshot > 0
                 && (float) $studentClass->Rate > 0 && $oldRateSnapshot !== (float) $studentClass->Rate) {
                 $previousLessonAdjustments = app(StudentClassPricingService::class)->scheduledHourlyAdjustments($lockedCourse);
                 $unclampedCharge = $newBase + $oldChargeSnapshot - $oldBase;
             }
-            $newCharge = $previousLessonAdjustments === []
-                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase)
+            $newCharge = !$sameHourlyTerms && $previousLessonAdjustments === []
+                ? StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot, $oldBase, $newBase, $lockedCourse)
                 : null;
             // in-app #551 (Founder 2026-11-16, choice A): the unit price was changed to 0 on a contract with no money
             // on it yet (not paid, no live bill, no payment report, not a shared-package member): the fee follows to 0,
@@ -2414,6 +2423,8 @@ class StudentClassController extends Controller
                 $charge = app(StudentClassPricingService::class)->applyScheduledHourlyPrices($studentClass, $previousLessonAdjustments, $unclampedCharge);
                 $studentClass->update(['Charge' => $charge]);
             }
+            // #6879: last, once the lessons are final: an hourly count contract is priced on the hours of its lessons.
+            app(\App\Services\Billing\HourlyContractHours::class)->settleAndRefresh($studentClass);
         };
 
         // 若 SessionCount 被縮減，取消超出新堂數的 scheduled 堂次；若增加，補建新堂次。
@@ -2492,7 +2503,9 @@ class StudentClassController extends Controller
             $mapped,
             $scheduleSlotsForRebuild,
             (bool) $request->boolean('force_rebuild_if_mismatch', false),
-            $previousScheduleSlots
+            $previousScheduleSlots,
+            $retainPastSlots
+                || ($newTeacherId === $oldTeacherSnapshot && $request->boolean('force_rebuild_if_mismatch'))
         );
 
         // When the request explicitly carries fixed schedule fields, those
@@ -2536,7 +2549,9 @@ class StudentClassController extends Controller
         // add the period's extra weekday (4 bought, 5 Sundays). Every other edit (e.g. extending EndDate) still tops up.
         $monthlySessionSync = !empty($sessionSync['rebuilt'])
             ? ['created_sessions' => 0, 'reason' => 'rebuilt_to_session_count']
-            : $this->contractSchedule->ensureMonthlyFutureScheduledSessions($studentClass, $scheduleSlotsForRebuild);
+            : $this->contractSchedule->ensureMonthlyFutureScheduledSessions(
+                $studentClass, $scheduleSlotsForRebuild, ($sessionSync['reason'] ?? '') === 'past_schedule_preserved'
+            );
         if (($monthlySessionSync['created_sessions'] ?? 0) > 0) {
             $sessionSync['monthly_future_sessions_created'] = (int) $monthlySessionSync['created_sessions'];
         }
@@ -4114,11 +4129,8 @@ class StudentClassController extends Controller
         return response()->json($result['body'], $result['status']);
     }
 
-    /**
-     * 課程管理加課／補登（不增加總堂數）。
-     * POST /api/v1/student-classes/{studentClass}/add-session
-     */
-    public function addSession(Request $request, StudentClass $studentClass)
+    /** Preview and save must use the same slot, duration and ended-time rule. */
+    private function addSessionInput(Request $request, StudentClass $studentClass)
     {
         $auth = $this->authorizeStudentClassAccess($studentClass);
         if ($auth !== null) {
@@ -4134,6 +4146,7 @@ class StudentClassController extends Controller
             // Manual lessons must never mint an automatic leave-tail creation receipt.
             'note' => ['nullable', 'string', 'max:255', 'not_regex:/' . CourseLeaveCascadeService::NOTE_AUTO_EXTENDED . '/i'],
             'auto_approve' => 'nullable|boolean',
+            'expected_is_ended' => 'sometimes|boolean',
         ]);
 
         $sessionDate = Carbon::parse($data['session_date'])->toDateString();
@@ -4161,8 +4174,20 @@ class StudentClassController extends Controller
                 'code' => 'session_crosses_midnight'], 422);
         }
 
-        $now = Carbon::now();
-        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime, $now);
+        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
+        return [$data, $sessionDate, $startTime, $endTime, $isEnded];
+    }
+
+    /**
+     * 課程管理加課／補登（不增加總堂數）。
+     * POST /api/v1/student-classes/{studentClass}/add-session
+     */
+    public function addSession(Request $request, StudentClass $studentClass)
+    {
+        $input = $this->addSessionInput($request, $studentClass);
+        if (!is_array($input)) return $input;
+        [$data, $sessionDate, $startTime, $endTime] = $input;
+        $expectedEnded = $data['expected_is_ended'] ?? null;
         // Adding/making up a session must not silently approve an assessment
         // merely because the selected time is in the past. Approval is an
         // explicit director choice; omitted input fails closed to pending.
@@ -4180,16 +4205,16 @@ class StudentClassController extends Controller
             $sessionDate,
             $startTime,
             $endTime,
-            $isEnded,
+            $expectedEnded,
             $autoApprove,
             $selectedTeacher,
             $note
         ) {
-            // Match calendar writes and approval: lock this exact slot, then course, then package.
+            StudentScheduleLock::acquire((int) $studentClass->StudentID);
             // Keep the locking read for empty slots too. A retry must reload every row (#3593, #4939).
             $classId = (int) $studentClass->getKey();
             $lockedSlots = $this->addSessionSlot($classId, $sessionDate, $startTime)->lockForUpdate()->get();
-            $studentClass = StudentClass::query()->whereKey($classId)->lockForUpdate()->first();
+            $studentClass = StudentClass::query()->whereKey($classId)->where('StudentID', $studentClass->StudentID)->lockForUpdate()->first();
             if (!$studentClass) {
                 return response()->json(['message' => '找不到此課程，可能已被刪除'], 404);
             }
@@ -4200,6 +4225,11 @@ class StudentClassController extends Controller
                     ->where('student_id', (int) $studentClass->getAttribute('StudentID'))
                     ->lockForUpdate()
                     ->first();
+            }
+            // A wait for the slot or a transaction retry can itself cross the end of the lesson.
+            $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
+            if ($expectedEnded !== null && (bool) $expectedEnded !== $isEnded) {
+                return response()->json(['error_code' => 'SESSION_TIME_CHANGED', 'message' => '這堂課的下課狀態已改變，請重新檢查後再送出。'], 409);
             }
             // Resolve the course teacher from the current row on every attempt, including a new slot with no ID.
             $teacherId = (int) ($selectedTeacher ?? $studentClass->TeacherID ?? 0);
@@ -4220,26 +4250,10 @@ class StudentClassController extends Controller
             $todayYmd = Carbon::now()->toDateString();
             $nowTime = Carbon::now()->format('H:i:s');
 
-            [$learningRecordLockedSessionIds, $approvedSessionIds] =
-                $this->addSessionLearningRecordLocks($classId);
-            $signInSessionIds = StudentSignIn::where('StudentClassID', $classId)
-                ->active()
-                ->whereNotNull('ClassSessionID')
-                ->pluck('ClassSessionID')
-                ->map(fn ($id) => (int) $id)
-                ->filter(fn ($id) => $id > 0)
-                ->unique()
-                ->values()
-                ->all();
-            $lockedSessionIdMap = [];
-            foreach (array_merge($learningRecordLockedSessionIds, $signInSessionIds) as $sid) {
-                $lockedSessionIdMap[(int) $sid] = true;
-            }
-
             $conflict = $this->detectAddSessionConflict(
                 $classId, $sessionDate, $startTime, $isSessionMode, $sessionCount,
-                $lockedSessionIdMap, $approvedSessionIds, $signInSessionIds, $todayYmd, $nowTime,
-                $studentClass, $lockedSlots
+                $todayYmd, $nowTime,
+                $isEnded, $studentClass, $lockedSlots
             );
 
             if ($conflict['conflict_type'] !== 'none') {
@@ -4254,6 +4268,7 @@ class StudentClassController extends Controller
             }
 
             $existing = $conflict['_existing_session'];
+            $adds = !$existing || $existing->Status === SessionStatus::CANCELLED; // not an edit
 
             if (!$existing) {
                 $teacherConflicts = $this->teacherCapacityConflictsForSession(
@@ -4296,6 +4311,7 @@ class StudentClassController extends Controller
 
                 if ($isSessionMode && $movableSession) {
                     $movedFromDate = ContractSessionSchedule::normalizeDateString($movableSession->SessionDate);
+                    $movedFrom = clone $movableSession;
                     $classSession = $movableSession;
                     $classSession->SessionDate = $sessionDate;
                     $classSession->StartTime = $startTime;
@@ -4324,6 +4340,8 @@ class StudentClassController extends Controller
                     ])['session'];
                 }
             }
+
+            if ($adds) ReleasedClassSession::take($studentClass, $classSession, $movedFrom ?? null); // #6686
 
             // R84: ClassSessionObserver::updating() auto-recomputes this for the
             // $existing/$movableSession branches above (already-persisted rows).
@@ -4444,56 +4462,22 @@ class StudentClassController extends Controller
      */
     public function checkAddSession(Request $request, StudentClass $studentClass)
     {
-        $auth = $this->authorizeStudentClassAccess($studentClass);
-        if ($auth !== null) {
-            return $auth;
-        }
-
-        $data = $request->validate([
-            'teacher_id' => 'nullable|integer',
-            'session_date' => 'required|date',
-            'start_time' => 'nullable|date_format:H:i',
-            'duration_minutes' => 'nullable|integer|min:30|max:480',
-            'end_time' => 'nullable|date_format:H:i',
-        ]);
-
-        $sessionDate = Carbon::parse($data['session_date'])->toDateString();
-        $startTime = ContractSessionSchedule::normalizeSessionTime($data['start_time'] ?? null, $studentClass->time ?: '16:00');
-
+        $input = $this->addSessionInput($request, $studentClass);
+        if (!is_array($input)) return $input;
+        [$data, $sessionDate, $startTime, $endTime, $isEnded] = $input;
         $classId = (int) $studentClass->ID;
         $isSessionMode = $this->usesPurchasedSessionCount($studentClass);
         $sessionCount = max(0, (int) ($studentClass->SessionCount ?? 0));
         $todayYmd = Carbon::now()->toDateString();
         $nowTime = Carbon::now()->format('H:i:s');
 
-        [$learningRecordLockedSessionIds, $approvedSessionIds] =
-            $this->addSessionLearningRecordLocks($classId);
-        $signInSessionIds = StudentSignIn::where('StudentClassID', $classId)
-            ->active()
-            ->whereNotNull('ClassSessionID')
-            ->pluck('ClassSessionID')
-            ->map(fn ($id) => (int) $id)
-            ->filter(fn ($id) => $id > 0)
-            ->unique()->values()->all();
-        $lockedSessionIdMap = [];
-        foreach (array_merge($learningRecordLockedSessionIds, $signInSessionIds) as $sid) {
-            $lockedSessionIdMap[(int) $sid] = true;
-        }
-
         $result = $this->detectAddSessionConflict(
             $classId, $sessionDate, $startTime, $isSessionMode, $sessionCount,
-            $lockedSessionIdMap, $approvedSessionIds, $signInSessionIds, $todayYmd, $nowTime,
-            $studentClass
+            $todayYmd, $nowTime,
+            $isEnded, $studentClass
         );
 
         $canAdd = $result['conflict_type'] === 'none';
-
-        $endTime = !empty($data['end_time'])
-            ? ContractSessionSchedule::normalizeSessionTime($data['end_time'], '18:00')
-            : Carbon::createFromFormat('H:i:s', $startTime)
-                ->addMinutes(max(30, (int) ($data['duration_minutes'] ?? 120)))
-                ->format('H:i:s');
-        $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
 
         $teacherId = $request->attributes->get('auth_role') === 'teacher'
             ? (int) $studentClass->TeacherID : (int) ($data['teacher_id'] ?? $studentClass->TeacherID);
@@ -4694,14 +4678,13 @@ class StudentClassController extends Controller
         string $startTime,
         bool $isSessionMode,
         int $sessionCount,
-        array $lockedSessionIdMap,
-        array $approvedSessionIds,
-        array $signInSessionIds,
         string $todayYmd,
         string $nowTime,
+        bool $ended,
         ?StudentClass $studentClass = null,
         ?\Illuminate\Database\Eloquent\Collection $lockedSlots = null
     ): array {
+        [$lockedSessionIdMap, $approved, $attendance] = $this->addSessionLocks($classId);
         // 月結 bills only the lessons inside the contract dates (MonthlyBillingService), so a lesson added outside
         // them would be saved as taught on this contract and never billed. Same rule as ManualSessionBookingService.
         if ($studentClass && (string) ($studentClass->ScheduleMode ?? 'count') === 'date'
@@ -4755,8 +4738,8 @@ class StudentClassController extends Controller
 
         if ($existing && isset($lockedSessionIdMap[(int) $existing->id])) {
             $sid = (int) $existing->id;
-            $hasAttendance = in_array($sid, $signInSessionIds, true);
-            $hasApprovedLr = in_array($sid, $approvedSessionIds, true);
+            $hasAttendance = isset($attendance[$sid]);
+            $hasApprovedLr = isset($approved[$sid]);
             $suggestions = ['改選其他時段'];
             if ($hasAttendance) {
                 $suggestions[] = '先處理原堂次（調課或請假）';
@@ -4790,17 +4773,17 @@ class StudentClassController extends Controller
             }
             // #6442: only a lesson nobody placed by hand may be pulled here. One a person already placed
             // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
-            $movableSession = $movableQuery
-                ->orderBy('SessionDate', 'desc')
-                ->orderBy('StartTime', 'desc')
-                ->get()
-                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+            // #6686: while a cancelled lesson waits to be booked again, 補排 adds that lesson instead of pulling another one here.
+            $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);
+            $movable = $movableQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->get()
+                ->filter(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+            $movableSession = $awaitsBooking ? null : $movable->first();
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
             $packageId = $studentClass ? (int) $studentClass->getAttribute('PackageID') : 0;
             $package = null;
-            if ($studentClass && $packageId > 0 && !$movableSession) {
+            if ($studentClass && $packageId > 0) {
                 $package = CoursePackage::query()
                     ->where('id', $packageId)
                     ->where('student_id', (int) $studentClass->getAttribute('StudentID'))
@@ -4811,8 +4794,12 @@ class StudentClassController extends Controller
                     // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
                     // A past lesson being recorded is judged in addSession, where it is marked taught.
                     // Only a lesson that has already ended is exempt here (a lesson still running is a planned one).
-                    $ended = Carbon::parse($sessionDate . ' ' . $startTime)->addMinutes(max(1, (int) $studentClass->getAttribute('SessionDuration')))->lte(Carbon::now());
-                    $packageHasCapacity = $ended || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
+                    $full = app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
+                    $packageHasCapacity = $ended || !$full;
+                    // Another entry may have filled a release. A move is safe only if it frees the original slot.
+                    if ($full || ($ended && !$awaitsBooking)) {
+                        $movableSession = $movable->first(fn (ClassSession $row) => !ReleasedClassSession::sharesGroupSlot($studentClass, $row));
+                    }
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)
@@ -4847,7 +4834,7 @@ class StudentClassController extends Controller
                         '_movable_session' => null,
                     ];
                 }
-                if ($standaloneFull) {
+                if ($standaloneFull && !$awaitsBooking) { // a released lesson still counts as held, so the course can read full while one is owed
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
@@ -4894,13 +4881,14 @@ class StudentClassController extends Controller
     {
         $note = (string) $row->Note;
 
-        return !$row->IsContractException && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
+        return !$row->IsContractException && !in_array($note, ['逐堂手動排課', 'auto-materialized-from-schedule'], true)
+            && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
     }
 
     /**
-     * @return array{0: array<int>, 1: array<int>}
+     * @return array{array<int, true>, array<int, true>, array<int, true>} All locks, active approvals and attendance by session ID.
      */
-    private function addSessionLearningRecordLocks(int $classId): array
+    private function addSessionLocks(int $classId): array
     {
         $locked = [];
         $activeApproved = [];
@@ -4932,7 +4920,13 @@ class StudentClassController extends Controller
             }
         }
 
-        return [array_keys($locked), array_keys($activeApproved)];
+        $attendance = [];
+        $ids = StudentSignIn::where('StudentClassID', $classId)->active()->whereNotNull('ClassSessionID')->pluck('ClassSessionID');
+        foreach ($ids as $id) {
+            if ((int) $id > 0) $attendance[(int) $id] = true;
+        }
+
+        return [$locked + $attendance, $activeApproved, $attendance];
     }
 
     /**
@@ -6585,21 +6579,18 @@ class StudentClassController extends Controller
         array $mapped,
         array $scheduleSlots = [],
         bool $forceRebuildIfMismatch = false,
-        array $previousScheduleSlots = []
+        array $previousScheduleSlots = [],
+        bool $keepPastWeekdays = false
     ): array {
-        $scheduleFields = [
-            'week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6',
-            'time', 'time1', 'time2', 'time3', 'time4', 'time5', 'time6',
-            'duration1', 'duration2', 'duration3', 'duration4', 'duration5', 'duration6',
-            'SessionDuration',
-        ];
-        $scheduleUpdated = false;
-        foreach ($scheduleFields as $field) {
-            if (array_key_exists($field, $mapped)) {
-                $scheduleUpdated = true;
-                break;
-            }
+        $scheduleUpdated = ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped);
+
+        if ($scheduleUpdated && $studentClass->scheduling_policy === ManualSessionBookingService::POLICY) {
+            return ['rebuilt' => false, 'reason' => 'manual_occurrence_policy'];
         }
+        // An existing weekly course only replans from today when its opening date is retained.
+        // Both the full settings form and the time-only form may be retried.
+        $ongoingSlotEdit = $keepPastWeekdays && $scheduleUpdated && $previousStartDate !== null
+            && $previousStartDate < Carbon::today('Asia/Taipei')->toDateString();
 
         if (!array_key_exists('StartDate', $mapped)) {
             if (!$scheduleUpdated) {
@@ -6635,7 +6626,7 @@ class StudentClassController extends Controller
             // first_class_date into a destructive historical rebuild. Sync
             // only mutable future rows, preserving past rows and contract
             // exceptions even when immutable history is not present yet.
-            if ($studentClass->isPartOfPackage()) {
+            if ($studentClass->isPartOfPackage() || $ongoingSlotEdit) {
                 $updatedCount = $this->contractSchedule->syncFutureScheduledSessionTimes(
                     $classId,
                     $slots,
@@ -6645,7 +6636,7 @@ class StudentClassController extends Controller
 
                 return [
                     'rebuilt' => false,
-                    'reason' => 'future_schedule_synced',
+                    'reason' => $studentClass->isPartOfPackage() ? 'future_schedule_synced' : 'past_schedule_preserved',
                     'updated_future_sessions' => $updatedCount,
                 ];
             }
@@ -6765,7 +6756,8 @@ class StudentClassController extends Controller
             // StartDate. That mismatch concerns the start-date rebuild only;
             // letting it bypass this branch left the new contract beside old
             // future times (and made the UI issue a second, non-atomic PUT).
-            if ($scheduleUpdated && (!$startDateMismatch || ClassSessionDeleteGuard::courseHasProtectedHistory((int) $studentClass->getKey()))) {
+            $protectedMismatch = $scheduleUpdated && $startDateMismatch && ClassSessionDeleteGuard::courseHasProtectedHistory((int) $studentClass->getKey());
+            if ($scheduleUpdated && (!$startDateMismatch || $protectedMismatch || $ongoingSlotEdit)) {
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass, $scheduleSlots);
                 if (!empty($slots)) {
                     $durationMinutes = max(30, (int) ($studentClass->SessionDuration ?? 120));
@@ -6777,7 +6769,7 @@ class StudentClassController extends Controller
                     );
                     return [
                         'rebuilt' => false,
-                        'reason' => 'history_exists',
+                        'reason' => $startDateMismatch && !$protectedMismatch ? 'past_schedule_preserved' : 'history_exists',
                         'updated_future_sessions' => $updatedCount,
                     ];
                 }
@@ -6932,6 +6924,7 @@ class StudentClassController extends Controller
             }
         }
 
+        FixedWeekdayHistory::resetAfterRebuild($studentClass);
         $this->retargetScheduleAnchors((int) $studentClass->ID, $oldAnchors);
         if ($sessionCount > 0) {
             SessionDeductionService::syncCounters($studentClass);
@@ -7625,7 +7618,7 @@ class StudentClassController extends Controller
                     'message' => ($restored > 0
                         ? "課程已恢復，可重新排課。已恢復 {$restored} 堂先前暫停時取消的堂次。"
                         : '課程已恢復，可重新排課。')
-                        . ($withheld > 0 ? "另有 {$withheld} 堂沒有恢復，因為這門課有堂數已轉到別科。" : ''),
+                        . ($withheld > 0 ? "另有 {$withheld} 堂沒有恢復，因為這門課有堂數已經轉出。" : ''),
                     'restored_count' => $restored,
                     'withheld_count' => $withheld,
                 ]);

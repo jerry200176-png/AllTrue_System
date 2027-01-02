@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import CourseManagement from '../../pages/CourseManagement.vue';
-import { updatePackage } from '../../lib/coursePackagesApi';
+import { updatePackage, getPackageSessionHistory } from '../../lib/coursePackagesApi';
 
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: 'test-token' } } })) } } }));
 vi.mock('../../lib/subjectsApi', () => ({ fetchSubjectOptions: vi.fn(async () => []) }));
 vi.mock('../../lib/authedFetch', () => ({ getAccessToken: vi.fn(async () => 'test-token'), authedFetch: vi.fn(async () => ({ ok: true, json: async () => ({ data: [] }) })) }));
-vi.mock('../../lib/coursePackagesApi', async (importOriginal) => ({ ...(await importOriginal()), updatePackage: vi.fn(async () => ({})) }));
+vi.mock('../../lib/coursePackagesApi', async (importOriginal) => ({ ...(await importOriginal()), getPackageSessionHistory: vi.fn(),
+  updatePackage: vi.fn(async (_, body) => ({ replayed: false, change: { revision: 1, date: '2026-12-26', kind: 'set',
+    amount: body.total_sessions - 16, remaining_before: 0, remaining_after: 0, total_before: 16, total_after: body.total_sessions } })) }));
 
 const plan = (counts) => ({
   id: 7001, student_id: 7, student_name: '測試學生', status: 'active', subject: 'math', payment_type: 'session', ScheduleMode: 'count',
@@ -66,6 +68,9 @@ describe('shared plan counts on the course page', () => {
   ])('sets the plan total only against a known used count: %s', async (_name, counts, value, sent, error) => {
     const course = plan(counts);
     const state = await open(course);
+    getPackageSessionHistory.mockResolvedValue({ package_id: 9, member_id: course.id, student_id: 7, campus_id: 7,
+      total_sessions: 16, remaining_sessions: Math.max(0, 16 - (counts.package_used_sessions ?? 0)), used_sessions: counts.package_used_sessions,
+      changes: [], revision: 0, editable: true });
     state.openPurchaseModal(course);
     state.purchaseForm.package_op = 'set';
     state.purchaseForm.sessions = value;
@@ -73,7 +78,9 @@ describe('shared plan counts on the course page', () => {
     await state.submitPurchaseSessions();
     await flushPromises();
     if (sent == null) expect(updatePackage).not.toHaveBeenCalled();
-    else expect(updatePackage).toHaveBeenCalledWith(9, { total_sessions: sent });
-    if (error) expect(state.purchaseError).toContain(error);
+    else expect(updatePackage).toHaveBeenCalledWith(9, { total_sessions: sent, session_change: expect.objectContaining({
+      action: 'set', quantity: value, expected_total: 16, expected_used: counts.package_used_sessions, member_id: course.id, revision: 0,
+    }) });
+    if (error) expect(state.purchaseError || state.packageHistory.error).toContain(error);
   });
 });

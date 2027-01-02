@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\BillingNote;
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentReport;
@@ -13,6 +14,7 @@ use App\Models\StudentClass;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\BillingPayableResolver;
 use App\Services\InvoiceAmountReconciliationService;
+use App\Services\LessonBalance;
 use App\Services\MonthlyBillingService;
 use App\Services\MonthlyRenewalPeriodService;
 use App\Support\AccountingCourseClarity;
@@ -855,6 +857,14 @@ class AccountingController extends Controller
         $collectionPeriods = $this->collectionPeriods($classes, $invoices, $invoiceRows, $outsideContract);
         $recordBlocks = $this->recordBlocks($classes, $invoices, $invoiceRows, $reports);
         $collectionPeriods = array_diff_key($collectionPeriods, $recordBlocks); // never offer a whole-month amount for a blocked month
+        $ownPackage = static function (StudentClass $class): ?CoursePackage {
+            $pkg = $class->coursePackage;
+
+            return $pkg && $class->student && $pkg->isOwnedBy((int) $class->StudentID, (int) $class->student->CampusID) ? $pkg : null;
+        };
+        // A monthly plan buys no lessons to share, so its members keep their own count.
+        $planBalances = app(LessonBalance::class)->forPlans($classes->map($ownPackage)->filter()
+            ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)->pluck('id')->all());
 
         return response()->json([
             'student' => [
@@ -884,7 +894,7 @@ class AccountingController extends Controller
             // #4041: notes of invoices voided when their course was deleted; read-only, outside the invoice table.
             'voided_invoice_notes' => $this->deletedCourseInvoiceNotes($student),
             // #3991 review: a course settled by a 免費／贈送 NT$0 bill has nothing left to record.
-            'courses' => $classes->map(function (StudentClass $class) use ($subjectNames, $invoices, $firstSessionDates, $amountPendingIds, $collectionPeriods, $outsideContract, $recordBlocks) {
+            'courses' => $classes->map(function (StudentClass $class) use ($subjectNames, $invoices, $firstSessionDates, $amountPendingIds, $collectionPeriods, $outsideContract, $recordBlocks, $ownPackage, $planBalances) {
                 // #3991: a 免費／贈送 mark settles the course only while it holds (Invoice::freeGiftHolds) for the current term.
                 $zeroSettled = fn (bool $freeGiftOnly) => $invoices->contains(fn (Invoice $i) => (int) $i->StudentClassID === (int) $class->ID
                     && (string) $i->Status !== 'void' && (!$freeGiftOnly || $i->isMarkedFreeGift()) && $i->freeGiftHolds($class) && !$invoices->contains(fn (Invoice $o) => (int) $o->StudentClassID === (int) $class->ID && (string) $o->Status !== 'void' && (int) $o->TotalAmount > 0 && in_array((string) $o->Status, ['unpaid', 'partial'], true)) && ($i->billing_period === null || $i->billing_period >= app(\App\Services\MonthlyBillingService::class)->defaultPeriodFor($class)));
@@ -894,9 +904,7 @@ class AccountingController extends Controller
                 // legacyFlagRefusal() applies, so a dated paid trial package never shows 需核對 actions the server refuses.
                 // Only a package this student owns in this campus (a stale PackageID can point at another one; the resolution
                 // endpoints refuse it as legacy_flag_package_mismatch).
-                $pkg = $class->coursePackage;
-                $ownPkg = $pkg && (int) $pkg->id === (int) $class->PackageID && (int) $pkg->student_id === (int) $class->StudentID
-                    && $class->student && (int) $pkg->campus_id === (int) $class->student->CampusID ? $pkg : null;
+                $ownPkg = $ownPackage($class);
                 $markedPaid = (int) ($class->Paid ?? 0) === 1 || (bool) ($ownPkg->paid ?? false);
                 $paidAt = $class->PayDate ?: ((int) ($class->Paid ?? 0) !== 1 && $ownPkg?->paid ? $ownPkg->paid_at : null);
 
@@ -907,8 +915,10 @@ class AccountingController extends Controller
                 'course_ref' => $this->courseRef((int) $class->ID),
                 'subject' => $class->displaySubjectName($subjectNames),
                 'schedule_mode' => (string) ($class->ScheduleMode ?? ''),
-                // in-app #665: lets the panel fold a used-up, paid old contract; display only.
-                'remaining_sessions' => $class->RemainingSessions !== null ? (float) $class->RemainingSessions : null,
+                // in-app #665: lets the panel fold a used-up, paid old contract; display only. #6612: a shared plan's course is
+                // used up when the plan is, not when its own column says so.
+                'remaining_sessions' => $ownPkg && isset($planBalances[(int) $ownPkg->id]) ? $planBalances[(int) $ownPkg->id]['remaining']
+                    : ($class->RemainingSessions !== null ? (float) $class->RemainingSessions : null),
                 'charge' => (int) ($class->Charge ?? 0),
                 // #4115 (Founder Q2 = A): display-only, compared with an issued bill; never rewrites a bill.
                 'current_contract_charge' => $class->currentContractCharge(),
@@ -1071,7 +1081,11 @@ class AccountingController extends Controller
             ->limit($export ? 5000 : 10000)
             ->get();
         $firstSessionMap = $this->firstSessionMetaMap($allRows->pluck('StudentClassID')->all());
-        $transformed = $allRows->map(fn (PaymentReport $report) => $this->transformPaymentReport($report, $firstSessionMap))->values();
+        // #6612: a shared plan's course says what the plan has left. A course since moved to another student keeps its own column.
+        $planBalances = app(LessonBalance::class)->forCourses($allRows->map(fn (PaymentReport $report) => $report->studentClass)->filter()
+            ->filter(fn (StudentClass $sc) => (int) $sc->PackageID > 0)->pluck('ID')->unique()->all());
+        $transformed = $allRows->map(fn (PaymentReport $report) => $this->transformPaymentReport($report, $firstSessionMap,
+            (int) $report->studentClass?->StudentID === (int) $report->StudentID ? ($planBalances[(int) $report->StudentClassID] ?? null) : null))->values();
         $summary = $this->summarize($transformed);
 
         if ($export) {
@@ -1391,7 +1405,7 @@ class AccountingController extends Controller
         return $map;
     }
 
-    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap): array
+    private function transformPaymentReport(PaymentReport $report, array $firstSessionMap, ?array $planBalance = null): array
     {
         $method = (string) ($report->payment_method ?? 'cash');
         $amount = (int) round((float) $report->reported_amount);
@@ -1399,13 +1413,13 @@ class AccountingController extends Controller
         $sc = $report->getRelationValue('studentClass');
         $sc = $sc instanceof StudentClass ? $sc : null;
         $meta = $firstSessionMap[(int) $report->StudentClassID] ?? ['first_live' => null, 'first_any' => null];
-        $first = AccountingCourseClarity::firstSession($meta, $sc);
+        $first = AccountingCourseClarity::firstSession($meta, $sc, $planBalance);
         $firstSessionDate = $first['date'];
         $isConfirmed = $report->status === 'confirmed';
         $classType = $sc !== null ? (string) $sc->getAttribute('ClassType') : '';
-        $life = AccountingCourseClarity::lifecycle($sc);
+        $life = AccountingCourseClarity::lifecycle($sc, null, $planBalance);
         $sessionCount = $sc?->getAttribute('SessionCount');
-        $remaining = $sc?->getAttribute('RemainingSessions');
+        $remaining = $planBalance !== null ? $planBalance['remaining'] : $sc?->getAttribute('RemainingSessions');
 
         return [
             'report_id' => (int) $report->id,

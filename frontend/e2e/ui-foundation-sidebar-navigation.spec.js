@@ -1061,6 +1061,85 @@ test('keeps existing subject and level assignments through a directory outage', 
   expect(updates[1]).toMatchObject({ subject_ids: [], subject_level_scopes: [] });
 });
 
+// Reverse acceptance for in-app 701 (issue #6830, fix #6842 in TeachersList.vue).
+// What the director sees: under 停用, a suspended teacher who still holds a card offers 退卡; after 解除綁定 and
+// 儲存 the card is gone from that teacher, and the same card can then be scanned and saved under a new teacher.
+// The local responder keeps the one rule that matters from the real API: a card held by another teacher at the
+// same campus is refused with 422. Every assertion is on drawn text. With #6842 removed the refused save shows no
+// pointer to 停用／退卡 (first failure), and 停用 has no 退卡 button either (the old one reads 重新綁定).
+// Not covered here: the real API's own checks (campus permission, the 422 itself); those stay in backend tests.
+for (const { name, width, height } of [
+  { name: 'desktop', width: 1280, height: 900 },
+  { name: 'mobile', width: 390, height: 844 },
+]) {
+  test(`director ${name}: in-app 701 停用老師可退卡，退卡後新老師可配同一張卡`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const CARD = 'SYN-CARD-701';
+    const teachers = [
+      { id: 7011, username: '合成停用老師', account: 'synthetic.former', status: 'suspended', branch_id: 1, branch_ids: [1],
+        subject_ids: [], subject_level_scopes: [], rfid: CARD, rfid_by_branch: { 1: CARD } },
+      { id: 7012, username: '合成新老師', account: 'synthetic.next', status: 'active', branch_id: 1, branch_ids: [1],
+        subject_ids: [], subject_level_scopes: [], rfid: '', rfid_by_branch: {} },
+    ];
+    await page.route('**/api/v1/**', (route) => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      const id = Number(/\/profiles\/(\d+)$/.exec(pathname)?.[1]);
+      if (request.method() === 'PUT' && id) {
+        const teacher = teachers.find((item) => item.id === id);
+        for (const [campus, card] of Object.entries(request.postDataJSON().rfid_by_branch || {})) {
+          if (card && teachers.some((other) => other !== teacher && other.rfid_by_branch[campus] === card)) {
+            return route.fulfill({ status: 422, json: { message: `RFID「${card}」在合成分校已被其他老師使用` } });
+          }
+          if (card) teacher.rfid_by_branch[campus] = card;
+          else delete teacher.rfid_by_branch[campus];
+        }
+        teacher.rfid = teacher.rfid_by_branch[teacher.branch_id] || '';
+        return route.fulfill({ json: teacher });
+      }
+      if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+      if (pathname.endsWith('/teachers')) return route.fulfill({ json: teachers });
+      if (pathname.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+      if (pathname.endsWith('/temp-rfid')) return route.fulfill({ json: { data: { rfid: CARD } } });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto('/pilot-mount.html?page=teachers');
+    const card = (teacherName) => page.locator('.teacher-profile-card').filter({ hasText: teacherName });
+    const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
+
+    // The new teacher cannot take the card while the suspended teacher still holds it.
+    await card('合成新老師').getByRole('button', { name: '綁定', exact: true }).click();
+    await editor.getByRole('button', { name: '讀取暫存', exact: true }).click();
+    await expect(editor.getByRole('textbox', { name: '合成分校 RFID 卡片' })).toHaveValue(CARD);
+    await editor.getByRole('button', { name: '儲存', exact: true }).click();
+    await expect(editor.getByText(/到「停用」選「退卡」/)).toBeVisible();
+    await editor.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(editor).toBeHidden();
+
+    // 停用: release the card from the suspended teacher.
+    await page.getByRole('tab', { name: /停用/ }).click();
+    await expect(card('合成停用老師')).toContainText(CARD);
+    await card('合成停用老師').getByRole('button', { name: '退卡', exact: true }).click();
+    await expect(editor.getByRole('textbox', { name: '合成分校 RFID 卡片' })).toHaveValue(CARD);
+    await editor.getByRole('button', { name: '解除綁定', exact: true }).click();
+    await editor.getByRole('button', { name: '儲存', exact: true }).click();
+    await expect(editor).toBeHidden();
+    await expect(card('合成停用老師')).toBeVisible();
+    await expect(card('合成停用老師')).not.toContainText(CARD);
+    await expect(card('合成停用老師').getByRole('button', { name: '退卡', exact: true })).toHaveCount(0);
+
+    // 正式老師: the same card now saves under the new teacher and shows on that teacher's row.
+    await page.getByRole('tab', { name: '正式老師', exact: true }).click();
+    await card('合成新老師').getByRole('button', { name: '綁定', exact: true }).click();
+    await editor.getByRole('button', { name: '讀取暫存', exact: true }).click();
+    await expect(editor.getByRole('textbox', { name: '合成分校 RFID 卡片' })).toHaveValue(CARD);
+    await editor.getByRole('button', { name: '儲存', exact: true }).click();
+    await expect(editor).toBeHidden();
+    await expect(card('合成新老師')).toContainText(CARD);
+    await expect(card('合成新老師').getByRole('button', { name: '重新綁定', exact: true })).toBeVisible();
+  });
+}
+
 test('keeps a single teacher draft at its selected campus when the directory switches campuses', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const writes = [];

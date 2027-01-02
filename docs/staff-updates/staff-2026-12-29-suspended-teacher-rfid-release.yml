@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-29-suspended-teacher-rfid-release
+    published_at: "2026-12-29"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 停用老師自動釋放打卡卡號
+    summary: 停用老師帳號時自動清除分校打卡卡號，回收舊卡綁定新老師不再被擋。
+    items:
+      - category: fixed
+        text: 離職老師停用後自動釋放該分校打卡卡號；先前已停用帳號殘留的舊卡也能直接回收給新老師使用，歷史打卡紀錄不變。
+      - category: fixed
+        text: 復職前會檢查卡號是否重複。老師轉到新分校時，請在新校重新綁卡。
+    source_refs:
+      - "changelog:2026-12-29:suspended-teacher-rfid-release"

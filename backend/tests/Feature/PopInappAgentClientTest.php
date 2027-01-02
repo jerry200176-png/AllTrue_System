@@ -68,7 +68,7 @@ final class PopInappAgentClientTest extends TestCase
 
         $list = $this->getJson('/api/v1/admin/pop-inapp-agent-clients', $this->as($this->admin))->assertOk()
             ->assertJsonPath('data.0.id', $client->id)->assertJsonPath('ttl_days', 7)->assertJsonPath('operations', array_keys(InappStandingPolicy::OPERATIONS))
-            ->assertJsonPath('human_approval_operations', ['inapp-report-mark-answered']);
+            ->assertJsonPath('human_approval_operations', ['inapp-report-mark-answered', 'return-cancelled-plan-debit', 'lesson-date-correction', 'package-total-sessions-adjust']);
         $this->assertStringNotContainsString($key, $list->getContent());
         $this->assertStringNotContainsString(hash('sha256', $key), $list->getContent());
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'pop_inapp_agent.issued')->count());
@@ -398,7 +398,7 @@ final class PopInappAgentClientTest extends TestCase
     {
         $id = $this->bug('resolved');
         $at = now()->subDays(20);
-        BugReportComment::create(['bug_report_id' => $id, 'author_user_id' => $this->admin->id, 'body' => '請再試一次', 'is_internal_note' => false, 'created_at' => $at]);
+        Carbon::withTestNow($at, fn () => \App\Services\BugReportService::addComment($id, $this->admin->id, '請再試一次'));
         BugReportStatusLog::create(['bug_report_id' => $id, 'changed_by' => $this->admin->id, 'from_status' => 'in_progress',
             'to_status' => 'resolved', 'note' => '[resolution_evidence]{"production_revision":"662960e5"}', 'created_at' => $at]);
 

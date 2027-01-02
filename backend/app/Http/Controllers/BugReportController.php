@@ -145,7 +145,18 @@ class BugReportController extends Controller
         }
 
         if ($seesAllBranchBugs) {
-            return response()->json(BugReportService::listForAdmin($campusIds, $filters, $perPage));
+            // super_admin reads every campus here. The requests waiting for this person are marked on the same list (#6933).
+            $awaiting = app(\App\Operations\PendingCaseApproval::class)->waitingReportIds((int) $userId, (string) $role, $campusIds);
+            if ($request->input('status') === 'awaiting_approval') {
+                unset($filters['status']);
+                $filters['ids'] = $awaiting;
+            }
+
+            $list = BugReportService::listForAdmin($campusIds, $filters, $perPage);
+            $waiting = array_flip($awaiting);
+            $list['data'] = array_map(fn (array $row): array => $row + ['awaiting_approval' => isset($waiting[(int) $row['id']])], $list['data']);
+
+            return response()->json($list + ['awaiting_approval_count' => count($awaiting)]);
         }
 
         return response()->json(BugReportService::listForUser($userId, $reporterCampusIds, $filters, $perPage));
@@ -400,7 +411,7 @@ class BugReportController extends Controller
         }
 
         try {
-            $comment = BugReportService::updateCommentVisibility($bugId, $commentIdInt, $request->boolean('is_internal_note'));
+            $comment = BugReportService::updateCommentVisibility($bugId, $commentIdInt, $request->boolean('is_internal_note'), $this->resolveUserId($request));
         } catch (\DomainException $e) {
             $message = match ($e->getMessage()) {
                 'cannot_hide_reply_while_resolved' => '回報是「已解決」狀態時，不能把最新一則公開回覆改成內部備註。',

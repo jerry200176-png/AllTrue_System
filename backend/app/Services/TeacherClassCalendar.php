@@ -211,6 +211,58 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** A cancelled makeup belongs only to the exact lesson that cancelled it, never a new booking at its slot. */
+    public static function reservationMakeupSlots(int $classId, int $studentId, array $lessonIds): \Illuminate\Support\Collection
+    {
+        $rows = Schedule::query()->where('student_course_id', $classId)->where('student_id', $studentId)
+            ->where('branch_id', \App\Models\Student::query()->select('CampusID')->whereKey($studentId))
+            ->whereIn('status', ['scheduled', 'rescheduled', 'cancelled'])
+            ->selectRaw('id, LOWER(type) AS type, LOWER(status) AS status, schedule_date, start_time, end_time')->get();
+        $slot = static fn (Schedule $row): string => $row->schedule_date.'|'.substr($row->start_time, 0, 5);
+        $active = $rows->where('status', '!=', 'cancelled');
+        $extras = $active->where('type', 'extra')->keyBy($slot);
+        $cancelled = $rows->where('status', 'cancelled')->where('type', 'extra')->keyBy('id');
+        if ($cancelled->isEmpty()) return $extras;
+        $normal = $active->where('status', 'scheduled')->where('type', '!=', 'extra')->keyBy($slot);
+        $latest = \App\Models\ScheduleAuditLog::whereIn('session_id', $lessonIds)->where('action_type', 'update')
+            ->where('old_data->Status', '!=', 'cancelled')->where('new_data->Status', 'cancelled')
+            ->orderBy('id')->pluck('new_data', 'session_id');
+        foreach ($latest as $lessonId => $then) {
+            $row = $cancelled->get($then['cancelled_makeup_id'] ?? null);
+            if (!$row || $normal->has($slot($row))) continue;
+            $original = ($then['SessionDate'] ?? '').'|'.substr($then['StartTime'] ?? '', 0, 5).'|'.substr($then['EndTime'] ?? '', 0, 5);
+            if ($original !== $slot($row).'|'.substr($row->end_time, 0, 5)) continue;
+            $extras->put($lessonId.'|'.$original, $row);
+        }
+        return $extras;
+    }
+
+    /**
+     * Calendar exceptions for the effective count sequence, restricted to the
+     * authorized courses, their students and their teaching campuses.
+     * @param list<int> $classIds
+     * @return array{array<int, array<string, bool>>, array<int, array<string, bool>>} excluded and scheduled days
+     */
+    public static function countProjectionMarkers(array $classIds): array
+    {
+        $leave = $scheduled = [];
+        $markers = DB::table('schedules as d')->join('StudentClass as sc', 'sc.ID', '=', 'd.student_course_id')
+            ->join('Student as s', 's.id', '=', 'sc.StudentID')->leftJoin('rooms as r', 'r.id', '=', 'sc.room_id')
+            ->whereIn('sc.ID', $classIds)->whereColumn('d.student_id', 'sc.StudentID')
+            ->whereRaw('d.branch_id = ' . self::teachingCampusSql())
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)->whereNotNull('d.schedule_date')
+            ->get(['d.student_course_id', 'd.schedule_date', 'd.status']);
+        foreach ($markers as $marker) {
+            $day = substr((string) $marker->schedule_date, 0, 10);
+            if ($marker->status === 'scheduled') {
+                $scheduled[(int) $marker->student_course_id][$day] = true;
+            } else {
+                $leave[(int) $marker->student_course_id][$day] = true;
+            }
+        }
+        return [$leave, $scheduled];
+    }
+
     /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
     public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
     {
