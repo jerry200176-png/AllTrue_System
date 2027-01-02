@@ -2275,4 +2275,164 @@ class AddSessionConflictTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error_code', 'TEACHER_CAPACITY_CONFLICT');
     }
+
+    public function test_activating_two_dormant_slots_on_completed_package_member_blocks_second_with_sessions_full(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $package = CoursePackage::create([
+            'student_id' => $student->id,
+            'campus_id' => 1,
+            'name' => '共用方案休眠堂次',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 4,
+            'remaining_sessions' => 1,
+            'used_sessions' => 3,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $activeA = $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 1, 'SessionCount' => 4]);
+        $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 2, 'SessionCount' => 4]);
+        $completedMember = $this->createStudentClass($student->id, [
+            'PackageID' => $package->id,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'SubjectID' => 3,
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 0,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            $past = ClassSession::create([
+                'StudentClassID' => $activeA->ID,
+                'SessionDate' => $d,
+                'StartTime' => '10:00:00',
+                'EndTime' => '12:00:00',
+                'Status' => 'attended',
+            ]);
+            PackageSessionLedger::create([
+                'package_id' => $package->id,
+                'student_class_id' => $activeA->ID,
+                'class_session_id' => $past->id,
+                'delta' => -1,
+                'reason' => 'attendance_deduct',
+            ]);
+        }
+        // Two dormant unmarked future scheduled rows on the completed package member while pool has only 1 lesson left.
+        $dormant1 = ClassSession::create([
+            'StudentClassID' => $completedMember->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '',
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $completedMember->ID,
+            'SessionDate' => '2027-01-16',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'scheduled',
+            'Note' => '',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        // Activating the 1st dormant slot succeeds and consumes the 1 remaining pool slot.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('class_session_id', (int) $dormant1->id);
+
+        // Activating the 2nd dormant slot must be rejected by shared-pool capacity (SESSIONS_FULL).
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session/check", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+    }
+
+    public function test_completed_course_makeup_blocks_overlapping_booking_for_same_student_with_different_teacher(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+
+        $completed = $this->createStudentClass($student->id, [
+            'TeacherID' => 99,
+            'SubjectID' => 1,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'StartDate' => '2026-12-01',
+            'EndDate' => '2026-12-26',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $completed->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+
+        // Another active course for the SAME student with a DIFFERENT teacher (98) and no shared room.
+        $otherCourse = $this->createStudentClass($student->id, [
+            'TeacherID' => 98,
+            'SubjectID' => 2,
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 0,
+            'RemainingSessions' => 4,
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $slot = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
+
+        // Book the completed-course makeup first.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", $slot)
+            ->assertCreated();
+
+        // Same student attempting to book an overlapping lesson on another course (different teacher) must be rejected
+        // by both ClassSessionMaterializationService::assertStudentSlotAvailable() (422) and ScheduleGuardService::studentOverlapConflict().
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$otherCourse->ID}/add-session", $slot)
+            ->assertStatus(422);
+
+        $overlap = app(\App\Services\ScheduleGuardService::class)->studentOverlapConflict(
+            $otherCourse,
+            '2027-01-09',
+            '15:00:00',
+            '17:00:00'
+        );
+        $this->assertNotNull($overlap);
+    }
 }

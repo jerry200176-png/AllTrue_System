@@ -4763,6 +4763,13 @@ class StudentClassController extends Controller
         }
 
         $movableSession = null;
+        if ($existing && $isSessionMode && !$ended && $studentClass && $studentClass->existingSessionNeedsCapacityCheck($existing) && ($pkgId = (int) $studentClass->getAttribute('PackageID')) > 0) {
+            $pkg = CoursePackage::query()->where('id', $pkgId)->where('student_id', (int) $studentClass->getAttribute('StudentID'))->first();
+            $planning = app(SharedPackagePlanningService::class);
+            if ($pkg && $planning->isSharedPackage($pkg) && $planning->overPlanIfAdded($pkg, $sessionDate, $startTime)) {
+                return ['conflict_type' => 'full_capacity', 'error_code' => 'SESSIONS_FULL', 'message' => '共用方案可用堂數已排滿，請先續課（增加方案總堂數），或調課、請假後再排。', 'suggested_actions' => ['續課', '調課', '請假'], '_existing_session' => null, '_movable_session' => null];
+            }
+        }
         if (!$existing) {
             $movableQuery = ClassSession::where('StudentClassID', $classId)
                 ->where('Status', 'scheduled')
