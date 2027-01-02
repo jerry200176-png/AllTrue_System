@@ -190,6 +190,26 @@ class LearningRecord extends Model
                                     [$now]
                                 );
                         });
+                })
+                // #6996 (in-app #708): keep pending/changes_requested assessments created by backfilling an ended
+                // lesson on a completed unlocked count course so teachers can still see and submit them.
+                ->orWhere(function ($q) use ($t) {
+                    $q->whereIn("{$t}.Status", ['pending', 'changes_requested'])
+                        ->whereHas('studentClass', function ($sc) {
+                            $sc->where('Stop', 1)
+                                ->where('closed_reason', 'completed')
+                                ->whereNull('settlement_locked_at')
+                                ->where(fn ($m) => $m->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'));
+                        })
+                        ->whereHas('classSession', function ($cs) {
+                            $tbl = $cs->getModel()->getTable();
+                            $cs->whereRaw('LOWER(`' . $tbl . '`.`Status`) = ?', ['completed'])
+                                ->where(function ($noteQ) {
+                                    foreach (StudentClass::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+                                        $noteQ->orWhere('Note', 'like', "%{$marker}%");
+                                    }
+                                });
+                        });
                 });
         });
     }

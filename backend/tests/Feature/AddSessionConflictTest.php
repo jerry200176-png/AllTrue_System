@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiClient;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\LearningRecord;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
@@ -1715,5 +1717,262 @@ class AddSessionConflictTest extends TestCase
                 ->assertStatus(409)
                 ->assertJsonPath('error_code', 'COURSE_CLOSED_NO_ADD_SESSION');
         }
+    }
+
+    public function test_completed_course_future_makeup_is_visible_in_attendance_index_and_accepts_rfid_swipe(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $student->RFID = 'RF-MAKEUP-6996';
+        $student->enable = 1;
+        $student->save();
+
+        ApiClient::create([
+            'Name' => 'Reader Campus 1',
+            'CampusID' => 1,
+            'ApiKeyHash' => hash('sha256', 'key-makeup-6996'),
+            'Purpose' => 'attendance_device',
+            'Active' => 1,
+        ]);
+
+        $completed = $this->createStudentClass($student->id, [
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+            'Charge' => 8000,
+            'Paid' => 1,
+            'Rate' => 2000,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $completed->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+
+        // Control: a paused course's leftover scheduled row must stay hidden by default.
+        $paused = $this->createStudentClass($student->id, [
+            'Stop' => 1,
+            'closed_reason' => null,
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 1,
+            'RemainingSessions' => 3,
+        ]);
+        $pausedSession = ClassSession::create([
+            'StudentClassID' => $paused->ID,
+            'SessionDate' => '2027-01-09',
+            'StartTime' => '18:00:00',
+            'EndTime' => '20:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $booked = $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated();
+        $makeupSessionId = (int) $booked->json('class_session_id');
+
+        // Default attendance/session index (without include_stopped_scheduled) must include the completed-course makeup
+        // while keeping the paused course's leftover scheduled row hidden.
+        $indexRes = $this->withHeaders($headers)
+            ->getJson('/api/v1/class-sessions?branch_id=1&start=2027-01-09&end=2027-01-09&exclude_history_future=1')
+            ->assertOk();
+        $returnedIds = collect($indexRes->json('data') ?? [])->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $this->assertContains($makeupSessionId, $returnedIds);
+        $this->assertNotContains((int) $pausedSession->id, $returnedIds);
+
+        // RFID swipe on the makeup lesson date must match the makeup session (201, not 202 no_session) and deduct once.
+        Carbon::setTestNow(Carbon::parse('2027-01-09 14:55:00', 'Asia/Taipei'));
+        $this->flushHeaders()
+            ->withHeaders(['X-API-KEY' => 'key-makeup-6996', 'Accept' => 'application/json'])
+            ->postJson('/api/v1/attendance/swipe', [
+                'RFID' => 'RF-MAKEUP-6996',
+                'SwipeAt' => '2027-01-09 14:55:00',
+            ])
+            ->assertCreated();
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $makeupSessionId)->count());
+        $this->assertSame(0, (int) $completed->fresh()->RemainingSessions);
+    }
+
+    public function test_completed_course_past_backfill_pending_assessment_stays_visible_in_teacher_learning_records(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $directorToken = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $teacher = User::create([
+            'LoginName' => 'teacher-6996-' . uniqid() . '@test.com',
+            'Name' => '老師甲',
+            'PSW' => 'secret',
+            'type' => 'T',
+            'phone' => '0912345678',
+        ]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1]);
+        $teacherToken = bin2hex(random_bytes(16));
+        AuthToken::create([
+            'user_id' => $teacher->id,
+            'token' => $teacherToken,
+            'expires_at' => now()->addDay(),
+        ]);
+
+        $completed = $this->createStudentClass($student->id, [
+            'TeacherID' => $teacher->id,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 1,
+        ]);
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            ClassSession::create([
+                'StudentClassID' => $completed->ID,
+                'SessionDate' => $d,
+                'StartTime' => '15:00:00',
+                'EndTime' => '17:00:00',
+                'Status' => 'attended',
+            ]);
+        }
+
+        // Backfill an already-ended lesson without auto-approve -> creates completed session + pending LearningRecord.
+        $res = $this->withHeaders(['Authorization' => "Bearer {$directorToken}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
+                'session_date' => '2026-12-28',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+                'auto_approve' => false,
+            ])
+            ->assertCreated();
+        $sessionId = (int) $res->json('class_session_id');
+
+        // Control: a paused course's stale pending assessment on a completed session without backfill marker stays excluded.
+        $paused = $this->createStudentClass($student->id, [
+            'TeacherID' => $teacher->id,
+            'Stop' => 1,
+            'closed_reason' => null,
+            'ScheduleMode' => 'count',
+        ]);
+        $pausedCs = ClassSession::create([
+            'StudentClassID' => $paused->ID,
+            'SessionDate' => '2026-12-27',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'completed',
+            'Note' => 'legacy-non-backfill',
+        ]);
+        LearningRecord::create([
+            'StudentClassID' => $paused->ID,
+            'ClassSessionID' => $pausedCs->id,
+            'TeacherID' => $teacher->id,
+            'Content' => '',
+            'Subject' => '數學',
+            'SessionDate' => '2026-12-27',
+            'StartTime' => '15:00:00',
+            'EndTime' => '17:00:00',
+            'Status' => 'pending',
+        ]);
+
+        $listRes = $this->withHeaders(['Authorization' => "Bearer {$teacherToken}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/learning-records?branch_id=1&per_page=50')
+            ->assertOk();
+        $rows = $listRes->json('data') ?? $listRes->json();
+        $returnedSessionIds = collect($rows)
+            ->map(fn ($r) => (int) ($r['ClassSessionID'] ?? $r['class_session_id'] ?? 0))
+            ->all();
+        $this->assertContains($sessionId, $returnedSessionIds);
+        $this->assertNotContains((int) $pausedCs->id, $returnedSessionIds);
+    }
+
+    public function test_completed_package_member_makeup_consumes_shared_pool_and_blocks_second_booking(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $package = CoursePackage::create([
+            'student_id' => $student->id,
+            'campus_id' => 1,
+            'name' => '共用方案歷史補課',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 4,
+            'remaining_sessions' => 1,
+            'used_sessions' => 3,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        // Active two sibling subjects make this a shared package; third member is closed (completed).
+        $activeA = $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 1, 'SessionCount' => 4]);
+        $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 2, 'SessionCount' => 4]);
+        $completedMember = $this->createStudentClass($student->id, [
+            'PackageID' => $package->id,
+            'Stop' => 1,
+            'closed_reason' => 'completed',
+            'SubjectID' => 3,
+            'ScheduleMode' => 'count',
+            'SessionCount' => 4,
+            'UsedSessions' => 3,
+            'RemainingSessions' => 0,
+        ]);
+        // Ledger records 3 consumed lessons out of 4 purchased -> exactly 1 unused pool lesson left.
+        foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
+            $past = ClassSession::create([
+                'StudentClassID' => $activeA->ID,
+                'SessionDate' => $d,
+                'StartTime' => '10:00:00',
+                'EndTime' => '12:00:00',
+                'Status' => 'attended',
+            ]);
+            PackageSessionLedger::create([
+                'package_id' => $package->id,
+                'student_class_id' => $activeA->ID,
+                'class_session_id' => $past->id,
+                'delta' => -1,
+                'reason' => 'attendance_deduct',
+            ]);
+        }
+
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        // First future makeup on the completed member uses the 1 remaining pool slot -> allowed.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-09',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertCreated();
+
+        // Second future makeup on the completed member exceeds pool capacity -> must hit SESSIONS_FULL.
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session/check", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertOk()
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
+                'session_date' => '2027-01-16',
+                'start_time' => '15:00',
+                'duration_minutes' => 120,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
     }
 }

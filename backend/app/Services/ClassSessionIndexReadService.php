@@ -13,8 +13,11 @@ use Illuminate\Support\Facades\DB;
  */
 class ClassSessionIndexReadService
 {
-    /** R20 / 2026-07-18: a stopped course's leftover `scheduled` rows are not lessons (needs `cs` and `sc`). */
-    public const HIDE_STOPPED_SCHEDULED_SQL = "NOT (COALESCE(sc.Stop, 0) = 1 AND LOWER(cs.Status) = 'scheduled')";
+    /**
+     * R20 / 2026-07-18: a stopped course's leftover `scheduled` rows are not lessons (needs `cs` and `sc`).
+     * #6996 (in-app #708): manual makeup lessons booked on a completed unlocked count course remain visible.
+     */
+    public const HIDE_STOPPED_SCHEDULED_SQL = "NOT (COALESCE(sc.Stop, 0) = 1 AND LOWER(cs.Status) = 'scheduled' AND NOT (LOWER(COALESCE(sc.closed_reason, '')) = 'completed' AND sc.settlement_locked_at IS NULL AND LOWER(COALESCE(sc.ScheduleMode, 'count')) = 'count' AND (COALESCE(cs.Note, '') LIKE '%系統加課%' OR COALESCE(cs.Note, '') LIKE '%系統補登加課%' OR COALESCE(cs.Note, '') LIKE '%系統調整堂次%')))";
 
     /** Join condition for the latest non-voided sign-in `si` of session `cs` (StudentSingIn has many rows per session). */
     public const LATEST_SIGN_IN_SQL = 'si.id = (SELECT MAX(si2.id) FROM `StudentSingIn` si2 WHERE si2.ClassSessionID = cs.id AND si2.VoidedAt IS NULL)';
@@ -249,9 +252,11 @@ class ClassSessionIndexReadService
         }
 
         if ($request->boolean('exclude_history_future')) {
+            $closedMakeupSql = \App\Models\StudentClass::isClosedMakeupSessionSql('sc', 'cs');
             $query->whereRaw(
                 "NOT (
                     ((COALESCE(sc.Stop, 0) = 1 OR LOWER(COALESCE(sc.closed_reason, '')) IN ('settled', 'completed', 'usage_settled'))
+                        AND NOT {$closedMakeupSql}
                         AND cs.SessionDate > ? AND LOWER(cs.Status) IN ('scheduled', 'rescheduled'))
                     OR (LOWER(COALESCE(sc.ScheduleMode, 'count')) = 'count'
                         AND COALESCE(sc.SessionCount, 0) > 0

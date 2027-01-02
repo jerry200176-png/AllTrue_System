@@ -365,6 +365,9 @@ class StudentClass extends Model
             || in_array((string) $this->getAttribute('closed_reason'), self::USAGE_LOCK_CLOSURES, true);
     }
 
+    /** #6996 (in-app #708): markers written by addSession() on manual makeup / backfill lessons. */
+    public const CLOSED_MAKEUP_NOTE_MARKERS = ['系統加課', '系統補登加課', '系統調整堂次'];
+
     /**
      * #6996 (in-app #708): completed count contracts with unused purchased lessons may book a direct makeup lesson.
      * Refunded, waived, early-settled, amended, or converted-trial closures remain blocked; null means allowed.
@@ -384,6 +387,61 @@ class StudentClass extends Model
             'converted_trial' => '此試聽課程已轉為正式課程，無法補課或補登。',
             default => '此課程已提前結清或結案鎖定，無法補課或補登。',
         };
+    }
+
+    public function isCompletedMakeupEligibleCourse(): bool
+    {
+        return (int) ($this->getAttribute('Stop') ?? 0) === 1
+            && strtolower((string) ($this->getAttribute('closed_reason') ?? '')) === 'completed'
+            && $this->getAttribute('settlement_locked_at') === null
+            && strtolower((string) ($this->getAttribute('ScheduleMode') ?? 'count')) === 'count';
+    }
+
+    public static function hasManualMakeupNote(?string $note): bool
+    {
+        $text = (string) ($note ?? '');
+        foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+            if (str_contains($text, $marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** SQL predicate matching a legitimate manual makeup/backfill booked on a completed unlocked count course. */
+    public static function isClosedMakeupSessionSql(string $scAlias = 'sc', string $csAlias = 'cs'): string
+    {
+        return "(COALESCE({$scAlias}.Stop, 0) = 1"
+            . " AND LOWER(COALESCE({$scAlias}.closed_reason, '')) = 'completed'"
+            . " AND {$scAlias}.settlement_locked_at IS NULL"
+            . " AND LOWER(COALESCE({$scAlias}.ScheduleMode, 'count')) = 'count'"
+            . " AND (COALESCE({$csAlias}.Note, '') LIKE '%系統加課%'"
+            . " OR COALESCE({$csAlias}.Note, '') LIKE '%系統補登加課%'"
+            . " OR COALESCE({$csAlias}.Note, '') LIKE '%系統調整堂次%'))";
+    }
+
+    /** Scope a ClassSession query to active courses OR completed-course manual makeup sessions for RFID swipe. */
+    public static function applySwipeSessionFilter($sessionQuery, int $studentId, int $studentCampusId, int $targetCampusId): void
+    {
+        $sessionQuery->where(function ($outer) use ($studentId, $studentCampusId, $targetCampusId) {
+            $outer->whereHas('studentClass', function ($query) use ($studentId, $studentCampusId, $targetCampusId) {
+                $query->where('StudentID', $studentId)->where('Stop', 0);
+                \App\Support\TeachingCampus::scopeStudentCourseToCampus($query, $studentCampusId, $targetCampusId);
+            })->orWhere(function ($makeup) use ($studentId, $studentCampusId, $targetCampusId) {
+                $makeup->where(function ($noteQ) {
+                    foreach (self::CLOSED_MAKEUP_NOTE_MARKERS as $marker) {
+                        $noteQ->orWhere('Note', 'like', "%{$marker}%");
+                    }
+                })->whereHas('studentClass', function ($query) use ($studentId, $studentCampusId, $targetCampusId) {
+                    $query->where('StudentID', $studentId)
+                        ->where('Stop', 1)
+                        ->where('closed_reason', 'completed')
+                        ->whereNull('settlement_locked_at')
+                        ->where(fn ($m) => $m->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'));
+                    \App\Support\TeachingCampus::scopeStudentCourseToCampus($query, $studentCampusId, $targetCampusId);
+                });
+            });
+        });
     }
 
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Subject, $this> */

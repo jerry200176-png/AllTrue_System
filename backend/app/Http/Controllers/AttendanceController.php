@@ -318,7 +318,8 @@ class AttendanceController extends Controller
         $perPage = max(1, min((int) $request->input('per_page', 50), 200));
         $now = Carbon::now()->format('Y-m-d H:i:s');
         $query = ClassSession::query()->join('StudentClass as sc', 'sc.ID', '=', 'ClassSession.StudentClassID')
-            ->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'ClassSession') . ')')
             ->select('ClassSession.*', 'sc.TeacherID as contract_teacher')
             ->whereBetween('ClassSession.SessionDate', [$startDate, $endDate])->endedUnmarked($now)
             ->orderByDesc('ClassSession.SessionDate')->orderByDesc('ClassSession.StartTime')->orderByDesc('ClassSession.id');
@@ -804,17 +805,14 @@ class AttendanceController extends Controller
                     $partnerWindowMinutes = $this->resolveSwipeWindowMinutes((int) $apiCampusId);
                     $inWindowMatches = [];
                     foreach ($partnerCandidates as $candidate) {
-                        $candidateSessions = ClassSession::with('studentClass')
+                        $candidateQuery = ClassSession::with('studentClass')
                             ->whereDate('SessionDate', $swipeAt->toDateString())
                             ->whereNotIn(DB::raw('LOWER(Status)'), array_merge(
                                 [\App\Support\SessionStatus::CANCELLED],
                                 \App\Support\SessionStatus::leaveFamily()
-                            ))
-                            ->whereHas('studentClass', function ($query) use ($candidate, $apiCampusId) {
-                                $query->where('StudentID', $candidate->id)->where('Stop', 0);
-                                TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);
-                            })
-                            ->get();
+                            ));
+                        StudentClass::applySwipeSessionFilter($candidateQuery, (int) $candidate->id, (int) $candidate->CampusID, (int) $apiCampusId);
+                        $candidateSessions = $candidateQuery->get();
                         if ($candidateSessions->isEmpty()) {
                             continue;
                         }
@@ -859,14 +857,11 @@ class AttendanceController extends Controller
 
         $campusId = (int) ($apiCampusId ?: $student->CampusID);
         $windowMinutes = $this->resolveSwipeWindowMinutes($campusId);
-        $sessions = $matchedPartnerSessions ?? ClassSession::with('studentClass')
-            ->whereDate('SessionDate', $swipeAt->toDateString())
-            ->whereHas('studentClass', function ($query) use ($student, $campusId) {
-                $query->where('StudentID', $student->id)
-                    ->where('Stop', 0);
-                TeachingCampus::scopeStudentCourseToCampus($query, (int) $student->CampusID, $campusId);
-            })
-            ->get();
+        $sessions = $matchedPartnerSessions ?? (function () use ($swipeAt, $student, $campusId) {
+            $q = ClassSession::with('studentClass')->whereDate('SessionDate', $swipeAt->toDateString());
+            StudentClass::applySwipeSessionFilter($q, (int) $student->id, (int) $student->CampusID, $campusId);
+            return $q->get();
+        })();
 
         if ($sessions->isEmpty()) {
             $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $campusId, 'no_session', $request->all());
@@ -888,7 +883,8 @@ class AttendanceController extends Controller
                 // the authoritative parent lock before a current session read.
                 $studentClass = StudentClass::query()->where('ID', $matchedSession->StudentClassID)
                     ->lockForUpdate()->first();
-                if (!$studentClass || (int) $studentClass->StudentID !== (int) $student->id || $studentClass->Stop) {
+                $isClosedMakeup = $studentClass && $studentClass->isCompletedMakeupEligibleCourse() && StudentClass::hasManualMakeupNote($matchedSession->Note);
+                if (!$studentClass || (int) $studentClass->StudentID !== (int) $student->id || ($studentClass->Stop && !$isClosedMakeup)) {
                     throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
                 }
                 if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
@@ -903,7 +899,7 @@ class AttendanceController extends Controller
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
                     ->whereKey($matchedSession->id)->where('SessionDate', $matchedSession->getRawOriginal('SessionDate'))
                     ->where('StartTime', $matchedSession->getRawOriginal('StartTime'))->lockForUpdate()->first();
-                if (!$matchedSession) {
+                if (!$matchedSession || ($studentClass->Stop && !StudentClass::hasManualMakeupNote($matchedSession->Note))) {
                     throw new \InvalidArgumentException('找不到原本的堂次，請重新確認課程。');
                 }
                 if (!Student::query()->whereKey($student->id)->where('CampusID', $student->CampusID)

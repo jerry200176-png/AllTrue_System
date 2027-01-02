@@ -231,7 +231,8 @@ class SharedPackagePlanningService
         $fields = ['cs.id', 'cs.SessionDate', 'cs.StartTime'];
         $unmarked = ContractSessionSchedule::poolPastUnrecordedQuery((int) $package->id)->select($fields);
         $held = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->where('sc.PackageID', $package->id)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->where('sc.PackageID', $package->id)
+            ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
             ->where(fn ($q) => $q->where('cs.Status', 'completed')->orWhere(fn ($planned) => $planned
                 ->where('cs.SessionDate', '>=', Carbon::today()->toDateString())
                 ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])))
@@ -249,9 +250,12 @@ class SharedPackagePlanningService
     {
         if ($package->billing_mode !== CoursePackage::BILLING_MODE_SESSION) return false;
         $joins = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true)
-            && ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID'))
-                ->whereDate('SessionDate', $date)->where('StartTime', 'like', substr($startTime, 0, 5) . '%')
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
+            && DB::table('ClassSession as cs')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+                ->where('sc.PackageID', $package->getKey())
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
+                ->whereDate('cs.SessionDate', $date)->where('cs.StartTime', 'like', substr($startTime, 0, 5) . '%')
+                ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
 
         return !$joins && ($available ?? $this->manualAvailable($package, $this->summarize($package))) === 0;
     }
@@ -280,25 +284,22 @@ class SharedPackagePlanningService
             ->groupBy('PackageID')
             ->map(static fn (Collection $members): array => $members->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
 
-        $allMemberIds = $memberIdsByPackage->flatten()->map(static fn ($id): int => (int) $id)->filter()->values()->all();
         $plannedByPackage = [];
         $groupSlotKeys = [];
         $packageClassTypes = $packages->mapWithKeys(static function (CoursePackage $package): array {
             return [(int) $package->getKey() => (string) ($package->class_type ?? 'one_on_one')];
         })->all();
-        if ($allMemberIds !== []) {
-            $plannedRows = ClassSession::query()
-                ->whereIn('StudentClassID', $allMemberIds)
-                ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
-                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
-                ->get(['StudentClassID', 'SessionDate', 'StartTime']);
+        if ($packageIds !== []) {
+            $plannedRows = DB::table('ClassSession as cs')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+                ->whereIn('sc.PackageID', $packageIds)
+                ->whereRaw('(COALESCE(sc.Stop, 0) = 0 OR ' . StudentClass::isClosedMakeupSessionSql('sc', 'cs') . ')')
+                ->whereDate('cs.SessionDate', '>=', Carbon::today()->toDateString())
+                ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])
+                ->get(['sc.PackageID as package_id', 'cs.SessionDate', 'cs.StartTime']);
 
-            $packageByMember = $members->mapWithKeys(static function (StudentClass $member): array {
-                return [(int) $member->getKey() => (int) $member->getAttribute('PackageID')];
-            })->all();
             foreach ($plannedRows as $row) {
-                $memberId = (int) $row->StudentClassID;
-                $packageId = (int) ($packageByMember[$memberId] ?? 0);
+                $packageId = (int) ($row->package_id ?? 0);
                 if ($packageId <= 0) {
                     continue;
                 }
