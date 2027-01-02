@@ -147,12 +147,13 @@
   border-color: var(--ui-border);
 }
 
-/* Without preflight a native <button> keeps the browser's background and outset border, so reset them for ui buttons only.
-   Utilities are !important, so every variant still sets its own background and border. */
+/* Without preflight a native <button> keeps the browser's background, outset border, and black text, so reset them for ui buttons only.
+   Utilities are !important, so every variant still sets its own background, border, and foreground color. */
 button[data-slot] {
   background-color: transparent;
   border-width: 0;
   border-style: solid;
+  color: inherit;
 }
 
 /* ---- premium layer classes (template pages) ---- */
