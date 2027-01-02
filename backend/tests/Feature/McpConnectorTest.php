@@ -288,13 +288,32 @@ class McpConnectorTest extends TestCase
 
     public function test_registration_takes_https_and_localhost_redirects_only(): void
     {
-        foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb', 'https://claude.ai/other', 'https://chatgpt.com/evil', 'https://chatgpt.com/connector/oauth/../../evil', 'https://chatgpt.com/connector/oauth/%2e%2e/%2e%2e/evil', 'https://chatgpt.com/connector/oauth/..%2F..%2Fevil', 'https://chatgpt.com/connector/oauth/x?next=https://evil.test', 'https://chatgpt.com/connector/oauth/'] as $bad) {
+        foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb', 'https://claude.ai/other', 'https://chatgpt.com/evil', 'https://chatgpt.com/connector/oauth/../../evil', 'https://chatgpt.com/connector/oauth/%2e%2e/%2e%2e/evil', 'https://chatgpt.com/connector/oauth/..%2F..%2Fevil', 'https://chatgpt.com/connector/oauth/x?next=https://evil.test', 'https://chatgpt.com/connector/oauth/', 'https://agent.meta.ai/', 'https://agent.meta.ai/api/hatch/oauth/callback/x', 'https://agent.meta.ai.evil.test/api/hatch/oauth/callback'] as $bad) {
             \Illuminate\Support\Facades\Cache::flush(); // more cases than the 10/min register limit; the limit itself is not under test here
             $this->postJson('/oauth/register', ['redirect_uris' => [$bad]])->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
         }
         $this->postJson('/oauth/register', ['client_name' => 'Desktop', 'redirect_uris' => ['http://127.0.0.1:8123/cb']])->assertCreated()
             ->assertJsonPath('token_endpoint_auth_method', 'none');
-        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT, 'https://chatgpt.com/connector/oauth/abc123']])->assertCreated();
+        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT, 'https://chatgpt.com/connector/oauth/abc123', 'https://agent.meta.ai/api/hatch/oauth/callback']])->assertCreated();
+    }
+
+    public function test_removing_muse_registration_and_revoking_its_session_preserves_the_other_connector(): void
+    {
+        $user = $this->allowedUser();
+        AuthToken::create(['user_id' => $user->id, 'token' => 'plain-session', 'expires_at' => now()->addDay()]);
+        $callback = 'https://agent.meta.ai/api/hatch/oauth/callback';
+        $other = $this->connect($user);
+        $muse = $this->connect($user, $callback);
+        $session = AuthToken::where('token', $muse['access_token'])->sole();
+
+        config(['ai_mcp.redirect_urls' => array_values(array_diff(config('ai_mcp.redirect_urls'), [$callback]))]);
+        $this->postJson('/oauth/register', ['redirect_uris' => [$callback]])->assertStatus(400);
+        $this->deleteJson('/api/v1/me/security/sessions/' . $session->id, [], $this->bearer('plain-session'))
+            ->assertOk()->assertJsonPath('revoked_count', 1);
+        $this->assertDatabaseMissing('auth_tokens', ['id' => $session->id]);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.session.revoked', 'outcome' => 'success']);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($other['access_token']))->assertOk();
+        $this->getJson('/api/v1/me/security', $this->bearer('plain-session'))->assertOk();
     }
 
     public function test_full_flow_and_tokens_are_listed_as_sessions_and_refuse_the_app_api(): void

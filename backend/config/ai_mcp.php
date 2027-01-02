@@ -16,6 +16,7 @@ return [
     // Add more with MCP_REDIRECT_URLS (comma-separated). ChatGPT: a server that does not send `iss` back gets the per-connection path (developers.openai.com/plugins/build/auth, read 2026-12-25).
     'redirect_urls' => ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',
         'https://chatgpt.com/connector_platform_oauth_redirect', 'https://chatgpt.com/connector/oauth/*',
+        'https://agent.meta.ai/api/hatch/oauth/callback', // Meta Muse: one fixed path; Meta publishes no page for it, seen in other servers' refusal reports (read 2026-12-29, #6797)
         ...array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_REDIRECT_URLS', '')))))],
     'code_ttl_seconds' => 60,
     'access_ttl_minutes' => 60,

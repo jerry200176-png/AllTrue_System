@@ -29,9 +29,9 @@ trait BuildsMcpClient
     }
 
     /** @return array{0: string, 1: string, 2: string} client id, verifier, challenge */
-    private function newClient(): array
+    private function newClient(string $redirect = self::REDIRECT): array
     {
-        $client = $this->postJson('/oauth/register', ['client_name' => 'Test AI', 'redirect_uris' => [self::REDIRECT]])->assertCreated()->json('client_id');
+        $client = $this->postJson('/oauth/register', ['client_name' => 'Test AI', 'redirect_uris' => [$redirect]])->assertCreated()->json('client_id');
         $verifier = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
 
         return [$client, $verifier, rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=')];
@@ -49,12 +49,12 @@ trait BuildsMcpClient
         return ['account' => 'nobody', 'password' => 'x', 'action' => 'allow'];
     }
 
-    private function authorizeCode(string $client, string $challenge, User $user): string
+    private function authorizeCode(string $client, string $challenge, User $user, string $redirect = self::REDIRECT): string
     {
-        $res = $this->post('/oauth/authorize', $this->authParams($client, $challenge) + ['account' => $user->LoginName, 'password' => 'pw-secret', 'action' => 'allow']);
+        $res = $this->post('/oauth/authorize', $this->authParams($client, $challenge, ['redirect_uri' => $redirect]) + ['account' => $user->LoginName, 'password' => 'pw-secret', 'action' => 'allow']);
         $res->assertRedirect();
         $location = (string) $res->headers->get('Location');
-        $this->assertStringStartsWith(self::REDIRECT . '?', $location);
+        $this->assertStringStartsWith($redirect . '?', $location);
         parse_str((string) parse_url($location, PHP_URL_QUERY), $q);
         $this->assertSame('st8', $q['state']);
 
@@ -62,12 +62,12 @@ trait BuildsMcpClient
     }
 
     /** @return array<string, mixed> */
-    private function connect(User $user): array
+    private function connect(User $user, string $redirect = self::REDIRECT): array
     {
-        [$client, $verifier, $challenge] = $this->newClient();
+        [$client, $verifier, $challenge] = $this->newClient($redirect);
 
-        return $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier,
-            'code' => $this->authorizeCode($client, $challenge, $user)])->assertOk()->json();
+        return $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => $redirect, 'code_verifier' => $verifier,
+            'code' => $this->authorizeCode($client, $challenge, $user, $redirect)])->assertOk()->json();
     }
 
     private function token(array $body)
