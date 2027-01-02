@@ -113,12 +113,15 @@ export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|a
 
 // A send-back written in words (#6893: 退修 with three P1s and no marker, then another reviewer's pass put it in the
 // queue). The comment must open with 退修 (any punctuation, number or emoji before it, optionally after signers,
-// `Astra｜退修｜…`) and name the full SHA. Whatever follows blocks, except a fixer's reply (退修已修好…).
+// `Astra｜退修｜…`, up to four parts) and name the full SHA. Whatever follows blocks, except a fixer's reply (退修已修好…).
 // A new head, or the reviewer editing the comment, lifts it.
-const SENT_BACK = /^[^\p{L}]*(?:[^\n｜|]{1,30}[｜|][^\p{L}]*){0,3}退修(?!\s*(?:已|的|項|完成|回執|修正|修好))/u;
+// Only the first non-empty line is read, split on ｜ or |: linear on any body (a nested pattern here backtracks).
+const FIXER_REPLY = /^退修[^\S\n]*(?:已(?:修|處理|解|改)|的[^\S\n]*\d+[^\S\n]*項|完成|回執|修好)/;
+const sentBack = (b) => (b.split('\n').find((l) => l.trim()) ?? '').split(/[｜|]/, 4)
+  .some((part) => { const s = part.slice(Math.max(part.search(/\p{L}/u), 0)); return s.startsWith('退修') && !FIXER_REPLY.test(s); });
 const failOf = (sha) => {
   const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
-  return { test: (b) => marker.test(b) || (SENT_BACK.test(b) && b.includes(sha)) };
+  return { test: (b) => marker.test(b) || (b.includes(sha) && sentBack(b)) };
 };
 // Gerrit copyCondition changekind:TRIVIAL_REBASE. mine = owner comment bodies, oldest first. Newest pass marker
 // (per `pass(body, sha)`) on an earlier head whose samePatch(old) holds, or null. Any fail marker on that sha, or any
@@ -130,7 +133,7 @@ function carried(mine, head, pass, samePatch) {
       const old = m[1];
       if (old === head || seen.has(old) || !pass(mine[i], old, i)) continue;
       seen.add(old);
-      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail') || SENT_BACK.test(b))) continue;
+      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail') || sentBack(b))) continue;
       try { if (samePatch(old)) return old; } catch { /* fail closed */ }
     }
   }

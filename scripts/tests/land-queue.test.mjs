@@ -755,7 +755,7 @@ test('review gate: a send-back in words (退修 + full head SHA, no marker) veto
   const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const pass = [codex(clean()), owner(reviewMarker(H))];
   for (const say of [`**退修｜Codex 獨立前端覆核**，全新上下文。限 \`${H}\`。不簽署。`, `退修\n\n版本 ${H}`, `Astra｜退修｜${H} 有 3 個 P1`, `## 退修：${H}`, `> 退修 (${H})`,
-    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
+    `【退修】${H}`, `❌ 退修 - ${H}`, `- 退修！${H}`, `1. 退修；${H}`, `退修 \`${H}\``, `退修${H}`, `退修原因：${H}`, `退修的原因：${H}`, `退修 項目：${H}`, `退修\n\n修正以下 ${H}`, `退修\n已確認 3 個 P1 ${H}`, `\n\n退修\n${H}`, `@to: astra | need: fix | 退修 ${H}`]) {
     for (const scope of ['lower', 'r3']) {
       assert.equal(gateOf([...pass, owner(say)], scope).ok, false, say); // pass first
       assert.equal(gateOf([owner(say), ...pass], scope).ok, false, say); // pass later, as on #6893
@@ -766,6 +766,9 @@ test('review gate: a send-back in words (退修 + full head SHA, no marker) veto
     for (const scope of ['lower', 'r3']) assert.equal(gateOf([...pass, owner(say)], scope).ok, true, say);
   }
   assert.equal(gateOf([...pass, { user: { login: 'someone' }, body: `退修｜${H}` }], 'r3').ok, true);
+  const began = Date.now(); // linear on a hostile body
+  for (const junk of ['1|'.repeat(30000), '|'.repeat(60000), '1'.repeat(60000), '\n'.repeat(60000)]) assert.equal(gateOf([...pass, owner(junk + H)], 'r3').ok, true);
+  assert.ok(Date.now() - began < 2000);
   // No carry from a sent-back head, nor past a later send-back.
   const carry = (cs) => reviewGate([codex(clean()), ...cs], H, OWNER, 'r3', () => true).ok;
   assert.equal(carry([owner(reviewMarker(OLD))]), true);
