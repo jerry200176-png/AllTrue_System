@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\StudentClass;
 use App\Models\Student;
+use App\Services\Billing\LessonPriceChange;
 use App\Services\ContractAmendmentService;
+use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -59,6 +61,31 @@ final class ContractAmendmentController extends Controller
     public function revertPreview(StudentClass $studentClass)
     {
         return $this->guarded($studentClass, fn () => $this->service->revertPreview($studentClass));
+    }
+
+    public function priceOptions(StudentClass $studentClass, LessonPriceChange $price)
+    {
+        return $this->guardedLesson($studentClass, function () use ($studentClass, $price) {
+            $offer = $price->options($studentClass);
+            return $offer['available'] ? $offer : $offer
+                + app(\App\Services\StudentClassPricingService::class)->slipBreakdown($studentClass, (int) $studentClass->Charge);
+        });
+    }
+
+    public function changePrice(Request $request, StudentClass $studentClass, LessonPriceChange $price)
+    {
+        return $this->guardedLesson($studentClass, function () use ($request, $studentClass, $price) {
+            $type = ['required', Rule::in(StudentClass::TRIAL_TARGET_CLASS_TYPES)];
+            $data = $request->validate([
+                'version' => ['required', 'string', 'size:64'],
+                'class_session_id' => ['required', 'integer', 'min:1'],
+                'first_type' => $type, 'next_type' => $type,
+                'next_rate' => ['required', 'integer', 'between:1,999999'],
+                'expected_charge' => ['required', 'integer', 'between:1,999999'],
+            ]);
+            return $price->apply($studentClass, $data, (int) $request->attributes->get('auth_user')->id,
+                $this->lessonCampusIds($request));
+        });
     }
 
     public function previewLesson(Request $request, StudentClass $studentClass)

@@ -1,5 +1,5 @@
 <template>
-  <article class="slip" :class="`slip--${doc.tone}`">
+  <article class="slip" :class="[`slip--${doc.tone}`, { 'slip--split': split, 'slip--fit': split || doc.tone === 'receipt' }]">
     <header class="slip-top">
       <div class="slip-brand">
         <img :src="logoUrl" alt="" class="slip-logo" />
@@ -128,6 +128,7 @@ const props = defineProps({
 
 const attendedCount = computed(() => props.doc.sessions.filter(s => isDone(s.status)).length);
 const hasSubject = computed(() => showSessionSubjects(props.doc));
+const split = computed(() => props.doc.items.some(i => i.priceSegment));
 const hasPeriod = computed(() => props.doc.items.some(i => i.period));
 const hasUnitPrice = computed(() => props.doc.items.some(i => i.unit_price));
 // Receipts account for every lesson. Payment slips keep their preview limit.
@@ -173,10 +174,12 @@ const hiddenCount = computed(() => props.doc.sessions.slice(shownSessions.value.
   line-height: 1.5;
   position: relative;
 }
-.slip--receipt {
+.slip--fit {
   max-width: 100%;
   overflow-wrap: anywhere;
   container-type: inline-size;
+}
+.slip--receipt {
   --slip-accent: var(--ds-print-done);
   --slip-accent-wash: var(--ds-print-done-wash);
 }
@@ -389,23 +392,37 @@ const hiddenCount = computed(() => props.doc.sessions.slice(shownSessions.value.
 .slip--receipt .slip-session-list li { break-inside: avoid; }
 .slip--receipt .slip-session-subject { white-space: normal; }
 @media screen and (max-width: 700px) {
-  .slip--receipt { padding: 16px 12px; }
+  .slip--fit { padding: 16px 12px; }
 }
 @container (max-width: 485px) {
-  .slip--receipt .slip-top { flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 10px; }
-  .slip--receipt .slip-logo { width: 32px; height: 32px; }
-  .slip--receipt .slip-doc, .slip--receipt .slip-meta > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
-  .slip--receipt .slip-hero { flex-wrap: wrap; padding: 12px; gap: 8px; margin: 12px 0; }
-  .slip--receipt .slip-amount { font-size: var(--ds-font-size-2xl); }
-  .slip--receipt .slip-hero-due { display: flex; align-items: baseline; gap: 8px; }
-  .slip--receipt .slip-due { font-size: var(--ds-font-size-base); }
-  .slip--receipt .slip-meta { grid-template-columns: 1fr; gap: 4px; }
-  .slip--receipt .slip-meta dd { white-space: normal; }
-  .slip--receipt .slip-section-title, .slip--receipt .slip-sign { flex-wrap: wrap; }
-  .slip--receipt .slip-session-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 6px; padding: 8px 6px; }
-  .slip--receipt .slip-session-date { grid-area: 1 / 2 / 2 / -1; width: auto; }
-  .slip--receipt .slip-session-time { grid-area: 2 / 2; width: auto; font-weight: 700; font-size: var(--ds-font-size-lg); }
-  .slip--receipt .slip-session-subject { grid-column: 2 / -1; }
-  .slip--receipt .slip-status { grid-area: 2 / 3; }
+  .slip--split .slip-items, .slip--split .slip-items tbody { display: block; }
+  .slip--split .slip-items thead { display: none; }
+  .slip--split .slip-items tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--slip-line);
+  }
+  .slip--split .slip-items td { padding: 0; border: 0; }
+  .slip--split .slip-items td:first-child { grid-column: 1 / 3; font-weight: 600; }
+  .slip--split .slip-items td:last-child { grid-area: 1 / 3; }
+  .slip--split .slip-items .unit-price { grid-column: 2 / -1; text-align: left; }
+  .slip--split .slip-items .muted::after { content: ' ×'; }
+  .slip--fit .slip-top { flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 10px; }
+  .slip--fit .slip-logo { width: 32px; height: 32px; }
+  .slip--fit .slip-doc, .slip--fit .slip-meta > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
+  .slip--fit .slip-hero { flex-wrap: wrap; padding: 12px; gap: 8px; margin: 12px 0; }
+  .slip--fit .slip-amount { font-size: var(--ds-font-size-2xl); }
+  .slip--fit .slip-hero-due { display: flex; align-items: baseline; gap: 8px; }
+  .slip--fit .slip-due { font-size: var(--ds-font-size-base); }
+  .slip--fit .slip-meta { grid-template-columns: 1fr; gap: 4px; }
+  .slip--fit .slip-meta dd { white-space: normal; }
+  .slip--fit .slip-section-title, .slip--fit .slip-sign { flex-wrap: wrap; }
+  .slip--fit .slip-session-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 6px; padding: 8px 6px; }
+  .slip--fit .slip-session-date { grid-area: 1 / 2 / 2 / -1; width: auto; }
+  .slip--fit .slip-session-time { grid-area: 2 / 2; width: auto; font-weight: 700; font-size: var(--ds-font-size-lg); }
+  .slip--fit .slip-session-subject { grid-column: 2 / -1; }
+  .slip--fit .slip-status { grid-area: 2 / 3; }
 }
 </style>

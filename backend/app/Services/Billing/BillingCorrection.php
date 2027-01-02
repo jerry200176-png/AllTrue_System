@@ -148,6 +148,7 @@ final class BillingCorrection
             if (!$locked) {
                 abort(404);
             }
+            LessonPriceChange::requireSinglePrice($locked);
             if (($locked->ScheduleMode ?? 'count') !== 'count') {
                 abort(response()->json([
                     'message' => '課程計費方式已變更，請重新整理後再操作。',
@@ -351,6 +352,7 @@ final class BillingCorrection
      */
     public function correctCountMode(StudentClass $studentClass, array $payload, bool $preview, ?int $actorId, \Closure $audit): array
     {
+        LessonPriceChange::requireSinglePrice($studentClass);
         if (($label = Invoice::markedZeroBillLabel((int) $studentClass->getKey())) !== null) {
             $audit('billing_correction_free_gift_locked', 409);
             return $this->reply($this->freeGiftRefusal($label), 409);

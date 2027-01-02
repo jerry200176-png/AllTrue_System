@@ -151,6 +151,9 @@ final class ClassSessionDeleteGuard
         }
         $rows = DB::table('ClassSession')->where('StudentClassID', $studentClassId)->get(['id', 'Status']);
         $out = self::ledgerBearingSessionIds($rows->pluck('id')->all());
+        // Fixed prices reference lesson IDs even before the first attendance. Reflow may move them, never rebuild them.
+        $split = \App\Models\StudentClassPricingAmendment::lockedSplit($studentClassId)?->getAttribute('lesson_split');
+        $out += array_fill_keys($split['lesson_ids'] ?? [], true);
         foreach ($rows as $row) {
             if (in_array(strtolower((string) $row->Status), ContractSessionSchedule::ATTENDANCE_MARKED_STATUSES, true)) {
                 $out[(int) $row->id] = true;

@@ -219,6 +219,7 @@ final class BillingRefundService
 
     private function assertRefundable(StudentClass $course): void
     {
+        LessonPriceChange::requireSinglePrice($course);
         if ((string) ($course->ScheduleMode ?? 'count') !== 'count') {
             throw ValidationException::withMessages(['course' => '月結課程暫不支援退費，請走帳務流程處理。']);
         }

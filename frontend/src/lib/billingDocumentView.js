@@ -1,5 +1,6 @@
 // View models for BillingDocument.vue (payment slip + receipt) and the small
 // formatters it shares. Pure functions: no DOM, no fetch.
+import { classTypeLabel } from './calendarFormat.js';
 import { buildSessionPlanningStatus } from './sessionPlanningStatus.js';
 import { isPackageMember } from './courseMoneyState.js';
 import { rowOccupiesPurchasedQuota } from './sessionOccurrenceFilter.js';
@@ -147,6 +148,18 @@ export function slipPlainText(doc) {
   return lines.join('\n');
 }
 
+function tuitionItems(raw, items) {
+  if (!raw.price_segments?.length) return items;
+  const course = raw.subject || items[0]?.description || '學費';
+  return raw.price_segments.map(line => ({
+    priceSegment: true,
+    description: `${course}・${classTypeLabel(line.class_type)}`,
+    period: `${line.sessions} 堂`,
+    unit_price: unitPriceLabel(line.unit_price, 'session'),
+    amount: formatAmount(line.amount),
+  }));
+}
+
 /** Payment slip (invoice slip-data or tuition-slip payload) → BillingDocument view model. */
 export function paymentSlipView(raw) {
   // Per slip, not per page load: a tab left open overnight must not print yesterday.
@@ -183,7 +196,7 @@ export function paymentSlipView(raw) {
         ...(showBillingMonth ? [{ label: '帳單期別', value: raw.billing_period.replace('-', '/') }] : []),
         { label: '開立日期', value: formatDate(raw.issue_date) },
       ],
-      items,
+      items: tuitionItems(raw, items),
       pass_through: passThroughView(raw),
       note: raw.note,
       // Invoice payloads carry no schedule mode; count-mode ones list the whole course.
@@ -244,7 +257,7 @@ export function paymentSlipView(raw) {
       { label: '學生', value: raw.student_name || '—' },
       { label: '產生日期', value: generatedOn },
     ],
-    items,
+    items: tuitionItems(raw, items),
     pass_through: passThroughView(raw),
     note: raw.note,
     // Count-mode payloads list the whole course, not one billing period.

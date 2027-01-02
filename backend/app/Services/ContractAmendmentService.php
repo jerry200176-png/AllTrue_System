@@ -452,6 +452,7 @@ final class ContractAmendmentService
     }
     private function assertRequest(StudentClass $course, int $newCount): void
     {
+        \App\Services\Billing\LessonPriceChange::requireSinglePrice($course);
         if ((string) ($course->ScheduleMode ?? 'count') !== 'count') {
             throw ValidationException::withMessages(['student_class_id' => '只有按堂課程可使用合約堂數調整。']);
         }

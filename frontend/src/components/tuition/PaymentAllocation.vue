@@ -161,7 +161,7 @@ function buildEntries(ids) {
   return payable.value.filter((c) => (!ids || ids.includes(c.id)) && num(amounts[c.id]) > 0).map((c) => ({
     student_class_id: c.id,
     amount: num(amounts[c.id]),
-    ...(c.invoice_id ? { invoice_id: c.invoice_id } : {}),
+    ...(c.invoice_id ? { invoice_id: c.invoice_id } : { expected_unbilled_amount: num(c.owed) }),
     ...(form.payment_method === 'transfer' && form.account_last5 ? { account_last5: form.account_last5 } : {}),
   }));
 }

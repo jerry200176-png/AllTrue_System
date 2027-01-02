@@ -19,6 +19,15 @@ const amount = (w, id) => w.find(`[data-testid="alloc-amount-${id}"]`);
 beforeEach(() => authedFetch.mockReset());
 
 describe('PaymentAllocation', () => {
+  it('sends the original outstanding for a partial unbilled allocation', async () => {
+    authedFetch.mockResolvedValueOnce(respond({ results: [{ student_class_id: 2, http_status: 201, status: 'confirmed' }] }));
+    const w = mountIt([{ ...CONTRACTS[0], invoice_id: null }]);
+    await amount(w, 2).setValue('2000');
+    await w.find('form').trigger('submit');
+    await flushPromises();
+    expect(JSON.parse(authedFetch.mock.calls[0][1].body).entries[0]).toMatchObject({ amount: 2000, expected_unbilled_amount: 8000 });
+  });
+
   it('defaults the oldest contract to its full balance and the others to nothing', () => {
     const w = mountIt();
     expect(amount(w, 2).element.value).toBe('8000');

@@ -254,6 +254,7 @@ class BillingPayableResolver
         $endedReported = $endedCount === [] ? [] : DB::table('payment_reports')->whereIn('StudentClassID', $endedCount)
             ->whereIn('status', ['pending', 'confirmed'])->groupBy('StudentClassID')->selectRaw('StudentClassID, SUM(reported_amount) AS total')->pluck('total', 'StudentClassID')->all();
         $endedUsed = $endedCount === [] ? [] : SessionDeductionService::batchObservedUsedSessions($endedCount) + array_fill_keys($endedCount, 0);
+        $taughtPrices = $endedCount ? app(StudentClassPricingService::class)->endedLessonPrices($courseMap, $endedUsed) : [];
         $out = [];
         try {
             foreach ($ids as $classId) {
@@ -267,6 +268,7 @@ class BillingPayableResolver
                     $sharedBills->get($classId, collect()),
                     $packageMonthBills->get($classId, collect()),
                     $endedUsed[$classId] ?? null,
+                    $taughtPrices[$classId] ?? null,
                     (int) ($endedReported[$classId] ?? 0),
                 );
             }
@@ -284,7 +286,7 @@ class BillingPayableResolver
     }
 
     /** @param Collection<int, Invoice> $invoices */
-    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null, int $endedReported = 0): array
+    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null, ?array $split = null, int $endedReported = 0): array
     {
         $result = fn (string $status, int $total, int $applied, int $overpaid, array $periods, string $source, ?int $invoiceId) => [
             'status' => $status, 'payable_total' => $total, 'applied' => $applied,
@@ -366,7 +368,10 @@ class BillingPayableResolver
             if ($endedUsed !== null && $charge > 0) {
                 // Share of the stored Charge (keeps its discounts), never above it. Nothing taught = nothing to collect.
                 // The stored counter also counts: older contracts have lessons taught with no session rows left.
-                $taught = min($charge, (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
+                if ($split !== null && $split['amount'] === null) {
+                    return $result('review_required', 0, 0, 0, [], 'none', null);
+                }
+                $taught = min($charge, $split['amount'] ?? (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
                 if ($endedReported <= $taught) {
                     $charge = $taught;
                     if ($charge <= 0) {

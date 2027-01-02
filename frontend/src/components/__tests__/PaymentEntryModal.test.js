@@ -31,6 +31,18 @@ beforeEach(() => {
 });
 
 describe('PaymentEntryModal — director-record submission contract', () => {
+  it('submits the shown unbilled total separately from the acknowledged partial amount', async () => {
+    global.fetch.mockResolvedValue(ok({ report_id: 1 }));
+    const w = portalMount(PaymentEntryModal, { props: { show: false, row: {
+      ...row, payable_status: 'unbilled', estimated_amount: 12700, payable_amount: null, payable_outstanding: null,
+    } } });
+    await w.setProps({ show: true }); await nextTick();
+    await w.find('#pe-amount').setValue('3700');
+    await w.find('[data-testid="pe-amount-ack"]').setValue(true);
+    await w.find('form').trigger('submit'); await tick();
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ amount: 3700, expected_unbilled_amount: 12700, post: true });
+  });
+
   it('emits confirmed with the API result on success (this is what report_id flows through)', async () => {
     global.fetch.mockResolvedValueOnce(ok({ message: '已送出待對帳', report_id: 42, payment_id: null, invoice_id: 2, status: 'pending' }));
     const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });

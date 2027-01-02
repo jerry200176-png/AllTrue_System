@@ -496,6 +496,7 @@ export default {
               <Button :class="cls.primary" @click="act('purchase')">{{ purchaseLabel }}</Button>
               <Button variant="secondary" :class="cls.second" @click="act('contract-adjust')">合約／堂次調整</Button>
               <Button v-if="canPackagePreview" variant="secondary" :class="cls.second" @click="act('package-preview')">轉多科方案預檢</Button>
+              <slot name="lesson-price" />
             </div>
           </section>
           <section v-if="paymentNoticeAvailable" class="cmw__card tw:p-5" :class="cls.group">

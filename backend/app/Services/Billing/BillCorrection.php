@@ -249,6 +249,7 @@ final class BillCorrection
     /** @return array{status:int, body:array<string, mixed>}|null */
     private function eligible(StudentClass $course, object $bill, $mine, $invoices, $payments, $reports, bool $monthly): ?array
     {
+        LessonPriceChange::requireSinglePrice($course);
         if ((int) $course->StudentID !== (int) $bill->StudentID) {
             return $this->refuse('state_changed', '課程與帳單的學生不一致，請重新開啟帳務。', 409);
         }

@@ -138,7 +138,7 @@ class BillingController extends Controller
             $courseIds = collect([$data['StudentClassID'] ?? null])->merge(array_column($data['Items'] ?? [], 'StudentClassID'))
                 ->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
             if ($courseIds !== []) {
-                $found = StudentClass::query()->whereIn('ID', $courseIds)->orderBy('ID')->lockForUpdate()->get(['ID', 'StudentID']);
+                $found = StudentClass::query()->whereIn('ID', $courseIds)->orderBy('ID')->lockForUpdate()->get();
                 if ($found->count() !== count($courseIds)) {
                     return response()->json(['message' => '找不到部分課程，可能已被刪除'], 404); // never bill a deleted contract
                 }
@@ -150,8 +150,10 @@ class BillingController extends Controller
                     ], 422);
                 }
                 // #6071: an ended count contract with no bill is billed for its lessons taught at most (alone or on a shared bill).
-                foreach ($courseIds as $courseId) {
+                foreach ($found as $billedCourse) {
+                    $courseId = (int) $billedCourse->ID;
                     $taughtOnly = app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseId);
+                    \App\Services\Billing\LessonPriceChange::guardInvoice($billedCourse, $data, $taughtOnly);
                     // An item with no course of its own belongs to the bill's header course (InvoiceIssuer::issue), and so does
                     // whatever part of the total the items of other courses do not explain.
                     $header = (int) ($data['StudentClassID'] ?? 0);
@@ -803,6 +805,17 @@ class BillingController extends Controller
             $invoice->billing_period ?: substr((string) $invoice->IssueDate, 0, 7),
         );
 
+        $pricedCourse = $singleItem?->getRelationValue('studentClass') ?? $slipCourse;
+        if (!$amountPending && $pricedCourse instanceof StudentClass && $pricedCourse->ScheduleMode === 'count'
+            && (int) $pricedCourse->StudentID === (int) $invoice->StudentID
+            && (!$invoice->StudentClassID || (int) $invoice->StudentClassID === (int) $pricedCourse->ID)
+            && ($invoice->items->isEmpty() || ($singleItem && (int) $singleItem->Amount === $totalAmount))) {
+            $payload += app(\App\Services\StudentClassPricingService::class)->slipBreakdown($pricedCourse, $totalAmount);
+            if (!empty($payload['price_segments'])) {
+                $payload['subject'] = $pricedCourse->displaySubjectName();
+            }
+        }
+
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
         return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload)]);
     }
@@ -848,9 +861,7 @@ class BillingController extends Controller
         }
 
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
-        foreach ($slip['items'] as $item) {
-            $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
-        }
+        array_push($lines, ...self::slipTuitionLines($slip, $slip['items']));
         // Same facts as the printed slip: a part-paid bill says what was paid; 代收款 is listed apart, never added in.
         if ((int) ($slip['paid_amount'] ?? 0) > 0) {
             $lines[] = '應繳總額 NT$ ' . number_format((int) $slip['total_amount']) . '，已繳 NT$ ' . number_format((int) $slip['paid_amount']);
@@ -879,6 +890,17 @@ class BillingController extends Controller
     public static function slipChanged()
     {
         return response()->json(['message' => '這張繳費單的金額剛剛有變動，沒有傳送。請看更新後的金額再按一次。', 'code' => 'slip_changed'], 409);
+    }
+
+    public static function slipTuitionLines(array $slip, array $items): array
+    {
+        if (empty($slip['price_segments'])) {
+            return array_map(fn ($item) => '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : ''), $items);
+        }
+
+        return array_map(fn ($line) => sprintf('．%s・%s %d 堂 × %s 元 ＝ %s 元', $slip['subject'],
+            \App\Support\AccountingCourseClarity::classTypeLabel($line['class_type']),
+            $line['sessions'], number_format($line['unit_price']), number_format($line['amount'])), $slip['price_segments']);
     }
 
     /** The end of every parent slip message: unpaid 代收款 listed apart, the due date, the closing line. */

@@ -1053,6 +1053,7 @@ class CoursePackageController extends Controller
                     throw new \InvalidArgumentException('課程已停用，不能轉換');
                 }
 
+                \App\Services\Billing\LessonPriceChange::requireSinglePrice($source);
                 $total = max(0, (int) ($source->SessionCount ?? 0));
                 $sourceId = (int) $source->getAttribute('ID');
                 $diagnostic = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$sourceId])[$sourceId] ?? [];
@@ -1371,6 +1372,9 @@ class CoursePackageController extends Controller
             $target[] = ['code' => $code, 'message' => $message];
         };
 
+        if (\App\Services\Billing\LessonPriceChange::hasSplit($studentClass)) {
+            $addReason($reasons, 'lesson_price_split', '分段計價的課程無法換算成單一方案價格。');
+        }
         if ($includePackageMembership && (int) ($studentClass->getAttribute('PackageID') ?? 0) > 0) {
             $addReason($reasons, 'already_in_package', '這門課已屬於其他共用方案。');
         }

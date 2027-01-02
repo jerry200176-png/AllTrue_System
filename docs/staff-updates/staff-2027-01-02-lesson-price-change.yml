@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2027-01-02-lesson-price-change
+    published_at: "2027-01-02"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 一門課兩種單價，開一張繳費單
+    summary: 在「課程查找 → 管理課程 → 帳務」選「從某堂起改價」。
+    items:
+      - category: added
+        text: 選好堂次、核對前後班型並填新單價。確認後，繳費單分兩行列出，點名和剩餘堂數不變。
+      - category: added
+        text: 限已排好全部堂次，還沒有帳單、收款或繳費回報的單科按堂課。
+    source_refs:
+      - "changelog:2027-01-02:lesson-price-change"

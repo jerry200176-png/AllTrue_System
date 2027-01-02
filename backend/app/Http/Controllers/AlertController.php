@@ -774,7 +774,7 @@ class AlertController extends Controller
     }
 
     /**
-     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
+     * The contract's lesson count when all agreed lesson prices match the charge, else null (#5379). The amount does not
      * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
      */
     private function lessonsPricedBy(StudentClass $course, int $amount): ?int
@@ -783,13 +783,7 @@ class AlertController extends Controller
         if ($lessons <= 0 || $amount <= 0 || $course->isPartOfPackage()) {
             return null;
         }
-        $hourly = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour';
-        $units = $hourly ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60 : $lessons;
-        // The planned duration is already precise. Never subtract a whole-hour rounding adjustment from it.
-        $matches = (int) round((float) ($course->Rate ?? 0) * $units) === $amount
-            || ($hourly && app(\App\Services\Billing\HourlyContractHours::class)->matchesLessonHours($course, $amount));
-
-        return $matches ? $lessons : null;
+        return app(\App\Services\StudentClassPricingService::class)->matchesLessonTotal($course, $amount) ? $lessons : null;
     }
 
     /**
@@ -1038,7 +1032,8 @@ class AlertController extends Controller
         if (!self::isConfirmedContractFee($sc, $status, $amount)) {
             return response()->json(['message' => '這張繳費單的金額還是預估，沒有傳送。請先到帳務中心核對正式帳單。', 'code' => 'slip_not_confirmed'], 422);
         }
-        $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", "．{$slip['subject']}　NT$ " . number_format($amount), '待繳金額：NT$ ' . number_format($amount)];
+        $tuition = BillingController::slipTuitionLines($slip, [['description' => $slip['subject'], 'amount' => $amount]]);
+        $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", ...$tuition, '待繳金額：NT$ ' . number_format($amount)];
         array_push($lines, ...BillingController::slipClosingLines($slip));
 
         return $billing->pushSlipToParents($request, (int) $sc->student->id, (int) $sc->student->CampusID, implode("\n", $lines), 'student_class', $studentClassId,
@@ -1205,9 +1200,12 @@ class AlertController extends Controller
         // it would mislead.
         [$priceFrom, $priceTo] = $openInvoice ? $this->monthlyBilling->serviceRangeForCourse($openInvoice, $studentClassId) : [null, null];
         // A fixed invoice total is a whole-cycle amount. The attendance list does not establish its priced quantity.
+        $pricing = app(\App\Services\StudentClassPricingService::class);
+        $breakdown = $mode === 'count' && !$multiCourseBill
+            ? $pricing->slipBreakdown($sc, (int) ($payable['payable_amount'] ?? $charge)) : [];
         $unitPrice = $multiCourseBill || $wholeInvoiceTotal
             ? ['unit_price' => null, 'unit_price_unit' => 'session']
-            : app(\App\Services\StudentClassPricingService::class)->slipUnitPrice(
+            : $pricing->slipUnitPrice(
                 $sc,
                 $invoiceProjection['period_start'] ?? $priceFrom ?? $billing['period_start'],
                 $invoiceProjection['period_end'] ?? $priceTo ?? $billing['period_end'],
@@ -1258,6 +1256,7 @@ class AlertController extends Controller
             // Planning metadata only: never cap dates or change payable amounts on a slip read (#548).
             'sessions_purchased' => (int) ($sc->SessionCount ?? 0),
             'charged_sessions' => $mode === 'count' && $settlement === 'unbilled' ? $this->lessonsPricedBy($sc, $charge) : null,
+            ...$breakdown,
             ...$unitPrice,
             'package_id' => $sc->PackageID,
             'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),
