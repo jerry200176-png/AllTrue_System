@@ -158,7 +158,9 @@ class AddSessionConflictTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('class_session_id', $session->id);
 
-        $this->assertSame('completed', (string) $session->fresh()->Status);
+        // #6997: recording the lesson as taught also signs it in and deducts, so it reads attended like an approved one.
+        $this->assertSame('attended', (string) $session->fresh()->Status);
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $session->id)->active()->where('SessionDeducted', true)->count());
         $this->assertSame(1, ClassSession::where('StudentClassID', $sc->ID)->count());
         $this->assertNull(LearningRecord::where('ClassSessionID', $session->id)->value('VoidedAt'));
     }
