@@ -813,6 +813,32 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertJsonPath('total_amount', 1500);
     }
 
+    public function test_bill_running_days_past_its_month_to_the_contract_end_is_priced_by_held_lessons(): void
+    {
+        // #6999: a November bill whose contract ends 12-05, registered 12-02 with no lesson in December: owed is the held
+        // lessons (three), never the issue-time total.
+        Carbon::setTestNow(Carbon::parse('2026-12-02 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-monthly-late-end@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('月結合約迄日跨月測試', '2026-11-01', '2026-12-05');
+        foreach ([['2026-11-10', 'attended'], ['2026-11-13', 'attended'], ['2026-11-20', 'attended'], ['2026-11-27', 'cancelled']] as [$date, $status]) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01', 'DueDate' => '2026-11-30',
+            'TotalAmount' => 6000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用', 'Amount' => 6000, 'PeriodStart' => '2026-11-01', 'PeriodEnd' => '2026-12-05']);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()->assertJsonPath('total_amount', 4500)->assertJsonPath('whole_invoice_total', false);
+
+        // A lesson held in those last days makes it a real two-month cycle: the agreed total stays.
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-12-03', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()->assertJsonPath('total_amount', 6000)->assertJsonPath('whole_invoice_total', true);
+    }
+
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void
     {
         // #3888 review (Codex P1 r4254441859): the slip asks for the payable bill's amount, so its period
