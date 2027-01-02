@@ -314,6 +314,94 @@ describe('新增課程表單的錯誤回饋（#6884 C7／C8／O6）', () => {
 
   const confirmDate = () => document.querySelector('[data-testid="confirm-dialog-confirm"]');
 
+  it('C7 月結第一次就標出結算日，選好即移除該欄的錯誤', async () => {
+    const { vm } = await mountScheduler();
+    vm.form.payment_type = 'monthly';
+    await flushPromises();
+    await submitButton().trigger('click');
+    await flushPromises();
+    expect(formError().text()).toBe('還沒填：學生、老師、結算日');
+    const settlement = group('結算日 *');
+    expect(settlement.classes()).toContain('field-has-error');
+    expect(settlement.get('select').attributes('aria-invalid')).toBe('true');
+    await settlement.get('select').setValue('5');
+    expect(formError().text()).toBe('還沒填：學生、老師');
+    expect(settlement.classes()).not.toContain('field-has-error');
+    expect(createUniversalClassSchedule).not.toHaveBeenCalled();
+  });
+
+  it.each(['auto_recurrence', 'manual_occurrence'])('過期的 %s 回應不顯示舊錯誤或重開重複課程確認', async (policy) => {
+    const { vm } = await mountScheduler({
+      initialStudentId: 1, initialTeacherId: 2, initialDaysOfWeek: [3], initialStartTime: '16:00',
+    });
+    Object.assign(vm.form, { scheduling_policy: policy, total_classes: 1, course_start_date: ymd(1) });
+    await flushPromises();
+    for (const change of ['scope', 'branch', 'form']) {
+      const duplicate = change !== 'scope';
+      let reject;
+      createUniversalClassSchedule.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      const sending = vm.submit();
+      await flushPromises();
+      expect(reject).toBeTypeOf('function');
+      if (change === 'branch') {
+        await wrapper.setProps({ branchId: 2 });
+        await wrapper.setProps({ branchId: 1 });
+      } else if (change === 'form') vm.form.memo = '已改內容';
+      else invalidateRequestScope();
+      reject(Object.assign(new Error('舊分校拒絕'), { isDuplicateCourse: duplicate }));
+      await sending;
+      await flushPromises();
+      expect(formError().exists()).toBe(false);
+      expect(wrapper.emitted('duplicate-course')).toBeUndefined();
+      expect(vm.submitting).toBe(false);
+    }
+  });
+
+  it.each([[1, 17, true], [3, 18, false], [3, 19, true]])(
+    '月結手動排在固定星期外，依送出的 %i 小時在 %i 時判定補登',
+    async (hours, now, due) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 11, 30, 16, 59, 59));
+      const { vm } = await mountScheduler({
+        initialStudentId: 1, initialTeacherId: 2, initialDaysOfWeek: [4], initialStartTime: '16:00',
+      });
+      Object.assign(vm.form, { payment_type: 'monthly', settlement_day: 5, course_start_date: ymd(1), end_date: ymd(1) });
+      await flushPromises();
+      vm.form.day_time_slots[0].duration_hours = hours;
+      vm.onDateClick({ ymd: ymd(0) });
+      await flushPromises();
+      confirmDate().click();
+      await flushPromises();
+      vm.form.course_start_date = ymd(0);
+      await flushPromises();
+      vi.setSystemTime(new Date(2026, 11, 30, now));
+      const pending = vm.submit();
+      await flushPromises();
+      expect(Boolean(confirmDate())).toBe(due);
+      if (due) {
+        document.querySelector('[data-testid="confirm-dialog-cancel"]').click();
+        expect(createUniversalClassSchedule).not.toHaveBeenCalled();
+      } else {
+        expect(createUniversalClassSchedule).toHaveBeenCalledWith(expect.objectContaining({ duration_minutes: hours * 60 }));
+      }
+      await pending;
+    },
+  );
+
+  it('跨午夜無法正確表示下課日期，先說明並阻止送出', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 30, 20));
+    const { vm } = await mountScheduler({
+      initialStudentId: 1, initialTeacherId: 2, initialDaysOfWeek: [3], initialStartTime: '23:00',
+    });
+    Object.assign(vm.form, { total_classes: 1, confirmed_dates: [ymd(0)], course_start_date: ymd(0) });
+    await flushPromises();
+    await vm.submit();
+    await flushPromises();
+    expect(createUniversalClassSchedule).not.toHaveBeenCalled();
+    expect(formError().text()).toContain('跨日');
+  });
+
   async function pickPlannedDate(twoSlots = false, monthly = false) {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 30, 17, 59, 59));

@@ -434,9 +434,9 @@
               </div>
 
               <template v-if="form.payment_type === 'monthly'">
-                <div class="form-group">
+                <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('結算日') }">
                   <label>結算日 *</label>
-                  <select v-model.number="form.settlement_day">
+                  <select v-model.number="form.settlement_day" :aria-invalid="missingRequired.includes('結算日')">
                     <option :value="null">請選擇</option>
                     <option v-for="day in settlementDayOptions" :key="day" :value="day">每月 {{ day }} 號</option>
                   </select>
@@ -1172,6 +1172,7 @@ const missingRequired = computed(() => {
   const missing = packageMode.value
     ? [!pkgForm.student_id && '學生', !pkgForm.name.trim() && '方案名稱']
     : [!form.student_id && '學生', !form.teacher_id && '老師'];
+  if (!packageMode.value && form.payment_type === 'monthly' && !form.settlement_day) missing.push('結算日');
   missingBySubject.value.forEach((fields, index) => {
     const prefix = `第 ${index + 1} 科`;
     if (fields.subject) missing.push(prefix + '科目');
@@ -1866,13 +1867,13 @@ const futureSessionOccurrences = computed(() => {
   return selected;
 });
 
-function buildSessionEntriesForDate(ymd) {
+function buildSessionEntriesForDate(ymd, fallbackMinutes = durationHoursToMinutes(form.duration_hours)) {
   if (!ymd) return [];
   const dow = weekdayOneToSeven(new Date(`${ymd}T12:00:00`));
   const slots = orderedSlotsForWeekday(dow);
   const slotList = slots.length ? slots : [{
     start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-    duration_minutes: durationHoursToMinutes(form.duration_hours),
+    duration_minutes: fallbackMinutes,
     subject: form.subject,
   }];
   return slotList.map((slot) => {
@@ -2352,15 +2353,22 @@ function isManualDateConfirmed(ymd, now = new Date()) {
   return Boolean(latestEnd && now >= latestEnd);
 }
 
-// EnrollmentService checks the end of each slot even for a date still sent as future.
-function endedPlannedSlots(now) {
+// For a non-fixed weekday EnrollmentService uses the payload's global duration.
+function endedPlannedSlots(now, durationMinutes) {
   return manualDates.value.filter(date => pickedForLater.has(date) && date <= toYmd(now))
-    .flatMap(date => buildSessionEntriesForDate(date))
+    .flatMap(date => buildSessionEntriesForDate(date, durationMinutes))
     .filter(slot => {
       const end = slotEndDateTimeFromParts(slot.ymd, slot.start_time, slot.duration_minutes / 60);
       return isManualDateConfirmed(slot.ymd, now) || (end && end <= now);
     })
     .map(slot => `${slot.ymd} ${slot.start_time}`).join('、');
+}
+
+// EnrollmentService pairs the end time with the start date. Midnight would
+// otherwise be interpreted as the start of the same day and trigger backfill.
+function crossesMidnight(slot) {
+  const [hour, minute] = slot.start_time.split(':').map(Number);
+  return hour * 60 + minute + slot.duration_minutes >= 24 * 60;
 }
 
 async function onDateClick(cell) {
@@ -2597,6 +2605,9 @@ async function submit() {
     return;
   }
   const durationMinutes = maxSlotM;
+  const isCurrentPage = captureRequestScope();
+  const ownerAtSubmit = ownerRevision;
+  const ownsRequest = () => ownerAtSubmit === ownerRevision && isCurrentPage();
 
   if (isManual.value) {
     if (form.payment_type !== 'session') {
@@ -2609,6 +2620,7 @@ async function submit() {
       return;
     }
     submitting.value = true;
+    const submittedRevision = dateRevision;
     try {
       const payload = {
         branch_id: branchId,
@@ -2639,10 +2651,12 @@ async function submit() {
       };
       const offer = heldReview.value?.captureOffer();
       const result = await createUniversalClassSchedule(payload);
+      if (!ownsRequest()) return;
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
       completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);
     } catch (err) {
+      if (!ownsRequest() || submittedRevision !== dateRevision) return;
       if (err?.isDuplicateCourse) {
         emit('duplicate-course', {
           conflicts: err.conflicts,
@@ -2658,8 +2672,9 @@ async function submit() {
     return;
   }
 
-  if (form.payment_type === 'monthly' && !form.settlement_day) {
-    refuse('月結課請先選擇結算日');
+  if (selectedDays.value.some(day => orderedSlotsForWeekday(day).some(crossesMidnight))
+    || manualDates.value.some(date => buildSessionEntriesForDate(date, durationMinutes).some(crossesMidnight))) {
+    refuse('下課時間跨日，可能誤扣堂數。請把上課時間或時長調整到當天結束。');
     return;
   }
 
@@ -2751,10 +2766,9 @@ async function submit() {
 
   // A confirmation covers exactly the slots shown. Recheck if another class ends while asking.
   let decisionTime = new Date();
-  let ended = endedPlannedSlots(decisionTime);
+  let ended = endedPlannedSlots(decisionTime, durationMinutes);
   while (ended) {
     const askedAt = dateRevision;
-    const isCurrentPage = captureRequestScope();
     if (!(await ask({
       checksDates: true,
       title: '預排的時段已下課，要補登並建立課程嗎？',
@@ -2762,9 +2776,9 @@ async function submit() {
       confirmLabel: '補登並建立',
     }))) return;
     await nextTick();
-    if (askedAt !== dateRevision || !isCurrentPage()) return;
+    if (askedAt !== dateRevision || !ownsRequest()) return;
     decisionTime = new Date();
-    const updated = endedPlannedSlots(decisionTime);
+    const updated = endedPlannedSlots(decisionTime, durationMinutes);
     if (updated === ended) break;
     ended = updated;
   }
@@ -2801,6 +2815,7 @@ async function submit() {
   }
 
   submitting.value = true;
+  const submittedRevision = dateRevision;
   try {
     const normalizedStartTime = normalizeHalfHourTime(form.start_time);
     const globalTeacherId = Number(form.teacher_id);
@@ -2872,8 +2887,6 @@ async function submit() {
     }
 
     const offer = heldReview.value?.captureOffer();
-    const isCurrentPage = captureRequestScope();
-    const ownerAtSubmit = ownerRevision;
     const result = await createUniversalClassSchedule(payload);
     const createdConfirmed = Number(result?.created_confirmed_sessions ?? sessionPlan.filter((r) => r.kind === 'confirmed').length);
     const createdFuture = Number(result?.created_future_sessions ?? sessionPlan.filter((r) => r.kind === 'future').length);
@@ -2898,7 +2911,7 @@ async function submit() {
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
     const warned = Boolean(result?.dual_teacher_warning || result?.scope_warning);
     let needsRead = warned;
-    while (ownerAtSubmit === ownerRevision && isCurrentPage()) {
+    while (ownsRequest()) {
       if (!formActive) {
         // Keep the completed request and the submit lock until this exact form returns.
         await new Promise(resolve => { resumeCreation = resolve; });
@@ -2913,6 +2926,7 @@ async function submit() {
       }
     }
   } catch (err) {
+    if (!ownsRequest() || submittedRevision !== dateRevision) return;
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
         conflicts: err.conflicts,
