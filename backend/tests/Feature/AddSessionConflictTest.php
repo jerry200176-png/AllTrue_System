@@ -1296,13 +1296,16 @@ class AddSessionConflictTest extends TestCase
                 // Deliberately omit auto_approve to cover the fail-closed default.
             ]);
 
+            // #6997: the lesson is signed in and deducted on the spot; only the evaluation waits.
             $res->assertCreated()
                 ->assertJsonPath('auto_approved', false)
-                ->assertJsonPath('deducted', false);
+                ->assertJsonPath('deducted', true);
 
             $record = LearningRecord::where('ClassSessionID', $res->json('class_session_id'))->firstOrFail();
             $this->assertSame('pending', (string) $record->Status);
             $this->assertNull($record->ApprovedAt);
+            $this->assertSame(1, StudentSignIn::where('ClassSessionID', $res->json('class_session_id'))
+                ->where('SessionDeducted', true)->count());
         } finally {
             Carbon::setTestNow();
         }

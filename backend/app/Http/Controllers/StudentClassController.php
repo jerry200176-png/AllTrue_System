@@ -4193,6 +4193,7 @@ class StudentClassController extends Controller
         // explicit director choice; omitted input fails closed to pending.
         $autoApprove = array_key_exists('auto_approve', $data) ? (bool) $data['auto_approve'] : false;
         $selectedTeacher = $data['teacher_id'] ?? null;
+        $teacherCanDeduct = $request->attributes->get('auth_role') !== 'teacher';
         if ($request->attributes->get('auth_role') === 'teacher') {
             // 2026-11-17 route audit: a teacher may add a lesson, but it waits for a director and stays on the course's own teacher.
             $autoApprove = false;
@@ -4208,7 +4209,8 @@ class StudentClassController extends Controller
             $expectedEnded,
             $autoApprove,
             $selectedTeacher,
-            $note
+            $note,
+            $teacherCanDeduct
         ) {
             StudentScheduleLock::acquire((int) $studentClass->StudentID);
             // Keep the locking read for empty slots too. A retry must reload every row (#3593, #4939).
@@ -4403,7 +4405,7 @@ class StudentClassController extends Controller
                 }
             } elseif ($isEnded) {
                 if (!$record) {
-                    LearningRecord::create([
+                    $record = LearningRecord::create([
                         'StudentClassID' => (int) $studentClass->ID,
                         'ClassSessionID' => (int) $classSession->id,
                         'TeacherID' => $teacherId,
@@ -4423,6 +4425,19 @@ class StudentClassController extends Controller
                     $record->EndTime = $endTime;
                     $record->save();
                 }
+                // #6997: a lesson recorded as already taught is signed in and deducted now; the evaluation stays pending.
+                // A teacher's request still waits for a director (2026-11-17 route audit).
+                if ($teacherCanDeduct) {
+                    $alreadyDeducted = $hasLearningRecordSessionDeducted && (bool) ($record->SessionDeducted ?? false);
+                    ApprovalSessionSyncService::syncOnApprove($record, $studentClass, $authUserId);
+                    if (!$alreadyDeducted && ApprovalSessionSyncService::hasDeductedSignIn((int) $classSession->id)) {
+                        if ($hasLearningRecordSessionDeducted) {
+                            $record->SessionDeducted = true;
+                            $record->save();
+                        }
+                        $deducted = true;
+                    }
+                }
             } elseif ($record && (string) ($record->Status ?? '') !== 'approved') {
                 $record->TeacherID = $teacherId ?: $record->TeacherID;
                 $record->SessionDate = $sessionDate;
@@ -4433,7 +4448,7 @@ class StudentClassController extends Controller
 
             $message = $approved
                 ? '已補登加課並扣堂'
-                : ($isEnded ? '已補登堂次，待老師填寫評量' : '已調整加課堂次');
+                : ($isEnded ? ($deducted ? '已補登堂次並扣堂，待老師填寫評量' : '已補登堂次，待老師填寫評量') : '已調整加課堂次');
             if ($studentClass->ScheduleMode === 'date') {
                 $message = $approved
                     ? '已補登月結堂次，評量已核准'
