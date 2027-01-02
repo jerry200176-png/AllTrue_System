@@ -125,7 +125,15 @@ class InvoiceAmountReconciliationService
             $startsDaysEarly = $spanStart !== null && $spanEnd !== null && $spanStart < $monthStart
                 && $spanStart >= date('Y-m-d', strtotime($monthStart . ' -7 days'))
                 && $spanEnd <= $monthEnd && $spanEnd >= min($monthEnd, substr((string) $course->EndDate, 0, 10));
-            $hasCrossMonthServiceRange = !$startsDaysEarly || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $monthStart);
+            // The mirror case: the cycle starts in its month and only runs a few days past it, to the contract end (a contract
+            // ending on the 5th of the next month). With no lesson in those days it is that month's bill too (#6999).
+            $nextDay = date('Y-m-d', strtotime($monthEnd . ' +1 day'));
+            $endsDaysLate = $spanStart !== null && $spanEnd !== null && $spanStart >= $monthStart && $spanEnd > $monthEnd
+                && $spanEnd <= date('Y-m-d', strtotime($monthEnd . ' +7 days'))
+                && $spanEnd === substr((string) $course->EndDate, 0, 10);
+            $hasCrossMonthServiceRange = $startsDaysEarly
+                ? $this->monthlyBilling->hasLessonBefore($course, $spanStart, $monthStart)
+                : (!$endsDaysLate || $this->monthlyBilling->hasLessonBefore($course, $nextDay, date('Y-m-d', strtotime($spanEnd . ' +1 day'))));
         }
 
         if (

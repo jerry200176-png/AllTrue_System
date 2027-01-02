@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2027-01-02-monthly-bill-contract-ends-next-month
+    published_at: "2027-01-02"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結帳單：合約隔月初才到期，也照已上堂數算
+    summary: 月結帳單的合約只差幾天就到下個月，登記收款帶出的金額改為已上堂數乘單價。
+    items:
+      - category: fixed
+        text: 合約迄日落在下個月初、下個月又沒有課時，該月月結帳單原本帶出開單時的預排金額；現在和其他月份一樣，照已上堂數算。
+    source_refs:
+      - "changelog:2027-01-02:monthly-bill-contract-ends-next-month"
