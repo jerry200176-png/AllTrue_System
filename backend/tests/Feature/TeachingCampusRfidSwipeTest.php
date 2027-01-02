@@ -590,8 +590,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
             'Stop' => 1,
             'closed_reason' => 'completed',
             'ScheduleMode' => 'count',
-            'SessionCount' => 4,
-            'UsedSessions' => 3,
+            'SessionCount' => 1,
+            'UsedSessions' => 0,
             'RemainingSessions' => 1,
         ]);
         $makeup = ClassSession::create([
@@ -609,16 +609,16 @@ class TeachingCampusRfidSwipeTest extends TestCase
 
         // Student arrives early at 14:00 (>30 min before the 15:00 makeup) and signs in on campus.
         Carbon::setTestNow(Carbon::parse('2026-08-10 14:00:00', 'Asia/Taipei'));
-        $this->withHeaders(['Authorization' => 'Bearer tok-tpda'])
-            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'tpda-p3', 'rfid' => 'CARD-MAKEUP-BF'])
+        $this->withHeaders(['Authorization' => 'Bearer tok-xz'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xz-p3', 'rfid' => 'CARD-MAKEUP-BF'])
             ->assertCreated()
             ->assertJsonPath('action', 'sign_in');
         $this->assertSame('scheduled', (string) $makeup->fresh()->Status);
 
         // Student swipes out at 18:05 after both windows -> presence-window backfill must record only the makeup.
         Carbon::setTestNow(Carbon::parse('2026-08-10 18:05:00', 'Asia/Taipei'));
-        $this->withHeaders(['Authorization' => 'Bearer tok-tpda'])
-            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'tpda-p3', 'rfid' => 'CARD-MAKEUP-BF'])
+        $this->withHeaders(['Authorization' => 'Bearer tok-xz'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xz-p3', 'rfid' => 'CARD-MAKEUP-BF'])
             ->assertOk()
             ->assertJsonPath('action', 'sign_out');
 

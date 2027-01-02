@@ -2381,59 +2381,21 @@ class AddSessionConflictTest extends TestCase
         $student = $this->createStudent(1);
 
         $completed = $this->createStudentClass($student->id, [
-            'TeacherID' => 99,
-            'SubjectID' => 1,
-            'Stop' => 1,
-            'closed_reason' => 'completed',
-            'ScheduleMode' => 'count',
-            'StartDate' => '2026-12-01',
-            'EndDate' => '2026-12-26',
-            'SessionCount' => 4,
-            'UsedSessions' => 3,
-            'RemainingSessions' => 1,
+            'TeacherID' => 99, 'SubjectID' => 1, 'Stop' => 1, 'closed_reason' => 'completed', 'ScheduleMode' => 'count',
+            'StartDate' => '2026-12-01', 'EndDate' => '2026-12-26', 'SessionCount' => 4, 'UsedSessions' => 3, 'RemainingSessions' => 1,
         ]);
         foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
-            ClassSession::create([
-                'StudentClassID' => $completed->ID,
-                'SessionDate' => $d,
-                'StartTime' => '15:00:00',
-                'EndTime' => '17:00:00',
-                'Status' => 'attended',
-            ]);
+            ClassSession::create(['StudentClassID' => $completed->ID, 'SessionDate' => $d, 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'attended']);
         }
-
-        // Another active course for the SAME student with a DIFFERENT teacher (98) and no shared room.
         $otherCourse = $this->createStudentClass($student->id, [
-            'TeacherID' => 98,
-            'SubjectID' => 2,
-            'Stop' => 0,
-            'ScheduleMode' => 'count',
-            'SessionCount' => 4,
-            'UsedSessions' => 0,
-            'RemainingSessions' => 4,
+            'TeacherID' => 98, 'SubjectID' => 2, 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 4, 'UsedSessions' => 0, 'RemainingSessions' => 4,
         ]);
 
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $slot = ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120];
-
-        // Book the completed-course makeup first.
-        $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", $slot)
-            ->assertCreated();
-
-        // Same student attempting to book an overlapping lesson on another course (different teacher) must be rejected
-        // by both ClassSessionMaterializationService::assertStudentSlotAvailable() (422) and ScheduleGuardService::studentOverlapConflict().
-        $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$otherCourse->ID}/add-session", $slot)
-            ->assertStatus(422);
-
-        $overlap = app(\App\Services\ScheduleGuardService::class)->studentOverlapConflict(
-            $otherCourse,
-            '2027-01-09',
-            '15:00:00',
-            '17:00:00'
-        );
-        $this->assertNotNull($overlap);
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$completed->ID}/add-session", $slot)->assertCreated();
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$otherCourse->ID}/add-session", $slot)->assertStatus(422);
+        $this->assertNotNull(app(\App\Services\ScheduleGuardService::class)->studentOverlapConflict($otherCourse, '2027-01-09', '15:00:00', '17:00:00'));
     }
 
     public function test_activating_dormant_note_only_slot_on_completed_course_blocks_when_student_overlaps_other_teacher(): void
@@ -2443,51 +2405,18 @@ class AddSessionConflictTest extends TestCase
         $student = $this->createStudent(1);
 
         $completed = $this->createStudentClass($student->id, [
-            'TeacherID' => 99,
-            'SubjectID' => 1,
-            'Stop' => 1,
-            'closed_reason' => 'completed',
-            'ScheduleMode' => 'count',
-            'SessionCount' => 4,
-            'UsedSessions' => 3,
-            'RemainingSessions' => 1,
+            'TeacherID' => 99, 'SubjectID' => 1, 'Stop' => 1, 'closed_reason' => 'completed', 'ScheduleMode' => 'count',
+            'SessionCount' => 4, 'UsedSessions' => 3, 'RemainingSessions' => 1,
         ]);
-        // Dormant unmarked scheduled row on the completed course (same 15:00-17:00 duration).
-        $dormant = ClassSession::create([
-            'StudentClassID' => $completed->ID,
-            'SessionDate' => '2027-01-09',
-            'StartTime' => '15:00:00',
-            'EndTime' => '17:00:00',
-            'Status' => 'scheduled',
-            'Note' => '',
-        ]);
-
-        // Student already has an active overlapping lesson with a different teacher (98) and no shared room.
+        $dormant = ClassSession::create(['StudentClassID' => $completed->ID, 'SessionDate' => '2027-01-09', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled', 'Note' => '']);
         $otherCourse = $this->createStudentClass($student->id, [
-            'TeacherID' => 98,
-            'SubjectID' => 2,
-            'Stop' => 0,
-            'ScheduleMode' => 'count',
-            'SessionCount' => 4,
-            'UsedSessions' => 0,
-            'RemainingSessions' => 4,
+            'TeacherID' => 98, 'SubjectID' => 2, 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 4, 'UsedSessions' => 0, 'RemainingSessions' => 4,
         ]);
-        ClassSession::create([
-            'StudentClassID' => $otherCourse->ID,
-            'SessionDate' => '2027-01-09',
-            'StartTime' => '15:00:00',
-            'EndTime' => '17:00:00',
-            'Status' => 'scheduled',
-        ]);
+        ClassSession::create(['StudentClassID' => $otherCourse->ID, 'SessionDate' => '2027-01-09', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled']);
 
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        // Activating the dormant row with its existing duration (only Note changes) must still hit the student overlap guard (422).
         $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
-                'session_date' => '2027-01-09',
-                'start_time' => '15:00',
-                'duration_minutes' => 120,
-            ])
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120])
             ->assertStatus(422);
         $this->assertFalse(StudentClass::hasManualMakeupNote($dormant->fresh()->Note));
     }
@@ -2498,65 +2427,29 @@ class AddSessionConflictTest extends TestCase
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
         $package = CoursePackage::create([
-            'student_id' => $student->id,
-            'campus_id' => 1,
-            'name' => '共用方案滿額成員可見性',
-            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => 4,
-            'remaining_sessions' => 2,
-            'used_sessions' => 2,
-            'rate' => 500,
-            'rate_unit' => 'session',
-            'class_type' => 'one_on_one',
-            'paid' => true,
-            'stop' => false,
-            'enabled' => true,
+            'student_id' => $student->id, 'campus_id' => 1, 'name' => '共用方案滿額成員可見性', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 4, 'remaining_sessions' => 2, 'used_sessions' => 2, 'rate' => 500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
         ]);
         $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 1, 'SessionCount' => 4]);
         $this->createStudentClass($student->id, ['PackageID' => $package->id, 'Stop' => 0, 'SubjectID' => 2, 'SessionCount' => 4]);
-        // Member's own SessionCount=2 is already exhausted by 2 attended lessons, while the shared pool still has 2 lessons left.
         $completedMember = $this->createStudentClass($student->id, [
-            'PackageID' => $package->id,
-            'Stop' => 1,
-            'closed_reason' => 'completed',
-            'SubjectID' => 3,
-            'ScheduleMode' => 'count',
-            'SessionCount' => 2,
-            'UsedSessions' => 2,
-            'RemainingSessions' => 0,
+            'PackageID' => $package->id, 'Stop' => 1, 'closed_reason' => 'completed', 'SubjectID' => 3,
+            'ScheduleMode' => 'count', 'SessionCount' => 2, 'UsedSessions' => 2, 'RemainingSessions' => 0,
         ]);
         foreach (['2026-12-05', '2026-12-12'] as $d) {
-            $past = ClassSession::create([
-                'StudentClassID' => $completedMember->ID,
-                'SessionDate' => $d,
-                'StartTime' => '10:00:00',
-                'EndTime' => '12:00:00',
-                'Status' => 'attended',
-            ]);
-            PackageSessionLedger::create([
-                'package_id' => $package->id,
-                'student_class_id' => $completedMember->ID,
-                'class_session_id' => $past->id,
-                'delta' => -1,
-                'reason' => 'attendance_deduct',
-            ]);
+            $past = ClassSession::create(['StudentClassID' => $completedMember->ID, 'SessionDate' => $d, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'attended']);
+            PackageSessionLedger::create(['package_id' => $package->id, 'student_class_id' => $completedMember->ID, 'class_session_id' => $past->id, 'delta' => -1, 'reason' => 'attendance_deduct']);
         }
 
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $booked = $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
-                'session_date' => '2027-01-09',
-                'start_time' => '15:00',
-                'duration_minutes' => 120,
-            ])
-            ->assertCreated();
-        $makeupId = (int) $booked->json('class_session_id');
-
+        $makeupId = (int) $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120])
+            ->assertCreated()->json('class_session_id');
         $indexRes = $this->withHeaders($headers)
             ->getJson("/api/v1/class-sessions?branch_id=1&student_class_id={$completedMember->ID}&start=2027-01-01&end=2027-01-31&exclude_history_future=1")
             ->assertOk();
-        $ids = collect($indexRes->json('data') ?? [])->pluck('id')->map(fn ($v) => (int) $v)->all();
-        $this->assertContains($makeupId, $ids);
+        $this->assertContains($makeupId, collect($indexRes->json('data') ?? [])->pluck('id')->map(fn ($v) => (int) $v)->all());
     }
 
     public function test_orphan_scheduled_cleanup_and_digest_preserve_completed_course_makeup_while_removing_stopped_residue(): void
@@ -2564,59 +2457,24 @@ class AddSessionConflictTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
-
         $completed = $this->createStudentClass($student->id, [
-            'Stop' => 1,
-            'closed_reason' => 'completed',
-            'ScheduleMode' => 'count',
-            'SessionCount' => 4,
-            'UsedSessions' => 3,
-            'RemainingSessions' => 1,
+            'Stop' => 1, 'closed_reason' => 'completed', 'ScheduleMode' => 'count', 'SessionCount' => 4, 'UsedSessions' => 3, 'RemainingSessions' => 1,
         ]);
         foreach (['2026-12-05', '2026-12-12', '2026-12-19'] as $d) {
-            ClassSession::create([
-                'StudentClassID' => $completed->ID,
-                'SessionDate' => $d,
-                'StartTime' => '15:00:00',
-                'EndTime' => '17:00:00',
-                'Status' => 'attended',
-            ]);
+            ClassSession::create(['StudentClassID' => $completed->ID, 'SessionDate' => $d, 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'attended']);
         }
-
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $makeupId = (int) $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", [
-                'session_date' => '2027-01-09',
-                'start_time' => '15:00',
-                'duration_minutes' => 120,
-            ])
-            ->assertCreated()
-            ->json('class_session_id');
+            ->postJson("/api/v1/student-classes/{$completed->ID}/add-session", ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120])
+            ->assertCreated()->json('class_session_id');
+        $paused = $this->createStudentClass($student->id, ['Stop' => 1, 'closed_reason' => null, 'ScheduleMode' => 'count']);
+        $residue = ClassSession::create(['StudentClassID' => $paused->ID, 'SessionDate' => '2027-01-10', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled']);
 
-        // Actual stopped-course orphan residue (paused course, non-makeup scheduled row).
-        $paused = $this->createStudentClass($student->id, [
-            'Stop' => 1,
-            'closed_reason' => null,
-            'ScheduleMode' => 'count',
-        ]);
-        $residue = ClassSession::create([
-            'StudentClassID' => $paused->ID,
-            'SessionDate' => '2027-01-10',
-            'StartTime' => '15:00:00',
-            'EndTime' => '17:00:00',
-            'Status' => 'scheduled',
-        ]);
-
-        $digest = app(\App\Services\BusinessDigestService::class)->metrics(1, false);
-        $this->assertSame(1, (int) ($digest['data_quality']['orphan_stop_scheduled'] ?? -1));
-
+        $this->assertSame(1, (int) (app(\App\Services\BusinessDigestService::class)->metrics(1, false)['data_quality']['orphan_stop_scheduled'] ?? -1));
         \Illuminate\Support\Facades\Artisan::call('fix:orphan-scheduled-sessions');
-
         $this->assertSame('scheduled', (string) ClassSession::findOrFail($makeupId)->Status);
         $this->assertSame('cancelled', (string) $residue->fresh()->Status);
-
-        $digestAfter = app(\App\Services\BusinessDigestService::class)->metrics(1, false);
-        $this->assertSame(0, (int) ($digestAfter['data_quality']['orphan_stop_scheduled'] ?? -1));
+        $this->assertSame(0, (int) (app(\App\Services\BusinessDigestService::class)->metrics(1, false)['data_quality']['orphan_stop_scheduled'] ?? -1));
     }
 
     public function test_shared_package_total_reduction_counts_closed_course_makeup_and_cancels_excess_active_lesson(): void
@@ -2624,102 +2482,28 @@ class AddSessionConflictTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2027-01-02 10:00:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
-
         $package = CoursePackage::create([
-            'campus_id' => 1,
-            'student_id' => $student->id,
-            'name' => '共用方案降堂補課測試',
-            'class_type' => 'one_on_one',
-            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => 4,
-            'used_sessions' => 1,
-            'remaining_sessions' => 3,
-            'enabled' => true,
-            'stop' => false,
+            'campus_id' => 1, 'student_id' => $student->id, 'name' => '共用方案降堂補課測試', 'class_type' => 'one_on_one',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 4, 'used_sessions' => 1, 'remaining_sessions' => 3, 'enabled' => true, 'stop' => false,
         ]);
-
-        $completedMember = $this->createStudentClass($student->id, [
-            'PackageID' => $package->id,
-            'PackageTotalSessions' => 4,
-            'SessionCount' => 4,
-            'UsedSessions' => 1,
-            'RemainingSessions' => 3,
-            'Stop' => 1,
-            'closed_reason' => 'completed',
-            'ScheduleMode' => 'count',
-            'SubjectID' => 1,
-        ]);
-        $activeA = $this->createStudentClass($student->id, [
-            'PackageID' => $package->id,
-            'PackageTotalSessions' => 4,
-            'SessionCount' => 4,
-            'UsedSessions' => 1,
-            'RemainingSessions' => 3,
-            'Stop' => 0,
-            'ScheduleMode' => 'count',
-            'SubjectID' => 2,
-        ]);
-        $activeB = $this->createStudentClass($student->id, [
-            'PackageID' => $package->id,
-            'PackageTotalSessions' => 4,
-            'SessionCount' => 4,
-            'UsedSessions' => 1,
-            'RemainingSessions' => 3,
-            'Stop' => 0,
-            'ScheduleMode' => 'count',
-            'SubjectID' => 3,
-        ]);
-
-        $past = ClassSession::create([
-            'StudentClassID' => $completedMember->ID,
-            'SessionDate' => '2026-12-20',
-            'StartTime' => '10:00:00',
-            'EndTime' => '12:00:00',
-            'Status' => 'attended',
-        ]);
-        PackageSessionLedger::create([
-            'package_id' => $package->id,
-            'student_class_id' => $completedMember->ID,
-            'class_session_id' => $past->id,
-            'delta' => -1,
-            'reason' => 'attendance_deduct',
-        ]);
-
-        // Two movable active-member future lessons + one booked closed-course makeup = 3 reservations (remaining 3).
-        $activeFirst = ClassSession::create([
-            'StudentClassID' => $activeA->ID,
-            'SessionDate' => '2027-01-11',
-            'StartTime' => '15:00:00',
-            'EndTime' => '17:00:00',
-            'Status' => 'scheduled',
-        ]);
-        $activeSecond = ClassSession::create([
-            'StudentClassID' => $activeB->ID,
-            'SessionDate' => '2027-01-18',
-            'StartTime' => '15:00:00',
-            'EndTime' => '17:00:00',
-            'Status' => 'scheduled',
-        ]);
+        $base = ['PackageID' => $package->id, 'PackageTotalSessions' => 4, 'SessionCount' => 4, 'UsedSessions' => 1, 'RemainingSessions' => 3, 'ScheduleMode' => 'count'];
+        $completedMember = $this->createStudentClass($student->id, $base + ['Stop' => 1, 'closed_reason' => 'completed', 'SubjectID' => 1]);
+        $activeA = $this->createStudentClass($student->id, $base + ['Stop' => 0, 'SubjectID' => 2]);
+        $activeB = $this->createStudentClass($student->id, $base + ['Stop' => 0, 'SubjectID' => 3]);
+        $past = ClassSession::create(['StudentClassID' => $completedMember->ID, 'SessionDate' => '2026-12-20', 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'attended']);
+        PackageSessionLedger::create(['package_id' => $package->id, 'student_class_id' => $completedMember->ID, 'class_session_id' => $past->id, 'delta' => -1, 'reason' => 'attendance_deduct']);
+        $activeFirst = ClassSession::create(['StudentClassID' => $activeA->ID, 'SessionDate' => '2027-01-11', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled']);
+        $activeSecond = ClassSession::create(['StudentClassID' => $activeB->ID, 'SessionDate' => '2027-01-18', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled']);
 
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $makeupId = (int) $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", [
-                'session_date' => '2027-01-09',
-                'start_time' => '15:00',
-                'duration_minutes' => 120,
-            ])
-            ->assertCreated()
-            ->json('class_session_id');
-
-        // Reduce total_sessions from 4 to 3 (remaining 3 -> 2): must cancel 1 movable active lesson and keep the makeup.
+            ->postJson("/api/v1/student-classes/{$completedMember->ID}/add-session", ['session_date' => '2027-01-09', 'start_time' => '15:00', 'duration_minutes' => 120])
+            ->assertCreated()->json('class_session_id');
         $result = app(\App\Services\PackageTotalSessionsService::class)->apply($package, 3, 1);
-
-        $cancelledIds = array_column($result['cancelled_sessions'], 'session_id');
-        $this->assertSame([$activeSecond->id], $cancelledIds);
+        $this->assertSame([$activeSecond->id], array_column($result['cancelled_sessions'], 'session_id'));
         $this->assertSame('scheduled', (string) ClassSession::findOrFail($makeupId)->Status);
         $this->assertSame('scheduled', (string) $activeFirst->fresh()->Status);
         $this->assertSame('cancelled', (string) $activeSecond->fresh()->Status);
-
         $summary = app(\App\Services\SharedPackagePlanningService::class)->summarize($package->fresh());
         $this->assertSame(2, (int) $summary['remaining_sessions']);
         $this->assertSame(2, (int) $summary['future_planned_sessions']);
