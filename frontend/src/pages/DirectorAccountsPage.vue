@@ -457,23 +457,23 @@ onMounted(() => loadAll());
   min-width: 0;
 }
 .account-role-tag {
-  font-size: 12px;
+  font-size: var(--ds-font-size-sm);
   font-weight: 600;
   color: var(--ds-ink-mute);
   background: var(--ds-canvas-soft);
   border: 1px solid var(--ds-hairline);
-  border-radius: var(--ds-radius-sm, 6px);
+  border-radius: var(--ds-radius-md);
   padding: 1px 6px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 .account-login { overflow-wrap: anywhere; }
 .account-linked-name {
-  font-size: 12px;
+  font-size: var(--ds-font-size-sm);
   color: var(--ds-ink-mute);
 }
 .standalone-teacher-note {
-  font-size: 13px;
+  font-size: var(--ds-font-size-md);
   color: var(--ds-ink-mute);
   line-height: 1.45;
 }
