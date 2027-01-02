@@ -1748,6 +1748,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentName: { type: String, default: '' },
   initialCourseIntent: { type: String, default: '' },
+  initialLessonSlot: { type: Object, default: null },
   initialSessionId: { type: Number, default: null },
 });
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'navigate']);
@@ -1812,6 +1813,7 @@ const courseListOutcome = createListLoadOutcome(listRefreshFailed);
 const pendingConvertTrialId = ref(0);
 // in-app #382: calendar sends a just-created manual course here to schedule its first lesson.
 const pendingManualSessionId = ref(0);
+let pendingLesson = null; // 寒假加課: { quickAdd, slot }, the window and the date and time already chosen
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
 const pendingLessonSessionId = ref(null);
@@ -3782,6 +3784,7 @@ function closeQuickAddSessionModal() {
   quickAddCheckController = null;
   quickAddChecking.value = false;
   showQuickAddSessionModal.value = false;
+  restoreHandoffList();
 }
 
 async function runQuickAddCheck(courseIdOverride) {
@@ -3938,11 +3941,14 @@ function closeManualSessionModal() {
   manualSessionCheckController = null;
   manualSessionChecking.value = false;
   showManualSessionModal.value = false;
-  // A manual-session handoff loaded only that student's courses; bring the filtered list back (#382).
-  if (handoffNarrowedList.value) {
-    handoffNarrowedList.value = false;
-    loadCourses(1);
-  }
+  restoreHandoffList();
+}
+
+/** A handoff loaded only that student's courses; bring the filtered list back (#382). */
+function restoreHandoffList() {
+  if (!handoffNarrowedList.value) return;
+  handoffNarrowedList.value = false;
+  loadCourses(1);
 }
 
 function backfillFromManualSession() {
@@ -6312,11 +6318,14 @@ watch(coursesLoading, (loading) => {
 watch(coursesLoading, (loading) => {
   if (loading || !pendingManualSessionId.value) return;
   const course = courses.value.find((c) => c.id === pendingManualSessionId.value);
+  const { quickAdd = false, slot = null } = pendingLesson ?? {};
   pendingManualSessionId.value = 0;
+  pendingLesson = null;
   convertTrialStudentId.value = null;
   if (course) {
     handoffNarrowedList.value = true;
-    openManualSessionModal(course);
+    if (quickAdd) openQuickAddSessionModal(course, slot);
+    else openManualSessionModal(course, slot);
     return;
   }
   alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
@@ -6350,8 +6359,9 @@ watch(
       pendingLessonsCourseId.value = Number(props.initialCourseId) || 0;
       pendingLessonSessionId.value = props.initialSessionId;
       convertTrialStudentId.value = sid ?? null;
-    } else if (props.initialCourseIntent === 'manual-session') {
+    } else if (['manual-session', 'quick-add'].includes(props.initialCourseIntent)) {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;
+      pendingLesson = { quickAdd: props.initialCourseIntent === 'quick-add', slot: props.initialLessonSlot };
       convertTrialStudentId.value = sid ?? null;
     }
     loadCourses(1);

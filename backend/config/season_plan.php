@@ -3,8 +3,8 @@
 // 寒假加課: which students should add which lessons in a school break, on which dates. Read-only suggestions for directors.
 // Summer: add a season below and point `current` (SEASON_PLAN_KEY) at it.
 return [
-    // Campuses that see it: "9,15" = a list, "*" = all, "" = none (default). 0 never passes. Rollback: empty it.
-    'campus_ids' => env('SEASON_PLAN_CAMPUS_IDS', ''),
+    // Campuses that see it: "9,15" = a list, "*" = all, "" = none. Default: the 新店 pilot. 0 never passes. Rollback: empty it.
+    'campus_ids' => env('SEASON_PLAN_CAMPUS_IDS', '9'),
     'current' => env('SEASON_PLAN_KEY', 'winter-2027'),
     // Share of students (stable per season) who are never suggested, to measure how many lessons are really extra.
     // Do not change it during a season: students would switch groups.

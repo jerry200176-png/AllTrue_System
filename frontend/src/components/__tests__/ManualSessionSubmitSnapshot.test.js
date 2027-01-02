@@ -93,3 +93,37 @@ describe('hand-booked lesson: submit is bound to the preview on screen at the cl
     modal.unmount();
   });
 });
+
+describe('寒假加課 hands over an approved date', () => {
+  const slot = { date: '2030-01-22', startTime: '14:00', endTime: '15:30' };
+  const handOver = async (over = {}, initialCourseIntent = 'quick-add') => {
+    wrapper.unmount();
+    authedFetch.mockImplementation(async (url) => (url.includes('/check') ? reply({ can_add: true, is_ended: false, conflict_type: 'none' })
+      : reply({ data: url.includes('/student-classes') ? [{ ...course(9001), status: 'active', ScheduleMode: 'count', ...over }] : [], last_page: 1 })));
+    wrapper = shallowMount(CourseManagement, { props: {
+      branchId: 7, userRole: 'director', initialStudentId: 7, initialCourseId: 9001, initialCourseIntent, initialLessonSlot: slot,
+    } });
+    await flushPromises();
+    state = wrapper.vm.$.setupState;
+  };
+
+  it('opens 補課, which may move the last planned lesson, on that date, time and length', async () => {
+    await handOver();
+    expect(state.showQuickAddSessionModal).toBe(true);
+    expect(state.showManualSessionModal).toBe(false);
+    expect(state.quickAddSessionForm).toMatchObject({ session_date: '2030-01-22', start_time: '14:00', duration_minutes: 90, auto_approve: false });
+    const reads = () => authedFetch.mock.calls.filter(([url]) => url.includes('/student-classes?')).length;
+    const before = reads();
+    state.closeQuickAddSessionModal(); // the list held that student alone
+    await flushPromises();
+    expect(reads()).toBe(before + 1);
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([['session', 'count'], ['monthly', 'date']])('opens 排課 when the server says so (%s course)', async (payment_type, ScheduleMode) => {
+    await handOver({ payment_type, ScheduleMode }, 'manual-session');
+    expect(state.showQuickAddSessionModal).toBe(false);
+    expect(state.showManualSessionModal).toBe(true);
+    expect(state.manualSessionForm).toEqual({ session_date: '2030-01-22', start_time: '14:00' });
+  });
+});

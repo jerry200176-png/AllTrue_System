@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2027-01-01-season-plan-xindian
+    published_at: "2027-01-01"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新店開放寒假加課名單
+    summary: 新店主任的今日工作台多一張「寒假加課」小卡，列出適合加課的學生、原因和排得進去的日期。
+    items:
+      - category: added
+        text: 每位學生都寫明原因，例如還沒解決的卡點、進度落後或過年停課少掉的課，並附可以上課的日期。
+      - category: added
+        text: 按「核准」後複製訊息，自己傳給家長。系統不會自動傳訊息，也不會自動排課。
+      - category: added
+        text: 家長答應後按「排課」，日期和時間會先填好。堂數排滿時，會先寫出會用掉後面哪一天的課。
+    source_refs:
+      - "changelog:2027-01-01:season-plan-xindian"
