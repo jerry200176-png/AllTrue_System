@@ -24,7 +24,7 @@ const mountScheduler = () => shallowMount(UniversalClassScheduler, {
   },
   global: {
     stubs: {
-      SearchableSelect: { template: '<select><slot /></select>' },
+      SearchableSelect: { props: ['options'], template: '<select><slot /></select>' },
       TeacherAvailabilityPlanner: { template: '<div />' },
       CoursePaymentDateField: { template: '<input data-payment-date />' },
     },
@@ -101,7 +101,10 @@ describe('UniversalClassScheduler tutoring free contract (#325)', () => {
     vm.form.duration_hours = hours;
     await vm.submit();
 
-    expect(alert).toHaveBeenCalledWith(message);
+    // #6884 O6: the same sentence, now on the form instead of a browser alert box.
+    await flushPromises();
+    expect(wrapper.find('[data-testid="scheduler-form-error"]').text()).toBe(message);
+    expect(alert).not.toHaveBeenCalled();
     expect(createUniversalClassSchedule).not.toHaveBeenCalled();
     wrapper.unmount();
   });

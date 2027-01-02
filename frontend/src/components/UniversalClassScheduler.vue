@@ -47,7 +47,7 @@
               </button>
             </div>
             <div class="scheduler-grid">
-              <div class="form-group">
+              <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('學生') }">
                 <label>學生 *</label>
                 <SearchableSelect
                   v-model="pkgForm.student_id"
@@ -55,7 +55,7 @@
                   placeholder="輸入學生姓名搜尋..."
                 />
               </div>
-              <div class="form-group">
+              <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('方案名稱') }">
                 <label>方案名稱 *</label>
                 <input v-model="pkgForm.name" type="text" placeholder="例：王小明 24 堂多科方案" maxlength="128" />
               </div>
@@ -136,7 +136,7 @@
               <div class="pkg-card-header">
                 <span class="pkg-card-dot" :style="{ background: pkgSubjectColor(idx) }"></span>
                 <div class="pkg-card-fields">
-                  <select v-model="subj.subject" class="pkg-inline-select" @click.stop>
+                  <select v-model="subj.subject" class="pkg-inline-select" :aria-invalid="missingBySubject[idx]?.subject" @click.stop>
                     <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                   </select>
                   <SearchableSelect
@@ -144,10 +144,11 @@
                     :options="teacherOptions"
                     placeholder="老師"
                     class="pkg-inline-teacher"
+                    :class="{ 'field-has-error': missingBySubject[idx]?.teacher }"
                     @click.stop
                   />
                   <input v-model.number="subj.duration_hours" type="number" min="0.5" step="0.5" class="pkg-inline-dur" title="時長（小時）" @click.stop />
-                  <input v-model="subj.start_date" type="date" class="pkg-inline-date" title="開始日期" @click.stop />
+                  <input v-model="subj.start_date" type="date" class="pkg-inline-date" :aria-invalid="missingBySubject[idx]?.start" title="開始日期" @click.stop />
                 </div>
                 <button
                   v-if="pkgForm.subjects.length > 1"
@@ -370,7 +371,7 @@
         <section class="panel-stack">
           <article class="scheduler-card">
             <div class="scheduler-grid">
-              <div class="form-group">
+              <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('學生') }">
                 <label>學生 *</label>
                 <SearchableSelect
                   v-model="form.student_id"
@@ -379,7 +380,7 @@
                 />
               </div>
 
-              <div class="form-group">
+              <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('老師') }">
                 <label>老師 *</label>
                 <SearchableSelect
                   v-model="form.teacher_id"
@@ -433,9 +434,9 @@
               </div>
 
               <template v-if="form.payment_type === 'monthly'">
-                <div class="form-group">
+                <div class="form-group" :class="{ 'field-has-error': missingRequired.includes('結算日') }">
                   <label>結算日 *</label>
-                  <select v-model.number="form.settlement_day">
+                  <select v-model.number="form.settlement_day" :aria-invalid="missingRequired.includes('結算日')">
                     <option :value="null">請選擇</option>
                     <option v-for="day in settlementDayOptions" :key="day" :value="day">每月 {{ day }} 號</option>
                   </select>
@@ -832,17 +833,16 @@
         <div v-if="pkgConflict.slot" class="pkg-conflict-slot">{{ pkgConflict.slot }}</div>
         <div>{{ pkgConflict.message }}</div>
       </div>
+      <div v-if="formFeedback" :id="formErrorId" class="usw-form-error" role="alert" data-testid="scheduler-form-error">{{ formFeedback }}</div>
+      <p v-if="submitBlockedReason" :id="submitBlockedId" class="usw-submit-blocked tw:text-tpl-body" role="status" data-testid="scheduler-submit-blocked">{{ submitBlockedReason }}</p>
       <div class="modal-actions">
         <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
         <button
           class="primary"
           type="button"
-          :disabled="submitting || (packageMode && pkgForm.subjects.length < 2) || overageBlocksSubmit"
-          :title="(packageMode && pkgForm.subjects.length < 2)
-            ? '多科共用方案至少需要 2 個科目'
-            : (overageBlocksSubmit ? '排課時數超出已購額度，請先勾選超額確認' : '')"
+          :disabled="submitting || Boolean(submitBlockedReason)"
           ref="submitButton"
-          :aria-describedby="packageMode && pkgConflict ? pkgConflictId : undefined"
+          :aria-describedby="submitDescribedBy"
           @click="packageMode ? submitPackage() : submit()"
         >
           <span v-if="submitting" class="btn-spinner material-symbols-outlined">progress_activity</span>
@@ -861,6 +861,16 @@
       @update:open="onPkgPaymentConfirmationOpen"
       @close-auto-focus="restorePkgPaymentFocus"
     />
+    <ConfirmDialog
+      :key="questionVersion"
+      :open="Boolean(pendingQuestion)"
+      :title="pendingQuestion?.title || ''"
+      :description="pendingQuestion?.description || ''"
+      :confirm-label="pendingQuestion?.confirmLabel || '確認'"
+      :cancel-label="pendingQuestion?.cancelLabel || '取消'"
+      @confirm="answerQuestion(true)"
+      @update:open="onQuestionOpenChange"
+    />
     <transition name="pkg-toast">
       <div
         v-if="pkgToast.show"
@@ -877,8 +887,8 @@
 <script setup>
 import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
-import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, useId, watch } from 'vue';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
@@ -1141,13 +1151,133 @@ function pkgQuickEndDate(months) {
 const pkgConflict = ref(null);
 const pkgConflictId = useId();
 const submitButton = ref(null);
+
+// Why the last 建立 was refused. It shows above the buttons and the next attempt clears it.
+const formError = ref('');
+const formErrorId = useId();
+const submitBlockedId = useId();
+const submitAttempted = ref(false);
+// A planned date supplies the start date. Fixed weekdays keep their own inline warning.
+const missingBySubject = computed(() => {
+  if (!submitAttempted.value || !packageMode.value) return [];
+  return pkgForm.subjects.map((s) => ({
+    subject: !s.subject,
+    teacher: !s.teacher_id,
+    start: !s.start_date && !s.planned_dates?.length,
+  }));
+});
+/** Required fields still empty after the director pressed 建立; the list shrinks as they are filled. */
+const missingRequired = computed(() => {
+  if (!submitAttempted.value) return [];
+  const missing = packageMode.value
+    ? [!pkgForm.student_id && '學生', !pkgForm.name.trim() && '方案名稱']
+    : [!form.student_id && '學生', !form.teacher_id && '老師'];
+  if (!packageMode.value && form.payment_type === 'monthly' && !form.settlement_day) missing.push('結算日');
+  missingBySubject.value.forEach((fields, index) => {
+    const prefix = `第 ${index + 1} 科`;
+    if (fields.subject) missing.push(prefix + '科目');
+    if (fields.teacher) missing.push(prefix + '老師');
+    if (fields.start) missing.push(prefix + '開始日期');
+  });
+  return missing.filter(Boolean);
+});
+const formFeedback = computed(() => (missingRequired.value.length ? `還沒填：${missingRequired.value.join('、')}` : formError.value));
+/** Why the 建立 button is disabled, in words the director can read on a phone (no hover). */
+const submitBlockedReason = computed(() => {
+  if (packageMode.value && pkgForm.subjects.length < 2) return '多科共用方案至少需要 2 個科目';
+  if (overageBlocksSubmit.value) return '排課時數超出已購額度，請先勾選超額確認';
+  return '';
+});
+/** Every message the button is explained by: schedule conflict, last refusal, and why it is disabled now. */
+const submitDescribedBy = computed(() => [
+  packageMode.value && pkgConflict.value ? pkgConflictId : '',
+  formFeedback.value ? formErrorId : '',
+  submitBlockedReason.value ? submitBlockedId : '',
+].filter(Boolean).join(' ') || undefined);
+function beginSubmitAttempt() {
+  submitAttempted.value = true;
+  formError.value = '';
+}
+// The message sits right above the buttons; keep both on screen after it appears.
+async function revealFeedback() {
+  await nextTick();
+  const button = submitButton.value;
+  if (!button || !formActive) return;
+  button.scrollIntoView?.({ block: 'nearest' });
+  const panel = button.closest('.universal-scheduler-modal');
+  if (panel) panel.scrollLeft = 0;
+}
+function refuse(message) {
+  formError.value = message;
+  revealFeedback();
+}
+/** True when a required field is still empty; the list is already on the form. */
+function stoppedByMissingRequired() {
+  if (!missingRequired.value.length) return false;
+  revealFeedback();
+  return true;
+}
+
+// One in-app question at a time; it resolves true only when the director presses the confirm button.
+const pendingQuestion = ref(null);
+const questionVersion = ref(0);
+function ask(question) {
+  if (pendingQuestion.value) return Promise.resolve(false);
+  // Reopen with the safe cancel focus even when the last dialog is still animating out.
+  questionVersion.value += 1;
+  return new Promise((resolve) => { pendingQuestion.value = { ...question, resolve }; });
+}
+function answerQuestion(yes) {
+  const question = pendingQuestion.value;
+  pendingQuestion.value = null;
+  question?.resolve(yes);
+}
+function onQuestionOpenChange(open) {
+  // The shared dialog can emit its close event before emitting confirm; let confirm answer first.
+  const closing = pendingQuestion.value;
+  if (!open && closing) queueMicrotask(() => {
+    if (pendingQuestion.value === closing) answerQuestion(false);
+  });
+}
 // Counts every change, so an answer to a request sent before A → B → A is still an old one.
 let pkgRevision = 0;
+watch([packageMode, () => props.branchId], () => {
+  submitAttempted.value = false;
+  formError.value = '';
+});
 watch([packageMode, () => props.branchId, pkgForm], () => {
   pkgRevision += 1;
+  if (packageMode.value) formError.value = '';
   pkgConflict.value = null;
 }, { deep: true, flush: 'sync' });
-onBeforeUnmount(() => { pkgRevision += 1; });
+let dateRevision = 0;
+watch([packageMode, () => props.branchId, form, submitting], () => {
+  dateRevision += 1;
+  if (pendingQuestion.value?.checksDates) answerQuestion(false);
+}, { deep: true, flush: 'sync' });
+// Leaving a cached page is neither consent to an action nor acknowledgement of a notice.
+let formActive = true;
+let ownerRevision = 0;
+let resumeCreation;
+function suspendQuestions() {
+  formActive = false;
+  pkgRevision += 1;
+  dateRevision += 1;
+  answerQuestion(null);
+}
+function resumePendingCreation() {
+  resumeCreation?.();
+  resumeCreation = null;
+}
+function retireOwner() {
+  ownerRevision += 1;
+  answerQuestion(null);
+  resumePendingCreation();
+}
+watch(() => props.branchId, retireOwner, { flush: 'sync' });
+onBeforeUnmount(() => { suspendQuestions(); retireOwner(); });
+onDeactivated(suspendQuestions);
+onActivated(() => { formActive = true; resumePendingCreation(); });
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -1613,6 +1743,15 @@ const excludedDateSet = computed(() => new Set(excludedDates.value));
 const confirmedDates = computed(() => manualDates.value.filter((date) => isManualDateConfirmed(date)));
 const manualScheduledDates = computed(() => manualDates.value.filter((date) => !isManualDateConfirmed(date)));
 
+// Keep the meaning at selection time even if the director edits the start date afterwards.
+const pickedForLater = new Set();
+watch(manualDates, (dates, previous) => {
+  for (const date of previous) if (!dates.includes(date)) pickedForLater.delete(date);
+  for (const date of dates) {
+    if (!previous.includes(date) && !isManualDateConfirmed(date)) pickedForLater.add(date);
+  }
+}, { flush: 'sync' });
+
 const confirmedSessionCount = computed(() => (
   countSessionsForDates(confirmedDates.value, schedulerExpandCtx())
 ));
@@ -1728,13 +1867,13 @@ const futureSessionOccurrences = computed(() => {
   return selected;
 });
 
-function buildSessionEntriesForDate(ymd) {
+function buildSessionEntriesForDate(ymd, fallbackMinutes = durationHoursToMinutes(form.duration_hours)) {
   if (!ymd) return [];
   const dow = weekdayOneToSeven(new Date(`${ymd}T12:00:00`));
   const slots = orderedSlotsForWeekday(dow);
   const slotList = slots.length ? slots : [{
     start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-    duration_minutes: durationHoursToMinutes(form.duration_hours),
+    duration_minutes: fallbackMinutes,
     subject: form.subject,
   }];
   return slotList.map((slot) => {
@@ -1829,6 +1968,7 @@ const durationCoverage = computed(() => {
 /** 超額時必須明確勾選確認才能送出（D5）。後端會再驗一次，前端只是提早講清楚。 */
 const needsOverageConfirmation = computed(() => Boolean(durationCoverage.value?.requiresOverageConfirmation));
 const overageBlocksSubmit = computed(() => !isManual.value && needsOverageConfirmation.value && !form.overage_confirmed); // manual sends no plan
+watch(overageBlocksSubmit, () => { if (!packageMode.value) formError.value = ''; });
 
 /** 單次上課換算成「這門課的」幾堂，用來說明扣堂比例。 */
 const perOccurrenceLessonEquivalents = computed(() => {
@@ -2203,104 +2343,143 @@ function clearConfirmedDates() {
   form.excluded_dates = [];
 }
 
-function isManualDateConfirmed(ymd) {
-  const todayYmd = getCurrentTodayYmd();
+function isManualDateConfirmed(ymd, now = new Date()) {
+  const todayYmd = toYmd(now);
   // 產品規則（勿擅自改動）：手動點選「今天以前」＝已上完／補登；「今天」則依是否已過該日「最晚」下課時間（同日多時段）。
   // 詳見 docs/MANUAL_SCHEDULE_DATE_SEMANTICS.md
   if (ymd < todayYmd) return true;
   if (ymd > todayYmd) return false;
   const latestEnd = getLatestSlotEndDateTime(ymd);
-  return Boolean(latestEnd && new Date() >= latestEnd);
+  return Boolean(latestEnd && now >= latestEnd);
 }
 
-function onDateClick(cell) {
-  if (!cell?.ymd) return;
+// For a non-fixed weekday EnrollmentService uses the payload's global duration.
+function endedPlannedSlots(now, durationMinutes) {
+  return manualDates.value.filter(date => pickedForLater.has(date) && date <= toYmd(now))
+    .flatMap(date => buildSessionEntriesForDate(date, durationMinutes))
+    .filter(slot => {
+      const end = slotEndDateTimeFromParts(slot.ymd, slot.start_time, slot.duration_minutes / 60);
+      return isManualDateConfirmed(slot.ymd, now) || (end && end <= now);
+    })
+    .map(slot => `${slot.ymd} ${slot.start_time}`).join('、');
+}
+
+// EnrollmentService pairs the end time with the start date. Midnight would
+// otherwise be interpreted as the start of the same day and trigger backfill.
+function crossesMidnight(slot) {
+  const [hour, minute] = slot.start_time.split(':').map(Number);
+  return hour * 60 + minute + slot.duration_minutes >= 24 * 60;
+}
+
+async function onDateClick(cell) {
+  if (!cell?.ymd || pendingQuestion.value || submitting.value || packageMode.value) return;
+  const ymd = cell.ymd;
   const todayYmd = getCurrentTodayYmd();
-  if (form.payment_type !== 'monthly' && selectedDays.value.length > 0 && cell.ymd >= todayYmd) {
-    const dow = weekdayOneToSeven(new Date(`${cell.ymd}T12:00:00`));
+  if (form.payment_type !== 'monthly' && selectedDays.value.length > 0 && ymd >= todayYmd) {
+    const dow = weekdayOneToSeven(new Date(`${ymd}T12:00:00`));
     if (!selectedDays.value.includes(dow)) {
       const names = ['', '一', '二', '三', '四', '五', '六', '日'];
-      alert(`此日為週${names[dow] || dow}，不在已勾選的固定上課星期內；請只選固定排課日，或先調整「固定上課星期」。`);
+      useToast().warning(`此日為週${names[dow] || dow}，不在已勾選的固定上課星期內；請只選固定排課日，或先調整「固定上課星期」。`);
       return;
     }
   }
   const courseStart = form.course_start_date || '';
-  if (courseStart && cell.ymd < courseStart && cell.ymd >= todayYmd) {
-    const removing = manualDateSet.value.has(cell.ymd);
-    if (!removing && !confirm(`此日期 (${cell.ymd}) 早於開課日 (${courseStart})，將視為補登已上課。確定要加入嗎？`)) {
-      return;
-    }
+  if (courseStart && ymd < courseStart && ymd >= todayYmd && !manualDateSet.value.has(ymd)) {
+    const askedAt = dateRevision;
+    const isCurrentPage = captureRequestScope();
+    // The last class can end (or midnight can pass) while the question is open.
+    // A choice about a future lesson cannot authorize a completed lesson.
+    let asCompleted;
+    do {
+      asCompleted = isManualDateConfirmed(ymd);
+      const accepted = await ask({
+        checksDates: true,
+        title: asCompleted ? '這天早於開課日，要當成已上過的課補登嗎？' : '要預排早於開課日的課嗎？',
+        description: `${ymd} 早於開課日 ${courseStart}。` + (asCompleted
+          ? '補登後會記為已上課。'
+          : '建立時已下課的時段會補登，其餘預排。請先把開課日調到這天或更早。'),
+        confirmLabel: asCompleted ? '補登這一天' : '預排這一天',
+      });
+      if (!accepted) return;
+      await nextTick(); // Let a pending KeepAlive navigation deactivate this form first.
+      if (askedAt !== dateRevision || !isCurrentPage()) return;
+    } while (asCompleted !== isManualDateConfirmed(ymd));
   }
   if (form.payment_type === 'monthly') {
     const manual = new Set(manualDateSet.value);
     const excluded = new Set(excludedDateSet.value);
-    if (manual.has(cell.ymd)) {
-      manual.delete(cell.ymd);
+    if (manual.has(ymd)) {
+      manual.delete(ymd);
       form.confirmed_dates = sortDates([...manual]);
       return;
     }
-    if (excluded.has(cell.ymd)) {
-      excluded.delete(cell.ymd);
+    if (excluded.has(ymd)) {
+      excluded.delete(ymd);
       form.excluded_dates = sortDates([...excluded]);
       return;
     }
-    if (futureDateSet.value.has(cell.ymd)) {
-      excluded.add(cell.ymd);
+    if (futureDateSet.value.has(ymd)) {
+      excluded.add(ymd);
       form.excluded_dates = sortDates([...excluded]);
       return;
     }
-    manual.add(cell.ymd);
+    manual.add(ymd);
     form.confirmed_dates = sortDates([...manual]);
     return;
   }
   const current = new Set(manualDateSet.value);
-  if (current.has(cell.ymd)) {
-    current.delete(cell.ymd);
+  if (current.has(ymd)) {
+    current.delete(ymd);
     form.confirmed_dates = sortDates([...current]);
     return;
   }
 
-  const addCount = sessionCountForYmd(cell.ymd);
+  const addCount = sessionCountForYmd(ymd);
   if (manualSessionCount.value + addCount > occurrenceTarget.value) {
-    alert(`手動指定不可超過${occurrenceCountLabel.value}（${occurrenceTarget.value} 次）；此日會佔 ${addCount} 次。`);
+    useToast().warning(`手動指定不可超過${occurrenceCountLabel.value}（${occurrenceTarget.value} 次）；此日會佔 ${addCount} 次。`);
     return;
   }
 
-  current.add(cell.ymd);
+  current.add(ymd);
   form.confirmed_dates = sortDates([...current]);
 }
 
 async function submitPackage() {
-  if (submitting.value) return;
+  if (!formActive || submitting.value || pendingQuestion.value) return;
   const branchId = Number(props.branchId || 0);
-  if (branchId <= 0) { alert('請先選擇分校後再建立課程'); return; }
-  if (!pkgForm.student_id) { alert('請選擇學生'); return; }
-  if (!pkgForm.name.trim()) { alert('請輸入方案名稱'); return; }
+  beginSubmitAttempt();
+  if (branchId <= 0) { refuse('請先選擇分校後再建立課程'); return; }
+  if (stoppedByMissingRequired()) return;
 
   const isMonthly = pkgForm.payment_type === 'monthly';
 
   if (isMonthly) {
-    if (pkgForm.subjects.length < 2) { alert('多科月結方案至少需要 2 個科目'); return; }
-    if (pkgRateError.value) { alert(pkgRateError.value); return; }
-    if (pkgSettlementDayError.value) { alert(pkgSettlementDayError.value); return; }
+    if (pkgForm.subjects.length < 2) { refuse('多科月結方案至少需要 2 個科目'); return; }
+    if (pkgRateError.value) { refuse(pkgRateError.value); return; }
+    if (pkgSettlementDayError.value) { refuse(pkgSettlementDayError.value); return; }
   } else {
-    if (!pkgForm.total_sessions || pkgForm.total_sessions < 1) { alert('總堂數至少為 1'); return; }
-    if (pkgForm.subjects.length < 2) { alert('多科共用方案至少需要 2 個科目'); return; }
+    if (!pkgForm.total_sessions || pkgForm.total_sessions < 1) { refuse('總堂數至少為 1'); return; }
+    if (pkgForm.subjects.length < 2) { refuse('多科共用方案至少需要 2 個科目'); return; }
   }
   for (let i = 0; i < pkgForm.subjects.length; i++) {
     const s = pkgForm.subjects[i];
-    if (!s.subject) { alert(`第 ${i + 1} 科目未選擇科目`); return; }
-    if (!s.teacher_id) { alert(`第 ${i + 1} 科目未選擇老師`); return; }
     if (!isMonthly && s.fixed_schedule && !s.days_of_week?.length) {
       showPkgToast(`第 ${i + 1} 科請勾選固定上課的星期，或改為逐堂排課。`, 'error');
       return;
     }
-    if (!s.start_date && !s.planned_dates?.length) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
   const dupes = subjectNames.filter((v, i) => subjectNames.indexOf(v) !== i);
   if (dupes.length > 0) {
-    if (!confirm(`科目「${[...new Set(dupes)].join('、')}」重複出現，確定要繼續嗎？`)) return;
+    const askedAt = pkgRevision;
+    const isCurrentPage = captureRequestScope();
+    if (!(await ask({
+      title: '科目重複了，還是要建立嗎？',
+      description: `「${[...new Set(dupes)].join('、')}」出現不只一次。`,
+      confirmLabel: '繼續建立',
+    }))) return;
+    await nextTick();
+    if (askedAt !== pkgRevision || !isCurrentPage() || submitting.value) return;
   }
   if (!isMonthly && pkgAllocatedSlotCount.value > pkgForm.total_sessions) {
     showPkgToast(`補登與逐堂預排堂數合計（${pkgAllocatedSlotCount.value}）超過總堂數（${pkgForm.total_sessions}）`, 'error');
@@ -2375,8 +2554,7 @@ async function submitPackage() {
     if (err?.scheduleConflict) {
       if (stale) return;
       pkgConflict.value = { message: err.message, slot: err.scheduleConflict.slot };
-      await nextTick();
-      submitButton.value?.scrollIntoView?.({ block: 'nearest' }); // the box above it pushes both below the fold on a phone
+      await revealFeedback();
       return;
     }
     const message = err?.message || '建立方案失敗，請稍後再試';
@@ -2389,24 +2567,19 @@ async function submitPackage() {
 }
 
 async function submit() {
+  if (!formActive || submitting.value || pendingQuestion.value) return;
   const branchId = Number(props.branchId || 0);
+  beginSubmitAttempt();
   if (branchId <= 0) {
-    alert('請先選擇分校後再建立課程');
+    refuse('請先選擇分校後再建立課程');
     return;
   }
   const todayYmd = getCurrentTodayYmd();
-  if (!form.student_id) {
-    alert('請選擇學生');
-    return;
-  }
-  if (!form.teacher_id) {
-    alert('請選擇老師');
-    return;
-  }
+  if (stoppedByMissingRequired()) return;
   const effectiveCampusId = form.teaching_campus_id ? Number(form.teaching_campus_id) : branchId;
   const selectedTeacher = activeTeachers.value.find((teacher) => String(teacher.id) === String(form.teacher_id || ''));
   if (!selectedTeacher) {
-    alert('所選老師已無法指派，請重新選擇');
+    refuse('所選老師已無法指派，請重新選擇');
     return;
   }
   const branchIds = Array.isArray(selectedTeacher.branch_ids)
@@ -2414,7 +2587,7 @@ async function submit() {
     : [];
   const teacherBranch = Number(selectedTeacher.branch_id || 0);
   if (branchIds.length > 0 && !branchIds.includes(effectiveCampusId) && teacherBranch !== effectiveCampusId) {
-    alert('所選老師未綁定目前分校，請改選其他老師');
+    refuse('所選老師未綁定目前分校，請改選其他老師');
     return;
   }
   const activeSlots = isManual.value ? [] : (form.day_time_slots || []);
@@ -2424,26 +2597,30 @@ async function submit() {
   const minSlotM = Math.min(...slotDurList);
   const maxSlotM = Math.max(...slotDurList);
   if (minSlotM < 30) {
-    alert('上課時長至少為 0.5 小時');
+    refuse('上課時長至少為 0.5 小時');
     return;
   }
   if (maxSlotM > 480) {
-    alert('上課時長不可超過 8 小時');
+    refuse('上課時長不可超過 8 小時');
     return;
   }
   const durationMinutes = maxSlotM;
+  const isCurrentPage = captureRequestScope();
+  const ownerAtSubmit = ownerRevision;
+  const ownsRequest = () => ownerAtSubmit === ownerRevision && isCurrentPage();
 
   if (isManual.value) {
     if (form.payment_type !== 'session') {
-      alert('逐堂手動排課目前只支援獨立堂數課程。');
+      refuse('逐堂手動排課目前只支援獨立堂數課程。');
       return;
     }
     const manualTotal = Number(form.total_classes || 0);
     if (!Number.isInteger(manualTotal) || manualTotal < 1) {
-      alert('請輸入至少 1 堂的購買堂數。');
+      refuse('請輸入至少 1 堂的購買堂數。');
       return;
     }
     submitting.value = true;
+    const submittedRevision = dateRevision;
     try {
       const payload = {
         branch_id: branchId,
@@ -2474,10 +2651,12 @@ async function submit() {
       };
       const offer = heldReview.value?.captureOffer();
       const result = await createUniversalClassSchedule(payload);
+      if (!ownsRequest()) return;
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
       completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);
     } catch (err) {
+      if (!ownsRequest() || submittedRevision !== dateRevision) return;
       if (err?.isDuplicateCourse) {
         emit('duplicate-course', {
           conflicts: err.conflicts,
@@ -2486,15 +2665,16 @@ async function submit() {
         });
         return;
       }
-      alert(err?.message || '建立逐堂手動排課課程失敗');
+      refuse(err?.message || '建立逐堂手動排課課程失敗');
     } finally {
       submitting.value = false;
     }
     return;
   }
 
-  if (form.payment_type === 'monthly' && !form.settlement_day) {
-    alert('月結課請先選擇結算日');
+  if (selectedDays.value.some(day => orderedSlotsForWeekday(day).some(crossesMidnight))
+    || manualDates.value.some(date => buildSessionEntriesForDate(date, durationMinutes).some(crossesMidnight))) {
+    refuse('下課時間跨日，可能誤扣堂數。請把上課時間或時長調整到當天結束。');
     return;
   }
 
@@ -2509,14 +2689,14 @@ async function submit() {
 
   if (form.payment_type === 'monthly' && form.end_date) {
     if (form.end_date < form.course_start_date) {
-      alert('結束日不可早於開課日');
+      refuse('結束日不可早於開課日');
       return;
     }
   }
 
   if (useMonthlyExplicitPlan) {
     if (finalMonthlySessionPlan.value.length <= 0) {
-      alert('月結日曆沒有任何要建立的堂次，請保留至少一個預排日期或手動加入日期');
+      refuse('月結日曆沒有任何要建立的堂次，請保留至少一個預排日期或手動加入日期');
       return;
     }
   } else if (useMonthlyRecurringPath) {
@@ -2525,14 +2705,14 @@ async function submit() {
       (form.days_of_week || []).map(Number).filter((d) => d >= 1 && d <= 7)
     );
     if (previewCount === 0) {
-      alert('選擇的期間內沒有符合固定星期的上課日，請調整結束日或上課星期。');
+      refuse('選擇的期間內沒有符合固定星期的上課日，請調整結束日或上課星期。');
       return;
     }
   }
 
   if (!useMonthlyRecurringPath && !useMonthlyExplicitPlan) {
     if (manualSessionCount.value > occurrenceTarget.value) {
-      alert(`手動指定堂數不可超過${occurrenceCountLabel.value}`);
+      refuse(`手動指定堂數不可超過${occurrenceCountLabel.value}`);
       return;
     }
     if (form.payment_type === 'monthly') {
@@ -2541,7 +2721,7 @@ async function submit() {
       const allDates = sortDates([...manualDates.value, ...projectedFutureYmds]);
       const hasCrossMonth = allDates.some((date) => String(date).slice(0, 7) !== targetYm);
       if (hasCrossMonth) {
-        alert('月結課程僅能建立在同一月份，請調整手動日期或月份。');
+        refuse('月結課程僅能建立在同一月份，請調整手動日期或月份。');
         return;
       }
     }
@@ -2550,44 +2730,63 @@ async function submit() {
   if (!useMonthlyRecurringPath && !useMonthlyExplicitPlan) {
     const remainingSessions = occurrenceTarget.value - manualSessionCount.value;
     if (remainingSessions > 0 && (form.days_of_week || []).length === 0) {
-      alert(`尚有 ${remainingSessions} 堂未排。請設定固定上課星期讓系統自動推算未來日期；若上課日期不固定，也可以不勾選星期，改在下方日曆逐一點選每次上課日期，直到補滿為止。`);
+      refuse(`尚有 ${remainingSessions} 堂未排。請設定固定上課星期讓系統自動推算未來日期；若上課日期不固定，也可以不勾選星期，改在下方日曆逐一點選每次上課日期，直到補滿為止。`);
       return;
     }
     if (selectedDays.value.length > 0) {
       const missing = selectedDays.value.find((day) => !slotStartTimeByDay.value[day]);
       if (missing) {
-        alert(`請設定週${weekdayLabelMap[missing]}的上課時間`);
+        refuse(`請設定週${weekdayLabelMap[missing]}的上課時間`);
         return;
       }
     }
     if (futureSessionOccurrences.value.some((o) => o.ymd < todayYmd)) {
-      alert('系統預排日期不可早於今天，請調整固定上課星期');
+      refuse('系統預排日期不可早於今天，請調整固定上課星期');
       return;
     }
     if ((manualSessionCount.value + futureSessionOccurrences.value.length) !== occurrenceTarget.value) {
-      alert(`系統無法補齊至${occurrenceCountLabel.value}，請調整固定上課星期或手動指定日期`);
+      refuse(`系統無法補齊至${occurrenceCountLabel.value}，請調整固定上課星期或手動指定日期`);
       return;
     }
   }
 
   // D5：超出已購額度時，必須先確認才能建立。後端會用同一套規則再驗一次。
   if (overageBlocksSubmit.value) {
-    alert('目前排課時數超出已購額度，請先勾選下方的超額確認，再建立課程。');
+    refuse('目前排課時數超出已購額度，請先勾選下方的超額確認，再建立課程。');
     return;
   }
   if (isActualDuration.value && !courseStandardLessonMinutes.value) {
-    alert('依實際上課時長換算的課程，請先設定這門課的標準一堂時長（30–480 分鐘）。');
+    refuse('依實際上課時長換算的課程，請先設定這門課的標準一堂時長（30–480 分鐘）。');
     return;
   }
   if (useMonthlyExplicitPlan && finalMonthlySessionPlan.value.some((o) => o.ymd < todayYmd && !isManualDateConfirmed(o.ymd))) {
-    alert('月結日曆含有過去但尚未標記為補登的日期，請重新點選該日期');
+    refuse('月結日曆含有過去但尚未標記為補登的日期，請重新點選該日期');
     return;
+  }
+
+  // A confirmation covers exactly the slots shown. Recheck if another class ends while asking.
+  let decisionTime = new Date();
+  let ended = endedPlannedSlots(decisionTime, durationMinutes);
+  while (ended) {
+    const askedAt = dateRevision;
+    if (!(await ask({
+      checksDates: true,
+      title: '預排的時段已下課，要補登並建立課程嗎？',
+      description: `${ended} 已下課，建立後會記為已上課，可能扣堂。`,
+      confirmLabel: '補登並建立',
+    }))) return;
+    await nextTick();
+    if (askedAt !== dateRevision || !ownsRequest()) return;
+    decisionTime = new Date();
+    const updated = endedPlannedSlots(decisionTime, durationMinutes);
+    if (updated === ended) break;
+    ended = updated;
   }
 
   // 摘要堂數與 session_plan 共用 expand（見 schedulerSessionExpand.js）
   let sessionPlan = expandManualDatesToSessionPlan(
     manualDates.value,
-    (ymd) => isManualDateConfirmed(ymd),
+    (ymd) => isManualDateConfirmed(ymd, decisionTime),
     schedulerExpandCtx()
   );
   for (const fs of futureSessionOccurrences.value) {
@@ -2609,13 +2808,14 @@ async function submit() {
     sessionPlan = finalMonthlySessionPlan.value.map((entry) => ({
       session_date: entry.ymd,
       start_time: entry.start_time,
-      kind: isManualDateConfirmed(entry.ymd) ? 'confirmed' : 'future',
+      kind: isManualDateConfirmed(entry.ymd, decisionTime) ? 'confirmed' : 'future',
       subject: String(entry.subject || form.subject),
       ...(entry.teacher_id ? { teacher_id: Number(entry.teacher_id) } : {}),
     }));
   }
 
   submitting.value = true;
+  const submittedRevision = dateRevision;
   try {
     const normalizedStartTime = normalizeHalfHourTime(form.start_time);
     const globalTeacherId = Number(form.teacher_id);
@@ -2709,9 +2909,24 @@ async function submit() {
       msg += `\n\n⚠️ 學段提示：${result.scope_warning}`;
     }
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
-    if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
-    completeCreation(result, offer);
+    const warned = Boolean(result?.dual_teacher_warning || result?.scope_warning);
+    let needsRead = warned;
+    while (ownsRequest()) {
+      if (!formActive) {
+        // Keep the completed request and the submit lock until this exact form returns.
+        await new Promise(resolve => { resumeCreation = resolve; });
+      } else if (needsRead) {
+        const read = await ask({ title: '課程已建立，請看一下這個提醒', description: msg, confirmLabel: '知道了', cancelLabel: '關閉' });
+        needsRead = read === null;
+        await nextTick();
+      } else {
+        if (!warned) useToast().success(msg);
+        completeCreation(result, offer);
+        break;
+      }
+    }
   } catch (err) {
+    if (!ownsRequest() || submittedRevision !== dateRevision) return;
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
         conflicts: err.conflicts,
@@ -2720,7 +2935,7 @@ async function submit() {
       });
       return;
     }
-    alert(err?.message || '排課失敗，請稍後再試');
+    refuse(err?.message || '排課失敗，請稍後再試');
   } finally {
     submitting.value = false;
   }
@@ -3273,7 +3488,8 @@ async function submit() {
   border-color: var(--ds-warning-wash);
 }
 
-.pkg-conflict {
+.pkg-conflict,
+.usw-form-error {
   margin: 0 20px 12px;
   padding: 12px 16px;
   background: var(--ds-danger-wash);
@@ -3286,6 +3502,20 @@ async function submit() {
 
 .pkg-conflict-slot { font-variant-numeric: tabular-nums; }
 
+.usw-submit-blocked {
+  margin: 0 20px 12px;
+  color: var(--ds-ink-secondary);
+  text-align: right;
+}
+
+.form-group.field-has-error > label { color: var(--ds-danger-text); }
+.form-group.field-has-error :is(input, select),
+.field-has-error :deep(.ss-input),
+.pkg-inline-select[aria-invalid="true"],
+.pkg-inline-date[aria-invalid="true"] {
+  border-color: var(--ds-danger);
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -3295,8 +3525,19 @@ async function submit() {
 
 @media (max-width: 980px) {
   .scheduler-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (max-width: 520px) {
+  .weekday-slot-row.per-day-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .weekday-slot-row select { width: auto; min-width: 0; }
+  .slot-teacher-picker { max-width: 100%; }
 }
 
 @media (max-width: 760px) {
