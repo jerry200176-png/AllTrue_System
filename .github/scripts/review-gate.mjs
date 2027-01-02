@@ -9,7 +9,8 @@
 //      `<!-- independent-review:v1 sha=<head> verdict=pass -->`. The owner account is shared with agents, so the
 //      login proves nothing; the app GitHub recorded on the comment is what shows a different vendor wrote it.
 // R3/T3 (declared, or path-derived minimum; unknown/duplicate/odd declaration fails closed) additionally needs an owner `gate:security-data-reviewer:v1 sha=<head> verdict=pass`
-// marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane.
+// marker or the independent-review marker above; any owner `gate:<role>:v1 sha=<head> verdict=fail` marker vetoes every lane,
+// and so does a comment that opens with 退修 and names the full head SHA (no marker needed).
 // Codex findings or an incomplete review on the head veto the fallback. Anything unknown or unparsable never passes.
 //   3. Claude App lane (#6858): a comment by claude[bot] (Bot account, app `claude`) with the same marker,
 //      bound to a successful run of claude-review.yml for this PR and head; never for a PR the app opened or pushed to.
@@ -110,7 +111,14 @@ const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
 export const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(quot|amp|lt|gt|apos));/gi,
   (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(parseInt(d ?? h, d ? 10 : 16))));
 
-const failOf = (sha) => new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
+// A send-back written in words (#6893: 退修 with three P1s and no marker, then another reviewer's pass put it in the
+// queue). The comment must open with 退修 as a verdict (optionally after a signer, `Astra｜退修｜…`) and name the full
+// SHA. A fixer's reply (退修已修好…, 修正退修…) is not one. A new head, or the reviewer editing the comment, lifts it.
+const SENT_BACK = /^[\s>*_#]*(?:[^\n｜|]{1,30}[｜|]\s*)?[*_]*退修[*_]*\s*(?:[｜|:：，,。.（(\n]|$)/;
+const failOf = (sha) => {
+  const marker = new RegExp(`<!-- (?:gate:[a-z-]+|independent-review):v1 sha=${sha} verdict=fail -->`);
+  return { test: (b) => marker.test(b) || (SENT_BACK.test(b) && b.includes(sha)) };
+};
 // Gerrit copyCondition changekind:TRIVIAL_REBASE. mine = owner comment bodies, oldest first. Newest pass marker
 // (per `pass(body, sha)`) on an earlier head whose samePatch(old) holds, or null. Any fail marker on that sha, or any
 // later owner FAIL, vetoes the candidate; a throwing samePatch means no carry. pass also gets the index into mine.
@@ -121,7 +129,7 @@ function carried(mine, head, pass, samePatch) {
       const old = m[1];
       if (old === head || seen.has(old) || !pass(mine[i], old, i)) continue;
       seen.add(old);
-      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail'))) continue;
+      if (mine.some((b) => failOf(old).test(b)) || mine.slice(i + 1).some((b) => b.includes('verdict=fail') || SENT_BACK.test(b))) continue;
       try { if (samePatch(old)) return old; } catch { /* fail closed */ }
     }
   }
@@ -155,7 +163,7 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
   const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
-  if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
+  if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail or 退修 on ${head.slice(0, 7)}` };
   // A Claude App fail blocks every lane too (by login alone: blocking is always safe).
   if (comments.some((c) => c?.user?.login === CLAUDE_LOGIN && failOf(head).test(c.body || ''))) return { ok: false, why: `Claude review verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok && unproven) return { ok: false, why: `${g.why}; the Claude App pass on ${head.slice(0, 7)} has no isolated test evidence (R3/T3 needs it)` };
