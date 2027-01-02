@@ -31,10 +31,23 @@
           <tbody>
             <tr v-for="item in activeList" :key="item.id">
               <td data-label="姓名">{{ item.name }}</td>
-              <td data-label="帳號">{{ item.account }}</td>
+              <td data-label="帳號">
+                <div v-if="item.linked_accounts?.length" class="account-list">
+                  <div class="account-entry">
+                    <span class="account-role-tag">主任</span>
+                    <span class="account-login">{{ item.account }}</span>
+                  </div>
+                  <div v-for="linked in item.linked_accounts" :key="linked.id" class="account-entry">
+                    <span class="account-role-tag">老師</span>
+                    <span class="account-login">{{ linked.account }}</span>
+                    <span v-if="linked.name && linked.name !== item.name" class="account-linked-name">（{{ linked.name }}）</span>
+                  </div>
+                </div>
+                <template v-else>{{ item.account }}</template>
+              </td>
               <td data-label="分校">{{ item.campus_names.join('、') || '—' }}</td>
               <td v-if="item.type && item.type !== 'D'" class="actions" data-label="操作">
-                <span class="capability-label">由老師帳號授權</span>
+                <span class="standalone-teacher-note">僅有老師帳號（可切換主任身分），請至「老師管理」維護</span>
               </td>
               <td v-else class="actions" data-label="操作">
                 <AtButton shape="rect" size="sm" variant="secondary" @click="openCampusModal(item, $event)" :disabled="actionId === item.id || campusModal.saving">
@@ -430,7 +443,40 @@ onMounted(() => loadAll());
   min-width: 300px;
 }
 .pending-table .actions .at-btn { min-height: var(--ds-control-height-touch, 44px); }
-.capability-label { font-size: 0.85rem; opacity: 0.75; }
+.account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.account-entry {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.account-role-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-ink-mute);
+  background: var(--ds-canvas-soft);
+  border: 1px solid var(--ds-hairline);
+  border-radius: var(--ds-radius-sm, 6px);
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.account-login { overflow-wrap: anywhere; }
+.account-linked-name {
+  font-size: 12px;
+  color: var(--ds-ink-mute);
+}
+.standalone-teacher-note {
+  font-size: 13px;
+  color: var(--ds-ink-mute);
+  line-height: 1.45;
+}
 .temp-password {
   font-size: 13px;
   color: var(--ds-ink-secondary);
@@ -527,7 +573,8 @@ onMounted(() => loadAll());
     align-items: center;
   }
   .pending-table .actions .at-btn,
-  .pending-table .actions .temp-password { grid-column: 2; width: 100%; }
+  .pending-table .actions .temp-password,
+  .pending-table .actions .standalone-teacher-note { grid-column: 2; width: 100%; }
   .modal-footer { flex-direction: column-reverse; }
   .modal-footer .at-btn { width: 100%; }
 }
